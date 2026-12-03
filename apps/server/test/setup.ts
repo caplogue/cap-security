@@ -1,0 +1,295 @@
+// Starts the Worker locally (wrangler dev + local D1 in a temp dir) for the integration tests.
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { createServer } from "node:http";
+import { createHash, createSign, generateKeyPairSync, randomBytes } from "node:crypto";
+import { appendFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import type { TestProject } from "vitest/node";
+
+const serverDir = join(dirname(fileURLToPath(import.meta.url)), "..");
+const wrangler = join(serverDir, "..", "..", "node_modules", "wrangler", "bin", "wrangler.js");
+const env = { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false", NO_COLOR: "1" };
+
+declare module "vitest" {
+  export interface ProvidedContext {
+    /** SIGNUP=open, no admin token */
+    baseUrl: string;
+    /** SIGNUP=invite, with ADMIN_TOKEN */
+    inviteUrl: string;
+    adminToken: string;
+    /** local D1 directory of the inviteUrl server */
+    invitePersist: string;
+    /** local D1 directory of the baseUrl server, for tests that inspect rows (wrangler d1 execute --local) */
+    persist: string;
+    /** everything the baseUrl Worker printed (stdout and stderr), appended as it runs */
+    baseLog: string;
+    /** the fake outside APIs (see fakeServices); GET /__calls lists what the Workers called */
+    fakeCfUrl: string;
+    /** SIGNUP=sso, SSO_REQUIRED=1, SCIM on — against the fake identity provider (fakeIdp) */
+    ssoUrl: string;
+    ssoPersist: string;
+    scimToken: string;
+    /** SIGNUP=open, aliases relayed through Email Sending (RELAY_API_BASE = fakeCf /relay) */
+    relayUrl: string;
+    relayPersist: string;
+    /** SIGNUP=open with EMAIL_VERIFY=1 and Turnstile (siteverify = fakeCf /turnstile; "good" passes) */
+    gateUrl: string;
+    gatePersist: string;
+    serverDir: string;
+    wrangler: string;
+  }
+}
+
+interface Server {
+  child?: ChildProcess;
+  persist: string;
+}
+
+const servers: Server[] = [];
+
+function stop(s: Server) {
+  const child = s.child;
+  if (child?.pid) {
+    if (process.platform === "win32") {
+      try {
+        execFileSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+      } catch {}
+    } else {
+      child.kill("SIGTERM");
+    }
+  }
+  s.child = undefined;
+  // On Windows workerd still holds the SQLite files for a moment after taskkill: retry, or
+  // every run leaves a ~14 MB local D1 behind in the temp folder.
+  const again = { maxRetries: 10, retryDelay: 300 };
+  try {
+    rmSync(s.persist, { recursive: true, force: true, ...again });
+  } catch {}
+  try {
+    rmSync(`${s.persist}.log`, { force: true, ...again });
+  } catch {}
+}
+
+/** Fresh local D1 (all migrations) + `wrangler dev` with the given vars. Resolves to the base URL. */
+async function start(port: number, vars: Record<string, string>): Promise<{ url: string; persist: string; logFile: string }> {
+  const s: Server = { persist: mkdtempSync(join(tmpdir(), "cap-test-")) };
+  servers.push(s);
+  execFileSync(process.execPath, [wrangler, "d1", "migrations", "apply", "DB", "--local", "--persist-to", s.persist], {
+    cwd: serverDir,
+    env,
+    stdio: "pipe",
+  });
+  const varArgs = Object.entries(vars).flatMap(([k, v]) => ["--var", `${k}:${v}`]);
+  const child = spawn(
+    process.execPath,
+    [wrangler, "dev", "--local", "--port", String(port), "--ip", "127.0.0.1", "--persist-to", s.persist,
+      ...varArgs, "--test-scheduled", "--show-interactive-dev-session=false"],
+    { cwd: serverDir, env, stdio: ["ignore", "pipe", "pipe"] },
+  );
+  s.child = child;
+  let log = "";
+  const logFile = `${s.persist}.log`;
+  const onData = (d: Buffer) => {
+    log += d;
+    appendFileSync(logFile, d);
+  };
+  child.stdout!.on("data", onData);
+  child.stderr!.on("data", onData);
+
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const deadline = Date.now() + 90_000;
+  for (;;) {
+    try {
+      const r = await fetch(`${baseUrl}/api/health`);
+      if (r.ok) return { url: baseUrl, persist: s.persist, logFile };
+    } catch {}
+    if (Date.now() > deadline || child.exitCode !== null) throw new Error(`wrangler dev did not start:
+${log}`);
+    await new Promise((r) => setTimeout(r, 500));
+  }
+}
+
+/**
+ * Fake outside APIs on one port: Turnstile (/turnstile), the support notice (/notify),
+ * Email Sending (/relay) and the identity provider (/idp). GET /__calls lists what the
+ * Workers called. `extra` answers anything else first (test/cloud adds its own fakes).
+ */
+export type FakeHandler = (method: string, path: string, body: any, raw: string, auth: string, res: import("node:http").ServerResponse, calls: Call[]) => boolean;
+export interface Call {
+  method: string;
+  path: string;
+  body: unknown;
+}
+
+function fakeServices(port: number, extra?: FakeHandler): Promise<{ url: string; close: () => void }> {
+  const calls: Call[] = [];
+  const server = createServer((req, res) => {
+    let raw = "";
+    req.on("data", (d) => (raw += d));
+    req.on("end", () => {
+      const path = req.url ?? "";
+      if (path.startsWith("/idp/")) return fakeIdp(`http://127.0.0.1:${port}`, req.method ?? "", path, raw, req.headers.authorization ?? "", res);
+      const body = raw ? JSON.parse(raw) : null;
+      res.setHeader("content-type", "application/json");
+      if (path === "/__calls") return res.end(JSON.stringify(calls));
+      if (path === "/turnstile/siteverify") {
+        calls.push({ method: req.method ?? "", path, body });
+        const good = body?.secret === "ts-secret" && body?.response === "good";
+        return res.end(JSON.stringify({ success: good, "error-codes": good ? [] : ["invalid-input-response"] }));
+      }
+      if (path === "/notify") {
+        calls.push({ method: req.method ?? "", path, body: { ...body, key: req.headers["x-api-key"] ?? null } });
+        return res.end("{}");
+      }
+      if (path.startsWith("/relay/")) {
+        calls.push({ method: req.method ?? "", path, body });
+        // an address starting "bounce-" is refused, like a destination Email Sending will not take
+        res.statusCode = String(body?.to ?? "").startsWith("bounce-") ? 500 : 200;
+        return res.end("{}");
+      }
+      if (extra?.(req.method ?? "", path, body, raw, req.headers.authorization ?? "", res, calls)) return;
+      calls.push({ method: req.method ?? "", path, body });
+      res.statusCode = 404;
+      res.end(JSON.stringify({ success: false, errors: [{ code: 7003, message: "not found" }] }));
+    });
+  });
+  return new Promise((resolve) => server.listen(port, "127.0.0.1", () => resolve({ url: `http://127.0.0.1:${port}`, close: () => server.close() })));
+}
+
+/**
+ * A fake OpenID Connect provider at /idp for src/sso.ts. The test follows /api/sso/start to
+ * /idp/authorize and adds test_email=<email> (and optionally test_verified=false,
+ * test_aud=<other client>, test_nonce=<wrong>, test_deny=1, test_kid=<unknown>); the
+ * provider then redirects back with a code. /idp/token checks the client secret and PKCE
+ * and signs an RS256 id_token.
+ */
+const idpKey = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const idpJwk = { ...idpKey.publicKey.export({ format: "jwk" }), kid: "k1", alg: "RS256", use: "sig" };
+const idpCodes = new Map<string, Record<string, string>>();
+const b64u = (b: Buffer | string) => Buffer.from(b).toString("base64url");
+function signJwt(header: object, claims: object) {
+  const data = `${b64u(JSON.stringify(header))}.${b64u(JSON.stringify(claims))}`;
+  return `${data}.${b64u(createSign("RSA-SHA256").update(data).sign(idpKey.privateKey))}`;
+}
+function fakeIdp(base: string, method: string, path: string, raw: string, auth: string, res: import("node:http").ServerResponse) {
+  const iss = `${base}/idp`;
+  const send = (status: number, v: unknown) => {
+    res.statusCode = status;
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify(v));
+  };
+  const u = new URL(path, base);
+  if (u.pathname === "/idp/.well-known/openid-configuration") {
+    return send(200, { issuer: iss, authorization_endpoint: `${iss}/authorize`, token_endpoint: `${iss}/token`, jwks_uri: `${iss}/jwks` });
+  }
+  if (u.pathname === "/idp/jwks") return send(200, { keys: [idpJwk] });
+  if (u.pathname === "/idp/authorize") {
+    const q = Object.fromEntries(u.searchParams);
+    const back = new URL(q.redirect_uri!);
+    back.searchParams.set("state", q.state ?? "");
+    if (q.test_deny) back.searchParams.set("error", "access_denied");
+    else {
+      const code = randomBytes(16).toString("hex");
+      idpCodes.set(code, q);
+      back.searchParams.set("code", code);
+    }
+    res.statusCode = 302;
+    res.setHeader("location", back.toString());
+    return res.end();
+  }
+  if (u.pathname === "/idp/token" && method === "POST") {
+    if (auth !== "Basic " + Buffer.from("cap-test:idp-secret").toString("base64")) return send(401, { error: "invalid_client" });
+    const f = Object.fromEntries(new URLSearchParams(raw));
+    const q = idpCodes.get(f.code ?? "");
+    idpCodes.delete(f.code ?? "");
+    if (!q || f.grant_type !== "authorization_code" || f.redirect_uri !== q.redirect_uri) return send(400, { error: "invalid_grant" });
+    if (b64u(createHash("sha256").update(f.code_verifier ?? "").digest()) !== q.code_challenge) return send(400, { error: "invalid_grant" });
+    const now = Math.floor(Date.now() / 1000);
+    const claims: Record<string, unknown> = {
+      iss, sub: `u-${q.test_email}`, aud: q.test_aud ?? q.client_id, iat: now, exp: now + 300,
+      nonce: q.test_nonce ?? q.nonce, email: q.test_email,
+    };
+    if (q.test_verified) claims.email_verified = q.test_verified === "true";
+    return send(200, { token_type: "Bearer", access_token: "x", id_token: signJwt({ alg: "RS256", typ: "JWT", kid: q.test_kid ?? "k1" }, claims) });
+  }
+  return send(404, { error: "not_found" });
+}
+
+// The hosted edition's tests (test/cloud/) bring their own servers and fakes; the open edition has none.
+const cloudDir = join(dirname(fileURLToPath(import.meta.url)), "cloud");
+export type StartServer = (port: number, vars: Record<string, string>) => Promise<{ url: string; persist: string }>;
+interface CloudTests {
+  fakes: FakeHandler;
+  servers(project: TestProject, start: StartServer, ports: number[], fakeUrl: string): Promise<void>;
+}
+
+export default async function setup(project: TestProject) {
+  const port = 18000 + Math.floor(Math.random() * 2000);
+  const adminToken = randomBytes(32).toString("base64url");
+  const scimToken = randomBytes(32).toString("base64url");
+  const cloud: CloudTests | null = existsSync(join(cloudDir, "servers.ts")) ? await import(pathToFileURL(join(cloudDir, "servers.ts")).href) : null;
+  const fakeCf = await fakeServices(port + 3, cloud?.fakes);
+  try {
+    const [open, invite, sso, relay, gate] = await Promise.all([
+      start(port, { PEPPER: randomBytes(32).toString("hex"), SIGNUP: "open", ALIAS_DOMAIN: "alias.example.com" }),
+      start(port + 1, { PEPPER: randomBytes(32).toString("hex"), SIGNUP: "invite", ADMIN_TOKEN: adminToken, SUPPORT_NOTIFY_URL: `${fakeCf.url}/notify`, SUPPORT_NOTIFY_KEY: "notify-key" }),
+      start(port + 5, {
+        PEPPER: randomBytes(32).toString("hex"),
+        SIGNUP: "sso",
+        PUBLIC_ORIGIN: `http://127.0.0.1:${port + 5}`,
+        SSO_REQUIRED: "1",
+        SSO_ISSUER: `${fakeCf.url}/idp`,
+        SSO_CLIENT_ID: "cap-test",
+        SSO_CLIENT_SECRET: "idp-secret",
+        SCIM_TOKEN: scimToken,
+      }),
+      start(port + 6, {
+        PEPPER: randomBytes(32).toString("hex"),
+        SIGNUP: "open",
+        ALIAS_DOMAIN: "relay.example.com",
+        ALIAS_SENDER: "relay@mail.example.test",
+        RELAY_API_BASE: `${fakeCf.url}/relay`,
+        PUBLIC_ORIGIN: `http://127.0.0.1:${port + 6}`,
+      }),
+      start(port + 7, {
+        PEPPER: randomBytes(32).toString("hex"),
+        SIGNUP: "open",
+        EMAIL_VERIFY: "1",
+        ALIAS_DOMAIN: "gate.example.com",
+        ALIAS_SENDER: "relay@mail.example.test",
+        RELAY_API_BASE: `${fakeCf.url}/relay`,
+        PUBLIC_ORIGIN: `http://127.0.0.1:${port + 7}`,
+        TURNSTILE_SITE_KEY: "1x00000000000000000000AA",
+        TURNSTILE_SECRET: "ts-secret",
+        TURNSTILE_VERIFY_URL: `${fakeCf.url}/turnstile/siteverify`,
+      }),
+      cloud?.servers(project, (p, vars) => start(p, { PEPPER: randomBytes(32).toString("hex"), ...vars }), [port + 2, port + 4], fakeCf.url),
+    ]);
+    project.provide("gateUrl", gate.url);
+    project.provide("gatePersist", gate.persist);
+    project.provide("relayUrl", relay.url);
+    project.provide("relayPersist", relay.persist);
+    project.provide("ssoUrl", sso.url);
+    project.provide("ssoPersist", sso.persist);
+    project.provide("scimToken", scimToken);
+    project.provide("fakeCfUrl", fakeCf.url);
+    project.provide("baseUrl", open.url);
+    project.provide("persist", open.persist);
+    project.provide("baseLog", open.logFile);
+    project.provide("serverDir", serverDir);
+    project.provide("wrangler", wrangler);
+    project.provide("inviteUrl", invite.url);
+    project.provide("adminToken", adminToken);
+    project.provide("invitePersist", invite.persist);
+  } catch (e) {
+    servers.forEach(stop);
+    fakeCf.close();
+    throw e;
+  }
+  return () => {
+    servers.forEach(stop);
+    fakeCf.close();
+  };
+}

@@ -1,0 +1,52 @@
+# Builds the iOS app on a Mac runner (unsigned, for the iOS Simulator) and runs the Swift tests
+# against the web vault copied into it. Signing and the App Store are for whoever ships the app.
+name: ios
+on:
+  push:
+    branches: [main]
+    paths: ["apps/ios/**", "apps/web/**", "packages/**", ".github/workflows/ios.yml"]
+  pull_request:
+    paths: ["apps/ios/**", "apps/web/**", "packages/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build -w @cap/web
+      - name: Copy the web vault into the app
+        run: node apps/ios/scripts/copy-web.mjs
+        env:
+          CAP_VAULT_ORIGIN: https://vault.example.com
+      - name: Swift tests (the app's check of its own files)
+        working-directory: apps/ios
+        run: swift test
+        env:
+          CAP_IOS_WEB: ${{ github.workspace }}/apps/ios/App/web
+      - run: brew install xcodegen
+      - name: Generate the Xcode project
+        working-directory: apps/ios
+        run: xcodegen
+      - name: Build for the iOS Simulator (unsigned)
+        working-directory: apps/ios
+        run: |
+          set -o pipefail
+          xcodebuild build -project CAPSecurity.xcodeproj -scheme CAPSecurity -configuration Release \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO | tail -40
+      - name: The built app carries the checked web vault
+        working-directory: apps/ios
+        run: |
+          app=build/Build/Products/Release-iphonesimulator/CAPSecurity.app
+          test -f "$app/web/app.json"
+          test -f "$app/web/vault.html"
+          diff "$app/web/app.json" App/web/app.json
+          ls -la "$app"

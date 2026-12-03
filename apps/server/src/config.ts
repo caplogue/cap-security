@@ -1,0 +1,277 @@
+// The ONLY place that reads environment variables / secrets.
+// Every deployment-specific value comes from wrangler.jsonc `vars` or a secret.
+
+import type { RoutingConfig } from "./routing.ts";
+
+export interface Env {
+  DB: D1Database;
+  /** R2 bucket for encrypted file attachments (src/attachments.ts). Unbound = attachments off (404). */
+  FILES?: R2Bucket;
+  /** Static web vault (apps/web/dist). Optional so the API runs without it. */
+  ASSETS?: Fetcher;
+  APP_NAME?: string;
+  PUBLIC_ORIGIN?: string;
+  ALIAS_DOMAIN?: string;
+  /** Per-alias Email Routing rules (see routing.ts). All three or none. */
+  ALIAS_ROUTE_ZONE_ID?: string;
+  ALIAS_ROUTE_WORKER?: string;
+  /** Secret. API token with Zone > Email Routing Rules: Edit. */
+  ALIAS_ROUTE_TOKEN?: string;
+  /** Email Sending binding (wrangler "send_email"). With ALIAS_SENDER, alias mail is relayed to any verified inbox (src/relay.ts). */
+  SEND?: SendEmail;
+  /** Relay sender, an address on a domain onboarded to Email Sending, e.g. "relay@mail.example.com". Unset = forward() (self-hosted). */
+  ALIAS_SENDER?: string;
+  /** Tests only: a fake relay API instead of the SEND binding. */
+  RELAY_API_BASE?: string;
+  CENTER_URL?: string;
+  SIGNUP?: string;
+  PEPPER?: string;
+  /** Secret. Bearer token for /api/admin/*. Unset = admin API off. */
+  ADMIN_TOKEN?: string;
+  /** Optional: an https:// address that is POSTed {source, content} when a support request comes in (never the text). */
+  SUPPORT_NOTIFY_URL?: string;
+  /** Secret. Sent as X-API-Key to SUPPORT_NOTIFY_URL. */
+  SUPPORT_NOTIFY_KEY?: string;
+  /** /.well-known/security.txt (RFC 9116): where to report a vulnerability in this server, "mailto:…" or "https://…". Unset = no file (404). */
+  SECURITY_CONTACT?: string;
+  /** With SECURITY_CONTACT: an https:// page with the disclosure policy (optional). */
+  SECURITY_POLICY?: string;
+  /** /.well-known/apple-app-site-association: the iOS apps (TEAMID.bundle.id, comma-separated) that may use this server's passkeys and passwords. Unset = no file (404). */
+  APPLE_APP_IDS?: string;
+  /** Tests only: a fake mail API. */
+  MAIL_API_BASE?: string;
+  /** Secret. Outgoing mail (sign-up check, notices) through a Resend-compatible API. Unset = screen only. */
+  MAIL_API_KEY?: string;
+  /** Sender of outgoing notices, e.g. "CAP SECURITY <no-reply@example.com>". */
+  MAIL_FROM?: string;
+  /** Company sign-in (OpenID Connect, src/sso.ts). Issuer URL and client id as vars, the client secret as a secret. All three or none. */
+  SSO_ISSUER?: string;
+  SSO_CLIENT_ID?: string;
+  SSO_CLIENT_SECRET?: string;
+  /** "1" = SIGNUP=open accounts prove their email with a mailed link (needs a mailer: ALIAS_SENDER or MAIL_API_KEY). */
+  EMAIL_VERIFY?: string;
+  /** Cloudflare Turnstile on sign-up (SIGNUP=open): the site key (var) and the secret. Both or neither. */
+  TURNSTILE_SITE_KEY?: string;
+  TURNSTILE_SECRET?: string;
+  /** Tests only: a fake siteverify endpoint. */
+  TURNSTILE_VERIFY_URL?: string;
+  /** "1" = every sign-in also needs the company sign-in (passkey-only sign-in is off). */
+  SSO_REQUIRED?: string;
+  /** Secret. Bearer token for SCIM 2.0 provisioning at /api/scim/v2 (32+ characters). Unset = SCIM off. */
+  SCIM_TOKEN?: string;
+}
+
+export interface SsoConfig {
+  issuer: string;
+  clientId: string;
+  clientSecret: string;
+  /** every sign-in needs a fresh company sign-in for the same email */
+  required: boolean;
+}
+
+export interface MailConfig {
+  key: string;
+  from: string;
+  apiBase: string;
+}
+
+export interface RelayConfig {
+  /** envelope and header sender of relayed mail and of the destination check */
+  from: string;
+  /** tests only: "" = the SEND binding */
+  apiBase: string;
+}
+
+export interface TurnstileConfig {
+  siteKey: string;
+  secret: string;
+  verifyUrl: string;
+}
+
+/** sso = only people the company's identity provider vouches for (needs SSO_*). */
+export type SignupMode = "open" | "invite" | "closed" | "sso";
+
+export interface Config {
+  appName: string;
+  publicOrigin: string;
+  aliasDomain: string;
+  /** null = a catch-all already routes ALIAS_DOMAIN to this Worker. */
+  aliasRouting: RoutingConfig | null;
+  centerUrl: string;
+  signup: SignupMode;
+  pepper: Uint8Array<ArrayBuffer>;
+  /** "" when the admin API is disabled. */
+  adminToken: string;
+  /** The variables as given. The edition reads its own settings from here (src/edition.ts). */
+  raw: Env;
+  /** null = no outgoing notice mail (the screen still shows them). */
+  mail: MailConfig | null;
+  /** null = alias mail goes out with forward() (destinations must be verified in Email Routing). */
+  relay: RelayConfig | null;
+  /** null = company sign-in is off. */
+  sso: SsoConfig | null;
+  /** open sign-up must prove the email address (src/emailcheck.ts) */
+  verifyEmail: boolean;
+  /** null = no Turnstile on sign-up */
+  turnstile: TurnstileConfig | null;
+  /** "" = SCIM provisioning is off. */
+  scimToken: string;
+}
+
+export class ConfigError extends Error {}
+
+export function loadConfig(env: Env): Config {
+  const pepper = env.PEPPER ?? "";
+  if (pepper.length < 32) throw new ConfigError("secret PEPPER is missing or shorter than 32 characters");
+  const signup = (env.SIGNUP ?? "closed") as SignupMode;
+  if (!["open", "invite", "closed", "sso"].includes(signup)) throw new ConfigError("SIGNUP must be open, invite, closed or sso");
+  const sso = parseSso(env);
+  if (signup === "sso" && !sso) throw new ConfigError("SIGNUP=sso needs SSO_ISSUER, SSO_CLIENT_ID and secret SSO_CLIENT_SECRET");
+  const scimToken = env.SCIM_TOKEN ?? "";
+  if (scimToken !== "" && scimToken.length < 32) throw new ConfigError("secret SCIM_TOKEN is shorter than 32 characters");
+  const adminToken = env.ADMIN_TOKEN ?? "";
+  // Fail closed: a short admin token is a misconfiguration, not "admin off".
+  if (adminToken !== "" && adminToken.length < 32) throw new ConfigError("secret ADMIN_TOKEN is shorter than 32 characters");
+  const route = [env.ALIAS_ROUTE_ZONE_ID ?? "", env.ALIAS_ROUTE_WORKER ?? "", env.ALIAS_ROUTE_TOKEN ?? ""];
+  const routeSet = route.filter((v) => v !== "").length;
+  if (routeSet !== 0 && routeSet !== 3) {
+    throw new ConfigError("ALIAS_ROUTE_ZONE_ID, ALIAS_ROUTE_WORKER and secret ALIAS_ROUTE_TOKEN must be set together");
+  }
+  const relay = parseRelay(env);
+  const mail =
+    env.MAIL_API_KEY && env.MAIL_FROM
+      ? { key: env.MAIL_API_KEY, from: env.MAIL_FROM, apiBase: env.MAIL_API_BASE || "https://api.resend.com" }
+      : null;
+  const verifyEmail = env.EMAIL_VERIFY === "1";
+  if (verifyEmail && !relay && !mail) throw new ConfigError("EMAIL_VERIFY=1 needs a way to send mail: ALIAS_SENDER (with SEND) or MAIL_API_KEY and MAIL_FROM");
+  const ts = [env.TURNSTILE_SITE_KEY ?? "", env.TURNSTILE_SECRET ?? ""];
+  if (ts.filter((v) => v !== "").length === 1) throw new ConfigError("TURNSTILE_SITE_KEY and secret TURNSTILE_SECRET must be set together");
+  if (ts[0] && !/^[0-9A-Za-z_-]{10,64}$/.test(ts[0])) throw new ConfigError("TURNSTILE_SITE_KEY looks wrong");
+  return {
+    appName: env.APP_NAME || "CAP SECURITY",
+    publicOrigin: env.PUBLIC_ORIGIN ?? "",
+    aliasDomain: env.ALIAS_DOMAIN ?? "",
+    aliasRouting: routeSet === 3 ? { zoneId: route[0]!, worker: route[1]!, token: route[2]! } : null,
+    centerUrl: env.CENTER_URL ?? "",
+    signup,
+    pepper: new TextEncoder().encode(pepper) as Uint8Array<ArrayBuffer>,
+    adminToken,
+    raw: env,
+    mail,
+    relay,
+    sso,
+    verifyEmail,
+    turnstile: ts[0]
+      ? { siteKey: ts[0], secret: ts[1]!, verifyUrl: env.TURNSTILE_VERIFY_URL || "https://challenges.cloudflare.com/turnstile/v0/siteverify" }
+      : null,
+    scimToken,
+  };
+}
+
+/** Relay: ALIAS_SENDER and a way to send (the SEND binding). Half a setup fails closed. */
+function parseRelay(env: Env): RelayConfig | null {
+  const from = (env.ALIAS_SENDER ?? "").trim().toLowerCase();
+  if (!from) return null;
+  if (!/^[a-z0-9._+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(from)) throw new ConfigError("ALIAS_SENDER must be a plain address like relay@mail.example.com");
+  const apiBase = env.RELAY_API_BASE ?? "";
+  if (!env.SEND && !apiBase) throw new ConfigError("ALIAS_SENDER needs the send_email binding SEND");
+  return { from, apiBase };
+}
+
+/**
+ * Company sign-in: all three values or none (fail closed on a half setup, so a
+ * server meant to require SSO never runs without it). The issuer must be https,
+ * except a loopback address (tests, a local identity provider).
+ */
+function parseSso(env: Env): SsoConfig | null {
+  const vals = [env.SSO_ISSUER ?? "", env.SSO_CLIENT_ID ?? "", env.SSO_CLIENT_SECRET ?? ""];
+  const set = vals.filter((v) => v !== "").length;
+  if (set === 0) {
+    if (env.SSO_REQUIRED === "1") throw new ConfigError("SSO_REQUIRED=1 needs SSO_ISSUER, SSO_CLIENT_ID and secret SSO_CLIENT_SECRET");
+    return null;
+  }
+  if (set !== 3) throw new ConfigError("SSO_ISSUER, SSO_CLIENT_ID and secret SSO_CLIENT_SECRET must be set together");
+  let u: URL;
+  try {
+    u = new URL(vals[0]!);
+  } catch {
+    throw new ConfigError("SSO_ISSUER is not a URL");
+  }
+  const loopback = u.hostname === "127.0.0.1" || u.hostname === "localhost";
+  if (u.protocol !== "https:" && !(loopback && u.protocol === "http:")) throw new ConfigError("SSO_ISSUER must be an https URL");
+  return { issuer: vals[0]!.replace(/\/+$/, ""), clientId: vals[1]!, clientSecret: vals[2]!, required: env.SSO_REQUIRED === "1" };
+}
+
+
+/**
+ * WebAuthn relying party: PUBLIC_ORIGIN when set, otherwise the origin the
+ * request came in on (fine behind Cloudflare, which sets the real host).
+ */
+export function relyingParty(cfg: Config, requestUrl: string): { origin: string; rpID: string; name: string } {
+  const origin = new URL(cfg.publicOrigin || requestUrl).origin;
+  return { origin, rpID: new URL(origin).hostname, name: cfg.appName };
+}
+
+/** Policy constants (not deployment-specific). */
+export const POLICY = {
+  sessionIdleMs: 12 * 60 * 60 * 1000,
+  sessionAbsoluteMs: 7 * 24 * 60 * 60 * 1000,
+  /** last_seen_at is written at most this often */
+  sessionTouchMs: 60 * 1000,
+  loginWindowMs: 15 * 60 * 1000,
+  /** failed logins allowed per (email, ip) per window */
+  loginMaxPerEmailIp: 10,
+  /** failed logins allowed per ip per window, across all emails */
+  loginMaxPerIp: 50,
+  /** prelogin / passkey-options requests allowed per ip per window */
+  preloginMaxPerIp: 100,
+  /** registration attempts allowed per ip per window */
+  registerMaxPerIp: 10,
+  /** WebAuthn challenges are valid this long */
+  challengeMs: 5 * 60 * 1000,
+  maxPasskeysPerAccount: 20,
+  maxItemBytes: 1024 * 1024,
+  maxBodyBytes: 2 * 1024 * 1024,
+  /** failed admin-token attempts allowed per ip per window */
+  adminMaxPerIp: 10,
+  /** longest invite lifetime an admin can ask for */
+  inviteMaxTtlSeconds: 365 * 24 * 3600,
+  /** aliases an account may have (active + disabled) */
+  maxAliasesPerAccount: 1000,
+  /** alias creations allowed per account per window (login window) */
+  aliasCreateMaxPerWindow: 50,
+  /** remote MCP tokens per account */
+  maxMcpTokensPerAccount: 10,
+  /** /mcp requests allowed per token per window */
+  mcpMaxPerToken: 600,
+  /** failed /mcp authentications allowed per ip per window */
+  mcpAuthFailMaxPerIp: 20,
+  /** emergency access: the waiting period the grantor may choose, in days */
+  emergencyMinWaitDays: 1,
+  emergencyMaxWaitDays: 90,
+  /** trusted contacts an account may register */
+  maxEmergencyContacts: 10,
+  /** members of one shared vault (owner included) */
+  maxVaultMembers: 50,
+  /** live items a shared vault may hold: removing a member re-wraps them all in one request */
+  maxSharedVaultItems: 5000,
+  /** a company sign-in must come back from the identity provider within this */
+  ssoFlowMs: 10 * 60 * 1000,
+  /** the proof it leaves is good for this long, once */
+  ssoTicketMs: 10 * 60 * 1000,
+  /** company sign-ins started per ip per window */
+  ssoStartMaxPerIp: 30,
+  /** support desk: subject and message length (characters) */
+  supportSubjectMax: 120,
+  supportBodyMax: 4000,
+  /** support requests and follow-ups an account may send per window */
+  supportMaxPerWindow: 10,
+  /** requests an account may have open (not closed) at once */
+  supportMaxOpen: 5,
+  /** messages in one request before the user has to open a new one */
+  supportMaxMessages: 100,
+  /** failed SCIM-token attempts allowed per ip per window */
+  scimMaxPerIp: 10,
+  /** SCIM list pages are at most this long */
+  scimMaxPage: 200,
+} as const;

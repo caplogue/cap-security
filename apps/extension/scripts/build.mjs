@@ -1,0 +1,125 @@
+// Builds the extension for Chrome, Firefox and Safari from one source tree:
+//   dist/chrome/   dist/firefox/   dist/safari/   (load unpacked from here)
+//   (Safari: on a Mac, scripts/safari-xcode.sh wraps dist/safari/ in an Xcode project)
+//   dist/cap-security-chrome-<v>.zip       (store upload)
+//   dist/cap-security-firefox-<v>.zip
+//   dist/cap-security-safari-<v>.zip
+// Deterministic: same source, same bytes (fixed zip timestamps, sorted
+// entries). Fails if any bundle contains eval or new Function.
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { crc32, deflateRawSync } from "node:zlib";
+import { build } from "esbuild";
+import { buildManifest } from "../src/manifest.ts";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const src = join(root, "src");
+const dist = join(root, "dist");
+const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+
+rmSync(dist, { recursive: true, force: true });
+
+const entries = ["background", "content", "popup", "options", "offscreen", "passkey", "passkey-page", "passkey-bridge"];
+const bundles = {};
+for (const name of entries) {
+  const out = await build({
+    entryPoints: [join(src, `${name}.ts`)],
+    bundle: true,
+    // Classic scripts everywhere: content.js is injected with
+    // scripting.executeScript({files}), which does not take modules.
+    format: "iife",
+    target: "es2022",
+    minify: true,
+    legalComments: "none",
+    write: false,
+    charset: "utf8",
+  });
+  const js = out.outputFiles[0].contents;
+  const text = Buffer.from(js).toString("utf8");
+  if (/\beval\s*\(|new\s+Function\s*\(/.test(text)) throw new Error(`${name}.js contains eval or new Function`);
+  bundles[`${name}.js`] = js;
+}
+
+const statics = ["popup.html", "popup.css", "options.html", "offscreen.html", "passkey.html"];
+
+// ---- minimal deterministic zip writer (deflate, no extra fields) ----
+function zip(files) {
+  const names = Object.keys(files).sort();
+  const local = [];
+  const central = [];
+  let offset = 0;
+  const DOS_TIME = 0; // 00:00:00
+  const DOS_DATE = (2026 - 1980) << 9 | 1 << 5 | 1; // 2026-01-01
+  for (const name of names) {
+    const data = Buffer.from(files[name]);
+    const comp = deflateRawSync(data, { level: 9 });
+    const crc = crc32(data) >>> 0;
+    const nameBuf = Buffer.from(name, "utf8");
+    const lh = Buffer.alloc(30);
+    lh.writeUInt32LE(0x04034b50, 0);
+    lh.writeUInt16LE(20, 4);
+    lh.writeUInt16LE(0x0800, 6); // UTF-8 names
+    lh.writeUInt16LE(8, 8);
+    lh.writeUInt16LE(DOS_TIME, 10);
+    lh.writeUInt16LE(DOS_DATE, 12);
+    lh.writeUInt32LE(crc, 14);
+    lh.writeUInt32LE(comp.length, 18);
+    lh.writeUInt32LE(data.length, 22);
+    lh.writeUInt16LE(nameBuf.length, 26);
+    lh.writeUInt16LE(0, 28);
+    local.push(lh, nameBuf, comp);
+    const ch = Buffer.alloc(46);
+    ch.writeUInt32LE(0x02014b50, 0);
+    ch.writeUInt16LE(20, 4);
+    ch.writeUInt16LE(20, 6);
+    ch.writeUInt16LE(0x0800, 8);
+    ch.writeUInt16LE(8, 10);
+    ch.writeUInt16LE(DOS_TIME, 12);
+    ch.writeUInt16LE(DOS_DATE, 14);
+    ch.writeUInt32LE(crc, 16);
+    ch.writeUInt32LE(comp.length, 20);
+    ch.writeUInt32LE(data.length, 24);
+    ch.writeUInt16LE(nameBuf.length, 28);
+    ch.writeUInt32LE(offset, 42);
+    central.push(ch, nameBuf);
+    offset += lh.length + nameBuf.length + comp.length;
+  }
+  const cd = Buffer.concat(central);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(names.length, 8);
+  end.writeUInt16LE(names.length, 10);
+  end.writeUInt32LE(cd.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...local, cd, end]);
+}
+
+const summary = {};
+for (const target of ["chrome", "firefox", "safari"]) {
+  const dir = join(dist, target);
+  mkdirSync(dir, { recursive: true });
+  const files = { ...bundles };
+  if (target !== "chrome") {
+    delete files["offscreen.js"];
+  }
+  for (const f of statics) {
+    if (target !== "chrome" && f === "offscreen.html") continue;
+    files[f] = readFileSync(join(src, f));
+  }
+  for (const size of [16, 32, 48, 128]) files[`icons/icon-${size}.png`] = readFileSync(join(src, "icons", `icon-${size}.png`));
+  files["manifest.json"] = JSON.stringify(buildManifest(target, version), null, 2) + "\n";
+  // GPL-3.0: the license text travels with every build that is handed out.
+  files["LICENSE"] = readFileSync(join(root, "LICENSE"));
+  for (const [name, data] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, name)), { recursive: true });
+    writeFileSync(join(dir, name), data);
+  }
+  const z = zip(files);
+  const zipName = `cap-security-${target}-${version}.zip`;
+  writeFileSync(join(dist, zipName), z);
+  summary[zipName] = createHash("sha256").update(z).digest("hex");
+}
+writeFileSync(join(dist, "build.json"), JSON.stringify(summary, null, 2) + "\n");
+console.log("extension built:", summary);

@@ -1,0 +1,24 @@
+// The open edition of the web app: no plans, no billing, no domains of the user's own.
+// src/edition.ts chooses the edition; the hosted service plugs its own in at these seams.
+import type { ApiError, PlanInfo } from "@cap/core";
+
+export interface WebEdition {
+  /** the plan card of the Security screen (null = none) */
+  planSection(): Promise<HTMLElement | null>;
+  /** true = just back from a payment page: open the Security screen after unlock */
+  pendingReturn(): boolean;
+  /** the user's own alias domains: the active ones (offered when creating an alias) and their section (null = none) */
+  ownDomains(p: PlanInfo | null): Promise<{ active: { domain: string }[]; section(): HTMLElement } | null>;
+  /** a 402 on adding a file: "retry" = upload again with the user's consent, otherwise the message to show */
+  attachRefused(e: ApiError, info: PlanInfo | null, consented: boolean): "retry" | string;
+  /** notice when the plan allows no files (null = none) */
+  attachBlocked(p: PlanInfo): string | null;
+}
+
+export const selfEdition: WebEdition = {
+  planSection: async () => null,
+  pendingReturn: () => false,
+  ownDomains: async () => null,
+  attachRefused: () => "This server does not take more files.",
+  attachBlocked: () => null,
+};

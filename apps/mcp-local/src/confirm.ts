@@ -1,0 +1,313 @@
+// Out-of-band confirmation: the user, not the AI, types the master password.
+//
+// Production: a one-time page on 127.0.0.1 with a random 256-bit path. The page
+// asks for the master password (to unlock, or to approve one reveal). Knowing the
+// URL is not enough to approve anything: approval needs the master password, which
+// the AI never receives. Tests: an explicit constructor option replaces the page.
+import { execFile } from "node:child_process";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { type IncomingMessage, type Server, type ServerResponse, createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+
+export type ConfirmRequest =
+  | { kind: "unlock"; email: string }
+  | { kind: "reveal"; email: string; itemId: string; title: string; field: string };
+
+/** What the user decided. `password` is checked by the verifier, never stored. */
+export type Decision = { approve: false } | { approve: true; password: string };
+
+/**
+ * TEST ONLY. Answers confirmations in-process instead of opening the local page.
+ * Can only be set through the `testOnlyConfirm` constructor option of the MCP
+ * server — never from an environment variable or a tool argument.
+ */
+export type TestConfirmHook = (req: ConfirmRequest) => Decision | Promise<Decision>;
+
+/** Checks the master password typed by the user. Returns an error message, or null when accepted. */
+export type Verifier = (password: string) => Promise<string | null>;
+
+export type PendingState = "pending" | "approved" | "denied" | "expired";
+
+export interface Pending {
+  key: string;
+  req: ConfirmRequest;
+  url: string | null;
+  state: PendingState;
+  expiresAt: number;
+  attempts: number;
+  /** Resolves when the request leaves the "pending" state. */
+  settled: Promise<void>;
+}
+
+interface Entry extends Pending {
+  token: string;
+  verify: Verifier;
+  settle: () => void;
+}
+
+const MAX_ATTEMPTS = 5;
+const MAX_BODY = 4096;
+
+export interface BrokerOptions {
+  appName: string;
+  now: () => number;
+  ttlMs?: number;
+  openBrowser?: boolean;
+  log?: (msg: string) => void;
+  testOnlyConfirm?: TestConfirmHook;
+}
+
+export class ConfirmBroker {
+  private readonly entries = new Map<string, Entry>();
+  private server: Server | null = null;
+  private port = 0;
+  private readonly ttlMs: number;
+  private readonly opts: BrokerOptions;
+
+  constructor(opts: BrokerOptions) {
+    this.opts = opts;
+    this.ttlMs = opts.ttlMs ?? 5 * 60_000;
+  }
+
+  /** Latest request for this key (e.g. "reveal:<id>:password"), after expiry checks. */
+  find(key: string): Pending | null {
+    const e = this.entries.get(key);
+    if (!e) return null;
+    this.expire(e);
+    return e;
+  }
+
+  /** Remove a request (after its result has been used once). */
+  consume(key: string): void {
+    const e = this.entries.get(key);
+    if (!e) return;
+    if (e.state === "pending") {
+      e.state = "denied";
+      e.settle();
+    }
+    this.entries.delete(key);
+  }
+
+  /** Cancel everything (on lock). */
+  clear(): void {
+    for (const k of [...this.entries.keys()]) this.consume(k);
+  }
+
+  pending(): { kind: string; url: string | null; item_id?: string; field?: string }[] {
+    const out = [];
+    for (const e of this.entries.values()) {
+      this.expire(e);
+      if (e.state !== "pending") continue;
+      out.push({
+        kind: e.req.kind,
+        url: e.url,
+        ...(e.req.kind === "reveal" ? { item_id: e.req.itemId, field: e.req.field } : {}),
+      });
+    }
+    return out;
+  }
+
+  async open(key: string, req: ConfirmRequest, verify: Verifier): Promise<Pending> {
+    this.consume(key);
+    let settle!: () => void;
+    const settled = new Promise<void>((r) => (settle = r));
+    const e: Entry = {
+      key,
+      req,
+      url: null,
+      state: "pending",
+      expiresAt: this.opts.now() + this.ttlMs,
+      attempts: 0,
+      settled,
+      token: randomBytes(32).toString("base64url"),
+      verify,
+      settle,
+    };
+    this.entries.set(key, e);
+
+    const hook = this.opts.testOnlyConfirm;
+    if (hook) {
+      const d = await hook(req);
+      if (!d.approve) this.finish(e, "denied");
+      else this.finish(e, (await verify(d.password)) === null ? "approved" : "denied");
+      return e;
+    }
+
+    await this.listen();
+    e.url = `http://127.0.0.1:${this.port}/c/${e.token}`;
+    this.opts.log?.(`${this.opts.appName}: confirmation needed (${req.kind}) — open ${e.url}`);
+    if (this.opts.openBrowser) openUrl(e.url);
+    return e;
+  }
+
+  async close(): Promise<void> {
+    this.clear();
+    const s = this.server;
+    this.server = null;
+    if (s) await new Promise<void>((r) => s.close(() => r()));
+  }
+
+  private finish(e: Entry, state: PendingState) {
+    if (e.state !== "pending") return;
+    e.state = state;
+    e.settle();
+  }
+
+  private expire(e: Entry) {
+    if (e.state === "pending" && this.opts.now() > e.expiresAt) this.finish(e, "expired");
+  }
+
+  private listen(): Promise<void> {
+    if (this.server) return Promise.resolve();
+    const server = createServer((req, res) => {
+      this.handle(req, res).catch(() => {
+        if (!res.headersSent) res.writeHead(500);
+        res.end();
+      });
+    });
+    this.server = server;
+    server.unref();
+    return new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", () => {
+        this.port = (server.address() as AddressInfo).port;
+        resolve();
+      });
+    });
+  }
+
+  private byToken(token: string): Entry | null {
+    const want = Buffer.from(token);
+    for (const e of this.entries.values()) {
+      const have = Buffer.from(e.token);
+      if (have.length === want.length && timingSafeEqual(have, want)) return e;
+    }
+    return null;
+  }
+
+  private async handle(req: IncomingMessage, res: ServerResponse) {
+    const origin = `http://127.0.0.1:${this.port}`;
+    // DNS rebinding / cross-site protection: only our exact host, only same-origin posts.
+    if (req.headers.host !== `127.0.0.1:${this.port}`) return send(res, 421, "Misdirected request");
+    const m = /^\/c\/([A-Za-z0-9_-]{43})$/.exec(req.url ?? "");
+    const e = m ? this.byToken(m[1]!) : null;
+    if (!e) return send(res, 404, page(this.opts.appName, "Not found", "<p>This link is not valid (or was already used).</p>"));
+    this.expire(e);
+    if (e.state !== "pending") {
+      return send(res, 410, page(this.opts.appName, "Closed", `<p>This request is ${e.state}. You can close this tab.</p>`));
+    }
+
+    if (req.method === "GET") return send(res, 200, this.form(e));
+    if (req.method !== "POST") return send(res, 405, "Method not allowed");
+    if (req.headers.origin && req.headers.origin !== origin) return send(res, 403, "Forbidden");
+    const sfs = req.headers["sec-fetch-site"];
+    if (sfs && sfs !== "same-origin" && sfs !== "none") return send(res, 403, "Forbidden");
+
+    const body = await readBody(req);
+    if (body === null) return send(res, 413, "Too large");
+    const f = new URLSearchParams(body);
+    if (f.get("action") === "deny") {
+      this.finish(e, "denied");
+      return send(res, 200, page(this.opts.appName, "Denied", "<p>Denied. Nothing was disclosed. You can close this tab.</p>"));
+    }
+    const pw = f.get("password") ?? "";
+    if (!pw) return send(res, 200, this.form(e, "Enter your master password."));
+    // Counted before the check runs: parallel submissions cannot each get a free guess.
+    if (++e.attempts > MAX_ATTEMPTS) {
+      this.finish(e, "denied");
+      return send(res, 403, page(this.opts.appName, "Denied", "<p>Too many attempts. Ask your assistant to start again.</p>"));
+    }
+    const err = await e.verify(pw);
+    if (e.state !== "pending") {
+      return send(res, 410, page(this.opts.appName, "Closed", `<p>This request is ${e.state}. You can close this tab.</p>`));
+    }
+    if (err === null) {
+      this.finish(e, "approved");
+      const done = e.req.kind === "unlock" ? "The vault is unlocked." : "Approved for this one item.";
+      return send(res, 200, page(this.opts.appName, "Done", `<p>${done} You can close this tab and return to your assistant.</p>`));
+    }
+    if (e.attempts >= MAX_ATTEMPTS) {
+      this.finish(e, "denied");
+      return send(res, 403, page(this.opts.appName, "Denied", "<p>Too many attempts. Ask your assistant to start again.</p>"));
+    }
+    return send(res, 200, this.form(e, err));
+  }
+
+  private form(e: Entry, error?: string): string {
+    const r = e.req;
+    const what =
+      r.kind === "unlock"
+        ? `<p>Your AI assistant asks to <b>unlock</b> the vault of <b>${esc(r.email)}</b> for this session.</p>`
+        : `<p>Your AI assistant asks to <b>see the ${esc(r.field)}</b> of:</p><p class="item">${esc(r.title)}</p>` +
+          `<p class="muted">item ${esc(r.itemId)} · the value will be shown to the assistant once and recorded in the audit log.</p>`;
+    const err = error ? `<p class="err">${esc(error)}</p>` : "";
+    const approve = r.kind === "unlock" ? "Unlock" : "Approve this reveal";
+    return page(
+      this.opts.appName,
+      r.kind === "unlock" ? "Unlock" : "Approve reveal",
+      `${what}${err}
+<form method="post" autocomplete="off">
+  <label>Master password<input type="password" name="password" autofocus required></label>
+  <div class="row"><button name="action" value="approve">${approve}</button>
+  <button name="action" value="deny" formnovalidate class="secondary">Deny</button></div>
+</form>
+<p class="muted">Only approve requests you started. The assistant cannot answer this page for you.</p>`,
+    );
+  }
+}
+
+function readBody(req: IncomingMessage): Promise<string | null> {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => {
+      size += c.length;
+      if (size > MAX_BODY) {
+        resolve(null);
+        req.destroy();
+      } else chunks.push(c);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
+}
+
+function send(res: ServerResponse, status: number, html: string) {
+  res.writeHead(status, {
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "no-store",
+    "referrer-policy": "no-referrer",
+    "x-frame-options": "DENY",
+    "x-content-type-options": "nosniff",
+    "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+  });
+  res.end(html);
+}
+
+const esc = (s: string) =>
+  s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+function page(app: string, title: string, body: string) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(title)} · ${esc(app)}</title><style>
+body{font:16px/1.5 system-ui,sans-serif;max-width:30rem;margin:3rem auto;padding:0 1rem;color:#111}
+h1{font-size:1.25rem}label{display:block;margin:1rem 0}input{display:block;width:100%;padding:.5rem;font-size:1rem;margin-top:.25rem;box-sizing:border-box}
+.row{display:flex;gap:.5rem}button{padding:.5rem 1rem;font-size:1rem;cursor:pointer}.secondary{background:#eee}
+.item{font-weight:600;font-size:1.1rem}.muted{color:#666;font-size:.875rem}.err{color:#b00}
+</style></head><body><h1>${esc(app)} — ${esc(title)}</h1>${body}</body></html>`;
+}
+
+/** Open a URL in the default browser without a shell (and without PowerShell on Windows). */
+function openUrl(url: string) {
+  const [cmd, args] =
+    process.platform === "win32"
+      ? ["rundll32", ["url.dll,FileProtocolHandler", url]]
+      : process.platform === "darwin"
+        ? ["open", [url]]
+        : ["xdg-open", [url]];
+  try {
+    execFile(cmd, args, { windowsHide: true }, () => {}).unref();
+  } catch {
+    // The URL is also returned by the tool, so the user can open it by hand.
+  }
+}

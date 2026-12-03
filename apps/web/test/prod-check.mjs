@@ -1,0 +1,183 @@
+// After a deploy: look at the real instance in a real browser, at PC and phone width.
+//
+//   BASE=https://vault.example.com ADMIN_TOKEN=... node apps/web/test/prod-check.mjs --shots DIR
+//
+// Creates one invite, registers a throwaway account (@example.test), adds one
+// item, signs in again at both widths (list → open the item → Security), on the
+// phone also keeps an offline copy, reads it with the network off and deletes it, fails
+// on any console error (CSP and SRI violations show up there), and then deletes
+// the throwaway account from the Security screen so nothing is left behind.
+import { mkdirSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+
+const require = createRequire(import.meta.url);
+const { chromium } = require("playwright");
+
+const base = (process.env.BASE ?? "").replace(/\/$/, "");
+const admin = process.env.ADMIN_TOKEN ?? "";
+if (!base || !admin) throw new Error("set BASE and ADMIN_TOKEN");
+const shotsIdx = process.argv.indexOf("--shots");
+const shots = shotsIdx > 0 ? process.argv[shotsIdx + 1] : "";
+if (shots) mkdirSync(shots, { recursive: true });
+
+let failures = 0;
+const ok = (cond, msg) => {
+  console.log(`${cond ? "PASS" : "FAIL"}  ${msg}`);
+  if (!cond) failures++;
+};
+
+const health = await fetch(base + "/api/health");
+const hBody = await health.json();
+ok(health.status === 200 && hBody.ok === true, `/api/health 200 (version ${hBody.version}, signup ${hBody.signup})`);
+const idx = await fetch(base + "/");
+const csp = idx.headers.get("content-security-policy") ?? "";
+const html = await idx.text();
+ok(idx.status === 200 && csp.includes("script-src 'self'") && !csp.includes("unsafe-inline"), "index.html served with strict CSP");
+ok(/<script[^>]+integrity="sha384-/.test(html) && /<link[^>]+integrity="sha384-/.test(html), "script and stylesheet carry SRI");
+
+let invite;
+if (hBody.signup === "invite") {
+  const r = await fetch(base + "/api/admin/invites", {
+    method: "POST",
+    headers: { authorization: `Bearer ${admin}`, "content-type": "application/json" },
+    body: JSON.stringify({ ttl_seconds: 3600, note: "prod-check (deleted with its account)" }),
+  });
+  ok(r.status === 201, `invite created (${r.status})`);
+  invite = (await r.json()).code;
+}
+
+const email = `prodcheck-${Date.now()}@example.test`;
+const master = `prod check ${Math.random().toString(36).slice(2)} ${Date.now()}`;
+const item = { title: "Example Bank", username: "alice.example", url: "https://bank.example.org/login" };
+const problems = [];
+const watch = (page, tag) => {
+  page.on("console", (m) => {
+    if (m.type() === "error") problems.push(`${tag}: ${m.text()}`);
+  });
+  page.on("pageerror", (e) => problems.push(`${tag}: ${String(e)}`));
+  page.on("dialog", (d) => d.accept());
+};
+const signIn = async (page) => {
+  await page.goto(base + "/");
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Master password").fill(master);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.getByTestId("items").getByText(item.title).waitFor({ timeout: 90_000 });
+};
+const noSideScroll = (page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+
+const browser = await chromium.launch();
+let registered = false;
+try {
+  // ---------- PC ----------
+  const pc = await (await browser.newContext({ viewport: { width: 1280, height: 860 } })).newPage();
+  watch(pc, "pc");
+  await pc.goto(base + "/");
+  await pc.getByRole("button", { name: "Create an account" }).waitFor();
+  if (shots) await pc.screenshot({ path: join(shots, "pc-signin.png") });
+  await pc.getByRole("button", { name: "Create an account" }).click();
+  await pc.getByLabel("Email").fill(email);
+  await pc.getByLabel("Master password", { exact: true }).fill(master);
+  await pc.getByLabel("Repeat master password").fill(master);
+  if (invite) await pc.getByLabel("Invite code").fill(invite);
+  await pc.getByRole("button", { name: "Create account" }).click();
+  await pc.getByTestId("recovery-code").waitFor({ timeout: 90_000 });
+  registered = true;
+  await pc.getByLabel("I have stored the recovery code").check();
+  await pc.getByRole("button", { name: "Continue" }).click();
+  await pc.getByRole("button", { name: "New item" }).click();
+  await pc.getByLabel("Title").fill(item.title);
+  await pc.getByLabel("Username").fill(item.username);
+  await pc.getByRole("button", { name: "Generate" }).click();
+  const generated = await pc.locator('input[name="item-password"]').inputValue();
+  await pc.getByLabel("Website").fill(item.url);
+  await pc.getByRole("button", { name: "Save" }).click();
+  await pc.getByTestId("items").getByText(item.title).waitFor({ timeout: 30_000 });
+  await pc.getByRole("button", { name: "Sign out" }).click();
+  await signIn(pc);
+  ok(true, "pc: sign in → the list shows the item");
+  if (shots) await pc.screenshot({ path: join(shots, "pc-list.png") });
+  await pc.getByTestId("items").getByText(item.title).click();
+  ok((await pc.locator('input[name="item-password"]').inputValue()) === generated, "pc: the item opens and decrypts");
+  if (shots) await pc.screenshot({ path: join(shots, "pc-item.png") });
+  await pc.getByRole("button", { name: "Cancel" }).click();
+  await pc.getByRole("button", { name: "Security" }).click();
+  await pc.getByRole("heading", { level: 1, name: "Security" }).waitFor({ timeout: 30_000 });
+  await pc.getByTestId("delete-account").waitFor({ timeout: 30_000 });
+  ok(true, "pc: the Security screen opens");
+  if (shots) await pc.screenshot({ path: join(shots, "pc-security.png"), fullPage: true });
+  ok(await noSideScroll(pc), "pc: no horizontal scroll");
+
+  // ---------- phone ----------
+  const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  const phone = await phoneCtx.newPage();
+  watch(phone, "phone");
+  await signIn(phone);
+  ok(true, "phone: sign in → the list shows the item");
+  ok(await noSideScroll(phone), "phone: list has no horizontal scroll");
+  if (shots) await phone.screenshot({ path: join(shots, "phone-list.png") });
+  await phone.getByTestId("items").getByText(item.title).click();
+  ok((await phone.locator('input[name="item-password"]').inputValue()) === generated, "phone: the item opens and decrypts");
+  ok(await noSideScroll(phone), "phone: item has no horizontal scroll");
+  if (shots) await phone.screenshot({ path: join(shots, "phone-item.png") });
+  await phone.getByRole("button", { name: "Cancel" }).click();
+  await phone.getByRole("button", { name: "Security" }).click();
+  await phone.getByRole("heading", { level: 1, name: "Security" }).waitFor({ timeout: 30_000 });
+  await phone.getByTestId("delete-account").waitFor({ timeout: 30_000 });
+  ok(await noSideScroll(phone), "phone: Security has no horizontal scroll");
+  if (shots) await phone.screenshot({ path: join(shots, "phone-security.png"), fullPage: true });
+
+  // ---------- phone: installable, and the offline copy reads with no network ----------
+  const pwa = await phone.evaluate(async () => {
+    const link = document.querySelector('link[rel="manifest"]')?.getAttribute("href");
+    const m = link ? await (await fetch(link)).json() : null;
+    const reg = await navigator.serviceWorker.ready;
+    return { name: m?.name, display: m?.display, scope: reg.scope, active: !!reg.active };
+  });
+  ok(pwa.display === "standalone" && pwa.active && pwa.scope === base + "/", `phone: manifest is standalone and the service worker is active (${pwa.name})`);
+  await phone.getByText("Offline copy on this device").first().waitFor({ timeout: 30_000 });
+  await phone.getByTestId("offline-state").filter({ hasText: /\w/ }).waitFor();
+  ok((await phone.getByTestId("offline-state").textContent()) === "Off.", "phone: Security shows the offline copy, off by default");
+  await phone.getByRole("button", { name: "Keep an offline copy on this device" }).click();
+  await phone.getByTestId("offline-state").filter({ hasText: /^On\./ }).waitFor({ timeout: 30_000 });
+  await phone.getByTestId("offline-state").scrollIntoViewIfNeeded();
+  if (shots) await phone.screenshot({ path: join(shots, "phone-offline-on.png") });
+  await phoneCtx.setOffline(true);
+  await phone.reload();
+  await phone.getByTestId("offline").waitFor({ timeout: 20_000 });
+  ok(true, "phone: with no network the page opens from the service worker");
+  await phone.getByLabel("Master password").fill(master);
+  await phone.getByRole("button", { name: "Open offline copy" }).click();
+  await phone.getByRole("button", { name: new RegExp(item.title) }).waitFor({ timeout: 90_000 });
+  if (shots) await phone.screenshot({ path: join(shots, "phone-offline-list.png") });
+  await phone.getByRole("button", { name: new RegExp(item.title) }).click();
+  ok((await phone.locator('input[name="item-password"]').inputValue()) === generated, "phone: offline, the master password opens the copy and the item reads");
+  if (shots) await phone.screenshot({ path: join(shots, "phone-offline-item.png") });
+  await phone.getByRole("button", { name: "Lock" }).click();
+  await phone.getByRole("button", { name: "Delete the offline copy" }).click();
+  await phone.getByRole("button", { name: "Open the offline copy" }).waitFor({ state: "hidden" });
+  ok(true, "phone: the offline copy was deleted from the device");
+  await phoneCtx.setOffline(false);
+  await signIn(phone);
+  await phone.getByRole("button", { name: "Security" }).click();
+  await phone.getByTestId("delete-account").waitFor({ timeout: 30_000 });
+
+  // ---------- leave nothing behind ----------
+  const box = phone.getByTestId("delete-account");
+  await box.scrollIntoViewIfNeeded();
+  await box.getByLabel("Master password").fill(master);
+  await box.getByLabel(`Type ${email} to confirm`).fill(email);
+  await box.getByRole("button", { name: "Delete my account" }).click();
+  await phone.getByText("Your account and everything in it were deleted.").waitFor({ timeout: 90_000 });
+  registered = false;
+  ok(true, "the throwaway account deleted itself");
+
+  const bad = problems.filter((p) => !/status of 401|ERR_INTERNET_DISCONNECTED/.test(p));
+  ok(bad.length === 0, `no console errors (CSP, SRI or other)${bad.length ? `: ${bad.join(" | ")}` : ""}`);
+} finally {
+  await browser.close();
+  if (registered) console.log(`LEFT BEHIND  ${email} (delete it by hand)`);
+}
+console.log(failures ? `${failures} FAILED` : "ALL PASSED");
+process.exit(failures ? 1 : 0);

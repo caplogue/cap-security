@@ -1,0 +1,252 @@
+// ---------- deleting the account ----------
+// The account holder deletes everything the server keeps for them: personal
+// vault items, shared vaults they are the only member of, their membership of
+// other shared vaults, attachments (R2), aliases (and their routing rules),
+// passkeys, sessions, MCP tokens, emergency access in both directions, plan
+// rows, domains and their own audit rows. One D1 batch, so it happens fully or
+// not at all; R2 objects follow (a failure there is picked up by the daily
+// sweep, which removes files of vaults that no longer exist).
+//
+// Refused (409) while it would break someone else or lose something paid for:
+// a shared vault with other members where the caller is the only owner (make
+// another member an owner, or remove them, first), and a purchased domain that
+// has not expired or a domain purchase in progress.
+// Needs the master password (AK) and the account email typed again.
+
+import { UNVERIFIED_TTL_MS } from "../emailcheck.ts";
+import { type Hono } from "hono";
+import { toB64url } from "@cap/core/encoding";
+import { isKdfDowngrade, SALT_BYTES } from "@cap/core/params";
+import { removeRows as removeAttachments } from "../attachments.ts";
+import { removeAliasRoute } from "../routing.ts";
+import { authHash, b64Bytes, constantTimeEqual, isBlob, normEmail } from "../util.ts";
+import { type App, audit, type C, ipOf, isDisabled, isLimited, json, kdfOf, loginKeys, newSession, parseKdf, recordFailure, requireSession, unauthorized } from "../http.ts";
+import { startSecondStep } from "./seckeys.ts";
+import { claimTicket, ssoTicketOf, ticketValid } from "./sso.ts";
+
+export function accountRoutes(app: Hono<App>) {
+  app.post("/api/login", async (c) => {
+    const cfg = c.get("cfg");
+    const b = await json(c);
+    const email = normEmail(b?.email);
+    const ak = b64Bytes(b?.ak, 32);
+    if (!email || !ak) return c.json({ error: "invalid request" }, 400);
+    const ip = ipOf(c);
+    const now = Date.now();
+    const keys = await loginKeys(email, ip);
+    if (await isLimited(c.env.DB, keys, now)) return c.json({ error: "too many attempts" }, 429);
+    // Company sign-in required: the identity provider's ticket for this email comes first.
+    // It is checked here and spent only once the password is right.
+    const ticket = ssoTicketOf(b?.sso_ticket);
+    if (cfg.sso?.required && !(ticket && (await ticketValid(c, ticket, email, now)))) return c.json({ error: "sso required" }, 403);
+
+    const row = await c.env.DB.prepare("SELECT id, auth_hash, wrapped_vk FROM account WHERE email = ?")
+      .bind(email)
+      .first<{ id: string; auth_hash: string; wrapped_vk: string }>();
+    const given = await authHash(ak, cfg.pepper);
+    // Compare even for unknown emails so timing does not reveal existence.
+    const ok = constantTimeEqual(given, row?.auth_hash ?? "0".repeat(64)) && !!row;
+    if (!ok || !row) {
+      await recordFailure(c.env.DB, keys, now);
+      await audit(c, row?.id ?? null, "login_fail");
+      return c.json({ error: "invalid credentials" }, 401);
+    }
+    if (await isDisabled(c, row.id)) {
+      await audit(c, row.id, "login_disabled");
+      return c.json({ error: "account disabled" }, 403);
+    }
+    if (cfg.sso?.required && !(await (await claimTicket(c, ticket!, email, row.id, now)).run()).meta.changes) {
+      return c.json({ error: "sso required" }, 403);
+    }
+    // a security key, if the account has one, is the second step: no session yet
+    const second = await startSecondStep(c, row.id, now);
+    if (second) return c.json(second);
+    await c.env.DB.prepare("DELETE FROM login_limit WHERE key = ?").bind(keys[0]![0]).run();
+    await audit(c, row.id, "login");
+    return c.json({ ...(await newSession(c, row.id, now)), account_id: row.id, wrapped_vk: row.wrapped_vk });
+  });
+
+  app.post("/api/logout", requireSession, async (c) => {
+    const s = c.get("session");
+    await c.env.DB.prepare("DELETE FROM session WHERE token_hash = ?").bind(s.tokenHash).run();
+    await audit(c, s.accountId, "logout");
+    return c.json({ ok: true });
+  });
+
+  app.get("/api/account", requireSession, async (c) => {
+    const row = await c.env.DB.prepare(
+      "SELECT id, email, kdf_m, kdf_t, kdf_p, wrapped_vk, public_key, wrapped_private_key, email_verified_at, created_at FROM account WHERE id = ?",
+    )
+      .bind(c.get("session").accountId)
+      .first<{ id: string; email: string; kdf_m: number; kdf_t: number; kdf_p: number; wrapped_vk: string; public_key: string | null; wrapped_private_key: string | null; email_verified_at: number | null; created_at: number }>();
+    if (!row) return unauthorized(c);
+    const proven = row.email_verified_at !== null;
+    return c.json({
+      account_id: row.id,
+      email: row.email,
+      kdf: kdfOf(row),
+      wrapped_vk: row.wrapped_vk,
+      public_key: row.public_key,
+      wrapped_private_key: row.wrapped_private_key,
+      email_verified: proven,
+      // unproven accounts are removed at this time (emailcheck.ts purgeUnverified)
+      ...(proven ? {} : { email_verify_by: row.created_at + UNVERIFIED_TTL_MS }),
+    });
+  });
+
+  app.post("/api/account/password", requireSession, async (c) => {
+    const cfg = c.get("cfg");
+    const s = c.get("session");
+    const b = await json(c);
+    const ak = b64Bytes(b?.ak, 32);
+    const newAk = b64Bytes(b?.new_ak, 32);
+    const newSalt = b64Bytes(b?.new_salt, SALT_BYTES);
+    const newKdf = parseKdf(b?.new_kdf);
+    if (!ak || !newAk || !newSalt || !isBlob(b?.new_wrapped_vk, 128)) return c.json({ error: "invalid request" }, 400);
+    if (!newKdf) return c.json({ error: "KDF parameters out of range" }, 400);
+
+    const row = await c.env.DB.prepare("SELECT auth_hash, kdf_m, kdf_t, kdf_p, device_key FROM account WHERE id = ?")
+      .bind(s.accountId)
+      .first<{ auth_hash: string; kdf_m: number; kdf_t: number; kdf_p: number; device_key: number }>();
+    if (!row) return unauthorized(c);
+    if (!constantTimeEqual(await authHash(ak, cfg.pepper), row.auth_hash)) {
+      await audit(c, s.accountId, "password_change_fail");
+      return c.json({ error: "invalid credentials" }, 403);
+    }
+    if (isKdfDowngrade(kdfOf(row), newKdf)) return c.json({ error: "KDF parameters may only be raised" }, 400);
+    // v0.22: whether the new wrapping mixes in a device key. Absent: unchanged.
+    if (b?.device_key !== undefined && typeof b.device_key !== "boolean") return c.json({ error: "invalid request" }, 400);
+    const dk = typeof b?.device_key === "boolean" ? (b.device_key ? 1 : 0) : null;
+
+    await c.env.DB.batch([
+      c.env.DB.prepare("UPDATE account SET kdf_m = ?, kdf_t = ?, kdf_p = ?, salt = ?, auth_hash = ?, wrapped_vk = ?, device_key = COALESCE(?, device_key) WHERE id = ?").bind(
+        newKdf.m,
+        newKdf.t,
+        newKdf.p,
+        toB64url(newSalt),
+        await authHash(newAk, cfg.pepper),
+        b!.new_wrapped_vk as string,
+        dk,
+        s.accountId,
+      ),
+      // Sign out every other session.
+      c.env.DB.prepare("DELETE FROM session WHERE account_id = ? AND token_hash <> ?").bind(s.accountId, s.tokenHash),
+    ]);
+    await audit(c, s.accountId, dk === null || dk === row.device_key ? "password_change" : dk ? "device_key_on" : "device_key_off");
+    return c.json({ ok: true });
+  });
+
+  app.post("/api/account/delete", requireSession, async (c) => {
+    const cfg = c.get("cfg");
+    const s = c.get("session");
+    const b = await json(c);
+    const ak = b64Bytes(b?.ak, 32);
+    const confirm = normEmail(b?.confirm_email);
+    if (!ak) return c.json({ error: "invalid request" }, 400);
+    const db = c.env.DB;
+    const row = await db.prepare("SELECT auth_hash, email FROM account WHERE id = ?").bind(s.accountId).first<{ auth_hash: string; email: string }>();
+    if (!row) return unauthorized(c);
+    if (!constantTimeEqual(await authHash(ak, cfg.pepper), row.auth_hash)) {
+      await audit(c, s.accountId, "account_delete_fail");
+      return c.json({ error: "invalid credentials" }, 403);
+    }
+    if (confirm !== row.email) return c.json({ error: "type the account email to confirm" }, 400);
+
+    return removeAccount(c, s.accountId, "account_delete");
+  });
+}
+
+/**
+ * Removes the account `accountId` and everything the server keeps for it (see
+ * the comment on POST /api/account/delete), or answers 409 with what blocks it.
+ * Used by the account holder and by the admin (DELETE /api/admin/accounts/:id);
+ * `kind` is the anonymous audit line left behind.
+ */
+export async function removeAccount(c: C, accountId: string, kind: "account_delete" | "admin_account_delete"): Promise<Response> {
+  const cfg = c.get("cfg");
+  const db = c.env.DB;
+  const now = Date.now();
+  const { results: soleOwner } = await db
+    .prepare(
+      `SELECT m.vault_id FROM vault_member m JOIN vault v ON v.id = m.vault_id
+       WHERE m.account_id = ? AND v.kind = 'shared' AND m.role = 'owner'
+         AND NOT EXISTS (SELECT 1 FROM vault_member o WHERE o.vault_id = m.vault_id AND o.account_id <> m.account_id AND o.role = 'owner')
+         AND EXISTS (SELECT 1 FROM vault_member o WHERE o.vault_id = m.vault_id AND o.account_id <> m.account_id)`,
+    )
+    .bind(accountId)
+    .all<{ vault_id: string }>();
+  const { results: domains } = await db
+    .prepare(
+      `SELECT domain FROM user_domain WHERE account_id = ? AND source = 'purchased' AND status <> 'removed' AND (expires_at IS NULL OR expires_at > ?)
+       UNION SELECT domain FROM domain_purchase WHERE account_id = ? AND status IN ('charging', 'paid')`,
+    )
+    .bind(accountId, now, accountId)
+    .all<{ domain: string }>();
+  if (soleOwner.length || domains.length) {
+    return c.json(
+      {
+        error: "the account cannot be deleted yet",
+        shared_vaults: soleOwner.map((r) => r.vault_id),
+        domains: domains.map((r) => r.domain),
+      },
+      409,
+    );
+  }
+
+  // Vaults that go away with the account: the personal one and shared ones with no other member.
+  const { results: solo } = await db
+    .prepare(
+      `SELECT m.vault_id FROM vault_member m JOIN vault v ON v.id = m.vault_id
+       WHERE m.account_id = ? AND v.kind = 'shared'
+         AND NOT EXISTS (SELECT 1 FROM vault_member o WHERE o.vault_id = m.vault_id AND o.account_id <> m.account_id)`,
+    )
+    .bind(accountId)
+    .all<{ vault_id: string }>();
+  const gone = [accountId, ...solo.map((r) => r.vault_id)];
+  const { results: rules } = await db
+    .prepare("SELECT route_rule_id FROM alias WHERE account_id = ? AND route_rule_id IS NOT NULL")
+    .bind(accountId)
+    .all<{ route_rule_id: string }>();
+
+  const by = (sqlText: string) => db.prepare(sqlText).bind(accountId);
+  await db.batch([
+    ...gone.flatMap((v) => [
+      db.prepare("DELETE FROM item WHERE vault_id = ?").bind(v),
+      db.prepare("DELETE FROM vault_member WHERE vault_id = ?").bind(v),
+      db.prepare("DELETE FROM vault WHERE id = ?").bind(v),
+    ]),
+    by("DELETE FROM vault_member WHERE account_id = ?"),
+    by("DELETE FROM alias_message WHERE alias_id IN (SELECT id FROM alias WHERE account_id = ?)"),
+    by("DELETE FROM alias_sender WHERE alias_id IN (SELECT id FROM alias WHERE account_id = ?)"),
+    by("DELETE FROM alias WHERE account_id = ?"),
+    db.prepare("DELETE FROM emergency_access WHERE grantor_id = ? OR grantee_id = ?").bind(accountId, accountId),
+    ...["session", "passkey", "mcp_token", "webauthn_challenge", "account_plan", "plan_payment", "user_domain", "domain_notice", "domain_purchase", "security_key", "login_pending", "support_msg", "support_ticket", "audit"].map((tbl) =>
+      by(`DELETE FROM ${tbl} WHERE account_id = ?`),
+    ),
+    by("UPDATE invite SET used_by = NULL WHERE used_by = ?"),
+    by("DELETE FROM account WHERE id = ?"),
+    // One line without the account id or address: that an account was deleted, and when.
+    db.prepare("INSERT INTO audit (account_id, at, kind, ip) VALUES (NULL, ?, ?, NULL)").bind(now, kind),
+  ]);
+
+  let files = 0;
+  if (c.env.FILES) {
+    try {
+      const ph = gone.map(() => "?").join(",");
+      const { results } = await db.prepare(`SELECT id FROM attachment WHERE vault_id IN (${ph})`).bind(...gone).all<{ id: string }>();
+      files = await removeAttachments(db, c.env.FILES, results.map((r) => r.id));
+    } catch {
+      /* the daily sweep removes files of vaults that no longer exist */
+    }
+  }
+  if (cfg.aliasRouting) {
+    for (const r of rules) {
+      try {
+        await removeAliasRoute(cfg.aliasRouting, r.route_rule_id);
+      } catch {
+        /* a rule left behind only points at an address that no longer exists: the email handler rejects it */
+      }
+    }
+  }
+  return c.json({ ok: true, vaults: gone.length, files });
+}

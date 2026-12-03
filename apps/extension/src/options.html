@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>CAP SECURITY settings</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body class="options">
+    <h1>CAP SECURITY</h1>
+    <form id="settings">
+      <label>Instance URL <input type="url" name="server" required placeholder="https://vault.example.com" /></label>
+      <label>Email <input type="email" name="email" required autocomplete="username" placeholder="you@example.com" /></label>
+      <button type="submit">Save</button>
+      <p id="msg" class="status" role="status"></p>
+    </form>
+    <section>
+      <h2>Site passkeys</h2>
+      <label><input type="checkbox" id="passkeys" /> Save and use website passkeys in my vault</label>
+      <p class="muted">When a website asks to create or use a passkey, a CAP SECURITY window asks you first; nothing is saved or signed without your click. The passkey is stored encrypted in your vault and works only on the site it was made for. Turning this on lets the extension see https pages (to answer passkey requests), so the browser will ask for that access.</p>
+      <p id="pk-msg" class="status" role="status"></p>
+    </section>
+    <p class="muted">The master password is never stored. The extension keeps the vault in memory only and locks after 15 minutes without use, when the computer is idle or locked, and whenever the browser stops its background.</p>
+    <script src="options.js"></script>
+  </body>
+</html>

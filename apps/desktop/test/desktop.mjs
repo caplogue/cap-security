@@ -1,0 +1,308 @@
+// End-to-end check of the desktop app (v0.33): the real Electron app against the
+// real Worker (wrangler dev, temporary local D1).
+//
+//   npm run build -w @cap/web && npm run e2e -w @cap/desktop [-- --shots DIR]
+//
+// Checks: the vault's code comes from inside the app (not the server); register,
+// add an item, it is saved on the server; locking the computer wipes the keys;
+// the window never leaves the vault's origin and opens no second window; a
+// changed file inside the app stops it from starting.
+import { execFileSync, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const require = createRequire(import.meta.url);
+const { chromium } = require("playwright");
+const electronPath = require("electron");
+
+const here = dirname(fileURLToPath(import.meta.url));
+const appDir = join(here, "..");
+const serverDir = join(appDir, "..", "server");
+const wrangler = join(appDir, "..", "..", "node_modules", "wrangler", "bin", "wrangler.js");
+const env = { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false", NO_COLOR: "1" };
+const shotsIdx = process.argv.indexOf("--shots");
+const shots = shotsIdx > 0 ? process.argv[shotsIdx + 1] : "";
+if (shots) mkdirSync(shots, { recursive: true });
+
+let failures = 0;
+const ok = (cond, msg) => {
+  console.log(`${cond ? "PASS" : "FAIL"}  ${msg}`);
+  if (!cond) failures++;
+};
+
+const persist = mkdtempSync(join(tmpdir(), "cap-desk-e2e-"));
+execFileSync(process.execPath, [wrangler, "d1", "migrations", "apply", "DB", "--local", "--persist-to", persist], { cwd: serverDir, env, stdio: "pipe" });
+const port = 22000 + Math.floor(Math.random() * 2000);
+const child = spawn(
+  process.execPath,
+  [wrangler, "dev", "--local", "--port", String(port), "--ip", "127.0.0.1", "--persist-to", persist,
+    "--var", `PEPPER:${randomBytes(32).toString("hex")}`, "--var", "SIGNUP:open", "--var", `PUBLIC_ORIGIN:http://localhost:${port}`,
+    "--show-interactive-dev-session=false"],
+  { cwd: serverDir, env, stdio: ["ignore", "pipe", "pipe"] },
+);
+let wlog = "";
+child.stdout.on("data", (d) => (wlog += d));
+child.stderr.on("data", (d) => (wlog += d));
+const base = `http://localhost:${port}`;
+for (const deadline = Date.now() + 90_000; ; ) {
+  try {
+    if ((await fetch(`${base}/api/health`)).ok) break;
+  } catch {}
+  if (Date.now() > deadline || child.exitCode !== null) throw new Error(`wrangler dev did not start:\n${wlog}`);
+  await new Promise((r) => setTimeout(r, 500));
+}
+
+const ctl = join(persist, "ctl.txt");
+writeFileSync(ctl, "");
+const appEnv = { ...process.env, CAP_VAULT_ORIGIN: base, CAP_DESKTOP_LOG: "1", CAP_DESKTOP_TEST: "1", CAP_DESKTOP_CTL: ctl };
+delete appEnv.ELECTRON_RUN_AS_NODE;
+const cdpPort = 24100 + Math.floor(Math.random() * 1000);
+
+// Playwright's _electron cannot drive an ESM main on this Electron, so the test talks to the
+// window over the DevTools protocol and to the main process through a control file and stdout.
+let out = "";
+const proc = spawn(electronPath, [appDir, `--remote-debugging-port=${cdpPort}`, "--lang=en-US"], { env: appEnv, stdio: ["ignore", "pipe", "pipe"] });
+proc.stdout.on("data", (d) => (out += d));
+proc.stderr.on("data", (d) => (out += d));
+const send = (line) => appendFileSync(ctl, line + "\n");
+const report = async () => {
+  const mark = out.length;
+  send("report");
+  for (let i = 0; i < 50; i++) {
+    const m = /\[cap-desktop\] report (\{.*\})/.exec(out.slice(mark));
+    if (m) return JSON.parse(m[1]);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error("no report from the app");
+};
+
+try {
+  let browser;
+  for (const deadline = Date.now() + 60_000; ; ) {
+    try {
+      browser = await chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`);
+      break;
+    } catch (e) {
+      if (Date.now() > deadline || proc.exitCode !== null) throw new Error(`the app did not open its window:\n${out}`);
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  }
+  const ctx = browser.contexts()[0];
+  let page = ctx.pages().find((p) => p.url().startsWith(base));
+  for (let i = 0; !page && i < 100; i++) {
+    await new Promise((r) => setTimeout(r, 200));
+    page = ctx.pages().find((p) => p.url().startsWith(base));
+  }
+  if (!page) throw new Error(`no vault page: ${ctx.pages().map((p) => p.url())}
+${out}`);
+  const problems = [];
+  page.on("pageerror", (e) => problems.push(String(e)));
+  page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
+  page.on("dialog", (d) => d.accept());
+  try {
+    await page.getByRole("button", { name: "Create an account" }).waitFor({ timeout: 30_000 });
+  } catch (e) {
+    if (shots) await page.screenshot({ path: join(shots, "desktop-fail.png") }).catch(() => {});
+    console.log("url:", page.url(), "\ntext:", (await page.locator("body").innerText().catch(() => "")).slice(0, 600), "\nproblems:", problems, "\napp:", out.slice(-1500));
+    throw e;
+  }
+
+  // ---------- the code comes from inside the app ----------
+  const before = wlog.length;
+  await page.reload();
+  await page.getByRole("button", { name: "Create an account" }).waitFor();
+  await new Promise((r) => setTimeout(r, 500));
+  ok(/bundle \/app\.js/.test(out) && /bundle \/\n/.test(out), "index.html and app.js are answered from inside the app");
+  ok(!/GET \/app\.js|GET \/ 200|GET \/\s/.test(wlog.slice(before)), "the server is not asked for the vault's code");
+  const prefs = await report();
+  ok(String(prefs.title).includes("CAP SECURITY"), `the window is titled CAP SECURITY (${prefs.title})`);
+  ok(prefs.sandbox === true && prefs.contextIsolation === true && prefs.nodeIntegration === false, "the window is sandboxed with no Node.js");
+  ok((await page.evaluate(() => typeof globalThis.require + typeof globalThis.process)) === "undefinedundefined", "the page has no require and no process");
+  ok(!(await page.evaluate(async () => (await navigator.serviceWorker?.getRegistrations())?.length ?? 0)), "no service worker runs in the app");
+  ok(await page.evaluate(() => document.documentElement.classList.contains("desktop")), "the page knows it is in the desktop app (html.desktop)");
+  if (shots) await page.screenshot({ path: join(shots, "desktop-start.png") });
+
+  // ---------- register, add an item ----------
+  const email = `desk-${Date.now()}@example.test`;
+  const master = "desktop app master password 2026";
+  await page.getByRole("button", { name: "Create an account" }).click();
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Master password", { exact: true }).fill(master);
+  await page.getByLabel("Repeat master password").fill(master);
+  await page.getByRole("button", { name: "Create account" }).click();
+  await page.getByTestId("recovery-code").waitFor({ timeout: 60_000 });
+  await page.getByLabel("I have stored the recovery code").check();
+  await page.getByRole("button", { name: "Continue" }).click();
+  await page.getByRole("button", { name: "New item" }).click();
+  await page.getByLabel("Title").fill("Desktop Bank");
+  await page.getByLabel("Username").fill("carol");
+  await page.locator('input[name="item-password"]').fill("a-long-desktop-password");
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByTestId("items").getByText("Desktop Bank").waitFor();
+  ok(true, "register and save an item through the server");
+  const fill = await page.evaluate(() => {
+    const r = document.querySelector(".card.wide")?.getBoundingClientRect();
+    return r ? { left: r.left, right: innerWidth - r.right } : null;
+  });
+  ok(fill !== null && fill.left < 2 && fill.right < 2, `the item list fills the window edge to edge (${JSON.stringify(fill)})`);
+  if (shots) {
+    await page.screenshot({ path: join(shots, "desktop-pc.png") });
+    await page.locator("footer.lang select").selectOption("ja");
+    await page.getByText("すべてのフォルダ").first().waitFor({ state: "attached" });
+    await page.screenshot({ path: join(shots, "desktop-pc-ja.png") });
+    send("size 390 760");
+    await new Promise((r) => setTimeout(r, 400));
+    await page.screenshot({ path: join(shots, "desktop-narrow-ja.png") });
+    await page.locator("footer.lang select").selectOption("en");
+    await page.getByRole("button", { name: "New item" }).waitFor();
+    await page.screenshot({ path: join(shots, "desktop-narrow.png") });
+    send("size 1100 780");
+  }
+
+  // ---------- the window stays on the vault ----------
+  await page.evaluate(() => window.open("https://example.com/", "_blank"));
+  await new Promise((r) => setTimeout(r, 500));
+  ok((await report()).windows === 1, "window.open opens no second app window");
+  ok(/external https:\/\/example\.com\//.test(out), "an outside link goes to the system browser, not the app");
+  await page.evaluate(() => {
+    const a = document.createElement("a");
+    a.href = "https://example.com/elsewhere";
+    document.body.append(a);
+    a.click();
+  });
+  await new Promise((r) => setTimeout(r, 800));
+  ok(new URL(page.url()).origin === base && /external https:\/\/example\.com\/elsewhere/.test(out), "a link to another site does not leave the vault's page");
+  ok(await page.getByTestId("items").getByText("Desktop Bank").isVisible(), "the vault is still open after the blocked link");
+
+  // ---------- locking the computer locks the vault ----------
+  send("lock");
+  await page.getByLabel("Master password", { exact: true }).waitFor({ timeout: 20_000 });
+  ok(!(await page.getByText("Desktop Bank").count()), "locking the computer reloads the window: the items are gone from the screen");
+  ok(/lock test/.test(out), "the lock was logged");
+
+  // sign in again: the item comes back from the server
+  const emailBox = page.getByLabel("Email");
+  if (await emailBox.isVisible()) await emailBox.fill(email);
+  await page.getByLabel("Master password", { exact: true }).fill(master);
+  await page.getByRole("button", { name: /^(Sign in|Unlock)$/ }).click();
+  await page.getByTestId("items").getByText("Desktop Bank").waitFor({ timeout: 60_000 });
+  ok(true, "sign in again after the lock: the item comes back");
+
+  // ---------- Windows Hello / Touch ID: a passkey on this computer opens the vault (v0.36) ----------
+  // A virtual authenticator stands in for Windows Hello (internal transport, user verification, PRF):
+  // the test never brings up the computer's real Windows Security window.
+  const cdp = await ctx.newCDPSession(page);
+  await cdp.send("WebAuthn.enable", { enableUI: false });
+  await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, hasPrf: true, automaticPresenceSimulation: true },
+  });
+  ok(await page.evaluate(() => PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()), "the app can use the computer's own authenticator (Windows Hello)");
+  await page.getByRole("button", { name: "Security" }).click();
+  await page.getByRole("button", { name: "Add a passkey" }).click();
+  await page.getByTestId("passkeys").getByText("Passkey added").waitFor({ timeout: 30_000 });
+  ok(true, "a passkey with PRF is added from inside the app");
+  send("lock");
+  const helloBtn = page.getByRole("button", { name: process.platform === "darwin" ? "Sign in with Touch ID" : process.platform === "win32" ? "Sign in with Windows Hello" : "Sign in with a passkey" });
+  await helloBtn.waitFor({ timeout: 20_000 });
+  if (shots) await page.screenshot({ path: join(shots, "desktop-hello-locked.png") });
+  ok((await page.getByLabel("Email").inputValue()) === email.toLowerCase(), "after the lock the app remembers the email: one click opens the vault");
+  await helloBtn.click();
+  await page.getByTestId("items").getByText("Desktop Bank").waitFor({ timeout: 30_000 });
+  ok(true, "after the lock, the passkey (Windows Hello) opens the vault without the master password");
+
+  // ---------- tray, start at sign-in, shortcut (v0.35) ----------
+  let r = await report();
+  ok(r.tray === true && r.trayLabels.includes("Quit CAP SECURITY") && r.trayLabels.includes("Lock now"), `the app sits in the tray with its menu (${r.trayLabels.join(" / ")})`);
+  ok(r.shortcut === true, "Ctrl+Alt+K is registered to open the window");
+  ok(r.login === false, "it does not start with the computer until asked");
+  send("login on");
+  await new Promise((r) => setTimeout(r, 300));
+  ok((await report()).login === true && /open at login true/.test(out), "the tray menu turns on starting at sign-in");
+  send("login off");
+  await new Promise((r) => setTimeout(r, 300));
+  ok((await report()).login === false, "and off again");
+  send("close");
+  await new Promise((r) => setTimeout(r, 1500));
+  r = await report();
+  ok(r.visible === false && r.windows === 1 && /lock window closed/.test(out), "closing the window hides it to the tray and locks the vault");
+  send("show");
+  await page.getByLabel("Master password", { exact: true }).waitFor({ timeout: 20_000 });
+  ok((await report()).visible === true && !(await page.getByText("Desktop Bank").count()), "it comes back from the tray locked");
+  const bad = problems.filter((p) => !/status of 40[14]/.test(p));
+  ok(bad.length === 0, `no page errors (${bad.join(" | ")})`);
+  await browser.close().catch(() => {});
+  send("quit");
+  const quitCode = await new Promise((res) => {
+    if (proc.exitCode !== null) return res(proc.exitCode);
+    const t = setTimeout(() => res("timeout"), 15_000);
+    proc.on("exit", (c) => {
+      clearTimeout(t);
+      res(c);
+    });
+  });
+  ok(quitCode === 0, `Quit in the tray menu ends the app (exit ${quitCode})`);
+
+  // ---------- started by the computer at sign-in: stays in the tray ----------
+  {
+    const ctl2 = join(persist, "ctl2.txt");
+    writeFileSync(ctl2, "");
+    let o2 = "";
+    const p2 = spawn(electronPath, [appDir, "--hidden"], { env: { ...appEnv, CAP_DESKTOP_CTL: ctl2 }, stdio: ["ignore", "pipe", "pipe"] });
+    p2.stdout.on("data", (d) => (o2 += d));
+    p2.stderr.on("data", (d) => (o2 += d));
+    for (let i = 0; i < 150 && !/ready/.test(o2); i++) await new Promise((r) => setTimeout(r, 200));
+    await new Promise((r) => setTimeout(r, 1000));
+    appendFileSync(ctl2, "report\n");
+    let rep2 = null;
+    for (let i = 0; i < 50 && !rep2; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      const m = /\[cap-desktop\] report (\{.*\})/.exec(o2);
+      if (m) rep2 = JSON.parse(m[1]);
+    }
+    ok(rep2 !== null && rep2.visible === false && rep2.tray === true && /started hidden/.test(o2), "started with --hidden it waits in the tray with no window shown");
+    appendFileSync(ctl2, "quit\n");
+    const c2 = await new Promise((res) => {
+      const t = setTimeout(() => {
+        p2.kill();
+        res("timeout");
+      }, 15_000);
+      p2.on("exit", (c) => {
+        clearTimeout(t);
+        res(c);
+      });
+    });
+    ok(c2 === 0, `and quits from the tray (exit ${c2})`);
+  }
+
+  // ---------- a changed file inside the app stops it ----------
+  const appJs = join(appDir, "web", "app.js");
+  const orig = readFileSync(appJs);
+  writeFileSync(appJs, Buffer.concat([orig, Buffer.from("\n// changed")]));
+  try {
+    const p = spawn(electronPath, [appDir], { env: appEnv, stdio: ["ignore", "pipe", "pipe"] });
+    let err = "";
+    p.stderr.on("data", (d) => (err += d));
+    const code = await new Promise((r) => {
+      const t = setTimeout(() => {
+        p.kill();
+        r("timeout");
+      }, 20_000);
+      p.on("exit", (c) => {
+        clearTimeout(t);
+        r(c);
+      });
+    });
+    ok(code === 3 && /was changed: app\.js/.test(err), `a changed app.js stops the app (exit ${code})`);
+  } finally {
+    writeFileSync(appJs, orig);
+  }
+} finally {
+  if (proc.exitCode === null) proc.kill();
+  child.kill();
+}
+console.log(failures ? `\n${failures} FAILED` : "\nall passed");
+process.exit(failures ? 1 : 0);

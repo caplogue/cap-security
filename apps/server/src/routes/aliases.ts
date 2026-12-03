@@ -1,0 +1,130 @@
+// ---------- email aliases (v0.3) and leak monitoring (v0.4) ----------
+// Off (404) unless ALIAS_DOMAIN is set. The server stores alias addresses, a
+// commitment to the site and per-message sender domains. It never learns the
+// site: that link lives in the encrypted item.
+
+import { type Hono, type MiddlewareHandler } from "hono";
+import { COMMITMENT_RE } from "@cap/core/alias";
+import { insertAlias, listAliases } from "../aliases.ts";
+import { POLICY } from "../config.ts";
+import { aliasDomainFor, isActiveUserDomain } from "../userdomain.ts";
+import { normEmail } from "../util.ts";
+import { edition } from "../edition.ts";
+import { sendDestLink } from "../destcheck.ts";
+import { type App, audit, type C, idParam, json, overLimit, requireSession } from "../http.ts";
+
+const requireAliases: MiddlewareHandler<App> = async (c, next) => {
+  // An edition that adds users' own domains turns aliases on even without a server alias domain.
+  if (!c.get("cfg").aliasDomain && !edition.userDomains(c.get("cfg"))) return c.json({ error: "not found" }, 404);
+  await next();
+};
+const aliasIdOf = (c: C) => idParam(c);
+
+export function aliasRoutes(app: Hono<App>) {
+  app.use("/api/aliases", requireAliases);
+  app.use("/api/aliases/*", requireAliases);
+
+  app.get("/api/aliases/settings", requireSession, async (c) => {
+    const row = await c.env.DB.prepare(
+      "SELECT alias_destination, alias_destination_verified_at AS v, alias_dest_token_hash AS t, alias_dest_sent_at AS s FROM account WHERE id = ?",
+    )
+      .bind(c.get("session").accountId)
+      .first<{ alias_destination: string | null; v: number | null; t: string | null; s: number | null }>();
+    const relay = c.get("cfg").relay !== null;
+    return c.json({
+      enabled: true,
+      domain: c.get("cfg").aliasDomain,
+      destination: row?.alias_destination ?? null,
+      // relay mode: mail is delivered only once the destination is proven (src/destcheck.ts)
+      relay,
+      destination_verified: relay ? !!row?.v : null,
+      link_sent_at: relay && row?.t ? row.s : null,
+    });
+  });
+
+  app.put("/api/aliases/settings", requireSession, async (c) => {
+    const s = c.get("session");
+    const b = await json(c);
+    const destination = b?.destination === null ? null : normEmail(b?.destination);
+    if (destination === null && b?.destination !== null) return c.json({ error: "invalid destination" }, 400);
+    // Forwarding to another alias would loop.
+    if (c.get("cfg").aliasDomain && destination?.endsWith(`@${c.get("cfg").aliasDomain.toLowerCase()}`)) return c.json({ error: "invalid destination" }, 400);
+    // …and so would forwarding to a user's own alias domain (cloud edition).
+    if (destination && (await isActiveUserDomain(c.env.DB, destination.slice(destination.lastIndexOf("@") + 1)))) {
+      return c.json({ error: "invalid destination" }, 400);
+    }
+    const prev = await c.env.DB.prepare("SELECT alias_destination AS d FROM account WHERE id = ?").bind(s.accountId).first<{ d: string | null }>();
+    const changed = (prev?.d ?? null) !== destination;
+    if (changed) {
+      // A new address has to be proven again; an old pending link must not prove it.
+      await c.env.DB.prepare(
+        "UPDATE account SET alias_destination = ?, alias_destination_verified_at = NULL, alias_dest_token_hash = NULL, alias_dest_sent_at = NULL WHERE id = ?",
+      )
+        .bind(destination, s.accountId)
+        .run();
+      await audit(c, s.accountId, "alias_destination");
+    }
+    const link = changed && destination ? await sendDestLink(c, s.accountId, true) : null;
+    return c.json({ destination, link });
+  });
+
+  // Relay mode: mail the confirmation link again (60 s apart, a few per window).
+  app.post("/api/aliases/settings/resend", requireSession, async (c) => {
+    const r = await sendDestLink(c, c.get("session").accountId);
+    const status = r === "sent" ? 200 : r === "wait" || r === "limit" ? 429 : r === "failed" ? 502 : r === "off" ? 404 : 409;
+    return c.json(r === "sent" ? { ok: true } : { error: r }, status);
+  });
+
+  app.get("/api/aliases", requireSession, async (c) => {
+    return c.json({ aliases: await listAliases(c.env.DB, c.get("session").accountId) });
+  });
+
+  app.post("/api/aliases", requireSession, async (c) => {
+    const s = c.get("session");
+    if (await overLimit(c, `alias:${s.accountId}`, POLICY.aliasCreateMaxPerWindow)) return c.json({ error: "too many requests" }, 429);
+    const b = await json(c);
+    // Optional `domain`: the server's alias domain (default) or an active domain this account owns (cloud edition).
+    const cfg = c.get("cfg");
+    const domain = await aliasDomainFor(c.env.DB, cfg.aliasDomain, s.accountId, b?.domain);
+    if (!domain) return c.json({ error: b?.domain ? "domain not available" : "not found" }, b?.domain ? 403 : 404);
+    // Per-alias rules belong to the server's own domain; a user's domain has a catch-all.
+    const routing = domain === cfg.aliasDomain.toLowerCase() ? cfg.aliasRouting : null;
+    const r = await insertAlias(c.env.DB, s.accountId, b?.local, b?.commitment, domain, routing);
+    if (!r.ok) return c.json({ error: r.error }, r.status);
+    await audit(c, s.accountId, "alias_create"); // no address: the audit log does not list aliases
+    return c.json({ id: r.id, address: r.address, bound: r.bound });
+  });
+
+  // An alias created without a commitment (e.g. by the remote MCP) can be bound to a site once.
+  app.put("/api/aliases/:id/commitment", requireSession, async (c) => {
+    const s = c.get("session");
+    const id = aliasIdOf(c);
+    const commitment = (await json(c))?.commitment;
+    if (!id || typeof commitment !== "string" || !COMMITMENT_RE.test(commitment)) return c.json({ error: "invalid request" }, 400);
+    const res = await c.env.DB.prepare("UPDATE alias SET commitment = ?, bound = 1 WHERE id = ? AND account_id = ? AND bound = 0")
+      .bind(commitment, id, s.accountId)
+      .run();
+    if (!res.meta.changes) return c.json({ error: "not found or already bound" }, 409);
+    await audit(c, s.accountId, "alias_bind");
+    return c.json({ ok: true });
+  });
+
+  for (const action of ["disable", "enable"] as const) {
+    app.post(`/api/aliases/:id/${action}`, requireSession, async (c) => {
+      const s = c.get("session");
+      const id = aliasIdOf(c);
+      if (!id) return c.json({ error: "invalid alias id" }, 400);
+      const exists = await c.env.DB.prepare("SELECT 1 AS x FROM alias WHERE id = ? AND account_id = ?").bind(id, s.accountId).first();
+      if (!exists) return c.json({ error: "not found" }, 404);
+      await c.env.DB.prepare(
+        action === "disable"
+          ? "UPDATE alias SET disabled_at = COALESCE(disabled_at, ?) WHERE id = ? AND account_id = ?"
+          : "UPDATE alias SET disabled_at = NULL WHERE id = ? AND account_id = ?",
+      )
+        .bind(...(action === "disable" ? [Date.now(), id, s.accountId] : [id, s.accountId]))
+        .run();
+      await audit(c, s.accountId, `alias_${action}`);
+      return c.json({ ok: true, disabled: action === "disable" });
+    });
+  }
+}

@@ -1,0 +1,1082 @@
+{
+  "name": "日本語",
+  "listSep": "、",
+  "strings": {
+    "(you)": "（あなた）",
+    "(untitled)": "（題なし）",
+    "Renewed automatically.": "自動で更新されます。",
+    "— read only": "（閲覧のみ）",
+    "— why": "の理由",
+    ". Its key fingerprint is:": " のものです。鍵の指紋は次のとおりです：",
+    "This code belongs to": "このコードは",
+    "A passkey can unlock this vault instead of the master password. Only passkeys whose authenticator supports the PRF extension can be added. Your master password and recovery code keep working.": "マスターパスワードの代わりにパスキーで金庫を開けられます。追加できるのは、PRF 拡張に対応した認証器のパスキーだけです。マスターパスワードと回復コードはそのまま使えます。",
+    "A shared vault has its own key, encrypted on your device to each member's key. The server stores only those encrypted copies and cannot open the vault.": "共有の金庫には専用の鍵があり、この端末でメンバーそれぞれの鍵に合わせて暗号化されます。サーバーが持つのは暗号化した写しだけで、金庫を開けることはできません。",
+    "A shared vault needs at least one owner.": "共有の金庫には、管理者が少なくとも 1 人必要です。",
+    "A trusted contact (another account on this server) can ask for your vault. If you do not reject the request within the waiting period, they get it. Your vault key is encrypted to their key on this device: the server cannot open it.": "信頼できる連絡先（このサーバーの別のアカウント）は、あなたの金庫を求めることができます。待つ期間のうちに断らなければ、その人に渡ります。金庫の鍵はこの端末で相手の鍵に合わせて暗号化されるので、サーバーは開けられません。",
+    "AI agent access (remote MCP)": "AI エージェントからの利用（リモート MCP）",
+    "API credential": "API の認証情報",
+    "Active": "使用中",
+    "Add a domain you own": "持っているドメインを追加",
+    "Add a member": "メンバーを追加",
+    "Add a passkey": "パスキーを追加",
+    "Add domain": "ドメインを追加",
+    "Add file": "ファイルを追加",
+    "Add member": "メンバーを追加",
+    "Add trusted contact": "信頼できる連絡先を追加",
+    "Adding…": "追加しています…",
+    "Address line 1": "住所 1",
+    "Address line 2": "住所 2",
+    "Address": "住所",
+    "Alias domain": "エイリアスのドメイン",
+    "Aliases": "エイリアス",
+    "An account with this email already exists.": "このメールアドレスのアカウントはすでにあります。",
+    "Another own domain": "自分のドメインをもう 1 つ",
+    "Approve now": "いま承認する",
+    "Attaching files": "ファイルの添付",
+    "Attachments": "添付ファイル",
+    "Back to sign in": "サインインに戻る",
+    "Back": "戻る",
+    "Brand": "ブランド",
+    "Buy a new domain": "新しいドメインを買う",
+    "Buying a domain needs a paid plan with a stored card. See Security → Plan.": "ドメインを買うには、カードを登録した有料プランが必要です。「セキュリティ」→「プラン」をご覧ください。",
+    "Buying…": "購入しています…",
+    "CAP SECURITY export": "CAP SECURITY の書き出し",
+    "CSV (Bitwarden columns) — in clear": "CSV（Bitwarden の列）・暗号化なし",
+    "Cancel": "キャンセル",
+    "Card number": "カード番号",
+    "Card number: the digits do not add up. Check it and try again.": "カード番号の数字が合いません。確かめてもう一度入れてください。",
+    "Change card and resume": "カードを変えて再開する",
+    "Check again": "もう一度点検する",
+    "Check code": "コードを確かめる",
+    "Check now": "いま確かめる",
+    "Check": "点検",
+    "Checking…": "点検しています…",
+    "Choose a file to import first.": "先に取り込むファイルを選んでください。",
+    "Choose an item first.": "先にアイテムを選んでください。",
+    "Choose an item to link this alias to.": "このエイリアスをつなぐアイテムを選んでください。",
+    "Choose an item…": "アイテムを選ぶ…",
+    "City": "市区町村",
+    "Command line": "コマンドライン",
+    "Company": "会社",
+    "Contact code": "連絡先コード",
+    "Continue": "続ける",
+    "Copied": "コピーしました",
+    "Copy code": "コードをコピー",
+    "Copy failed": "コピーできませんでした",
+    "Copy password": "パスワードをコピー",
+    "Copy this token now. It is not shown again: the server keeps only a hash of it.": "このトークンをいまコピーしてください。二度と表示されません（サーバーはハッシュしか持ちません）。",
+    "Copy": "コピー",
+    "Country": "国",
+    "Create a shared vault": "共有の金庫を作る",
+    "Create account": "アカウントを作る",
+    "Create alias for item": "アイテムのエイリアスを作る",
+    "Create an account": "アカウントを作る",
+    "Create token": "トークンを作る",
+    "Create your vault": "金庫を作る",
+    "Creating accounts is turned off on this server.": "このサーバーではアカウントを作れません。",
+    "Creating…": "作っています…",
+    "Decrypting…": "復号しています…",
+    "Delete account": "アカウントの削除",
+    "Delete my account": "アカウントを削除する",
+    "Delete the offline copy from this device? The vault on the server is not touched.": "この端末のオフラインの写しを消しますか？サーバーの金庫はそのままです。",
+    "Delete the offline copy from this device?": "この端末のオフラインの写しを消しますか？",
+    "Delete the offline copy": "オフラインの写しを消す",
+    "Delete this account and everything in it? This cannot be undone.": "このアカウントと中身をすべて削除しますか？元に戻せません。",
+    "Delete": "削除",
+    "Deleting…": "削除しています…",
+    "Disable": "止める",
+    "Disabled": "停止中",
+    "Download": "ダウンロード",
+    "Edit item": "アイテムの編集",
+    "Email aliases": "メールのエイリアス",
+    "Email": "メールアドレス",
+    "Emergency access": "緊急時のアクセス",
+    "Enable": "使う",
+    "Encrypted (recommended)": "暗号化する（おすすめ）",
+    "Encrypting…": "暗号化しています…",
+    "Enter a domain you own, like example.com.": "持っているドメインを入れてください（例：example.com）。",
+    "Send the link again": "リンクを送り直す",
+    "Confirmed. Alias mail is delivered to this address.": "確認済みです。エイリアスのメールはこのアドレスに届きます。",
+    "Wait a minute before sending another link.": "次のリンクは 1 分おいてから送れます。",
+    "Saved, but the confirmation link could not be sent. Try again in a minute.": "保存しましたが、確認のリンクを送れませんでした。1 分おいて送り直してください。",
+    "Saved.": "保存しました。",
+    "We sent a confirmation link to this address. Open it and press the button; until then, mail to your aliases is not delivered.": "このアドレスに確認のリンクを送りました。開いてボタンを押してください。それまでエイリアスのメールは届きません。",
+    "Not confirmed yet. Send the link and open it; until then, mail to your aliases is not delivered.": "まだ確認されていません。リンクを送って開いてください。それまでエイリアスのメールは届きません。",
+    "Enter a valid address that is not on the alias domain.": "エイリアスのドメイン以外の、正しいメールアドレスを入れてください。",
+    "Enter the domain you want, like my-name.com.": "欲しいドメインを入れてください（例：my-name.com）。",
+    "Enter your email first.": "先にメールアドレスを入れてください。",
+    "Expected": "想定どおり",
+    "Expired": "期限切れ",
+    "Expiry (MM/YY)": "有効期限（MM/YY）",
+    "Export and import": "書き出しと取り込み",
+    "Export password (to open the file later)": "書き出しのパスワード（あとでファイルを開くため）",
+    "Export password of the file": "ファイルの書き出しパスワード",
+    "Export writes every item of every vault to a file on this device. Nothing is sent to the server. Import adds the items of a file from another password manager or a CAP SECURITY export to your personal vault.": "書き出しは、すべての金庫のすべてのアイテムをこの端末のファイルに書きます。サーバーには何も送りません。取り込みは、ほかのパスワード管理ツールや CAP SECURITY から書き出したファイルのアイテムを、個人の金庫に足します。",
+    "Export": "書き出す",
+    "Exporting…": "書き出しています…",
+    "File": "ファイル",
+    "Files are encrypted on this device before upload.": "ファイルは送る前にこの端末で暗号化されます。",
+    "Forgot your master password?": "マスターパスワードを忘れたとき",
+    "Format": "形式",
+    "Forward to": "転送先",
+    "From Bitwarden (JSON or CSV), 1Password (1PUX or CSV), Chrome, Edge, Firefox, Safari (CSV) or a CAP SECURITY export. The file is read on this device; delete a file in clear when you are done.": "Bitwarden（JSON・CSV）、1Password（1PUX・CSV）、Chrome・Edge・Firefox・Safari（CSV）、CAP SECURITY の書き出しから取り込めます。ファイルはこの端末で読みます。暗号化していないファイルは、済んだら消してください。",
+    "From QR image": "QR の画像から",
+    "Full name": "氏名",
+    "Generate": "作る",
+    "Give the item a title.": "アイテムに題を付けてください。",
+    "Give the token a name.": "トークンに名前を付けてください。",
+    "Give this to someone who wants to name you as their trusted contact.": "あなたを信頼できる連絡先にしたい人に、これを渡してください。",
+    "Hide": "隠す",
+    "I already have an account": "アカウントを持っている",
+    "I have stored the recovery code": "回復コードを控えました",
+    "Import": "取り込む",
+    "Importing…": "取り込んでいます…",
+    "Invite code": "招待コード",
+    "Item": "アイテム",
+    "Items": "アイテム",
+    "JSON file": "JSON ファイル",
+    "JSON — in clear": "JSON・暗号化なし",
+    "Keep an offline copy on this device": "この端末にオフラインの写しを置く",
+    "Keep both": "両方を残す",
+    "Leak": "漏えい",
+    "Leaked passwords are looked up at Have I Been Pwned by the first 5 characters of their SHA-1 hash only.": "漏れたパスワードは、SHA-1 ハッシュの先頭 5 文字だけを Have I Been Pwned に送って調べます。",
+    "Leave": "抜ける",
+    "Licence number": "免許証番号",
+    "Link to item": "アイテムにつなぐ",
+    "Linked item not found": "つないだアイテムが見つかりません",
+    "Loading…": "読み込んでいます…",
+    "Lock": "ロック",
+    "Locked after 15 minutes without activity.": "15 分操作が無かったのでロックしました。",
+    "Login": "ログイン情報",
+    "Master password (asked again for every export)": "マスターパスワード（書き出しのたびに聞きます）",
+    "Master password": "マスターパスワード",
+    "Name on card": "カードの名義",
+    "Name, e.g. laptop agent": "名前（例：ノートPC のエージェント）",
+    "Never show this item to AI assistants": "このアイテムは AI アシスタントに見せない",
+    "New item": "新しいアイテム",
+    "New master password": "新しいマスターパスワード",
+    "No account matches this contact code. Ask them to copy it again.": "この連絡先コードのアカウントがありません。もう一度コピーしてもらってください。",
+    "No aliases yet.": "エイリアスはまだありません。",
+    "No connection to the server. You can open the offline copy kept on this device.": "サーバーにつながりません。この端末に置いたオフラインの写しを開けます。",
+    "No domains yet.": "ドメインはまだありません。",
+    "No files.": "ファイルはありません。",
+    "No items with a password.": "パスワードのあるアイテムがありません。",
+    "No items with a website and no alias": "ウェブサイトがあってエイリアスの無いアイテムはありません",
+    "No items yet.": "アイテムはまだありません。",
+    "No passkey was created.": "パスキーは作られませんでした。",
+    "No passkey was used.": "パスキーは使われませんでした。",
+    "No passkeys yet.": "パスキーはまだありません。",
+    "No tokens.": "トークンはありません。",
+    "No trusted contacts.": "信頼できる連絡先はありません。",
+    "Nobody has named you as a trusted contact.": "あなたを信頼できる連絡先にした人はいません。",
+    "Not linked to an item": "アイテムにつないでいません",
+    "Note": "メモ",
+    "Notes": "メモ",
+    "Off.": "オフ。",
+    "Offline copy on this device": "この端末のオフラインの写し",
+    "Offline copy": "オフラインの写し",
+    "Open offline copy": "オフラインの写しを開く",
+    "Open vault": "金庫を開く",
+    "Opening the card page…": "カードのページを開いています…",
+    "Opening…": "開いています…",
+    "Own alias domains: not included": "自分のエイリアス用ドメイン：含まれません",
+    "Paid — registering (retrying)": "支払い済み・登録中（やり直し中）",
+    "Paid — registering": "支払い済み・登録中",
+    "Passkeys": "パスキー",
+    "Passport number": "旅券番号",
+    "Password check": "パスワードの点検",
+    "Password": "パスワード",
+    "Paste the contact code they gave you (Sharing → Your contact code on their side).": "相手から受け取った連絡先コードを貼ってください（相手の画面の「共有」→「あなたの連絡先コード」）。",
+    "Paste the contact code your trusted contact gave you.": "信頼できる連絡先から受け取った連絡先コードを貼ってください。",
+    "Paying…": "支払っています…",
+    "Payment card": "支払いカード",
+    "Payment failed": "支払いに失敗",
+    "Payments are not open yet on this server.": "このサーバーではまだ支払いを受け付けていません。",
+    "People who trust you": "あなたを信頼している人",
+    "People you trust": "あなたが信頼している人",
+    "Personal vault": "個人の金庫",
+    "Phone": "電話番号",
+    "Plan": "プラン",
+    "Possible leak": "漏えいの疑い",
+    "Postal code": "郵便番号",
+    "Problem": "問題あり",
+    "Re-encrypting…": "暗号化し直しています…",
+    "Recover your vault": "金庫を取り戻す",
+    "Recovering…": "取り戻しています…",
+    "Recovery code": "回復コード",
+    "Reject": "断る",
+    "Remove this passkey? It will no longer unlock the vault.": "このパスキーを外しますか？金庫を開けなくなります。",
+    "Remove": "外す",
+    "Removes every item, attachment, email alias, passkey, signed-in device, AI token and emergency contact of this account from the server, and the shared vaults only you use. Shared vaults other people use stay with them (items you added stay there). Export first if you want a copy. This cannot be undone.": "このアカウントのアイテム・添付ファイル・メールのエイリアス・パスキー・サインイン中の端末・AI のトークン・緊急時の連絡先と、あなただけが使う共有の金庫をサーバーから消します。ほかの人も使う共有の金庫は残ります（あなたが足したアイテムもそこに残ります）。控えが要るなら先に書き出してください。元に戻せません。",
+    "Renew soon": "まもなく更新",
+    "Renewal stopped.": "更新を止めました。",
+    "Renewed automatically each year.": "毎年自動で更新されます。",
+    "Renewing…": "更新しています…",
+    "Repeat export password": "書き出しのパスワード（確認）",
+    "Repeat master password": "マスターパスワード（確認）",
+    "Repeat new master password": "新しいマスターパスワード（確認）",
+    "Replace the item already there": "すでにあるアイテムを置き換える",
+    "Request access": "アクセスを求める",
+    "Resume renewal": "更新を再開する",
+    "Revoke": "取り消す",
+    "Role in this vault": "この金庫での役割",
+    "SSH key": "SSH キー",
+    "Same URL and username as an item already there": "URL とユーザー名がすでにあるアイテムと同じとき",
+    "Save": "保存",
+    "Saving…": "保存しています…",
+    "Search this vault": "この金庫を探す",
+    "Search": "検索",
+    "Secure note": "セキュアメモ",
+    "Security code (CVC)": "セキュリティコード（CVC）",
+    "Security": "セキュリティ",
+    "Set new master password": "新しいマスターパスワードにする",
+    "Set these name servers at your registrar:": "レジストラで次のネームサーバーを設定してください：",
+    "Setting up mail routing. This takes up to a day.": "メールの転送を設定しています。最長で 1 日かかります。",
+    "Setting up": "設定中",
+    "Sharing": "共有",
+    "Show": "表示",
+    "Sign in online": "オンラインでサインイン",
+    "Sign in with a passkey": "パスキーでサインイン",
+    "Sign in with Windows Hello": "Windows Hello でサインイン",
+    "Sign in with Touch ID": "Touch ID でサインイン",
+    "Sign in with your new master password.": "新しいマスターパスワードでサインインしてください。",
+    "Sign in": "サインイン",
+    "Sign out all other devices": "ほかの端末をすべてサインアウト",
+    "Sign out every other device? They will need the master password or a passkey again.": "ほかの端末をすべてサインアウトしますか？もう一度マスターパスワードかパスキーが要ります。",
+    "Sign out": "サインアウト",
+    "Signed-in devices": "サインイン中の端末",
+    "Signing a device out ends its session. It cannot read the vault without the master password or a passkey anyway.": "サインアウトすると、その端末のセッションが終わります。もともとマスターパスワードかパスキーが無ければ金庫は読めません。",
+    "Skip it (keep the item already there)": "取り込まない（すでにあるアイテムを残す）",
+    "Social security number": "社会保障番号",
+    "State / prefecture": "都道府県・州",
+    "Stop renewal": "更新を止める",
+    "Stopping…": "止めています…",
+    "Take over": "引き継ぐ",
+    "That does not look like a domain name (example.com).": "ドメイン名の形になっていません（例：example.com）。",
+    "That does not look like a domain name (my-name.com).": "ドメイン名の形になっていません（例：my-name.com）。",
+    "That domain is already in use.": "そのドメインはすでに使われています。",
+    "That domain was just taken or its price changed. Check it again.": "そのドメインはちょうど取られたか、値段が変わりました。もう一度確かめてください。",
+    "That email and recovery code do not match.": "メールアドレスと回復コードが合いません。",
+    "That is not a valid contact code (or it is your own).": "正しい連絡先コードではありません（または自分のコードです）。",
+    "That is not a valid contact code.": "正しい連絡先コードではありません。",
+    "That is not a valid recovery code.": "正しい回復コードではありません。",
+    "The card was not stored (the card page was closed or is still waiting). Try again.": "カードは登録されていません（カードのページが閉じられたか、まだ待っています）。もう一度お試しください。",
+    "The card was stored, but the payment did not go through. Try another card.": "カードは登録されましたが、支払いが通りませんでした。別のカードをお試しください。",
+    "The export passwords do not match.": "書き出しのパスワードが合いません。",
+    "The file was not added.": "ファイルは追加されませんでした。",
+    "The offline copy was deleted from this device.": "この端末のオフラインの写しを消しました。",
+    "The passkey request was cancelled or timed out.": "パスキーの操作が取り消されたか、時間切れになりました。",
+    "The payment did not go through. Check your card in Security → Plan.": "支払いが通りませんでした。「セキュリティ」→「プラン」でカードを確かめてください。",
+    "The two passwords do not match.": "2 つのパスワードが合いません。",
+    "The waiting period is 1 to 90 days.": "待つ期間は 1〜90 日です。",
+    "Their contact code": "相手の連絡先コード",
+    "This alias is already bound to a site.": "このエイリアスはすでにサイトにつながっています。",
+    "This authenticator cannot unlock the vault (it does not support the PRF extension), so it was not added. Keep using your master password, or try another passkey provider.": "この認証器では金庫を開けられない（PRF 拡張に対応していない）ので、追加しませんでした。マスターパスワードをそのまま使うか、別のパスキーの提供元をお試しください。",
+    "This browser does not support passkeys.": "このブラウザはパスキーに対応していません。",
+    "This device": "この端末",
+    "This domain cannot be renewed right now (too early, already renewing, or the price changed). Reload and try again.": "このドメインはいま更新できません（早すぎる・更新中・値段が変わった）。読み込み直してもう一度お試しください。",
+    "This file is too large to attach.": "このファイルは大きすぎて添付できません。",
+    "This file will hold every password in clear. Anyone who gets it can read them all. Store it offline and delete it when you no longer need it.": "このファイルにはすべてのパスワードが暗号化なしで入ります。手に入れた人は誰でも全部読めます。ネットにつながない場所に置き、要らなくなったら消してください。",
+    "This invite code is not valid, has expired or was already used.": "この招待コードは正しくないか、期限切れか、使用済みです。",
+    "This is shown once. It is the only way back in if you forget your master password. Write it down and keep it offline.": "一度だけ表示します。マスターパスワードを忘れたときに金庫に戻れる唯一の手段です。書き留めて、ネットにつながない場所に保管してください。",
+    "This item was changed on another device. Reopen it and try again.": "このアイテムはほかの端末で変更されました。開き直してもう一度お試しください。",
+    "This item was changed on another device. Your edit was not saved; reopen the item to see the latest version.": "このアイテムはほかの端末で変更されました。編集は保存されていません。開き直すと最新の内容が見られます。",
+    "This passkey is already registered.": "このパスキーはすでに登録されています。",
+    "This passkey signed you in, but it cannot unlock the vault on this device (the authenticator does not support PRF). Enter your master password.": "このパスキーでサインインはできましたが、この端末で金庫は開けられません（認証器が PRF に対応していません）。マスターパスワードを入れてください。",
+    "This vault is empty.": "この金庫は空です。",
+    "Title": "題",
+    "To join someone's shared vault, give them your contact code, then read them your fingerprint so they can check it.": "ほかの人の共有の金庫に入るには、相手にあなたの連絡先コードを渡し、指紋を読み上げて確かめてもらいます。",
+    "Token name": "トークンの名前",
+    "Too many attempts. Wait 15 minutes and try again.": "試した回数が多すぎます。15 分待ってからお試しください。",
+    "Too many tokens. Revoke one first.": "トークンが多すぎます。先に 1 つ取り消してください。",
+    "Turn off and delete the copy": "オフにして写しを消す",
+    "Two-step code (TOTP)": "2 段階認証のコード（TOTP）",
+    "Two-step codes (TOTP), import and export: included on every plan": "2 段階認証のコード（TOTP）・取り込み・書き出し：すべてのプランに含まれます",
+    "Type": "種類",
+    "Unknown device": "不明な端末",
+    "Unknown": "不明",
+    "Unlock with a passkey": "パスキーで開く",
+    "Unlock with Windows Hello": "Windows Hello で開く",
+    "Unlock with Touch ID": "Touch ID で開く",
+    "Unlock your vault": "金庫を開く",
+    "Unlock": "開く",
+    "Unlocking…": "開いています…",
+    "Untitled": "題なし",
+    "Unverified sender": "送り主を確かめられない",
+    "Use your own domain for aliases. You keep the domain at your registrar and point its name servers here; mail routing is set up for you.": "エイリアスに自分のドメインを使えます。ドメインはいまのレジストラに置いたまま、ネームサーバーをこちらに向けてください。メールの転送はこちらで設定します。",
+    "Use your own domain for aliases: add one you already have (point its name servers here), or buy a new one here. Mail routing is set up for you.": "エイリアスに自分のドメインを使えます。持っているドメインを追加する（ネームサーバーをこちらに向ける）か、ここで新しく買えます。メールの転送はこちらで設定します。",
+    "Username": "ユーザー名",
+    "Vault locked": "金庫をロックしました",
+    "Vault": "金庫",
+    "View only": "閲覧のみ",
+    "Waiting for name servers": "ネームサーバー待ち",
+    "Waiting for passkey…": "パスキーを待っています…",
+    "Waiting period in days": "待つ期間（日）",
+    "We remind you 30 and 7 days before it expires; renew here.": "期限の 30 日前と 7 日前にお知らせします。更新はここでできます。",
+    "Website": "ウェブサイト",
+    "What they may do": "できること",
+    "Wrong email or master password.": "メールアドレスかマスターパスワードが違います。",
+    "Wrong export password.": "書き出しのパスワードが違います。",
+    "Wrong master password.": "マスターパスワードが違います。",
+    "You are not in any shared vault yet.": "まだどの共有の金庫にも入っていません。",
+    "You": "あなた",
+    "Your account and everything in it were deleted.": "アカウントと中身をすべて削除しました。",
+    "Your aliases": "あなたのエイリアス",
+    "Your contact code": "あなたの連絡先コード",
+    "Your fingerprint": "あなたの指紋",
+    "Your master password never leaves this device. Nobody, including the server owner, can reset it.": "マスターパスワードはこの端末から出ません。サーバーの運営者を含め、誰もリセットできません。",
+    "Your master password was changed and the old recovery code no longer works.": "マスターパスワードを変えました。前の回復コードはもう使えません。",
+    "Your new recovery code": "新しい回復コード",
+    "Your own domains": "自分のドメイン",
+    "Your recovery code unlocks the vault on this device and sets a new master password. You will get a new recovery code.": "回復コードでこの端末の金庫を開き、新しいマスターパスワードを決めます。新しい回復コードが出ます。",
+    "Your recovery code": "あなたの回復コード",
+    "Your session ended. Sign in again.": "セッションが切れました。もう一度サインインしてください。",
+    "a link to another 1Password item cannot be kept": "ほかの 1Password のアイテムへのリンクは残せません",
+    "access granted": "アクセスを受け取り済み",
+    "another field": "ほかの欄",
+    "bank account": "銀行口座",
+    "can edit": "編集できる",
+    "crypto wallet": "暗号資産のウォレット",
+    "driver licence": "運転免許証",
+    "email account": "メールのアカウント",
+    "has access now": "いまアクセスできる",
+    "leak check: unknown": "漏えいの点検：不明",
+    "malformed item": "形の崩れたアイテム",
+    "medical record": "医療記録",
+    "never used": "未使用",
+    "no QR code found in the image": "画像に QR コードが見つかりません",
+    "no problems found": "問題なし",
+    "no request": "求めはありません",
+    "outdoor licence": "狩猟・釣りの免許",
+    "owner": "管理者",
+    "read only": "閲覧のみ",
+    "reward program": "ポイントプログラム",
+    "social security number": "社会保障番号",
+    "software licence": "ソフトウェアのライセンス",
+    "take over": "引き継ぐ",
+    "the CSV file ends inside a quoted field": "CSV ファイルが引用符の途中で終わっています",
+    "the file is empty": "ファイルが空です",
+    "the file is too large to import": "ファイルが大きすぎて取り込めません",
+    "the item is empty": "アイテムが空です",
+    "the item is in 1Password's trash": "1Password のごみ箱にあるアイテムです",
+    "the passkey stays in 1Password (passkeys are not part of its export); sign in with the password, then add a new passkey": "パスキーは 1Password に残ります（書き出しに含まれません）。パスワードでサインインしてから、新しいパスキーを足してください",
+    "the passkey stays in Bitwarden (passkeys are not part of its export); sign in with the password, then add a new passkey": "パスキーは Bitwarden に残ります（書き出しに含まれません）。パスワードでサインインしてから、新しいパスキーを足してください",
+    "the row is empty": "行が空です",
+    "the zip entry is larger than it claims": "zip の中身が申告より大きいです",
+    "the zip file is damaged (no central directory)": "zip ファイルが壊れています（目次がありません）",
+    "the zip file is damaged": "zip ファイルが壊れています",
+    "this Bitwarden export is encrypted: export again as \".json\" (not \".json (Encrypted)\") or as \".csv\"": "この Bitwarden の書き出しは暗号化されています。「.json」（「.json (Encrypted)」ではなく）か「.csv」で書き出し直してください",
+    "this browser cannot read images": "このブラウザは画像を読めません",
+    "this zip file is not a 1Password export (no export.data inside)": "この zip ファイルは 1Password の書き出しではありません（export.data がありません）",
+    "unrecognised 1Password file (no accounts)": "1Password のファイルとして読めません（アカウントがありません）",
+    "unrecognised Bitwarden file (no items)": "Bitwarden のファイルとして読めません（アイテムがありません）",
+    "unrecognised CSV columns: export from Bitwarden, 1Password, Chrome, Edge, Firefox or Safari (Passwords → Export)": "CSV の列を読めません。Bitwarden・1Password・Chrome・Edge・Firefox・Safari（パスワード → 書き出し）から書き出してください",
+    "unrecognised JSON file: export from Bitwarden (JSON, not encrypted), 1Password (1PUX) or CAP SECURITY": "JSON ファイルを読めません。Bitwarden（暗号化しない JSON）・1Password（1PUX）・CAP SECURITY から書き出してください",
+    "use MM/YY, e.g. 08/29": "MM/YY の形で入れてください（例：08/29）",
+    "view only": "閲覧のみ",
+    "weak": "弱い",
+    "wireless router": "無線ルーター",
+    "wrong master password": "マスターパスワードが違います",
+    "zip64 files are not supported": "zip64 のファイルには対応していません",
+    "Open": "開く",
+    "Edit": "編集",
+    "Close": "閉じる",
+    "OK": "OK",
+    "https://": "https://",
+    "otpauth://totp/… or the setup key": "otpauth://totp/… または設定キー",
+    "days": "日",
+    "This account asks for its security key, and this browser cannot use one.": "このアカウントはセキュリティキーを求めていますが、このブラウザではセキュリティキーを使えません。",
+    "This security key is already registered.": "このセキュリティキーはもう登録されています。",
+    "You can register up to 10 security keys.": "セキュリティキーは 10 本まで登録できます。",
+    "The security key could not be verified. Try again.": "セキュリティキーを確かめられませんでした。もう一度お試しください。",
+    "The security key request was cancelled or timed out.": "セキュリティキーの操作が取り消されたか、時間切れになりました。",
+    "Add a security key": "セキュリティキーを登録する",
+    "No security keys yet. Signing in needs only the master password.": "セキュリティキーはまだありません。ログインはマスターパスワードだけで済みます。",
+    "Enter your master password to remove a key.": "キーを外すには、マスターパスワードを入れてください。",
+    "Remove this security key? It will no longer be asked for when signing in.": "このセキュリティキーを外しますか？ログインのときに求められなくなります。",
+    "Enter your master password to add a key.": "キーを登録するには、マスターパスワードを入れてください。",
+    "Waiting for security key…": "セキュリティキーを待っています…",
+    "Key name": "キーの名前",
+    "Security keys (second step)": "セキュリティキー（2 段階目）",
+    "With a security key registered, signing in with the master password also asks you to touch the key. Signing in with a passkey does not. If you lose every key, the recovery code removes them.": "セキュリティキーを登録すると、マスターパスワードでのログインのときにキーへのタッチも求めます。パスキーでのログインでは求めません。キーをすべてなくしたときは、回復コードでキーを外せます。",
+    "This browser cannot use security keys.": "このブラウザではセキュリティキーを使えません。",
+    "Open the vault": "金庫を開く",
+    "Approve sign-in": "ログインを承認する",
+    "This sign-in request has expired or was already used. Start signing in again.": "このログインの求めは期限が切れたか、もう使われています。もう一度ログインしてください。",
+    "Touch my security key": "セキュリティキーにタッチする",
+    "Sign-in approved": "ログインを承認しました",
+    "Go back to the command line or the browser extension: it finishes signing in by itself.": "コマンドラインかブラウザ拡張に戻ってください。ログインはそちらで自動で終わります。",
+    "Someone entered your master password and is waiting for your security key. Approve only if it is you.": "マスターパスワードが入力され、セキュリティキーを待っています。ご自身の操作のときだけ承認してください。",
+    "Device": "端末",
+    "Started": "始めた時刻",
+    "If this was not you, close this page and change your master password.": "ご自身の操作でなければ、このページを閉じてマスターパスワードを変えてください。",
+    "No security key was added.": "セキュリティキーは登録されませんでした。",
+    "No security key was used.": "セキュリティキーは使われませんでした。",
+    "IP address": "IP アドレス",
+    "e.g. YubiKey": "例：YubiKey",
+    "Private key": "秘密鍵",
+    "Public key": "公開鍵",
+    "Fingerprint": "指紋（フィンガープリント）",
+    "Hidden. Choose Show to see or change it.": "隠しています。見る・直すときは「表示」を押してください。",
+    "Generate a new Ed25519 key": "新しい Ed25519 の鍵を作る",
+    "Replace the private key in this item with a new one? The old key is lost unless you saved it elsewhere.": "この項目の秘密鍵を新しいものに置き換えますか？ほかに控えが無ければ、いまの鍵は失われます。",
+    "A new key is ready. Save the item, then add the public key to the server or the service (for example GitHub → Settings → SSH keys).": "新しい鍵ができました。保存してから、公開鍵をサーバーやサービス（たとえば GitHub の Settings → SSH keys）に登録してください。",
+    "Private key: paste the whole file, from -----BEGIN to -----END.": "秘密鍵：-----BEGIN から -----END までファイルをまるごと貼ってください。",
+    "this key is in the older PEM form; convert it with \"ssh-keygen -p -o -f <file>\" (it rewrites the file in OpenSSH form)": "古い PEM 形式の鍵です。「ssh-keygen -p -o -f <ファイル>」で OpenSSH 形式に書き直してから貼ってください",
+    "not an OpenSSH private key (it starts with -----BEGIN OPENSSH PRIVATE KEY-----)": "OpenSSH の秘密鍵ではありません（-----BEGIN OPENSSH PRIVATE KEY----- で始まるものです）",
+    "not an OpenSSH private key": "OpenSSH の秘密鍵ではありません",
+    "the file holds more than one key; store one key per item": "1 つのファイルに鍵が複数あります。1 項目に 1 つずつ保存してください",
+    "the key is damaged (its check numbers differ)": "鍵が壊れています（照合用の数字が合いません）",
+    "the Ed25519 key has the wrong length": "Ed25519 の鍵の長さが正しくありません",
+    "the key is cut short": "鍵が途中で切れています",
+    "not an SSH public key (it looks like \"ssh-ed25519 AAAA… comment\")": "SSH の公開鍵ではありません（「ssh-ed25519 AAAA… コメント」の形です）",
+    "the public key is damaged": "公開鍵が壊れています",
+    "the public key is damaged (its two type names differ)": "公開鍵が壊れています（中の種類の名前が食い違っています）",
+    "this key has a passphrase; remove it from a copy with ssh-keygen -p -f <copy> (leave the new passphrase empty), then paste the copy (the vault keeps it encrypted)": "パスフレーズ付きの鍵です。ファイルの写しに「ssh-keygen -p -f <写し>」を使い、新しいパスフレーズを空にして外してから貼ってください（金庫の中で暗号化して守ります）",
+    "Environment variables": "環境変数",
+    "Variables (.env)": "変数（.env）",
+    "expected NAME=value": "「名前=値」の形で書いてください",
+    "a quote ' is not closed": "引用符 ' が閉じていません",
+    "a quote \" is not closed": "引用符 \" が閉じていません",
+    "text after the closing quote": "閉じた引用符のあとに文字があります",
+    "Write this device key down and keep it with your recovery code. Every new device asks for it once, together with the master password.": "このデバイスキーを書き留めて、回復コードと一緒に保管してください。新しい端末では、マスターパスワードと一緒に一度だけ入力を求められます。",
+    "Device key": "デバイスキー",
+    "Lock the vault and unlock it with your master password to see or change the device key.": "デバイスキーを確かめる・変えるには、いったんロックしてマスターパスワードで開き直してください。",
+    "Turn off the device key": "デバイスキーをオフにする",
+    "Turn on the device key": "デバイスキーをオンにする",
+    "Turning off…": "オフにしています…",
+    "Turning on…": "オンにしています…",
+    "Turn off the device key? The master password alone will open the vault again.": "デバイスキーをオフにしますか？ マスターパスワードだけで金庫が開くようになります。",
+    "This device does not keep the device key.": "この端末にはデバイスキーが保存されていません。",
+    "Show the device key": "デバイスキーを表示する",
+    "Adds a second secret, kept only on your devices, to the master password. Even someone with a copy of the server's data cannot try passwords without it. Your recovery code still works without it, and turns it off.": "マスターパスワードに、あなたの端末だけが持つ2つ目の鍵を混ぜます。サーバーのデータを丸ごと持ち出されても、この鍵が無ければパスワードを試すことすらできません。回復コードはこの鍵なしでも使え、使うとデバイスキーはオフになります。",
+    "On: this device has the device key.": "オン：この端末はデバイスキーを持っています。",
+    "This account uses a device key. Enter it from where you wrote it down.": "このアカウントはデバイスキーを使っています。書き留めたデバイスキーを入力してください。",
+    "Wrong master password or device key.": "マスターパスワードかデバイスキーが違います。",
+    "Open the offline copy": "オフラインの写しを開く",
+    "Offline copy.": "オフラインの写し。",
+    "Changes are kept on this device and sent when you sign in online.": "変更はこの端末に残し、次にネットにつないでサインインしたときに送ります。",
+    "1 change is kept on this device and sent when you sign in online.": "1 件の変更をこの端末に残しています。次にネットにつないでサインインしたときに送ります。",
+    "1 change made offline has not been sent yet.": "オフラインでした変更が 1 件、まだ送られていません。",
+    "Opens with your master password on this device, without the internet. Changes you make are kept on this device and sent the next time you sign in online.": "この端末でマスターパスワードを入れると、インターネットが無くても開きます。変更はこの端末に残し、次にネットにつないでサインインしたときに送ります。",
+    "Keeps the vault on this device, still encrypted, so you can open it, read it and change it without the internet (for example on a phone added to the home screen). Changes are sent the next time you sign in online; if the item was changed elsewhere meanwhile, both versions are kept. It opens only with your master password, not a passkey. Do not turn it on for a shared computer.": "金庫を暗号化したままこの端末に置き、インターネットが無くても開いて読み書きできるようにします（ホーム画面に追加したスマホなど）。変更は次にネットにつないでサインインしたときに送ります。その間にほかの端末で同じ項目が変わっていたら、両方を残します。開けるのはマスターパスワードだけで、パスキーでは開けません。共用のパソコンではオンにしないでください。",
+    "Switching…": "切り替えています…",
+    "Family": "ファミリー",
+    "Your vault stays your own: nobody in the family can see it.": "あなたの金庫はあなただけのものです。ファミリーのほかの人には見えません。",
+    "That family plan has ended, so this account is on the free plan. Nothing was deleted.": "そのファミリープランは終わったため、このアカウントは無料プランになっています。何も消えていません。",
+    "Leave the family": "ファミリーから抜ける",
+    "You left the family.": "ファミリーから抜けました。",
+    "Leave this family? This account goes back to the free plan. Nothing is deleted.": "このファミリーから抜けますか？このアカウントは無料プランに戻ります。何も消えません。",
+    "Make a code for one person": "1 人分の招待コードを作る",
+    "Making…": "作っています…",
+    "Give this code to one person. They enter it in Security → Plan.": "このコードを 1 人に渡してください。相手は「セキュリティ」→「プラン」で入力します。",
+    "Each person has their own vault and their own master password. Being in the family shares nothing; use a shared vault for that.": "一人ひとりが自分の金庫とマスターパスワードを持ちます。ファミリーに入っても何も共有されません。共有したいときは共有の金庫を使ってください。",
+    "The family plan is not active, so the people below are on the free plan until it is.": "ファミリープランが有効ではないため、下の人たちは有効になるまで無料プランです。",
+    "Cancel the code": "コードを取り消す",
+    "The code was cancelled.": "コードを取り消しました。",
+    "Family code": "ファミリーの招待コード",
+    "Join": "参加する",
+    "Join a family plan": "ファミリープランに参加する",
+    "If someone with the Family plan gave you a code, enter it here. Your vault stays your own.": "ファミリープランの人から招待コードを受け取ったら、ここに入力してください。あなたの金庫はあなただけのものです。",
+    "Joining…": "参加しています…",
+    "You joined the family plan.": "ファミリープランに参加しました。",
+    "This code is not valid, has expired or was already used.": "このコードは正しくないか、期限切れか、使用済みです。",
+    "Sign in with your company account first.": "先に会社のアカウントでサインインしてください。",
+    "Your company has not given you access to this server yet. Ask your administrator.": "このサーバーを使う許可が、まだ会社から出ていません。管理者に問い合わせてください。",
+    "This account was turned off by your company. Ask your administrator.": "このアカウントは会社によって止められています。管理者に問い合わせてください。",
+    "Sign in with your company account": "会社のアカウントでサインイン",
+    "Your sign-in code": "サインイン用のコード",
+    "Paste this code where you started signing in. It works once, for 10 minutes.": "サインインを始めた画面に、このコードを貼り付けてください。使えるのは 1 回だけ・10 分以内です。",
+    "Use this browser instead": "このブラウザでサインインする",
+    "This server signs you in through your company. Your master password still unlocks the vault and never leaves this device.": "このサーバーでは、会社のアカウントでサインインします。金庫を開けるのは今までどおりマスターパスワードで、この端末の外には出ません。",
+    "The company sign-in took too long or was already used. Try again.": "会社のサインインに時間がかかりすぎたか、すでに使われています。もう一度お試しください。",
+    "The company sign-in was cancelled.": "会社のサインインが取り消されました。",
+    "Your company's sign-in service did not confirm your account. Try again, or ask your administrator.": "会社のサインインの仕組みで、アカウントを確かめられませんでした。もう一度お試しいただくか、管理者に問い合わせてください。",
+    "Your company account was confirmed. Enter your master password to unlock. New here? Create your account below.": "会社のアカウントを確かめました。マスターパスワードを入れて金庫を開けてください。はじめての方は、下からアカウントを作成してください。",
+    "The security check did not pass. Complete it again.": "確認（ロボットではないことの確認）が通りませんでした。もう一度行ってください。",
+    "Confirm your email address first. Use the link we mailed you.": "先にメールアドレスを確認してください。お送りしたメールのリンクから確認できます。",
+    "Security check": "ロボットではないことの確認",
+    "Sending…": "送っています…",
+    "Sent. Check your inbox.": "送りました。受信トレイを見てください。",
+    "Wait a minute before sending again.": "送り直すには 1 分あけてください。",
+    "Not confirmed yet.": "まだ確認されていません。",
+    "I have confirmed it": "確認しました",
+    "Confirm your email address.": "メールアドレスを確認してください。",
+    "We mailed a link to": "確認のリンクを送った先：",
+    "Until then you can keep items, but not share, use aliases or change your plan. Accounts that are not confirmed are removed 7 days after sign-up.": "確認が済むまでは、アイテムの保存はできますが、共有・エイリアス・プランの変更はできません。確認されないアカウントは、登録から 7 日で消えます。",
+    "Complete the security check first.": "先にロボットではないことの確認を済ませてください。",
+    "Trash": "ゴミ箱",
+    "This item was changed on another device. Try again.": "この項目は別の端末で変更されました。もう一度お試しください。",
+    "Empty trash": "ゴミ箱を空にする",
+    "The trash is empty.": "ゴミ箱は空です。",
+    "Restore": "元に戻す",
+    "Delete for good": "完全に削除",
+    "Restoring…": "戻しています…",
+    "Deleted items stay here for 30 days, then they are removed for good. They are not in your offline copy.": "削除した項目は 30 日間ここに残り、そのあと完全に消えます。オフラインの写しには入りません。",
+    "the trash needs a connection": "ゴミ箱を使うには接続が必要です",
+    "Use": "使う",
+    "Clear history": "履歴を消す",
+    "The history will be removed when you save.": "保存すると履歴が消えます。",
+    "★ Favorites": "★ お気に入り",
+    "Remove from favorites": "お気に入りから外す",
+    "Add to favorites": "お気に入りに入れる",
+    "Favorite": "お気に入り",
+    "Folder": "フォルダ",
+    "No folder": "フォルダなし",
+    "All folders": "すべてのフォルダ",
+    "This browser is too old for the vault": "このブラウザは古く、金庫を開けません",
+    "Update Android System WebView (and Chrome) from Google Play, then open the app again.": "Google Play で「Android System WebView」（と Chrome）を更新してから、アプリを開き直してください。",
+    "Update iOS in Settings > General > Software Update, then open the app again.": "「設定」→「一般」→「ソフトウェアアップデート」で iOS を更新してから、アプリを開き直してください。",
+    "Update your browser to the latest version, then open this page again.": "ブラウザを最新の版に更新してから、このページを開き直してください。",
+    "Waiting for an answer": "回答待ち",
+    "Answered": "回答あり",
+    "Closed": "終了",
+    "Do not write passwords, recovery codes or other secrets here. Messages are read by the operator and are not end-to-end encrypted. We will never ask for your master password.": "ここにパスワード・回復コードなどの秘密を書かないでください。お問い合わせは運営者が読むため、エンドツーエンドでは暗号化されていません。マスターパスワードをおたずねすることはありません。",
+    "Support": "お問い合わせ",
+    "You have 5 open requests. Close one before opening another.": "受付中のお問い合わせが 5 件あります。1 件終えてから新しく送ってください。",
+    "This conversation is too long. Open a new request.": "このやりとりは長くなりすぎました。新しいお問い合わせとして送ってください。",
+    "Send": "送る",
+    "New request": "新しいお問い合わせ",
+    "Subject": "件名",
+    "Message": "内容",
+    "Write a subject and a message.": "件名と内容を書いてください。",
+    "Ask the people who run this server. The answer appears here, and we email you when there is one.": "このサーバーの運営者にたずねられます。回答はここに出て、届いたらメールでお知らせします。",
+    "Your requests": "これまでのお問い合わせ",
+    "No requests yet.": "まだお問い合わせはありません。",
+    "Close this request": "このお問い合わせを終える",
+    "Reply": "返信",
+    "Write a message.": "内容を書いてください。",
+    "Closing…": "終えています…",
+    "Sent. We will answer here and email you when we do.": "送りました。回答はここに出し、メールでもお知らせします。"
+  },
+  "patterns": [
+    [
+      "^(.+): (.+) \\(personal vault\\)\\.$",
+      "$1：$l2（個人の金庫）。"
+    ],
+    [
+      "^(\\d+) added$",
+      "$1 件追加"
+    ],
+    [
+      "^(\\d+) replaced$",
+      "$1 件置き換え"
+    ],
+    [
+      "^(\\d+) duplicates skipped$",
+      "重複 $1 件は取り込まず"
+    ],
+    [
+      "^(\\d+) duplicates merged$",
+      "重複 $1 件は両方残す"
+    ],
+    [
+      "^(\\d+) not imported$",
+      "$1 件は取り込めず"
+    ],
+    [
+      "^(\\d+) things? left out of imported items$",
+      "取り込んだアイテムで $1 か所は入らず"
+    ],
+    [
+      "^(\\d+) left out$",
+      "$1 か所は入らず"
+    ],
+    [
+      "^(.+) — why$",
+      "$l1 の理由"
+    ],
+    [
+      "^(\\d+) of (\\d+) files included in your plan are in use; (\\d+) extra at ¥([\\d,]+) each a month\\.$",
+      "プランに含まれる $2 ファイルのうち $1 ファイルを使っています。超えた $3 ファイルは 1 つ月 ¥$4 です。"
+    ],
+    [
+      "^(\\d+) of (\\d+) files included in your plan are in use\\.$",
+      "プランに含まれる $2 ファイルのうち $1 ファイルを使っています。"
+    ],
+    [
+      "^(.+) is renewed until (\\S+)\\.$",
+      "$1 は $2 まで更新しました。"
+    ],
+    [
+      "^(\\d+)-day wait$",
+      "$1 日待つ"
+    ],
+    [
+      "^(.+) read me the same fingerprint$",
+      "$1 が同じ指紋を読み上げた"
+    ],
+    [
+      "^(.+): ¥([\\d,]+) a month — up to (\\d+) people per shared vault, (\\d+) own domains\\.$",
+      "$1：月 ¥$2・共有の金庫 1 つに $3 人まで・自分のドメイン $4 個まで。"
+    ],
+    [
+      "^(.+) is not available\\. Try another name\\.$",
+      "$1 は取れません。別の名前をお試しください。"
+    ],
+    [
+      "^(.+) is yours\\. Mail routing is being set up; it becomes active within a day\\.$",
+      "$1 を取りました。メールの転送を設定しています。1 日以内に使えるようになります。"
+    ],
+    [
+      "^(.+) added\\. Set the two name servers shown below at your registrar, then press Check now\\.$",
+      "$1 を追加しました。下の 2 つのネームサーバーをレジストラで設定してから、「いま確かめる」を押してください。"
+    ],
+    [
+      "^(.+) is active\\. You can create aliases on it\\.$",
+      "$1 が使えるようになりました。エイリアスを作れます。"
+    ],
+    [
+      "^(.+): the name servers are not pointing here yet\\. This can take up to a day after you change them\\.$",
+      "$1：ネームサーバーがまだこちらを向いていません。変えてから最長 1 日かかります。"
+    ],
+    [
+      "^(\\d+) passwords$",
+      "パスワード $1 件"
+    ],
+    [
+      "^(\\d+) leaked$",
+      "漏えい $1 件"
+    ],
+    [
+      "^(\\d+) reused$",
+      "使い回し $1 件"
+    ],
+    [
+      "^(\\d+) weak$",
+      "弱い $1 件"
+    ],
+    [
+      "^(\\d+) not checked for leaks \\(lookup failed\\)$",
+      "漏えいを点検できず $1 件（問い合わせに失敗）"
+    ],
+    [
+      "^leaked \\(([\\d,]+) times\\)$",
+      "漏えい（$1 回）"
+    ],
+    [
+      "^reused \\((\\d+) items\\)$",
+      "使い回し（$1 件）"
+    ],
+    [
+      "^(.+) needs the (.+) plan \\(¥([\\d,]+) a month\\), or remove one first\\. See Security → Plan\\.$",
+      "$t1 には $2 プラン（月 ¥$3）が必要です。または先に 1 つ外してください。「セキュリティ」→「プラン」をご覧ください。"
+    ],
+    [
+      "^Your plan does not allow more (.+)\\.$",
+      "いまのプランでは、これ以上 $t1 を増やせません。"
+    ],
+    [
+      "^own domains$",
+      "自分のドメイン"
+    ],
+    [
+      "^Ask (.+) to read the fingerprint on their own Sharing screen — in person, by phone or by video, not by a message sent through this server\\. Add them only if every digit matches\\.$",
+      "$1 に、相手自身の「共有」の画面にある指紋を読み上げてもらってください。会って・電話で・ビデオでのいずれかで、このサーバーを通したメッセージでは確かめないでください。すべての数字が合ったときだけ追加してください。"
+    ],
+    [
+      "^An agent with a token can call (\\S+) to list and create email aliases and read leak reports and vault counts\\. It can never read passwords, notes, titles or URLs: the server cannot decrypt them either\\.$",
+      "トークンを持つエージェントは $1 を呼び出して、メールのエイリアスの一覧と作成、漏えいの報告と金庫の件数の読み取りができます。パスワード・メモ・題・URL は決して読めません（サーバーも復号できません）。"
+    ],
+    [
+      "^Ask for access to (.+)'s vault\\? They are told, and can reject it during the (\\d+)-day wait\\.$",
+      "$1 の金庫へのアクセスを求めますか？相手に知らせが届き、$2 日待つあいだは断れます。"
+    ],
+    [
+      "^Buy (.+) for one year\\? ¥([\\d,]+) is charged now to the card stored for your plan\\.$",
+      "$1 を 1 年分買いますか？プランに登録したカードに、いま ¥$2 を請求します。"
+    ],
+    [
+      "^Delete “(.+)”\\? This cannot be undone\\.$",
+      "「$1」を削除しますか？元に戻せません。"
+    ],
+    [
+      "^Disable (.+)\\? Mail to it will be rejected\\.$",
+      "$1 を止めますか？このアドレスあてのメールは受け取りません。"
+    ],
+    [
+      "^Email alias: (.+) \\(manage it under Aliases\\)$",
+      "メールのエイリアス：$1（「エイリアス」で管理します）"
+    ],
+    [
+      "^Expired on (\\S+)\\. Mail to its aliases no longer arrives\\.$",
+      "$1 に期限が切れました。このドメインのエイリアスあてのメールはもう届きません。"
+    ],
+    [
+      "^Export every password IN CLEAR as (\\S+)\\? Anyone who gets the file can read them all\\.$",
+      "すべてのパスワードを暗号化せずに $1 で書き出しますか？ファイルを手に入れた人は誰でも全部読めます。"
+    ],
+    [
+      "^Exported (\\d+) items to (.+)\\.$",
+      "$1 件を $2 に書き出しました。"
+    ],
+    [
+      "^Give (.+) access now, without waiting\\?$",
+      "待たずに、いま $1 にアクセスを渡しますか？"
+    ],
+    [
+      "^Give each site its own address on (\\S+)\\. Mail is forwarded to you\\. If a site's alias starts getting authenticated mail from another company, the address was passed on\\.$",
+      "サイトごとに $1 の専用アドレスを作れます。メールはあなたに転送されます。あるサイトのエイリアスに別の会社から認証済みのメールが届きはじめたら、そのアドレスはほかに渡っています。"
+    ],
+    [
+      "^Off for this account \\(this device keeps another account's copy: (.+)\\)\\.$",
+      "このアカウントではオフ（この端末には別のアカウント $1 の写しがあります）。"
+    ],
+    [
+      "^On\\. Saved (.+); refreshed every time the vault syncs\\.$",
+      "オン。$1 に保存。金庫を同期するたびに新しくなります。"
+    ],
+    [
+      "^One year, charged to the card stored for your plan: (.+)\\. Renewed automatically each year\\.$",
+      "1 年分を、プランに登録したカードに請求します：$1。毎年自動で更新されます。"
+    ],
+    [
+      "^One year, charged to the card stored for your plan: (.+)\\. We remind you 30 and 7 days before it expires; renew here\\.$",
+      "1 年分を、プランに登録したカードに請求します：$1。期限の 30 日前と 7 日前にお知らせします。更新はここでできます。"
+    ],
+    [
+      "^Own alias domains: up to (\\d+)$",
+      "自分のエイリアス用ドメイン：$1 個まで"
+    ],
+    [
+      "^Paid\\. (.+) is being renewed; this page will show the new date\\.$",
+      "支払いました。$1 を更新しています。終わるとこのページに新しい日付が出ます。"
+    ],
+    [
+      "^Paid\\. (.+) is being registered; it shows up below when done\\.$",
+      "支払いました。$1 を登録しています。終わると下に出ます。"
+    ],
+    [
+      "^Passkey added (.+)$",
+      "$1 に追加したパスキー"
+    ],
+    [
+      "^People in one shared vault: up to (\\d+)$",
+      "共有の金庫 1 つの人数：$1 人まで"
+    ],
+    [
+      "^Registered through us until (\\S+) \\((\\d+) days\\)\\.$",
+      "こちらで $1 まで登録済み（あと $2 日）。"
+    ],
+    [
+      "^Remove (.+) as a trusted contact\\?$",
+      "$1 を信頼できる連絡先から外しますか？"
+    ],
+    [
+      "^Remove (.+) from this vault\\? A new vault key is made and every item key is re-encrypted on this device, so .+ cannot open anything written from now on\\. They may still remember what they already saw: change those passwords if that matters\\.$",
+      "$1 をこの金庫から外しますか？新しい金庫の鍵を作り、この端末ですべてのアイテムの鍵を暗号化し直すので、$1 はこれから書く内容を開けません。すでに見た内容は覚えているかもしれません。大事なものはパスワードを変えてください。"
+    ],
+    [
+      "^Remove “(.+)” from this item\\? It is deleted when you save\\.$",
+      "「$1」をこのアイテムから外しますか？保存したときに削除されます。"
+    ],
+    [
+      "^Renew (.+) for one year\\? ¥([\\d,]+) is charged to the card stored for your plan\\.$",
+      "$1 を 1 年更新しますか？プランに登録したカードに ¥$2 を請求します。"
+    ],
+    [
+      "^Renewal stopped\\. (.+) stays until (.+)\\.$",
+      "更新を止めました。$1 は $2 まで使えます。"
+    ],
+    [
+      "^Renews automatically on (.+)$",
+      "$1 に自動で更新"
+    ],
+    [
+      "^Revoke “(.+)”\\? Agents using it stop working at once\\.$",
+      "「$1」を取り消しますか？使っているエージェントはすぐに動かなくなります。"
+    ],
+    [
+      "^Role of (.+)$",
+      "$1 の役割"
+    ],
+    [
+      "^Saved\\. Mail only arrives once this address is verified as a destination in Email Routing\\. Forwarded mail can land in spam: add a filter for \"(.+)\" in that mailbox that never sends it to spam\\.$",
+      "保存しました。このアドレスが Email Routing の転送先として確かめられてから、メールが届きはじめます。転送したメールは迷惑メールに入ることがあるので、受け取る側のメールに「$1」を迷惑メールにしないフィルターを足してください。"
+    ],
+    [
+      "^Server error \\((\\d+)\\)\\.$",
+      "サーバーのエラー（$1）。"
+    ],
+    [
+      "^Shared vault (\\S+)$",
+      "共有の金庫 $1"
+    ],
+    [
+      "^Stop being (.+)'s trusted contact\\?$",
+      "$1 の信頼できる連絡先をやめますか？"
+    ],
+    [
+      "^Stop renewing (.+)\\? It stays until (.+); after that the vault goes back to the free plan\\. Nothing is deleted\\.$",
+      "$1 の更新を止めますか？$2 までは使えます。そのあとは無料のプランに戻ります。何も消えません。"
+    ],
+    [
+      "^Subscribe to (.+)$",
+      "$1 に申し込む"
+    ],
+    [
+      "^Subscribed\\. Paid until (.+)\\.$",
+      "申し込みました。$1 まで支払い済みです。"
+    ],
+    [
+      "^The last payment failed\\. (.+) stays until (.+)\\.$",
+      "前回の支払いに失敗しました。$1 は $2 まで使えます。"
+    ],
+    [
+      "^This device keeps an offline copy for (.+)\\. Replace it with this account's\\?$",
+      "この端末には $1 のオフラインの写しがあります。このアカウントの写しに置き換えますか？"
+    ],
+    [
+      "^Two-step code: (.+)$",
+      "2 段階認証のコード：$t1"
+    ],
+    [
+      "^Use at least (\\d+) characters for the export password\\.$",
+      "書き出しのパスワードは $1 文字以上にしてください。"
+    ],
+    [
+      "^Use at least (\\d+) characters\\.$",
+      "$1 文字以上にしてください。"
+    ],
+    [
+      "^You are the only owner of (\\d+) shared vaults? that other people use\\. Make one of them an owner \\(Sharing\\), or remove them, first\\.$",
+      "ほかの人も使う共有の金庫 $1 つの管理者があなただけです。先にほかの人を管理者にする（「共有」）か、その人たちを外してください。"
+    ],
+    [
+      "^Your plan includes (\\d+) files\\. This file adds ¥([\\d,]+) a month while you keep it\\. Add it\\?$",
+      "プランに含まれるのは $1 ファイルです。このファイルを置いているあいだ、月 ¥$2 かかります。追加しますか？"
+    ],
+    [
+      "^Your purchased domains? (.+) (?:is|are) still running\\. Contact the operator to move (?:it|them) first\\.$",
+      "買ったドメイン $1 がまだ動いています。先に運営者に連絡して移してください。"
+    ],
+    [
+      "^created (.+)$",
+      "$1 に作成"
+    ],
+    [
+      "^last used (.+)$",
+      "$1 に使用"
+    ],
+    [
+      "^left out — (.+): (.+)$",
+      "入らず — $1：$t2"
+    ],
+    [
+      "^not imported — (.+): (.+)$",
+      "取り込めず — $1：$t2"
+    ],
+    [
+      "^requested access — opens in (\\d+) day\\(s\\) unless you reject$",
+      "アクセスを求められています。断らなければ $1 日後に開きます"
+    ],
+    [
+      "^requested — opens in (\\d+) day\\(s\\) unless rejected$",
+      "求めています。断られなければ $1 日後に開きます"
+    ],
+    [
+      "^the (.+) is not valid JSON$",
+      "$1 が正しい JSON ではありません"
+    ],
+    [
+      "^the attached file \"(.+)\" is not in the 1PUX data; download it from 1Password and attach it again$",
+      "添付ファイル「$1」は 1PUX のデータに入っていません。1Password からダウンロードして添付し直してください"
+    ],
+    [
+      "^the one-time code is not a time-based \\(TOTP\\) code that can be generated here \\((.+)\\); it is kept in the notes$",
+      "ワンタイムコードがここで作れる時間ベース（TOTP）のコードではありません（$1）。メモに残しました"
+    ],
+    [
+      "^zip compression method (\\d+) is not supported$",
+      "zip の圧縮方式 $1 には対応していません"
+    ],
+    [
+      "^Bitwarden item type \"(.+)\" is not supported yet$",
+      "Bitwarden のアイテムの種類「$1」にはまだ対応していません"
+    ],
+    [
+      "^Bitwarden's CSV export has no (\\S+) fields; export as \"\\.json\" to bring (?:cards|identities) along$",
+      "Bitwarden の CSV にはこの種類（$1）の欄がありません。カードや身元の情報も移すには「.json」で書き出してください"
+    ],
+    [
+      "^(.+) items are not supported yet$",
+      "$1 のアイテムにはまだ対応していません"
+    ],
+    [
+      "^(\\d+) messages?$",
+      "メール $1 通"
+    ],
+    [
+      "^For (.+)$",
+      "$1 用"
+    ],
+    [
+      "^(\\d+) day\\(s\\)$",
+      "$1 日"
+    ],
+    [
+      "^(\\d+) of (\\d+) items$",
+      "$2 件中 $1 件"
+    ],
+    [
+      "^(\\d+) could not be decrypted on this device$",
+      "この端末で復号できないもの $1 件"
+    ],
+    [
+      "^Type (.+) to confirm\\.?$",
+      "確かめのため、$1 と入力してください"
+    ],
+    [
+      "^(Chrome|Edge|Firefox|Safari|Opera|Samsung Internet) on (\\S+)$",
+      "$1（$2）"
+    ],
+    [
+      "^added (.+)$",
+      "$1 に登録"
+    ],
+    [
+      "^Private key: (.+)$",
+      "秘密鍵：$t1"
+    ],
+    [
+      "^Public key: (.+)$",
+      "公開鍵：$t1"
+    ],
+    [
+      "^(.+) keys are not supported \\(Ed25519, RSA and ECDSA are\\)$",
+      "$1 の鍵には対応していません（Ed25519・RSA・ECDSA に対応）"
+    ],
+    [
+      "^Variables \\(\\.env\\): line (\\d+): (.+)$",
+      "変数（.env）：$1 行目：$t2"
+    ],
+    [
+      "^\"(.+)\" is not a variable name \\(letters, digits and _, not starting with a digit\\)$",
+      "「$1」は変数名に使えません（英字・数字・_ で、数字から始めない）"
+    ],
+    [
+      "^Offline copy saved (.+)\\.$",
+      "$1 に保存したオフラインの写し。"
+    ],
+    [
+      "^(\\d+) changes are kept on this device and sent when you sign in online\\.$",
+      "$1 件の変更をこの端末に残しています。次にネットにつないでサインインしたときに送ります。"
+    ],
+    [
+      "^(\\d+) changes made offline have not been sent yet\\.$",
+      "オフラインでした変更が $1 件、まだ送られていません。"
+    ],
+    [
+      "^(.+) Delete the offline copy anyway\\? Those changes are lost\\.$",
+      "$t1 それでもオフラインの写しを消しますか？その変更は失われます。"
+    ],
+    [
+      "^(\\d+) changes made offline were sent\\.$",
+      "オフラインでした変更を $1 件送りました。"
+    ],
+    [
+      "^(\\d+) items had been changed on another device: your version was saved as a second item next to it\\.$",
+      "$1 件はほかの端末で変わっていたので、こちらの版を別の項目として並べて保存しました。"
+    ],
+    [
+      "^(\\d+) items you deleted offline had been changed on another device and were kept\\.$",
+      "オフラインで消した $1 件はほかの端末で変わっていたので、消さずに残しました。"
+    ],
+    [
+      "^(\\d+) changes could not be saved \\(the vault is no longer open to you for editing\\)\\.$",
+      "$1 件の変更は保存できませんでした（その金庫を編集できなくなっています）。"
+    ],
+    [
+      "^(\\d+) changes could not be sent yet and stay on this device\\.$",
+      "$1 件の変更はまだ送れず、この端末に残っています。"
+    ],
+    [
+      "^Moves to (.+) on (.+)\\.$",
+      "$2 に $t1 へ切り替わります。"
+    ],
+    [
+      "^Up to (\\d+) people, each with their own vault\\.$",
+      "最大 $1 人まで。一人ひとりが自分の金庫を持ちます。"
+    ],
+    [
+      "^Switch to (.+) now\\? The difference for the rest of this month is charged to your card now; from (.+) it renews at ¥([\\d,]+) a month\\.$",
+      "いま $t1 に切り替えますか？今月の残りの差額をいまカードに請求し、$2 からは月 ¥$3 で更新します。"
+    ],
+    [
+      "^Switch to (.+) on (.+)\\? Your plan stays as it is until then\\.$",
+      "$2 に $t1 へ切り替えますか？それまでは今のプランのままです。"
+    ],
+    [
+      "^Switch to (.+)$",
+      "$t1 に切り替える"
+    ],
+    [
+      "^Switched to (.+)\\.$",
+      "$t1 に切り替えました。"
+    ],
+    [
+      "^(.+) starts on (.+)\\.$",
+      "$2 から $t1 になります。"
+    ],
+    [
+      "^Keep (.+)$",
+      "$t1 のままにする"
+    ],
+    [
+      "^(.+) continues\\.$",
+      "$t1 を続けます。"
+    ],
+    [
+      "^You are in the family plan of (.+)\\.$",
+      "$1 さんのファミリープランに入っています。"
+    ],
+    [
+      "^It works once, until (.+), and is not shown again\\.$",
+      "$1 まで 1 回だけ使えます。二度と表示されません。"
+    ],
+    [
+      "^(\\d+) of (\\d+) people \\(you included\\)\\.$",
+      "$2 人中 $1 人（あなたを含む）。"
+    ],
+    [
+      "^Remove (.+) from the family\\? Their account goes back to the free plan\\. Nothing of theirs is deleted\\.$",
+      "$1 さんをファミリーから外しますか？その人のアカウントは無料プランに戻ります。その人のものは何も消えません。"
+    ],
+    [
+      "^(.+) was removed from the family\\.$",
+      "$1 さんをファミリーから外しました。"
+    ],
+    [
+      "^A code not used yet, valid until (.+)$",
+      "まだ使われていないコード（$1 まで有効）"
+    ],
+    [
+      "^joined (.+)$",
+      "$1 に参加"
+    ],
+    [
+      "^Move “(.+)” to the trash\\? You can restore it for 30 days\\.$",
+      "「$1」をゴミ箱に移しますか？ 30 日間は元に戻せます。"
+    ],
+    [
+      "^Delete (\\d+) item\\(s\\) in the trash for good\\? This cannot be undone\\.$",
+      "ゴミ箱の $1 件を完全に削除しますか？ 元に戻せません。"
+    ],
+    [
+      "^Delete “(.+)” for good\\? This cannot be undone\\.$",
+      "「$1」を完全に削除しますか？ 元に戻せません。"
+    ],
+    [
+      "^deleted (.+)$",
+      "$1 に削除"
+    ],
+    [
+      "^removed for good on (.+)$",
+      "$1 に完全に消えます"
+    ],
+    [
+      "^Password history \\((\\d+)\\)$",
+      "パスワードの履歴（$1）"
+    ]
+  ]
+}

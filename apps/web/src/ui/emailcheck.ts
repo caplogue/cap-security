@@ -1,0 +1,101 @@
+// Open sign-up, guarded (v0.28): the Turnstile check on the register form, and
+// the banner for an account whose email address is not proven yet.
+//
+// Turnstile runs in the server's /turnstile page inside a frame, so this page
+// loads no third-party script; the frame posts its token here (same origin only).
+import { ApiError } from "@cap/core";
+import { busy, explain, h } from "./dom.ts";
+import { client, state } from "./state.ts";
+
+/** The check box for the register form. `token()` is "" until the check passes; `reset()` asks for a new one. */
+export function turnstileBox() {
+  let token = "";
+  const frame = h("iframe", {
+    src: "/turnstile",
+    title: "Security check",
+    class: "turnstile",
+    "data-testid": "turnstile",
+    loading: "eager",
+    referrerpolicy: "no-referrer",
+  });
+  const onMsg = (e: MessageEvent) => {
+    if (e.origin !== location.origin || e.source !== frame.contentWindow) return;
+    const t = (e.data as { capTurnstile?: unknown } | null)?.capTurnstile;
+    if (typeof t === "string" && t.length <= 2048) token = t;
+  };
+  addEventListener("message", onMsg);
+  // the listener goes with the form
+  const gone = new MutationObserver(() => {
+    if (!frame.isConnected) {
+      removeEventListener("message", onMsg);
+      gone.disconnect();
+    }
+  });
+  queueMicrotask(() => gone.observe(document.body, { childList: true, subtree: true }));
+  return {
+    node: h("div", { class: "field" }, frame),
+    token: () => token,
+    reset: () => {
+      token = "";
+      frame.src = "/turnstile";
+    },
+  };
+}
+
+/** After unlock: whether to show the banner (only on servers that check addresses). */
+export async function loadEmailStatus() {
+  state.emailUnverified = false;
+  if (!state.emailVerify) return;
+  try {
+    state.emailUnverified = !(await client.emailStatus()).verified;
+  } catch {
+    /* the banner is a reminder; the server enforces the rule */
+  }
+}
+
+/** The reminder on the item list while the address is not proven. */
+export function emailBanner() {
+  if (!state.emailUnverified) return null;
+  const status = h("p", { role: "status" });
+  const again = h(
+    "button",
+    {
+      type: "button",
+      class: "link",
+      onclick: async () => {
+        const done = busy(again, "Sending…");
+        try {
+          await client.resendEmailLink();
+          status.textContent = "Sent. Check your inbox.";
+        } catch (e) {
+          status.textContent = e instanceof ApiError && e.status === 429 ? "Wait a minute before sending again." : explain(e);
+        } finally {
+          done();
+        }
+      },
+    },
+    "Send the link again",
+  );
+  const check = h(
+    "button",
+    {
+      type: "button",
+      class: "link",
+      onclick: async () => {
+        await loadEmailStatus();
+        if (!state.emailUnverified) box.remove();
+        else status.textContent = "Not confirmed yet.";
+      },
+    },
+    "I have confirmed it",
+  );
+  const box = h(
+    "div",
+    { class: "notice", "data-testid": "email-unverified" },
+    h("p", {}, h("strong", {}, "Confirm your email address."), " ", h("span", {}, "We mailed a link to"), " ", h("span", { translate: "no" }, state.email)),
+    h("p", {}, "Until then you can keep items, but not share, use aliases or change your plan. Accounts that are not confirmed are removed 7 days after sign-up."),
+    h("p", {}, again, " · ", check),
+    status,
+  );
+  return box;
+}

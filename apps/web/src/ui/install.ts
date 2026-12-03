@@ -1,0 +1,73 @@
+// ---------- installable app (v0.17): a service worker keeps the page for offline use ----------
+
+import { ApiError } from "@cap/core";
+import { sendWaiting } from "./offline.ts";
+import { loadEmailStatus } from "./emailcheck.ts";
+import { getPasskey } from "../webauthn.ts";
+import { client, rememberedEmail, state } from "./state.ts";
+import { armAutoLock, disarmAutoLock, load, lockVault } from "./autolock.ts";
+import { renderList, renderLocked } from "./screens.ts";
+
+export function registerServiceWorker() {
+  if (!("serviceWorker" in navigator)) return;
+  // the desktop, Android and iOS apps carry the vault's code inside themselves and refuse /sw.js (apps/desktop, apps/android, apps/ios)
+  if (/CAPSecurity(Desktop|Android|iOS)\//.test(navigator.userAgent)) return;
+  // Trusted Types (CSP require-trusted-types-for): this policy allows exactly one script URL.
+  const tt = (globalThis as { trustedTypes?: { createPolicy(n: string, p: { createScriptURL(u: string): string }): { createScriptURL(u: string): unknown } } }).trustedTypes;
+  const swUrl = tt
+    ? tt.createPolicy("cap-sw", {
+        createScriptURL: (u: string) => {
+          if (u !== "/sw.js") throw new TypeError("blocked script URL");
+          return u;
+        },
+      }).createScriptURL("/sw.js")
+    : "/sw.js";
+  navigator.serviceWorker.register(swUrl as string, { scope: "/", updateViaCache: "none" }).catch(() => {});
+}
+
+export async function afterUnlock() {
+  // The keys are in memory from here on: the timer runs even if the first sync fails.
+  armAutoLock();
+  rememberedEmail.set(state.email);
+  try {
+    // changes made in this account's offline copy go first (v0.23)
+    await sendWaiting();
+    await load(true);
+    await loadEmailStatus();
+  } catch (e) {
+    disarmAutoLock();
+    client.lock();
+    throw e;
+  }
+}
+
+export const refresh = () => load(false);
+
+/** Any call that fails with 401 means the session is gone: back to sign-in. */
+export async function guarded<T>(f: () => Promise<T>): Promise<T | undefined> {
+  try {
+    return await f();
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401) {
+      client.token = null;
+      lockVault("Your session ended. Sign in again.");
+      return undefined;
+    }
+    throw e;
+  }
+}
+
+const NO_PRF =
+  "This passkey signed you in, but it cannot unlock the vault on this device (the authenticator does not support PRF). Enter your master password.";
+
+/** Passkey sign-in. Unlocks the vault when the authenticator gives a PRF output; otherwise falls back to the password. */
+export async function passkeySignIn(em: string) {
+  const ch = await client.passkeyLoginOptions(em);
+  const { credential, prf } = await getPasskey(ch);
+  const unlocked = await client.loginWithPasskey(ch.challenge_id, credential, prf);
+  prf?.fill(0);
+  state.email = em;
+  if (!unlocked) return renderLocked(NO_PRF);
+  await afterUnlock();
+  renderList();
+}

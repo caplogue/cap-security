@@ -1,0 +1,535 @@
+// ---------- attachments (encrypted on this device; v0.13) ----------
+
+import { ApiError, type AttachmentRef, canGenerateSshKey, cardExpiryError, describeSshPrivateKey, generateSshKey, looksLikePrivateKey, parseSshPublicKey, sshFingerprint, generatePassword, ITEM_KINDS, type ItemBody, itemKey, type ItemKind, itemKind, KIND_FIELDS, luhnValid, newId, parseEnvText, parseTotp, passwordHistory, type PlanInfo, cleanFolder, folderNames, folderOf, totpUri, type VaultItem, withoutPasswordHistory, withPasswordHistory } from "@cap/core";
+import { GENERATE_LENGTH } from "../config.ts";
+import { busy, download, errorBox, explain, field, h, show } from "./dom.ts";
+import { client, items } from "./state.ts";
+import { lockVault, signOut } from "./autolock.ts";
+import { guarded, refresh } from "./install.ts";
+import { header, renderList } from "./screens.ts";
+import { copy } from "./pwcheck.ts";
+import { qrFromImage, totpLive } from "./totp.ts";
+import { vaultLabel, vaultOf } from "./vaults.ts";
+import { edition } from "../edition.ts";
+
+const fmtSize = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
+
+/**
+ * The attachment list of the item editor. Files are encrypted and uploaded
+ * when added; the item body (which holds each file's key and name) is saved
+ * with the item. Files removed here are deleted on the server after the save.
+ */
+function attachmentsEditor(
+  initial: AttachmentRef[],
+  itemId: string,
+  vaultOfItem: () => string,
+  onFirstUpload: () => void,
+  err: { set(msg: string): void },
+) {
+  let refs = [...initial];
+  const removed: string[] = [];
+  const list = h("ul", { class: "items", "data-testid": "attachments" });
+  const usage = h("p", { class: "muted", "data-testid": "attach-usage" });
+  const file = h("input", { type: "file", name: "attachment", class: "visually-hidden", tabindex: "-1" });
+  const add = h("button", { type: "button", class: "ghost" }, "Add file");
+  add.addEventListener("click", () => file.click());
+  const box = h("div", { class: "section", "data-testid": "attach-box" }, h("h2", {}, "Attachments"), usage, list, h("div", { class: "row" }, add), file);
+  let info: PlanInfo | null = null;
+
+  const draw = () => {
+    list.replaceChildren(
+      ...refs.map((r) => {
+        const dl = h("button", { type: "button", class: "ghost" }, "Download");
+        dl.addEventListener("click", async () => {
+          err.set("");
+          const done = busy(dl, "Decrypting…");
+          try {
+            const data = await client.downloadAttachment(r, vaultOfItem());
+            download(new Blob([data as BlobPart], { type: r.type || "application/octet-stream" }), r.name);
+          } catch (e) {
+            err.set(explain(e));
+          } finally {
+            done();
+          }
+        });
+        const rm = h("button", { type: "button", class: "danger" }, "Remove");
+        rm.addEventListener("click", () => {
+          if (!confirm(`Remove “${r.name}” from this item? It is deleted when you save.`)) return;
+          refs = refs.filter((x) => x.id !== r.id);
+          removed.push(r.id);
+          draw();
+        });
+        // offline: files cannot be downloaded or removed (both need the server)
+        return h("li", { class: "pk" }, h("span", {}, h("strong", { translate: "no" }, r.name), h("span", { class: "muted" }, ` · ${fmtSize(r.size)}`)), client.isOffline ? null : h("span", { class: "btns" }, dl, rm));
+      }),
+    );
+    if (!refs.length) list.append(h("li", { class: "muted pk" }, "No files."));
+    const a = info?.attachments;
+    if (info?.cloud && a && a.included !== null) {
+      usage.textContent =
+        info.limits.attachments === 0
+          ? ""
+          : `${a.count} of ${a.included} files included in your plan are in use${a.count > a.included ? `; ${a.count - a.included} extra at ¥${a.extra_jpy_per_month} each a month` : ""}.`;
+    } else usage.textContent = "Files are encrypted on this device before upload.";
+  };
+
+  const upload = async (f: File, acceptCharge: boolean): Promise<void> => {
+    const data = new Uint8Array(await f.arrayBuffer());
+    try {
+      const ref = await client.uploadAttachment(itemId, data, f.name, f.type || undefined, vaultOfItem(), { acceptCharge });
+      refs.push(ref);
+      onFirstUpload();
+      if (info?.attachments) info.attachments.count++;
+      draw();
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 402) {
+        const r = edition.attachRefused(e, info, acceptCharge);
+        return r === "retry" ? upload(f, true) : err.set(r);
+      }
+      if (e instanceof ApiError && e.status === 413) return err.set("This file is too large to attach.");
+      throw e;
+    }
+  };
+  file.addEventListener("change", async () => {
+    const f = file.files?.[0];
+    file.value = "";
+    if (!f) return;
+    err.set("");
+    const done = busy(add, "Encrypting…");
+    try {
+      await upload(f, false);
+    } catch (e) {
+      err.set(explain(e));
+    } finally {
+      done();
+    }
+  });
+
+  draw();
+  // the offline copy has no network: no new files
+  if (client.isOffline) {
+    add.hidden = true;
+    box.hidden = !refs.length;
+  }
+  if (!client.isOffline) void client
+    .planInfo()
+    .then((p) => {
+      info = p;
+      // The server has no file storage: no attachments at all.
+      if (!p.attachments) {
+        box.hidden = !refs.length;
+        add.hidden = true;
+      } else {
+        const blocked = edition.attachBlocked(p);
+        if (blocked) {
+          add.hidden = true;
+          box.append(h("p", { class: "notice", "data-testid": "attach-upgrade" }, blocked));
+        }
+      }
+      draw();
+    })
+    .catch(() => {});
+
+  return {
+    el: box,
+    refs: () => refs,
+    /** after the item is saved: delete what was removed */
+    async flush(vaultId: string) {
+      if (client.isOffline) return;
+      for (const id of removed.splice(0)) await client.deleteAttachment(id, vaultId).catch(() => {});
+    },
+  };
+}
+
+export function renderEdit(it: VaultItem | null, newKind: ItemKind = "login", keepTitle = "") {
+  const b = (it?.body ?? { title: keepTitle }) as ItemBody;
+  // A new item picks its kind first; an existing one keeps it (v0.16, core kinds.ts).
+  const kind: ItemKind = it ? itemKind(b) : newKind;
+  const kindSel = it
+    ? null
+    : h("select", { name: "kind", onchange: () => renderEdit(null, kindSel!.value as ItemKind, title.value) }, ...ITEM_KINDS.map((k) => h("option", { value: k.value, selected: k.value === kind }, k.label)));
+  /** inputs of the kind's own fields (card, address, SSH key), keyed by body field */
+  const kindInputs = new Map<string, HTMLInputElement | HTMLTextAreaElement>();
+  const kindFields = KIND_FIELDS[kind].map((f) => {
+    const value = typeof b[f.key] === "string" ? (b[f.key] as string) : "";
+    if (f.multiline) {
+      // a key file: hidden until asked for when it already holds something
+      // a key is data, not words: never translated (its example placeholder included)
+      const area = h("textarea", { name: f.key, rows: "6", spellcheck: "false", autocomplete: "off", translate: "no", class: "mono", ...(f.placeholder ? { placeholder: f.placeholder } : {}) }) as HTMLTextAreaElement;
+      area.value = value;
+      kindInputs.set(f.key, area);
+      const masked = h("p", { class: "muted" }, "Hidden. Choose Show to see or change it.");
+      const setHidden = (on: boolean) => {
+        area.hidden = on;
+        masked.hidden = !on;
+        showBtn.textContent = on ? "Show" : "Hide";
+      };
+      const showBtn = h("button", { type: "button", class: "ghost" }, "Show");
+      showBtn.addEventListener("click", () => setHidden(!area.hidden));
+      const copyBtn = h("button", { type: "button", class: "ghost" }, "Copy");
+      copyBtn.addEventListener("click", () => void copy(area.value, copyBtn));
+      setHidden(!!value && !!f.secret);
+      return field(f.label, h("div", { class: "grow" }, area, masked), h("span", { class: "btns" }, showBtn, copyBtn));
+    }
+    const input = h("input", {
+      type: f.secret ? "password" : "text",
+      name: f.key,
+      autocomplete: f.autocomplete ?? "off",
+      spellcheck: "false",
+      ...(kind === "ssh" ? { translate: "no" } : {}),
+      ...(f.inputmode ? { inputmode: f.inputmode } : {}),
+      ...(f.placeholder ? { placeholder: f.placeholder } : {}),
+      value,
+    }) as HTMLInputElement;
+    kindInputs.set(f.key, input);
+    if (!f.secret) {
+      if (f.key !== "ssh_public_key") return field(f.label, input);
+      const copyPub = h("button", { type: "button", class: "ghost" }, "Copy");
+      copyPub.addEventListener("click", () => void copy(input.value, copyPub));
+      return field(f.label, input, h("span", { class: "btns" }, copyPub));
+    }
+    const showBtn = h("button", { type: "button", class: "ghost" }, "Show");
+    showBtn.addEventListener("click", () => {
+      input.type = input.type === "password" ? "text" : "password";
+      showBtn.textContent = input.type === "password" ? "Show" : "Hide";
+    });
+    const copyBtn = h("button", { type: "button", class: "ghost" }, "Copy");
+    copyBtn.addEventListener("click", () => void copy(input.value.replace(/[\s-]/g, ""), copyBtn));
+    return field(f.label, input, h("span", { class: "btns" }, showBtn, copyBtn));
+  });
+  // SSH key (v0.20): the public key and fingerprint follow the private key; a new item can make an Ed25519 key here
+  const err = errorBox();
+  const sshTools = kind === "ssh" ? sshKeyTools(kindInputs, () => title.value.trim(), () => err.set("")) : null;
+  const itemId = it?.id ?? newId();
+  const title = h("input", { type: "text", name: "title", required: true, value: b.title ?? "", autofocus: !it });
+  // v0.32: one folder per item; the list offers the names already in use
+  const folderIn = h("input", { type: "text", name: "folder", list: "folder-names", maxlength: "100", autocomplete: "off", placeholder: "No folder", value: folderOf(b) });
+  const folderList = h("datalist", { id: "folder-names" }, ...folderNames([...items.values()].map((x) => x.body as ItemBody)).map((n) => h("option", { value: n })));
+  const user = h("input", { type: "text", name: "username", autocomplete: "off", value: b.username ?? "" });
+  const pw = h("input", { type: "password", name: "item-password", autocomplete: "new-password", value: b.password ?? "" });
+  // text, not url: an imported entry may hold "example.com" or an app id, and the browser would refuse to save it
+  const url = h("input", { type: "text", name: "url", inputmode: "url", autocapitalize: "off", spellcheck: "false", placeholder: "https://", value: b.url ?? "" });
+  const notes = h("textarea", { name: "notes", rows: "4" });
+  notes.value = b.notes ?? "";
+  const totpIn = h("input", {
+    type: "password",
+    name: "totp",
+    autocomplete: "off",
+    spellcheck: "false",
+    placeholder: "otpauth://totp/… or the setup key",
+    value: typeof b.totp === "string" ? b.totp : "",
+  });
+  const live = totpLive(() => totpIn.value);
+  totpIn.addEventListener("input", live.update);
+  const qrFile = h("input", { type: "file", accept: "image/*", name: "totp-qr", class: "visually-hidden", tabindex: "-1" });
+  const qrBtn = h("button", { type: "button", class: "ghost" }, "From QR image");
+  qrBtn.addEventListener("click", () => qrFile.click());
+  qrFile.addEventListener("change", async () => {
+    const f = qrFile.files?.[0];
+    qrFile.value = "";
+    if (!f) return;
+    err.set("");
+    try {
+      const text = await qrFromImage(f);
+      totpIn.value = totpUri(parseTotp(text));
+      live.update();
+    } catch (e2) {
+      err.set(e2 instanceof Error ? e2.message : String(e2));
+    }
+  });
+  const totpShow = h("button", { type: "button", class: "ghost" }, "Show");
+  totpShow.addEventListener("click", () => {
+    totpIn.type = totpIn.type === "password" ? "text" : "password";
+    totpShow.textContent = totpIn.type === "password" ? "Show" : "Hide";
+  });
+  const aiNever = h("input", { type: "checkbox", name: "ai-never", checked: b.ai === "never" });
+  const files = attachmentsEditor(
+    Array.isArray(b.attachments) ? (b.attachments as AttachmentRef[]) : [],
+    itemId,
+    () => it?.vault_id ?? (vaultSel?.value || client.personalVaultId!),
+    () => {
+      // the files are tied to the vault chosen now
+      if (vaultSel) vaultSel.disabled = true;
+    },
+    { set: (m: string) => err.set(m) },
+  );
+  // A new item can go into any vault this account may write to; an existing one stays where it is.
+  const writable = client.vaults().filter((v) => v.kind !== "emergency" && v.role !== "read");
+  const vaultSel =
+    !it && writable.length > 1
+      ? h("select", { name: "vault" }, ...writable.map((v) => h("option", { value: v.id }, vaultLabel(v))))
+      : null;
+  const readOnly = !!it && client.vaults().find((v) => v.id === it.vault_id)?.role === "read";
+
+  const toggle = h("button", { type: "button", class: "ghost" }, "Show");
+  toggle.addEventListener("click", () => {
+    pw.type = pw.type === "password" ? "text" : "password";
+    toggle.textContent = pw.type === "password" ? "Show" : "Hide";
+  });
+  const gen = h("button", { type: "button", class: "ghost" }, "Generate");
+  gen.addEventListener("click", () => {
+    pw.value = generatePassword({ length: GENERATE_LENGTH });
+    pw.type = "text";
+    toggle.textContent = "Hide";
+  });
+  const cp = h("button", { type: "button", class: "ghost" }, "Copy");
+  cp.addEventListener("click", () => void copy(pw.value, cp));
+  const hist = historyBox(b, pw);
+
+  const save = h("button", { type: "submit", class: "primary" }, "Save");
+  const del = it ? h("button", { type: "button", class: "danger" }, "Delete") : null;
+  del?.addEventListener("click", async () => {
+    // v0.29: online, a delete goes to the trash (30 days); an offline copy has no trash
+    const offline = client.isOffline;
+    if (!confirm(offline ? `Delete “${b.title}”? This cannot be undone.` : `Move “${b.title}” to the trash? You can restore it for 30 days.`)) return;
+    const done = busy(del, "Deleting…");
+    try {
+      const r = await guarded(() => client.trashItem(it!.id, it!.revision, it!.body, it!.vault_id));
+      if (r === undefined) return;
+      items.delete(itemKey(it!));
+      await guarded(refresh);
+      renderList();
+    } catch (e) {
+      done();
+      if (e instanceof ApiError && e.status === 409) {
+        await guarded(refresh);
+        return err.set("This item was changed on another device. Reopen it and try again.");
+      }
+      err.set(explain(e));
+    }
+  });
+
+  const form = h(
+    "form",
+    {
+      class: "card wide",
+      onsubmit: async (e: Event) => {
+        e.preventDefault();
+        err.set("");
+        const body: ItemBody = { ...b, title: title.value.trim() };
+        if (kind === "login") delete body.kind;
+        else body.kind = kind;
+        for (const [k, v] of [
+          ["username", kind === "login" ? user.value : ""],
+          ["password", kind === "login" ? pw.value : ""],
+          ["url", kind === "login" ? url.value.trim() : ""],
+          ["notes", notes.value],
+        ] as const) {
+          if (v) body[k] = v;
+          else delete body[k];
+        }
+        for (const [k, input] of kindInputs) {
+          const v = input.value.trim();
+          if (v) body[k] = v;
+          else delete body[k];
+        }
+        if (kind === "ssh") {
+          const msg = await sshCheck(body);
+          if (msg) return err.set(msg);
+        }
+        if (kind === "env" && typeof body.env_vars === "string") {
+          try {
+            parseEnvText(body.env_vars);
+          } catch (e) {
+            return err.set(`Variables (.env): ${(e as Error).message}`);
+          }
+        }
+        if (kind === "card") {
+          const num = typeof body.card_number === "string" ? body.card_number : "";
+          if (num && !luhnValid(num)) return err.set("Card number: the digits do not add up. Check it and try again.");
+          const exp = cardExpiryError(typeof body.card_expiry === "string" ? body.card_expiry : "");
+          if (exp) return err.set(`Expiry: ${exp}`);
+        }
+        const totpRaw = kind === "login" ? totpIn.value.trim() : "";
+        if (totpRaw) {
+          try {
+            const spec = parseTotp(totpRaw);
+            body.totp = /^otpauth:/i.test(totpRaw) ? totpRaw : totpUri(spec);
+          } catch (e3) {
+            return err.set(`Two-step code: ${e3 instanceof Error ? e3.message : String(e3)}`);
+          }
+        } else delete body.totp;
+        if (aiNever.checked) body.ai = "never";
+        else delete body.ai;
+        const refs = files.refs();
+        if (refs.length) body.attachments = refs;
+        else delete body.attachments;
+        if (!body.title) return err.set("Give the item a title.");
+        const folder = cleanFolder(folderIn.value);
+        if (folder) body.folder = folder;
+        else delete body.folder;
+        // v0.30: the old password goes to the history (only the web editor changes passwords in place)
+        const kept = withPasswordHistory(it?.body, body);
+        const final = hist.cleared() ? withoutPasswordHistory(kept) : kept;
+        for (const k of Object.keys(body)) delete body[k];
+        Object.assign(body, final);
+        const id = itemId;
+        const vaultId = it?.vault_id ?? (vaultSel?.value || client.personalVaultId!);
+        const done = busy(save, "Saving…");
+        try {
+          const rev = await guarded(() => client.putItem(id, it?.revision ?? 0, body, vaultId));
+          if (rev === undefined) return;
+          const saved: VaultItem = { vault_id: vaultId, id, revision: rev, deleted: false, updated_at: Date.now(), body };
+          items.set(itemKey(saved), saved);
+          await files.flush(vaultId);
+          await guarded(refresh);
+          renderList();
+        } catch (e2) {
+          done();
+          if (e2 instanceof ApiError && e2.status === 409) {
+            await guarded(refresh);
+            return err.set("This item was changed on another device. Your edit was not saved; reopen the item to see the latest version.");
+          }
+          err.set(explain(e2));
+        }
+      },
+    },
+    h("h1", {}, it ? "Edit item" : "New item"),
+    vaultSel ? field("Vault", vaultSel) : null,
+    it && it.vault_id !== client.personalVaultId ? h("p", { class: "muted" }, `In ${vaultLabel(vaultOf(it.vault_id))}${readOnly ? " — read only" : ""}`) : null,
+    kindSel ? field("Type", kindSel) : null,
+    field("Title", title),
+    field("Folder", folderIn, folderList),
+    ...(kind === "login"
+      ? [
+          field("Username", user),
+          field("Password", pw, h("span", { class: "btns" }, toggle, gen, cp)),
+          hist.el,
+          field("Website", url),
+          field("Two-step code (TOTP)", totpIn, h("span", { class: "btns" }, totpShow, qrBtn)),
+          qrFile,
+          live.el,
+          b.alias ? h("p", { class: "muted" }, `Email alias: ${b.alias} (manage it under Aliases)`) : null,
+        ]
+      : [sshTools, ...kindFields]),
+    field(kind === "note" ? "Note" : "Notes", notes),
+    files.el,
+    h("label", { class: "check" }, aiNever, h("span", {}, "Never show this item to AI assistants")),
+    err,
+    h(
+      "div",
+      { class: "row end" },
+      readOnly ? null : del,
+      h("button", { type: "button", class: "ghost", onclick: () => renderList() }, "Cancel"),
+      readOnly ? null : save,
+    ),
+  );
+  show(
+    header(
+      h("button", { type: "button", class: "ghost", onclick: () => lockVault() }, "Lock"),
+      client.isOffline ? null : h("button", { type: "button", class: "ghost", onclick: () => void signOut() }, "Sign out"),
+    ),
+    form,
+  );
+}
+
+/** The generate button and the private → public/fingerprint follow-up of an SSH key item. */
+function sshKeyTools(inputs: Map<string, HTMLInputElement | HTMLTextAreaElement>, comment: () => string, clearError: () => void): HTMLElement {
+  const priv = inputs.get("ssh_private_key")!;
+  const pub = inputs.get("ssh_public_key")!;
+  const fp = inputs.get("ssh_fingerprint")!;
+  const note = h("p", { class: "muted", role: "status" });
+  const fill = async () => {
+    note.textContent = "";
+    const text = priv.value.trim();
+    if (!text) return;
+    try {
+      const d = await describeSshPrivateKey(text);
+      pub.value = d.publicKey;
+      fp.value = d.fingerprint;
+    } catch (e) {
+      note.textContent = `Private key: ${e instanceof Error ? e.message : String(e)}`;
+    }
+  };
+  priv.addEventListener("change", () => void fill());
+  const gen = h("button", { type: "button", class: "ghost", hidden: true }, "Generate a new Ed25519 key");
+  void canGenerateSshKey().then((ok) => (gen.hidden = !ok));
+  gen.addEventListener("click", async () => {
+    if (priv.value.trim() && !confirm("Replace the private key in this item with a new one? The old key is lost unless you saved it elsewhere.")) return;
+    const k = await generateSshKey(comment() || "cap-security");
+    priv.value = k.privateKey;
+    pub.value = k.publicKey;
+    fp.value = k.fingerprint;
+    clearError(); // a complaint about the key that was there before no longer applies
+    note.textContent = "A new key is ready. Save the item, then add the public key to the server or the service (for example GitHub → Settings → SSH keys).";
+  });
+  return h("div", { class: "row" }, gen, note);
+}
+
+/** null when the SSH fields agree, else a message. Fills the fingerprint from the public key when missing. */
+async function sshCheck(body: ItemBody): Promise<string | null> {
+  const priv = typeof body.ssh_private_key === "string" ? body.ssh_private_key : "";
+  const pubLine = typeof body.ssh_public_key === "string" ? body.ssh_public_key : "";
+  if (priv) {
+    if (!looksLikePrivateKey(priv)) return "Private key: paste the whole file, from -----BEGIN to -----END.";
+    try {
+      const d = await describeSshPrivateKey(priv);
+      // the vault keeps the file as it was pasted; the public key and fingerprint follow it
+      body.ssh_public_key = d.publicKey;
+      body.ssh_fingerprint = d.fingerprint;
+      return null;
+    } catch (e) {
+      return `Private key: ${e instanceof Error ? e.message : String(e)}`;
+    }
+  }
+  if (pubLine) {
+    try {
+      body.ssh_fingerprint = await sshFingerprint(parseSshPublicKey(pubLine).blob);
+    } catch (e) {
+      return `Public key: ${e instanceof Error ? e.message : String(e)}`;
+    }
+  }
+  return null;
+}
+
+/**
+ * v0.30: the password history under the password field. "Use" puts an old
+ * password back in the field (saving then moves the current one to the history);
+ * "Clear history" takes effect when the item is saved.
+ */
+function historyBox(b: ItemBody, pw: HTMLInputElement) {
+  const list = passwordHistory(b);
+  let cleared = false;
+  if (!list.length) return { el: null, cleared: () => false };
+  const rows = list.map((e) => {
+    const val = h("code", { class: "pw-old", translate: "no" }, "••••••••");
+    const show = h("button", { type: "button", class: "ghost" }, "Show");
+    show.addEventListener("click", () => {
+      const hidden = show.textContent === "Show";
+      val.textContent = hidden ? e.password : "••••••••";
+      show.textContent = hidden ? "Hide" : "Show";
+    });
+    const cp = h("button", { type: "button", class: "ghost" }, "Copy");
+    cp.addEventListener("click", () => void copy(e.password, cp));
+    const use = h("button", { type: "button", class: "ghost", "data-testid": "pwhist-use" }, "Use");
+    use.addEventListener("click", () => {
+      pw.value = e.password;
+      pw.dispatchEvent(new Event("input"));
+    });
+    return h(
+      "li",
+      { class: "pwhist-row" },
+      h("span", { class: "muted" }, e.changed_at ? new Date(e.changed_at).toLocaleString() : "—"),
+      val,
+      h("span", { class: "btns" }, show, cp, use),
+    );
+  });
+  const note = h("p", { class: "muted", role: "status" });
+  const clear = h("button", { type: "button", class: "link danger", "data-testid": "pwhist-clear" }, "Clear history");
+  const ul = h("ul", { class: "pwhist" }, ...rows);
+  clear.addEventListener("click", () => {
+    cleared = true;
+    ul.remove();
+    clear.remove();
+    note.textContent = "The history will be removed when you save.";
+  });
+  const el = h(
+    "details",
+    { class: "pwhist-box", "data-testid": "pwhist" },
+    h("summary", {}, `Password history (${list.length})`),
+    ul,
+    h("p", {}, clear),
+    note,
+  );
+  return { el, cleared: () => cleared };
+}

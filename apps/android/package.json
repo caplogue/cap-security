@@ -1,0 +1,13 @@
+{
+  "name": "@cap/android",
+  "version": "0.37.0",
+  "description": "CAP SECURITY password manager for Android",
+  "type": "module",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "web": "node scripts/copy-web.mjs",
+    "test": "node test/bundle-test.mjs",
+    "e2e": "node test/android.mjs"
+  }
+}

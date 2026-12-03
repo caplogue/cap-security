@@ -1,0 +1,251 @@
+// Open sign-up, guarded (v0.28): Cloudflare Turnstile on /api/register and a
+// mailed link that proves the email address.
+//
+// Turnstile runs in its own small page (/turnstile), framed by the vault: the
+// vault page itself keeps loading no third-party script. The framed page passes
+// the token up with postMessage to this origin only.
+//
+// With EMAIL_VERIFY=1 an account made through open sign-up starts unproven. It
+// can sign in and keep items, but not share, use aliases, emergency access,
+// family, domains or billing (http.ts needsVerified), and it is removed after
+// UNVERIFIED_TTL_MS so an address typed by someone else is freed again. The link
+// opens a page with a button (a form POST: mail scanners that follow links do not
+// confirm it); only the token's SHA-256 is stored.
+import { type Hono } from "hono";
+import { toB64url, utf8 } from "@cap/core/encoding";
+import type { Config, Env } from "./config.ts";
+import { loadConfig } from "./config.ts";
+import { msg, page } from "./destcheck.ts";
+import { type App, audit, type C, overLimit, requireSession } from "./http.ts";
+import { sendPlain } from "./relay.ts";
+import { randomToken, sha256Hex } from "./util.ts";
+
+export const EMAIL_PATH = "/verify-email";
+export const TURNSTILE_PATH = "/turnstile";
+export const EMAIL_LINK_MS = 24 * 3600_000;
+export const EMAIL_RESEND_MS = 60_000;
+export const EMAIL_MAX_PER_WINDOW = 5;
+/** An account that never proves its address is removed after this long. */
+export const UNVERIFIED_TTL_MS = 7 * 24 * 3600_000;
+
+/** The framed Turnstile page: Cloudflare's script and frame only; it may be framed by this origin only. */
+export const cspTurnstile = (nonce: string) =>
+  `default-src 'none'; script-src 'nonce-${nonce}' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; ` +
+  "style-src 'unsafe-inline'; connect-src https://challenges.cloudflare.com; frame-ancestors 'self'; base-uri 'none'; form-action 'none'";
+
+// ---------- Turnstile ----------
+
+/** true = the token is good (or Turnstile is off). Each token is good once (Cloudflare's rule). */
+export async function turnstileOk(cfg: Config, token: unknown, ip: string): Promise<boolean> {
+  const ts = cfg.turnstile;
+  if (!ts) return true;
+  if (typeof token !== "string" || token.length < 1 || token.length > 2048) return false;
+  try {
+    const r = await fetch(ts.verifyUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ secret: ts.secret, response: token, ...(ip && ip !== "unknown" ? { remoteip: ip } : {}) }),
+    });
+    if (!r.ok) return false;
+    return ((await r.json()) as { success?: boolean }).success === true;
+  } catch {
+    return false;
+  }
+}
+
+const escAttr = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+
+function turnstilePage(siteKey: string, nonce: string) {
+  return (
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
+    `<meta name="robots" content="noindex"><title>Check</title><style>html,body{margin:0;background:transparent;overflow:hidden}</style>` +
+    `<script nonce="${nonce}">` +
+    // the token goes to the framing page of this origin only; "expired" and "error" clear it
+    "function cap(t){parent.postMessage({capTurnstile:t},location.origin)}" +
+    "function capGone(){cap('')}" +
+    `</script><script nonce="${nonce}" src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script></head><body>` +
+    `<div class="cf-turnstile" data-sitekey="${escAttr(siteKey)}" data-callback="cap" data-expired-callback="capGone" data-error-callback="capGone"` +
+    ` data-theme="auto" data-size="flexible" data-action="register"></div></body></html>`
+  );
+}
+
+// ---------- mail ----------
+
+/** Sends a short notice through the relay sender, or the notice mail API. */
+export async function sendNotice(env: Env, cfg: Config, to: string, subject: string, text: string): Promise<boolean> {
+  try {
+    if (cfg.relay) {
+      await sendPlain(env, cfg.relay, cfg.appName, { to, subject, text });
+      return true;
+    }
+    if (cfg.mail) {
+      const r = await fetch(`${cfg.mail.apiBase}/emails`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${cfg.mail.key}`, "content-type": "application/json" },
+        body: JSON.stringify({ from: cfg.mail.from, to: [to], subject, text }),
+      });
+      return r.ok;
+    }
+  } catch (err) {
+    console.error("notice mail failed", err);
+  }
+  return false;
+}
+
+export type EmailSend = "sent" | "wait" | "limit" | "verified" | "failed" | "off";
+
+/** Mails a fresh link to the account's own address. `force` skips the one-minute wait (right after sign-up). */
+export async function sendEmailLink(c: C, accountId: string, force = false): Promise<EmailSend> {
+  const cfg = c.get("cfg");
+  if (!cfg.verifyEmail) return "off";
+  const row = await c.env.DB.prepare("SELECT email, email_verified_at AS v, email_sent_at AS s FROM account WHERE id = ?")
+    .bind(accountId)
+    .first<{ email: string; v: number | null; s: number | null }>();
+  if (!row) return "failed";
+  if (row.v) return "verified";
+  const now = Date.now();
+  if (!force && row.s && now - row.s < EMAIL_RESEND_MS) return "wait";
+  if (await overLimit(c, `emaillink:${accountId}`, EMAIL_MAX_PER_WINDOW)) return "limit";
+  const token = toB64url(randomToken());
+  await c.env.DB.prepare("UPDATE account SET email_token_hash = ?, email_sent_at = ? WHERE id = ?")
+    .bind(await sha256Hex(utf8(token)), now, accountId)
+    .run();
+  const link = `${new URL(cfg.publicOrigin || c.req.url).origin}${EMAIL_PATH}?t=${token}`;
+  const app = cfg.appName;
+  const ok = await sendNotice(
+    c.env,
+    cfg,
+    row.email,
+    `${app}: confirm your email address / メールアドレスの確認`,
+    [
+      `An account on ${app} was created with this address.`,
+      "Open the link below and press the button to confirm it. The link works for 24 hours.",
+      "Unconfirmed accounts are removed 7 days after they were made.",
+      "If it was not you, ignore this mail.",
+      "",
+      `${app} で、このメールアドレスのアカウントが作られました。`,
+      "下のリンクを開き、ボタンを押すと確認が済みます（24 時間有効）。",
+      "確認されないアカウントは、作られてから 7 日で消えます。",
+      "心当たりがなければ、このメールは無視してください。",
+      "",
+      link,
+      "",
+    ].join("\n"),
+  );
+  if (!ok) return "failed";
+  await audit(c, accountId, "email_link");
+  return "sent";
+}
+
+async function findByToken(env: Env, token: string | undefined) {
+  if (!token || token.length > 64 || !/^[A-Za-z0-9_-]+$/.test(token)) return null;
+  const r = await env.DB.prepare("SELECT id, email_sent_at AS s FROM account WHERE email_token_hash = ? AND email_verified_at IS NULL")
+    .bind(await sha256Hex(utf8(token)))
+    .first<{ id: string; s: number | null }>();
+  return r && r.s && Date.now() - r.s <= EMAIL_LINK_MS ? r : null;
+}
+
+const expired = () =>
+  page(
+    "Link expired",
+    "<h1>This link has expired or was already used</h1>" +
+      msg("Sign in to the vault and send a new link.", "リンクの期限が切れたか、使用済みです。保管庫にサインインして送り直してください。"),
+  );
+
+// ---------- unproven accounts ----------
+
+/** Removes accounts that never proved their address (daily cron). Returns how many. */
+export async function purgeUnverified(db: D1Database, now = Date.now(), limit = 50): Promise<number> {
+  const { results } = await db
+    .prepare("SELECT id FROM account WHERE email_verified_at IS NULL AND created_at < ? ORDER BY created_at LIMIT ?")
+    .bind(now - UNVERIFIED_TTL_MS, limit)
+    .all<{ id: string }>();
+  let n = 0;
+  for (const { id } of results) {
+    try {
+      await db.batch(removeUnverifiedStatements(db, id, now));
+      n++;
+    } catch (err) {
+      console.error("purge of unverified account failed", id, err);
+    }
+  }
+  return n;
+}
+
+/**
+ * Such an account could not share, make aliases, domains, plans or emergency
+ * grants (http.ts needsVerified); it holds its personal vault, items and
+ * sign-in rows. The account row goes last and only if still unproven.
+ */
+function removeUnverifiedStatements(db: D1Database, id: string, now: number): D1PreparedStatement[] {
+  // every statement checks the account is still unproven: a confirmation that lands meanwhile wins
+  const still = "EXISTS (SELECT 1 FROM account WHERE id = ?1 AND email_verified_at IS NULL)";
+  const by = (sql: string) => db.prepare(sql).bind(id);
+  return [
+    // the personal vault has the account's id
+    by(`DELETE FROM item WHERE vault_id = ?1 AND ${still}`),
+    by(`DELETE FROM vault_member WHERE vault_id = ?1 AND ${still}`),
+    by(`DELETE FROM vault WHERE id = ?1 AND ${still}`),
+    by(`DELETE FROM vault_member WHERE account_id = ?1 AND ${still}`),
+    by(`DELETE FROM emergency_access WHERE (grantor_id = ?1 OR grantee_id = ?1) AND ${still}`),
+    ...["session", "passkey", "mcp_token", "webauthn_challenge", "security_key", "login_pending", "audit"].map((t) =>
+      by(`DELETE FROM ${t} WHERE account_id = ?1 AND ${still}`),
+    ),
+    by("UPDATE invite SET used_by = NULL WHERE used_by = ?1 AND " + still),
+    db.prepare(`INSERT INTO audit (account_id, at, kind, ip) SELECT NULL, ?2, 'unverified_removed', NULL WHERE ${still}`).bind(id, now),
+    by("DELETE FROM account WHERE id = ?1 AND email_verified_at IS NULL"),
+  ];
+}
+
+// ---------- routes ----------
+
+export function emailRoutes(app: Hono<App>) {
+  app.post("/api/account/email/resend", requireSession, async (c) => {
+    const r = await sendEmailLink(c, c.get("session").accountId);
+    if (r === "off") return c.json({ error: "not found" }, 404);
+    if (r === "wait" || r === "limit") return c.json({ error: "too many requests" }, 429);
+    if (r === "failed") return c.json({ error: "could not send" }, 502);
+    return c.json({ link: r });
+  });
+
+  app.get(TURNSTILE_PATH, (c) => {
+    const cfg = loadConfig(c.env);
+    if (!cfg.turnstile || cfg.signup !== "open") return c.text("not found", 404);
+    const nonce = toB64url(randomToken()).slice(0, 22);
+    const res = c.html(turnstilePage(cfg.turnstile.siteKey, nonce));
+    res.headers.set("x-cap-nonce", nonce);
+    return res;
+  });
+
+  app.get(EMAIL_PATH, async (c) => {
+    const cfg = loadConfig(c.env);
+    const t = c.req.query("t");
+    const ok = cfg.verifyEmail ? await findByToken(c.env, t) : null;
+    if (!ok) return c.html(expired(), 404);
+    return c.html(
+      page(
+        "Confirm email",
+        `<h1>${cfg.appName}</h1>` +
+          msg("Press the button to confirm your email address.", "ボタンを押すと、メールアドレスの確認が済みます。") +
+          `<form method="post" action="${EMAIL_PATH}"><input type="hidden" name="t" value="${t}"><button type="submit">Confirm / 確認する</button></form>`,
+      ),
+    );
+  });
+
+  app.post(EMAIL_PATH, async (c) => {
+    const cfg = loadConfig(c.env);
+    const form = await c.req.parseBody().catch(() => ({}) as Record<string, unknown>);
+    const t = typeof form["t"] === "string" ? (form["t"] as string) : undefined;
+    const row = cfg.verifyEmail ? await findByToken(c.env, t) : null;
+    if (!row) return c.html(expired(), 404);
+    await c.env.DB.prepare(
+      "UPDATE account SET email_verified_at = ?, email_token_hash = NULL WHERE id = ? AND email_token_hash IS NOT NULL AND email_verified_at IS NULL",
+    )
+      .bind(Date.now(), row.id)
+      .run();
+    await audit(c, row.id, "email_verified");
+    return c.html(
+      page("Confirmed", "<h1>Confirmed</h1>" + msg("Your email address is confirmed. You can close this page.", "メールアドレスを確認しました。このページは閉じてかまいません。")),
+    );
+  });
+}

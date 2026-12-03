@@ -1,0 +1,21 @@
+{
+  "name": "@cap/web",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "i18n": "node scripts/i18n-check.mjs",
+    "e2e": "node scripts/i18n-check.mjs --strict && node scripts/build.mjs && node test/e2e.mjs && node test/e2e-hosted.mjs && node test/a11y.mjs && node test/offline.mjs && node test/i18n.mjs",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@cap/core": "*",
+    "jsqr": "^1.4.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "qrcode": "^1.5.4"
+  }
+}

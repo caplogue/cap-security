@@ -1,0 +1,93 @@
+// ---------- auto-lock ----------
+
+import { applySync, itemKey } from "@cap/core";
+import { AUTO_LOCK_MS } from "../config.ts";
+import { client, items, state, trash } from "./state.ts";
+import { keepOfflineCopy, renderOffline } from "./offline.ts";
+import { renderAuth, renderLocked } from "./screens.ts";
+
+export let lockTimer: ReturnType<typeof setTimeout> | undefined;
+let lastReset = 0;
+
+export function armAutoLock() {
+  clearTimeout(lockTimer);
+  lastReset = Date.now();
+  lockTimer = setTimeout(() => lockVault("Locked after 15 minutes without activity."), AUTO_LOCK_MS);
+}
+export function disarmAutoLock() {
+  clearTimeout(lockTimer);
+  lockTimer = undefined;
+}
+for (const ev of ["pointerdown", "keydown", "touchstart"]) {
+  addEventListener(
+    ev,
+    () => {
+      // Re-arm at most every few seconds; only while unlocked.
+      if (lockTimer !== undefined && Date.now() - lastReset > 5000) armAutoLock();
+    },
+    { passive: true, capture: true },
+  );
+}
+
+export function lockVault(reason = "") {
+  disarmAutoLock();
+  const wasOffline = client.isOffline;
+  client.lock();
+  items.clear();
+  trash.clear();
+  unreadable.clear();
+  emergencyVaults.clear();
+  state.cursors = {};
+  state.query = "";
+  if (wasOffline) void renderOffline(reason);
+  else if (client.token) renderLocked(reason);
+  else renderAuth("signin", reason);
+}
+
+export async function signOut() {
+  disarmAutoLock();
+  try {
+    await client.logout();
+  } catch {
+    client.token = null;
+    client.lock();
+  }
+  items.clear();
+  trash.clear();
+  emergencyVaults.clear();
+  state.cursors = {};
+  state.query = "";
+  renderAuth("signin");
+}
+
+/** Forgets items of vaults this account no longer belongs to (removed from a shared vault). */
+function dropUnknownVaults() {
+  const known = new Set(client.vaults().map((v) => v.id));
+  for (const [k, it] of items) if (!known.has(it.vault_id)) items.delete(k);
+  for (const [k, it] of trash) if (!known.has(it.vault_id)) trash.delete(k);
+}
+
+/** Vault ids opened through emergency access (another account's personal vault). */
+export const emergencyVaults = new Set<string>();
+
+/** Items the server holds but this device could not decrypt ("<vault id>/<item id>"). */
+export const unreadable = new Set<string>();
+
+export async function load(full: boolean) {
+  const r = await client.sync(full ? {} : state.cursors);
+  // keyed by (vault, id): an item id alone could be reused by a co-member of a shared vault.
+  // Emergency vaults are shown only in Security → Emergency access.
+  applySync(items, r.items, (v) => emergencyVaults.has(v));
+  if (full) trash.clear();
+  for (const it of r.items) {
+    if (emergencyVaults.has(it.vault_id)) continue;
+    if (it.trashed && it.body) trash.set(itemKey(it), it);
+    else trash.delete(itemKey(it));
+  }
+  dropUnknownVaults();
+  if (full) unreadable.clear();
+  for (const it of r.items) unreadable.delete(itemKey(it));
+  for (const u of r.unreadable) if (!emergencyVaults.has(u.vault_id)) unreadable.add(itemKey(u));
+  state.cursors = r.cursors;
+  void keepOfflineCopy();
+}

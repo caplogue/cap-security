@@ -1,0 +1,7 @@
+App/web/
+build/
+.build/
+.swiftpm/
+*.xcodeproj/
+DerivedData/
+Package.resolved

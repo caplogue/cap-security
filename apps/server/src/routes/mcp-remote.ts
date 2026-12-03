@@ -1,0 +1,54 @@
+// ---------- remote MCP endpoint (Streamable HTTP, JSON responses only) ----------
+
+import { type Hono } from "hono";
+import { utf8 } from "@cap/core/encoding";
+import { POLICY } from "../config.ts";
+import { handleRpc, MCP_PROTOCOL_VERSIONS, MCP_TOKEN_RE } from "../mcp.ts";
+import { sha256Hex } from "../util.ts";
+import { type App, audit, ipOf, isLimited, overLimit, recordFailure, unauthorized } from "../http.ts";
+
+export function mcpRemoteRoutes(app: Hono<App>) {
+  app.post("/mcp", async (c) => {
+    const cfg = c.get("cfg");
+    // DNS-rebinding guard from the MCP spec: a page on another origin must not drive this.
+    const origin = c.req.header("origin");
+    if (origin && origin !== new URL(cfg.publicOrigin || c.req.url).origin) return c.json({ error: "forbidden origin" }, 403);
+    const ip = ipOf(c);
+    const now = Date.now();
+    const failKeys: [string, number][] = [
+      [`mcpfail:${ip}`, POLICY.mcpAuthFailMaxPerIp],
+      [`ip:${ip}`, POLICY.loginMaxPerIp],
+    ];
+    if (await isLimited(c.env.DB, failKeys, now)) return c.json({ error: "too many attempts" }, 429);
+    const token = /^Bearer (\S{1,128})$/.exec(c.req.header("authorization") ?? "")?.[1] ?? "";
+    const tokenHash = MCP_TOKEN_RE.test(token) ? await sha256Hex(utf8(token)) : null;
+    const row = tokenHash
+      ? await c.env.DB.prepare("SELECT t.id, t.account_id, t.last_used_at FROM mcp_token t JOIN account a ON a.id = t.account_id WHERE t.token_hash = ? AND a.disabled_at IS NULL")
+          .bind(tokenHash)
+          .first<{ id: string; account_id: string; last_used_at: number | null }>()
+      : null;
+    if (!row) {
+      await recordFailure(c.env.DB, failKeys, now);
+      return unauthorized(c, { "WWW-Authenticate": 'Bearer realm="mcp"' });
+    }
+    if (await overLimit(c, `mcp:${row.id}`, POLICY.mcpMaxPerToken)) return c.json({ error: "too many requests" }, 429);
+    const pv = c.req.header("mcp-protocol-version");
+    if (pv && !(MCP_PROTOCOL_VERSIONS as readonly string[]).includes(pv)) return c.json({ error: "unsupported MCP-Protocol-Version" }, 400);
+    if (!row.last_used_at || now - row.last_used_at > POLICY.sessionTouchMs) {
+      await c.env.DB.prepare("UPDATE mcp_token SET last_used_at = ? WHERE id = ?").bind(now, row.id).run();
+    }
+    let msg: unknown;
+    try {
+      msg = await c.req.json();
+    } catch {
+      return c.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } }, 400);
+    }
+    const out = await handleRpc({ db: c.env.DB, accountId: row.account_id, appName: cfg.appName, aliasDomain: cfg.aliasDomain, aliasRouting: cfg.aliasRouting }, msg);
+    if (!out) return c.body(null, 202);
+    if ((msg as { method?: unknown } | null)?.method === "tools/call") await audit(c, row.account_id, "mcp_tool_call");
+    return c.json(out);
+  });
+
+  // No server-initiated stream and no MCP session to end.
+  app.on(["GET", "DELETE"], "/mcp", (c) => c.json({ error: "method not allowed" }, 405, { Allow: "POST" }));
+}

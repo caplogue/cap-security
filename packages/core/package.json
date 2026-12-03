@@ -1,0 +1,23 @@
+{
+  "name": "@cap/core",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "GPL-3.0-only",
+  "exports": {
+    ".": "./src/index.ts",
+    "./params": "./src/params.ts",
+    "./encoding": "./src/encoding.ts",
+    "./alias": "./src/alias.ts",
+    "./leak": "./src/leak.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "hash-wasm": "^4.13.0"
+  },
+  "devDependencies": {
+    "@simplewebauthn/server": "^14.1.0"
+  }
+}

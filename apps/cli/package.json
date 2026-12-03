@@ -1,0 +1,17 @@
+{
+  "name": "@cap/cli",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "GPL-3.0-only",
+  "bin": {
+    "cap": "./src/cap.ts"
+  },
+  "scripts": {
+    "cap": "node src/cap.ts",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@cap/core": "*"
+  }
+}

@@ -1,0 +1,12 @@
+node_modules/
+.wrangler/
+dist/
+.dev.vars
+*.log
+
+# operator-local deployment configs (never published)
+wrangler.dev.jsonc
+wrangler.*.local.jsonc
+.smoke/
+apps/desktop/web/
+apps/desktop/release/

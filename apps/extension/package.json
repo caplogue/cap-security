@@ -1,0 +1,19 @@
+{
+  "name": "@cap/extension",
+  "version": "0.8.0",
+  "type": "module",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json",
+    "e2e": "node scripts/build.mjs && node test/forms-browser.mjs"
+  },
+  "dependencies": {
+    "@cap/core": "*"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

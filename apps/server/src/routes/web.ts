@@ -1,0 +1,64 @@
+// ---------- web vault (static assets, served through the Worker so the headers above apply) ----------
+
+import { type Hono } from "hono";
+import { type App, isApiPath } from "../http.ts";
+
+const DAY = 864e5;
+/** How far ahead Expires is set. It is written on every request, so it never lapses while the server runs. */
+export const SECURITY_TXT_DAYS = 180;
+const okUri = (v: string | undefined, schemes: string[]) => {
+  if (!v || /[\r\n]/.test(v)) return null;
+  try {
+    return schemes.includes(new URL(v).protocol) ? v : null;
+  } catch {
+    return null;
+  }
+};
+
+/** RFC 9116. Only when the operator says where reports go: a self-hosted server must not send them to us. */
+export function securityTxt(env: { SECURITY_CONTACT?: string; SECURITY_POLICY?: string }, requestUrl: string, origin: string, now = Date.now()): string | null {
+  const contact = okUri(env.SECURITY_CONTACT, ["mailto:", "https:"]);
+  if (!contact) return null;
+  const policy = okUri(env.SECURITY_POLICY, ["https:"]);
+  const expires = new Date(Math.floor((now + SECURITY_TXT_DAYS * DAY) / DAY) * DAY).toISOString().replace(".000Z", "Z");
+  const lines = [
+    `Contact: ${contact}`,
+    `Expires: ${expires}`,
+    "Preferred-Languages: en, ja",
+    `Canonical: ${new URL("/.well-known/security.txt", origin || requestUrl).toString()}`,
+  ];
+  if (policy) lines.push(`Policy: ${policy}`);
+  return lines.join("\n") + "\n";
+}
+
+/**
+ * Apple's associated-domains file, so the operator's own iOS app (apps/ios) can use this server's
+ * passkeys (webcredentials). Only the app IDs the operator names: "TEAMID.bundle.id", comma-separated.
+ */
+export function appleAppSiteAssociation(env: { APPLE_APP_IDS?: string }): string | null {
+  const ids = (env.APPLE_APP_IDS ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (!ids.length || ids.some((id) => !/^[A-Z0-9]{10}\.[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/.test(id))) return null;
+  return JSON.stringify({ webcredentials: { apps: [...new Set(ids)] } });
+}
+
+export function webRoutes(app: Hono<App>) {
+  app.on(["GET", "HEAD"], ["/.well-known/apple-app-site-association", "/apple-app-site-association"], (c) => {
+    const body = appleAppSiteAssociation(c.env);
+    if (!body) return c.json({ error: "not found" }, 404);
+    return c.body(body, 200, { "content-type": "application/json" });
+  });
+  app.on(["GET", "HEAD"], ["/.well-known/security.txt", "/security.txt"], (c) => {
+    const txt = securityTxt(c.env, c.req.url, c.env.PUBLIC_ORIGIN ?? "");
+    if (!txt) return c.json({ error: "not found" }, 404);
+    if (c.req.path === "/security.txt") return c.redirect("/.well-known/security.txt", 301);
+    return c.body(txt, 200, { "content-type": "text/plain; charset=utf-8" });
+  });
+  app.on(["GET", "HEAD"], "*", async (c) => {
+    if (isApiPath(c.req.path) || !c.env.ASSETS) return c.json({ error: "not found" }, 404);
+    const r = await c.env.ASSETS.fetch(c.req.raw);
+    return new Response(r.body, r); // copy so the header middleware can modify it
+  });
+}

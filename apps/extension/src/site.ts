@@ -1,0 +1,170 @@
+// Which items belong to a page, and which frame of a tab may receive a fill.
+// Pure functions, no browser APIs: tested in test/site.test.ts.
+//
+// The unit of trust is the registrable domain ("eTLD+1", core's leak.ts):
+// `login.example.com` and `www.example.com` share credentials, while
+// `example.com.evil.test`, `examp1e.com` or `example-login.com` never match
+// `example.com`. Hosting platforms where every subdomain has a different owner
+// (`*.github.io`, `*.pages.dev`, ...) are treated as public suffixes by
+// leak.ts, so two sites on one platform never share credentials.
+import { registrableDomain } from "@cap/core";
+
+const IPV4_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+
+function isLoopback(host: string): boolean {
+  return host === "localhost" || host === "[::1]" || /^127\.\d+\.\d+\.\d+$/.test(host);
+}
+
+/**
+ * The matching key of a page URL or an item URL: its registrable domain, or
+ * the exact host for IP addresses and `localhost` (an IP has no registrable
+ * domain; `10.0.0.1` and `10.0.0.2` are different machines). Bare hosts
+ * (`example.com`) are accepted for item URLs. Null for anything that is not
+ * http(s) or has no usable host.
+ */
+export function siteKey(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const s = url.trim();
+  if (!s) return null;
+  let u: URL;
+  try {
+    u = new URL(/^[a-z][a-z0-9+.-]*:/i.test(s) ? s : `https://${s}`);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+  const host = u.hostname.toLowerCase();
+  if (!host) return null;
+  if (isLoopback(host) || IPV4_RE.test(host) || host.startsWith("[")) return host;
+  return registrableDomain(host);
+}
+
+/**
+ * A page may receive a fill only over https, or plain http on this machine
+ * (development). A password is never typed into a page an on-path attacker
+ * can read or rewrite.
+ */
+export function isFillableOrigin(url: string | null | undefined): boolean {
+  if (!url) return false;
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  if (u.protocol === "https:") return true;
+  return u.protocol === "http:" && isLoopback(u.hostname);
+}
+
+/** True when an item with `itemUrl` may be used on a page at `pageUrl`. */
+export function siteMatches(itemUrl: string | null | undefined, pageUrl: string | null | undefined): boolean {
+  const a = siteKey(itemUrl);
+  return a !== null && a === siteKey(pageUrl);
+}
+
+export interface Matchable {
+  id: string;
+  body: { title?: string; url?: string; username?: string; favorite?: boolean } | null;
+  updated_at: number;
+}
+
+/** Items whose site is the page's site, most recently changed first. */
+export function itemsForPage<T extends Matchable>(items: Iterable<T>, pageUrl: string | null | undefined): T[] {
+  const key = siteKey(pageUrl);
+  if (!key) return [];
+  return [...items]
+    .filter((it) => it.body && siteKey(it.body.url) === key)
+    .sort((a, b) => b.updated_at - a.updated_at || a.id.localeCompare(b.id));
+}
+
+/** Free-text search over title, username and site (decrypted, in memory only). */
+export function searchItems<T extends Matchable>(items: Iterable<T>, query: string): T[] {
+  const q = query.trim().toLowerCase();
+  return [...items]
+    .filter((it) => {
+      if (!it.body) return false;
+      if (!q) return true;
+      const b = it.body;
+      return [b.title, b.username, b.url].some((v) => typeof v === "string" && v.toLowerCase().includes(q));
+    })
+    // v0.31: favorites first, then by title
+    .sort(
+      (a, b) =>
+        Number(b.body!.favorite === true) - Number(a.body!.favorite === true) ||
+        String(a.body!.title ?? "").localeCompare(String(b.body!.title ?? "")) ||
+        a.id.localeCompare(b.id),
+    );
+}
+
+/** What the probe reports for one frame of the tab (see content.ts → probe). */
+export interface FrameReport {
+  frameId: number;
+  /** `location.href` of the frame, read in the extension's isolated world */
+  url: string;
+  /** frame is the top-level document */
+  top: boolean;
+  /** visible password fields */
+  passwords: number;
+  /** visible username-like fields */
+  usernames: number;
+  /** visible one-time-code fields (two-step sign-in) */
+  codes?: number;
+}
+
+export type FrameChoice = { ok: true; frameId: number; url: string } | { ok: false; reason: string };
+
+/**
+ * Picks the one frame of a tab that may receive a fill for an item.
+ *
+ * - The tab's top-level URL (from the browser, not from the page) must be a
+ *   fillable origin whose site is the item's site. A matching iframe inside a
+ *   page of another site is refused too: the outer page could be framing a
+ *   real login form to collect what is typed into it.
+ * - Frame 0 must report the same origin the browser gave for the tab.
+ * - Candidate frames: fillable origin, same site as the item, at least one
+ *   visible field. Cross-origin iframes of another site are never candidates.
+ * - Prefer frames with a visible password field, then the top frame.
+ */
+export function chooseFillFrame(
+  itemUrl: string | null | undefined,
+  tabUrl: string | null | undefined,
+  frames: readonly FrameReport[],
+  kind: "login" | "code" = "login",
+): FrameChoice {
+  const site = siteKey(itemUrl);
+  if (!site) return { ok: false, reason: "the item has no website" };
+  if (!tabUrl || !isFillableOrigin(tabUrl)) return { ok: false, reason: "this page is not served over https" };
+  if (siteKey(tabUrl) !== site) return { ok: false, reason: "this item belongs to a different site" };
+  const top = frames.find((f) => f.frameId === 0);
+  if (top && originOf(top.url) !== originOf(tabUrl)) return { ok: false, reason: "the page changed; try again" };
+  const candidates = frames.filter(
+    (f) =>
+      isFillableOrigin(f.url) &&
+      siteKey(f.url) === site &&
+      (kind === "code" ? (f.codes ?? 0) > 0 : f.passwords + f.usernames > 0) &&
+      (f.frameId === 0) === f.top,
+  );
+  if (!candidates.length) return { ok: false, reason: kind === "code" ? "no visible code field on this page" : "no visible login form on this page" };
+  candidates.sort((a, b) => Number(b.passwords > 0) - Number(a.passwords > 0) || Number(b.top) - Number(a.top) || a.frameId - b.frameId);
+  const c = candidates[0]!;
+  return { ok: true, frameId: c.frameId, url: c.url };
+}
+
+/** The origin a fill is bound to; the injected filler refuses any other. */
+export function originOf(url: string): string | null {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The host permission to request for the instance: scheme and host, any path.
+ * Match patterns ignore the port, so `http://localhost:8787` becomes
+ * `http://localhost/*`.
+ */
+export function hostPattern(serverUrl: string): string {
+  const u = new URL(serverUrl);
+  return `${u.protocol}//${u.hostname}/*`;
+}

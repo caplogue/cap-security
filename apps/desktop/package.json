@@ -1,0 +1,76 @@
+{
+  "name": "@cap/desktop",
+  "productName": "CAP SECURITY",
+  "version": "0.39.0",
+  "description": "CAP SECURITY password manager for Windows, macOS and Linux",
+  "author": "CAPLOGUE",
+  "homepage": "https://github.com/caplogue/cap-security",
+  "type": "module",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "main": "src/main.mjs",
+  "scripts": {
+    "web": "node scripts/copy-web.mjs",
+    "start": "node scripts/copy-web.mjs && electron .",
+    "test": "vitest run",
+    "e2e": "node scripts/copy-web.mjs --test && node test/desktop.mjs",
+    "dist": "node scripts/copy-web.mjs && electron-builder",
+    "linux": "bash scripts/linux.sh"
+  },
+  "build": {
+    "appId": "com.caplogue.capsecurity",
+    "productName": "CAP SECURITY",
+    "files": [
+      "src/**",
+      "web/**",
+      "package.json",
+      "LICENSE"
+    ],
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "asar": true,
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "icon": "web/icon-512.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "category": "public.app-category.productivity",
+      "icon": "web/icon-512.png",
+      "hardenedRuntime": true
+    },
+    "linux": {
+      "executableName": "cap-security",
+      "syncDesktopName": true,
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Utility",
+      "icon": "web/icon-512.png",
+      "maintainer": "CAP SECURITY",
+      "artifactName": "cap-security-${version}-${arch}.${ext}"
+    },
+    "deb": {
+      "packageName": "cap-security"
+    }
+  },
+  "devDependencies": {
+    "electron": "45.6.0",
+    "electron-builder": "^26.18.0"
+  },
+  "desktopName": "cap-security.desktop"
+}

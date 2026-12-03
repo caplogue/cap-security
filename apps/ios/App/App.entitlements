@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- passkeys and saved passwords of the vault's server (CAP_VAULT_HOST, set in project.yml or at build time) -->
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<string>webcredentials:$(CAP_VAULT_HOST)</string>
+	</array>
+</dict>
+</plist>

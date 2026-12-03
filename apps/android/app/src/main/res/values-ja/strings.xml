@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CAP SECURITY</string>
+    <string name="broken">この CAP SECURITY は中身が壊れているため、金庫を開きません。入手したところからアプリを入れ直してください。</string>
+</resources>

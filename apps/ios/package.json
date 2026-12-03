@@ -1,0 +1,12 @@
+{
+  "name": "@cap/ios",
+  "version": "0.40.0",
+  "description": "CAP SECURITY password manager for iOS",
+  "type": "module",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "web": "node scripts/copy-web.mjs",
+    "e2e": "node scripts/copy-web.mjs --test 8798 && node test/webkit.mjs"
+  }
+}

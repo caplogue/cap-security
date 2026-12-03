@@ -1,0 +1,57 @@
+// The open edition: everything a person or a company needs to run their own vault.
+// No plans, no limits beyond POLICY, no billing. src/edition.ts chooses the edition;
+// the hosted service plugs its own in at the same seams (the Edition interface).
+import type { Hono } from "hono";
+import { type Config, type Env, POLICY } from "./config.ts";
+import { type App, requireSession } from "./http.ts";
+import { countOf } from "./attachments.ts";
+
+/** 402/413 answers about adding a file; null = allowed. */
+export type AddCheck =
+  | null
+  | { status: 402; body: { error: string; [k: string]: unknown } }
+  | { status: 413; body: { error: "file too large"; max_bytes: number } };
+
+export interface AttachRule {
+  /** the answer for one more file of `size` bytes when the uploader already has `count` (count is 0 when !counted) */
+  verdict(size: number, count: number, acceptCharge: boolean): AddCheck;
+  /** how many files the uploader may hold after this upload (the INSERT's ceiling) */
+  ceiling(acceptCharge: boolean): number;
+  /** false = the rule never looks at the count, so it is not read */
+  counted: boolean;
+}
+
+export interface Edition {
+  /** null = one more is allowed; otherwise the 402 body. `current` is the count before the addition. */
+  overLimit(db: D1Database, cfg: Config, accountId: string, key: "sharedVaultMembers", current: number): Promise<Record<string, unknown> | null>;
+  attachRule(db: D1Database, cfg: Config, accountId: string): Promise<AttachRule>;
+  /** true = users may add their own alias domains here (rows in user_domain) */
+  userDomains(cfg: Config): boolean;
+  /** extra routes (GET /api/plan at least) */
+  routes(app: Hono<App>): void;
+  /** daily cron work of the edition */
+  scheduled(env: Env, cfg: Config, ctx: ExecutionContext): void;
+}
+
+const NO_LIMIT: AttachRule = { verdict: () => null, ceiling: () => Number.MAX_SAFE_INTEGER, counted: false };
+
+/** GET /api/plan of a server without plans: Infinity serializes as null (no limit). */
+export async function selfPlan(db: D1Database, files: boolean, accountId: string) {
+  return {
+    cloud: false,
+    domains: false,
+    plan: "self",
+    limits: { sharedVaultMembers: POLICY.maxVaultMembers, customDomains: 0, attachments: null, attachmentBytes: null },
+    attachments: files ? { count: await countOf(db, accountId), included: null, extra_jpy_per_month: null } : null,
+  };
+}
+
+export const selfEdition: Edition = {
+  overLimit: async () => null,
+  attachRule: async () => NO_LIMIT,
+  userDomains: () => false,
+  routes(app) {
+    app.get("/api/plan", requireSession, async (c) => c.json(await selfPlan(c.env.DB, !!c.env.FILES, c.get("session").accountId)));
+  },
+  scheduled: () => {},
+};

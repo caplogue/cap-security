@@ -1,0 +1,57 @@
+// CAP SECURITY Worker configuration.
+// Every deployment-specific value lives here (vars) or in a secret.
+// src/config.ts is the only code that reads them.
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "cap-security",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  // Your own domain (must be a zone in the same Cloudflare account). Wrangler
+  // creates the DNS record and certificate. Keep PUBLIC_ORIGIN below in step.
+  // "routes": [{ "pattern": "vault.example.com", "custom_domain": true }],
+
+  "vars": {
+    // Display name.
+    "APP_NAME": "CAP SECURITY",
+    // Your instance URL, e.g. "https://vault.example.com".
+    "PUBLIC_ORIGIN": "",
+    // /.well-known/security.txt. A self-hosted copy: put your own address here, or remove it (no file).
+    "SECURITY_CONTACT": "",
+    "SECURITY_POLICY": "",
+    // Domain for per-site email aliases (empty = feature off, v0.3).
+    "ALIAS_DOMAIN": "",
+    // Optional central leak feed (empty = off, v0.9).
+    "CENTER_URL": "",
+    // "open" | "invite" | "closed". Set to "closed" after creating your account,
+    // or to "invite" and hand out one-time codes (needs the ADMIN_TOKEN secret).
+    "SIGNUP": "invite"
+  },
+  // Secret, set once: `npx wrangler secret put PEPPER` (32+ random characters).
+  // Optional secret: `npx wrangler secret put ADMIN_TOKEN` (32+ characters) turns on
+  // /api/admin/invites (see README, "Invite-only signup"). Unset = admin API off.
+  // Daily 03:00 JST: housekeeping of the edition in use (src/edition.ts).
+  "triggers": { "crons": ["0 18 * * *"] },
+
+  // The web vault (apps/web, built into apps/web/dist by `npm run build -w @cap/web`).
+  // run_worker_first: every request goes through the Worker so security headers
+  // (strict CSP, HSTS, no-store) apply to the static files too.
+  "assets": {
+    "directory": "../web/dist",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+
+  // Encrypted file attachments (v0.13; src/attachments.ts). Create once:
+  // `npx wrangler r2 bucket create cap-security-files`. Remove this block to turn attachments off.
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "cap-security-files" }],
+
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "cap-security",
+      // Replace with the id printed by `npx wrangler d1 create cap-security`.
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ]
+}

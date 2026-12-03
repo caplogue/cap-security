@@ -1,0 +1,453 @@
+// CAP SECURITY local MCP server: the only place an AI can touch decrypted data.
+//
+// - The vault starts locked. `unlock` never takes the master password; the user
+//   types it on a local confirmation page (see confirm.ts).
+// - Default output is metadata only. Secrets leave only through `fill` (clipboard)
+//   or `reveal` (needs the master password again for that exact item, audited).
+// - Items marked ai:never are invisible to every tool.
+// - Auto-lock after 15 minutes without vault use, and on `lock`.
+import { appendFileSync, mkdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { type ItemBody, generatePassword, newId, totpCode } from "@cap/core";
+import { z } from "zod";
+import { type Clipboard, systemClipboard } from "./clipboard.ts";
+import { ConfirmBroker, type Pending, type TestConfirmHook } from "./confirm.ts";
+import {
+  DISCLOSABLE_FIELDS,
+  type DisclosableField,
+  SECRET_FIELDS,
+  type Session,
+  UserError,
+  Vault,
+  isAiNever,
+  metaOf,
+} from "./vault.ts";
+
+export const VERSION = "0.1.0";
+const APP = "CAP SECURITY";
+
+export interface CapMcpOptions {
+  /** Returns the CLI session ({server, email, token}); read on each use, so `cap login` works while running. */
+  loadSession: () => Session | null;
+  /** Directory for audit.log. Default ~/.cap */
+  capDir?: string;
+  /** Clock (ms). Default Date.now — tests inject one to check the idle lock. */
+  now?: () => number;
+  /** Idle time before the vault locks. Default 15 min. */
+  idleMs?: number;
+  clipboard?: Clipboard;
+  /** Clipboard is cleared this long after `fill`. Default 30 s. */
+  clipboardClearMs?: number;
+  /** Open the confirmation page in the default browser. Default false. */
+  openBrowser?: boolean;
+  /** How long `unlock` / `reveal` wait for the user before returning the page URL. Default 0. */
+  confirmWaitMs?: number;
+  /** Where to write operational messages (never secrets). Default: stderr. */
+  log?: (msg: string) => void;
+  /**
+   * TEST ONLY: answer confirmations in-process instead of the local page.
+   * There is deliberately no environment variable or tool argument for this.
+   */
+  testOnlyConfirm?: TestConfirmHook;
+}
+
+export interface CapMcp {
+  server: McpServer;
+  /** Lock, cancel pending confirmations, stop timers and the local page. */
+  close(): Promise<void>;
+}
+
+const text = (s: string, isError = false): CallToolResult => ({ content: [{ type: "text", text: s }], ...(isError ? { isError } : {}) });
+const json = (v: unknown): CallToolResult => text(JSON.stringify(v, null, 2));
+
+export function createCapMcp(opts: CapMcpOptions): CapMcp {
+  const now = opts.now ?? Date.now;
+  const idleMs = opts.idleMs ?? 15 * 60_000;
+  const capDir = opts.capDir ?? join(homedir(), ".cap");
+  const clipboard = opts.clipboard ?? systemClipboard;
+  const clearMs = opts.clipboardClearMs ?? 30_000;
+  const waitMs = opts.confirmWaitMs ?? 0;
+  const log = opts.log ?? ((m: string) => process.stderr.write(m + "\n"));
+  const broker = new ConfirmBroker({
+    appName: APP,
+    now,
+    openBrowser: opts.openBrowser ?? false,
+    log,
+    ...(opts.testOnlyConfirm ? { testOnlyConfirm: opts.testOnlyConfirm } : {}),
+  });
+
+  let vault: Vault | null = null;
+  const timers = new Set<NodeJS.Timeout>();
+
+  function getVault(): Vault {
+    const s = opts.loadSession();
+    if (!s) {
+      vault?.lock();
+      vault = null;
+      throw new UserError("not logged in: run `cap login <email>` in a terminal first");
+    }
+    if (!vault || vault.server !== s.server || vault.email !== s.email) {
+      vault?.lock();
+      broker.clear();
+      vault = new Vault(s, now, idleMs);
+    }
+    return vault;
+  }
+
+  function lockAll() {
+    vault?.lock();
+    broker.clear();
+  }
+
+  // Background idle check (lazy checks on every call cover the injected-clock case).
+  const idleTimer = setInterval(() => {
+    if (vault?.checkIdle()) {
+      broker.clear();
+      log(`${APP}: vault locked after ${Math.round(idleMs / 60_000)} min idle`);
+    }
+  }, 30_000);
+  idleTimer.unref();
+
+  /** Secret strings currently known, used to scrub anything that is not an approved disclosure. */
+  async function knownSecrets(): Promise<string[]> {
+    if (!vault?.unlocked) return [];
+    const out: string[] = [];
+    for (const it of await vault.all().catch(() => [])) {
+      for (const f of SECRET_FIELDS) {
+        const v = it.body?.[f];
+        if (typeof v === "string" && v.length >= 6) out.push(v);
+      }
+    }
+    return out;
+  }
+
+  async function scrub(r: CallToolResult): Promise<CallToolResult> {
+    const secrets = await knownSecrets();
+    if (!secrets.length) return r;
+    return {
+      ...r,
+      content: r.content.map((c) => {
+        if (c.type !== "text") return c;
+        let t = c.text;
+        for (const s of secrets) {
+          for (const form of [s, JSON.stringify(s).slice(1, -1)]) if (t.includes(form)) t = t.split(form).join("[redacted]");
+        }
+        return { ...c, text: t };
+      }),
+    };
+  }
+
+  /**
+   * Common wrapper: idle check → handler → activity → scrub.
+   * `discloses` marks results that may carry an approved / newly generated secret.
+   */
+  function run<A>(handler: (a: A) => Promise<CallToolResult>, o: { activity?: boolean; discloses?: (a: A) => boolean } = {}) {
+    return async (a: A): Promise<CallToolResult> => {
+      if (vault?.checkIdle()) broker.clear();
+      try {
+        const r = await handler(a);
+        if (o.activity) vault?.touch();
+        return o.discloses?.(a) ? r : await scrub(r);
+      } catch (e) {
+        if (e instanceof UserError) return text(e.message, true);
+        // Unknown errors: do not echo internals that might carry data.
+        log(`${APP}: tool error: ${(e as Error).name}`);
+        return text("internal error", true);
+      }
+    };
+  }
+
+  async function waitFor(p: Pending) {
+    if (p.state !== "pending" || waitMs <= 0) return;
+    let t: NodeJS.Timeout | undefined;
+    await Promise.race([p.settled, new Promise<void>((r) => (t = setTimeout(r, waitMs)))]);
+    clearTimeout(t);
+  }
+
+  function audit(kind: string, itemId: string, field: string) {
+    mkdirSync(capDir, { recursive: true, mode: 0o700 });
+    appendFileSync(join(capDir, "audit.log"), `${new Date(now()).toISOString()}\t${kind}\titem=${itemId}\tfield=${field}\n`, {
+      mode: 0o600,
+    });
+  }
+
+  const server = new McpServer({ name: "cap-security", version: VERSION });
+
+  server.registerTool(
+    "status",
+    {
+      description: "Whether the password vault is unlocked, which account, and pending confirmations. Never returns secrets.",
+      inputSchema: {},
+      annotations: { readOnlyHint: true },
+    },
+    run(async () => {
+      const s = opts.loadSession();
+      if (!s) return json({ logged_in: false, unlocked: false, hint: "run `cap login <email>` in a terminal" });
+      const v = getVault();
+      const left = v.locksIn();
+      return json({
+        logged_in: true,
+        server: s.server,
+        email: s.email,
+        unlocked: v.unlocked,
+        auto_lock_minutes: Math.round(idleMs / 60_000),
+        ...(left !== null ? { locks_in_seconds: Math.ceil(left / 1000) } : {}),
+        pending_confirmations: broker.pending(),
+      });
+    }),
+  );
+
+  server.registerTool(
+    "unlock",
+    {
+      description:
+        "Ask the user to unlock the vault. The master password is NEVER passed through this tool: the user types it on a " +
+        "local confirmation page. If the result says pending, show the URL to the user and call `unlock` again after they confirm.",
+      inputSchema: {},
+    },
+    run(async () => {
+      const v = getVault();
+      const key = "unlock";
+      if (v.unlocked) {
+        broker.consume(key);
+        return text("unlocked");
+      }
+      let p = broker.find(key);
+      if (!p || p.state === "expired" || p.state === "denied" || p.state === "approved") {
+        broker.consume(key);
+        p = await broker.open(key, { kind: "unlock", email: v.email }, (pw) => v.tryUnlock(pw));
+      }
+      await waitFor(p);
+      if (v.unlocked) {
+        broker.consume(key);
+        return text("unlocked");
+      }
+      if (p.state === "denied") {
+        broker.consume(key);
+        return text("the user did not unlock the vault", true);
+      }
+      return json({
+        status: "pending",
+        message: "Ask the user to open this local page and enter their master password there, then call `unlock` again.",
+        url: p.url,
+      });
+    }),
+  );
+
+  server.registerTool(
+    "lock",
+    { description: "Lock the vault now and forget all keys in memory.", inputSchema: {} },
+    run(async () => {
+      lockAll();
+      return text("locked");
+    }),
+  );
+
+  server.registerTool(
+    "search",
+    {
+      description: "Search vault items by title, username or URL. Returns metadata only (no passwords, notes or TOTP).",
+      inputSchema: {
+        query: z.string().max(200).optional().describe("Case-insensitive text; empty lists everything"),
+        limit: z.number().int().min(1).max(200).optional(),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    run(
+      async ({ query, limit }: { query?: string | undefined; limit?: number | undefined }) => {
+        const q = (query ?? "").trim().toLowerCase();
+        const v = getVault();
+        const hits = (await v.visible())
+          .map((it) => metaOf(it, v.personalVaultId))
+          .filter((m) => !q || `${m.title} ${m.username ?? ""} ${m.url ?? ""}`.toLowerCase().includes(q))
+          .sort((a, b) => a.title.localeCompare(b.title));
+        const max = limit ?? 50;
+        return json({
+          total: hits.length,
+          items: hits.slice(0, max).map(({ id, title, username, url, updated }) => ({ id, title, username, url, updated })),
+        });
+      },
+      { activity: true },
+    ),
+  );
+
+  server.registerTool(
+    "get_meta",
+    {
+      description: "Metadata of one item: title, username, url, updated, has_password, tags. Never the password, notes or TOTP.",
+      inputSchema: { id: z.string().max(129) },
+      annotations: { readOnlyHint: true },
+    },
+    run(async ({ id }: { id: string }) => {
+      const v = getVault();
+      return json(metaOf(await v.get(id), v.personalVaultId));
+    }, { activity: true }),
+  );
+
+  const genShape = {
+    length: z.number().int().min(8).max(128).optional().describe("Default 20"),
+    lower: z.boolean().optional(),
+    upper: z.boolean().optional(),
+    digits: z.boolean().optional(),
+    symbols: z.boolean().optional(),
+  };
+  type GenArgs = { length?: number | undefined; lower?: boolean | undefined; upper?: boolean | undefined; digits?: boolean | undefined; symbols?: boolean | undefined };
+  const gen = (a: GenArgs) => {
+    try {
+      return generatePassword({
+        length: a.length ?? 20,
+        lower: a.lower ?? true,
+        upper: a.upper ?? true,
+        digits: a.digits ?? true,
+        symbols: a.symbols ?? true,
+      });
+    } catch (e) {
+      throw new UserError((e as Error).message);
+    }
+  };
+
+  server.registerTool(
+    "generate_password",
+    {
+      description: "Generate a new random password (not stored). Character classes default to all on.",
+      inputSchema: genShape,
+    },
+    run(async (a: GenArgs) => json({ password: gen(a) }), { discloses: () => true }),
+  );
+
+  server.registerTool(
+    "add_item",
+    {
+      description:
+        "Create a vault item with a freshly generated password. The password is generated inside this local process and " +
+        "is NOT returned unless return_password is true. Use `fill` to put it on the clipboard instead.",
+      inputSchema: {
+        title: z.string().min(1).max(200),
+        username: z.string().max(200).optional(),
+        url: z.string().max(2000).optional(),
+        tags: z.array(z.string().max(64)).max(20).optional(),
+        ...genShape,
+        return_password: z.boolean().optional(),
+      },
+    },
+    run(
+      async (a: GenArgs & { title: string; username?: string | undefined; url?: string | undefined; tags?: string[] | undefined; return_password?: boolean | undefined }) => {
+        const v = getVault();
+        const password = gen(a);
+        const body: ItemBody = { title: a.title, password };
+        if (a.username) body.username = a.username;
+        if (a.url) body.url = a.url;
+        if (a.tags?.length) body.tags = a.tags;
+        const id = newId();
+        await v.create(id, body);
+        return json({ id, title: a.title, password_generated: true, ...(a.return_password ? { password } : {}) });
+      },
+      { activity: true, discloses: (a) => a.return_password === true },
+    ),
+  );
+
+  const fieldSchema = z.enum(DISCLOSABLE_FIELDS).optional().describe("Default password. totp gives the current 6–8 digit code, never the TOTP secret");
+
+  /** The value handed out for a field. For "totp" that is the current code, never the secret. */
+  async function fieldValue(body: ItemBody, field: DisclosableField): Promise<string> {
+    const v = body[field];
+    if (typeof v !== "string" || v === "") throw new UserError(`this item has no ${field}`);
+    if (field !== "totp") return v;
+    try {
+      return (await totpCode(v)).code;
+    } catch {
+      throw new UserError("this item's TOTP secret is not valid");
+    }
+  }
+
+  server.registerTool(
+    "fill",
+    {
+      description: `Copy a field (default: password) of an item to the OS clipboard and clear it after ${Math.round(clearMs / 1000)} seconds. Returns only "copied".`,
+      inputSchema: { id: z.string().max(129), field: fieldSchema },
+    },
+    run(
+      async ({ id, field }: { id: string; field?: DisclosableField | undefined }) => {
+        const f = field ?? "password";
+        const value = await fieldValue((await getVault().get(id)).body!, f);
+        try {
+          await clipboard.write(value);
+        } catch {
+          throw new UserError("could not write to the clipboard");
+        }
+        const t = setTimeout(() => {
+          timers.delete(t);
+          clipboard.write("").catch(() => {});
+        }, clearMs);
+        t.unref();
+        timers.add(t);
+        return text("copied");
+      },
+      { activity: true },
+    ),
+  );
+
+  server.registerTool(
+    "reveal",
+    {
+      description:
+        "Return a secret field of one item to the assistant. Requires the user to approve THIS item on a local page by " +
+        "typing their master password; every reveal is audited. If pending, show the URL to the user and call `reveal` " +
+        "again with the same arguments after they approve. Prefer `fill` when the user only needs to paste the value.",
+      inputSchema: { id: z.string().max(129), field: fieldSchema },
+    },
+    run(
+      async ({ id, field }: { id: string; field?: DisclosableField | undefined }) => {
+        const v = getVault();
+        const f = field ?? "password";
+        const it = await v.get(id);
+        await fieldValue(it.body!, f); // fail early when there is nothing to reveal
+        const key = `reveal:${id}:${f}`;
+        let p = broker.find(key);
+        if (!p || p.state === "expired") {
+          p = await broker.open(
+            key,
+            { kind: "reveal", email: v.email, itemId: id, title: metaOf(it).title, field: f },
+            (pw) => v.checkPassword(pw),
+          );
+        }
+        await waitFor(p);
+        if (p.state === "approved") {
+          broker.consume(key);
+          // Re-read: the item may have changed or been marked ai:never while waiting.
+          const cur = await v.get(id);
+          if (isAiNever(cur.body!)) throw new UserError("item not found");
+          const value = await fieldValue(cur.body!, f);
+          audit("reveal", id, f);
+          return json({ id, field: f, value });
+        }
+        if (p.state === "denied") {
+          broker.consume(key);
+          audit("reveal_denied", id, f);
+          return text("the user denied this reveal; nothing was disclosed", true);
+        }
+        return json({
+          status: "pending",
+          message: "Ask the user to open this local page and approve with their master password, then call `reveal` again with the same arguments.",
+          url: p.url,
+        });
+      },
+      { activity: true, discloses: () => true },
+    ),
+  );
+
+  return {
+    server,
+    async close() {
+      clearInterval(idleTimer);
+      for (const t of timers) clearTimeout(t);
+      timers.clear();
+      lockAll();
+      await broker.close();
+      await server.close();
+    },
+  };
+}

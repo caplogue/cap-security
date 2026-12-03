@@ -1,0 +1,37 @@
+// CAP SECURITY for Android. No libraries beyond the Android SDK itself.
+plugins {
+    id "com.android.application"
+}
+
+def pkg = new groovy.json.JsonSlurper().parse(file("../package.json"))
+
+android {
+    namespace "com.caplogue.capsecurity"
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "com.caplogue.capsecurity"
+        minSdk 26
+        targetSdk 35
+        versionName pkg.version
+        // 0.37.0 -> 3700, 1.2.3 -> 1000203
+        versionCode pkg.version.tokenize(".").with { it[0].toInteger() * 1000000 + it[1].toInteger() * 100 + it[2].toInteger() }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    buildFeatures {
+        buildConfig true
+    }
+    androidResources {
+        // the vault's files are read as they are and checked byte for byte
+        noCompress += ["js", "css", "html", "json", "webmanifest", "svg", "ico", "png", "txt"]
+    }
+}

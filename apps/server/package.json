@@ -1,0 +1,27 @@
+{
+  "name": "@cap/server",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "build:web": "npm run build -w @cap/web",
+    "predev": "npm run build:web",
+    "dev": "wrangler dev",
+    "predeploy": "npm run build:web",
+    "migrate:local": "wrangler d1 migrations apply DB --local",
+    "deploy": "wrangler deploy",
+    "pretest": "npm run build:web",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@cap/core": "*",
+    "@simplewebauthn/server": "^14.1.0",
+    "hono": "^4.13.23"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261129.1",
+    "wrangler": "^4.169.1"
+  }
+}

@@ -1,0 +1,74 @@
+// Builds the static web vault into dist/ with Subresource Integrity hashes.
+// The output is deterministic: the same source gives the same files and the
+// same hashes, which are written to dist/build.json so anyone can compare a
+// running instance with their own build.
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+import { mdPath, renderHtml, renderMarkdown } from "../../../docs/comparison/render.mjs";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const dist = join(root, "dist");
+rmSync(dist, { recursive: true, force: true });
+mkdirSync(dist, { recursive: true });
+
+const out = await build({
+  entryPoints: [join(root, "src", "main.ts")],
+  bundle: true,
+  format: "esm",
+  target: "es2022",
+  minify: true,
+  legalComments: "none",
+  write: false,
+  charset: "utf8",
+});
+const js = out.outputFiles[0].contents;
+const css = readFileSync(join(root, "src", "style.css"));
+
+const sri = (b) => "sha384-" + createHash("sha384").update(b).digest("base64");
+const sha256 = (b) => createHash("sha256").update(b).digest("hex");
+
+const html = readFileSync(join(root, "src", "index.html"), "utf8")
+  .replace("%APP_JS_SRI%", sri(js))
+  .replace("%APP_CSS_SRI%", sri(css));
+
+// public comparison page, from the same data as docs/COMPARISON.md
+// (line endings aside: a Windows checkout turns the file into CRLF, which is not a change of content)
+const lf = (s) => s.replace(/\r\n/g, "\n");
+if (lf(readFileSync(mdPath, "utf8")) !== lf(renderMarkdown())) {
+  throw new Error("docs/COMPARISON.md is out of date with docs/comparison/data.json: run node docs/comparison/render.mjs");
+}
+const compare = renderHtml().replace("%APP_CSS_SRI%", sri(css));
+
+writeFileSync(join(dist, "app.js"), js);
+writeFileSync(join(dist, "compare.html"), compare);
+writeFileSync(join(dist, "app.css"), css);
+writeFileSync(join(dist, "index.html"), html);
+// icons: /favicon.ico is what browsers ask for on their own; the SVG is the sharp one
+const icoSrc = readFileSync(join(root, "src", "favicon.ico"));
+const svgSrc = readFileSync(join(root, "src", "favicon.svg"));
+writeFileSync(join(dist, "favicon.ico"), icoSrc);
+writeFileSync(join(dist, "favicon.svg"), svgSrc);
+// installable app (v0.17): web app manifest, icons, and the service worker that keeps the page offline
+const pwa = {};
+for (const f of ["manifest.webmanifest", "icon-192.png", "icon-512.png", "apple-touch-icon.png"]) {
+  pwa[f] = readFileSync(join(root, "src", f));
+  writeFileSync(join(dist, f), pwa[f]);
+}
+const shell = [html, js, css, icoSrc, svgSrc, ...Object.values(pwa)].map((b) => sha256(b)).join("");
+const sw = readFileSync(join(root, "src", "sw.js"), "utf8").replace("%BUILD%", sha256(shell).slice(0, 16));
+writeFileSync(join(dist, "sw.js"), sw);
+const manifest = {
+  "index.html": sha256(html),
+  "app.js": sha256(js),
+  "app.css": sha256(css),
+  "compare.html": sha256(compare),
+  "favicon.ico": sha256(icoSrc),
+  "favicon.svg": sha256(svgSrc),
+  ...Object.fromEntries(Object.entries(pwa).map(([f, b]) => [f, sha256(b)])),
+  "sw.js": sha256(sw),
+};
+writeFileSync(join(dist, "build.json"), JSON.stringify(manifest, null, 2) + "\n");
+console.log("web vault built:", manifest);

@@ -1,0 +1,576 @@
+{
+  "checked": "2026-12-01",
+  "review": "Checked once a year (next: 2027-12-01). Values come only from each vendor's own pages listed under Sources; anything those pages do not state is \"unconfirmed\", never a guess.",
+  "features": [
+    [
+      "totp",
+      "TOTP codes"
+    ],
+    [
+      "passkeys",
+      "Passkeys"
+    ],
+    [
+      "sharing",
+      "Sharing"
+    ],
+    [
+      "attachments",
+      "File attachments"
+    ],
+    [
+      "aliases",
+      "Email aliases"
+    ],
+    [
+      "selfhost",
+      "Self-hosting"
+    ],
+    [
+      "export",
+      "Export"
+    ],
+    [
+      "opensource",
+      "Open source"
+    ]
+  ],
+  "sources": {
+    "bw": [
+      "Bitwarden pricing",
+      "https://bitwarden.com/pricing/"
+    ],
+    "op": [
+      "1Password pricing",
+      "https://1password.com/pricing/password-manager"
+    ],
+    "pp": [
+      "Proton Pass pricing",
+      "https://proton.me/pass/pricing"
+    ],
+    "pps": [
+      "Proton Pass security",
+      "https://proton.me/pass/security"
+    ],
+    "dl": [
+      "Dashlane personal pricing",
+      "https://www.dashlane.com/pricing-personal"
+    ],
+    "kp": [
+      "Keeper personal pricing",
+      "https://www.keepersecurity.com/pricing/personal-and-family.html"
+    ],
+    "np": [
+      "NordPass plans",
+      "https://nordpass.com/plans/"
+    ],
+    "npk": [
+      "NordPass passkeys",
+      "https://nordpass.com/passkeys/"
+    ],
+    "npx": [
+      "NordPass Help Center: How to export passwords from NordPass",
+      "https://support.nordpass.com/hc/en-us/articles/360007646477-How-to-export-passwords-from-NordPass"
+    ],
+    "lp": [
+      "LastPass pricing",
+      "https://www.lastpass.com/pricing"
+    ]
+  },
+  "rows": [
+    {
+      "product": "CAP SECURITY",
+      "plan": "Self-hosted / cloud Free",
+      "price": "Free",
+      "cells": {
+        "totp": [
+          "yes",
+          "Free on every plan"
+        ],
+        "passkeys": [
+          "yes",
+          "Vault unlock and site passkeys (extension)"
+        ],
+        "sharing": [
+          "yes",
+          "Shared vaults; self-hosted: no member cap beyond the server limit"
+        ],
+        "attachments": [
+          "planned",
+          ""
+        ],
+        "aliases": [
+          "yes",
+          "Per-site alias shows which site leaked the address"
+        ],
+        "selfhost": [
+          "yes",
+          "Your own Cloudflare account"
+        ],
+        "export": [
+          "yes",
+          "Encrypted, JSON or CSV, always free"
+        ],
+        "opensource": [
+          "yes",
+          "AGPL-3.0 / GPL-3.0"
+        ]
+      }
+    },
+    {
+      "product": "Bitwarden",
+      "plan": "Free",
+      "price": "Free",
+      "src": "bw",
+      "cells": {
+        "totp": [
+          "no",
+          "Integrated authenticator is Premium"
+        ],
+        "passkeys": [
+          "yes",
+          "Passkey management and usage"
+        ],
+        "sharing": [
+          "limited",
+          "With one other user"
+        ],
+        "attachments": [
+          "no",
+          "Premium"
+        ],
+        "aliases": [
+          "yes",
+          "Email alias integration"
+        ],
+        "selfhost": [
+          "unconfirmed",
+          ""
+        ],
+        "export": [
+          "yes",
+          "Encrypted export"
+        ],
+        "opensource": [
+          "yes",
+          "Open source security"
+        ]
+      }
+    },
+    {
+      "product": "Bitwarden",
+      "plan": "Premium",
+      "price": "US$19.80/year",
+      "src": "bw",
+      "cells": {
+        "totp": [
+          "yes",
+          "Integrated authenticator"
+        ],
+        "passkeys": [
+          "yes",
+          ""
+        ],
+        "sharing": [
+          "limited",
+          "With one other user"
+        ],
+        "attachments": [
+          "yes",
+          "5 GB"
+        ],
+        "aliases": [
+          "yes",
+          ""
+        ],
+        "selfhost": [
+          "yes",
+          "Self-host options"
+        ],
+        "export": [
+          "yes",
+          "Encrypted export"
+        ],
+        "opensource": [
+          "yes",
+          ""
+        ]
+      }
+    },
+    {
+      "product": "1Password",
+      "plan": "Individual (no free plan; 14-day trial)",
+      "price": "US$3.99/month (US$2.99 first-year offer)",
+      "src": "op",
+      "cells": {
+        "totp": [
+          "unconfirmed",
+          "Listed with 2FA and passkeys, not per plan"
+        ],
+        "passkeys": [
+          "yes",
+          ""
+        ],
+        "sharing": [
+          "yes",
+          "Share items securely with anyone"
+        ],
+        "attachments": [
+          "yes",
+          "1 GB"
+        ],
+        "aliases": [
+          "unconfirmed",
+          ""
+        ],
+        "selfhost": [
+          "unconfirmed",
+          ""
+        ],
+        "export": [
+          "unconfirmed",
+          ""
+        ],
+        "opensource": [
+          "unconfirmed",
+          ""
+        ]
+      }
+    },
+    {
+      "product": "Proton Pass",
+      "plan": "Free",
+      "price": "Free",
+      "src": "pp",
+      "cells": {
+        "totp": [
+          "no",
+          "Not included"
+        ],
+        "passkeys": [
+          "yes",
+          ""
+        ],
+        "sharing": [
+          "limited",
+          "Vault with up to 2 others; no single-item sharing"
+        ],
+        "attachments": [
+          "no",
+          "Not included"
+        ],
+        "aliases": [
+          "limited",
+          "10 aliases"
+        ],
+        "selfhost": [
+          "unconfirmed",
+          ""
+        ],
+        "export": [
+          "unconfirmed",
+          ""
+        ],
+        "opensource": [
+          "yes",
+          "All Proton Pass apps are open source",
+          "pps"
+        ]
+      }
+    },
+    {
+      "product": "Proton Pass",
+      "plan": "Pass Plus",
+      "price": "US$35.88 first 12 months",
+      "src": "pp",
+      "cells": {
+        "totp": [
+          "yes",
+          "Built-in 2FA authenticator"
+        ],
+        "passkeys": [
+          "yes",
+          ""
+        ],
+        "sharing": [
+          "yes",
+          "Vault with up to 10 others; items"
+        ],
+        "attachments": [
+          "yes",
+          ""
+        ],
+        "aliases": [
+          "yes",
+          "Unlimited"
+        ],
+        "selfhost": [
+          "unconfirmed",
+          ""
+        ],
+        "export": [
+          "unconfirmed",
+          ""
+        ],
+        "opensource": [
+          "yes",
+          "",
+          "pps"
+        ]
+      }
+    },
+    {
+      "product": "Dashlane",
+      "plan": "Premium (no free personal plan listed)",
+      "price": "unconfirmed (not shown)",
+      "src": "dl",
+      "cells": {
+        "totp": [
+          "unconfirmed",
+          "Page lists 2FA, not a code generator"
+        ],
+        "passkeys": [
+          "unconfirmed",
+          ""
+        ],
+        "sharing": [
+          "yes",
+          "Unlimited"
+        ],
+        "attachments": [
+          "yes",
+          "1 GB document storage"
+        ],
+        "aliases": [
+          "unconfirmed",
+          ""
+        ],
+        "selfhost": [
+          "unconfirmed",
+          ""
+        ],
+        "export": [
+          "unconfirmed",
+          ""
+        ],
+        "opensource": [
+          "unconfirmed",
+          ""
+        ]
+      }
+    },
+    {
+      "product": "Keeper",
+      "plan": "Personal (30-day trial)",
+      "price": "unconfirmed (not shown)",
+      "src": "kp",
+      "cells": {
+        "totp": [
+          "unconfirmed",
+          ""
+        ],
+        "passkeys": [
+          "unconfirmed",
+          ""
+        ],
+        "sharing": [
+          "yes",
+          "Unlimited"
+        ],
+        "attachments": [
+          "paid",
+          "Secure File Storage add-on"
+        ],
+        "aliases": [
+          "unconfirmed",
+          ""
+        ],
+        "selfhost": [
+          "unconfirmed",
+          ""
+        ],
+        "export": [
+          "unconfirmed",
+          ""
+        ],
+        "opensource": [
+          "unconfirmed",
+          ""
+        ]
+      }
+    },
+    {
+      "product": "NordPass",
+      "plan": "Free",
+      "price": "Free",
+      "src": "np",
+      "cells": {
+        "totp": [
+          "no",
+          "NordPass Authenticator not included"
+        ],
+        "passkeys": [
+          "yes",
+          "Store passkeys with any plan",
+          "npk"
+        ],
+        "sharing": [
+          "no",
+          "Not included"
+        ],
+        "attachments": [
+          "no",
+          "Not included"
+        ],
+        "aliases": [
+          "no",
+          "Email Masking not included"
+        ],
+        "selfhost": [
+          "unconfirmed",
+          ""
+        ],
+        "export": [
+          "yes",
+          "CSV from the desktop app or Web Vault",
+          "npx"
+        ],
+        "opensource": [
+          "unconfirmed",
+          ""
+        ]
+      }
+    },
+    {
+      "product": "NordPass",
+      "plan": "Premium",
+      "price": "¥3,360 first 12 months (1-year plan; shown in JPY, excl. VAT)",
+      "src": "np",
+      "cells": {
+        "totp": [
+          "unconfirmed",
+          "The plans page contradicts itself: the plan card says the Authenticator is not included, the feature table says it is"
+        ],
+        "passkeys": [
+          "yes",
+          "Store passkeys with any plan",
+          "npk"
+        ],
+        "sharing": [
+          "yes",
+          "With other NordPass users, with sharing permissions"
+        ],
+        "attachments": [
+          "yes",
+          "Up to 3 GB"
+        ],
+        "aliases": [
+          "yes",
+          "Email Masking"
+        ],
+        "selfhost": [
+          "unconfirmed",
+          ""
+        ],
+        "export": [
+          "yes",
+          "CSV from the desktop app or Web Vault",
+          "npx"
+        ],
+        "opensource": [
+          "unconfirmed",
+          ""
+        ]
+      }
+    },
+    {
+      "product": "LastPass",
+      "plan": "Free",
+      "price": "Free (one device type)",
+      "src": "lp",
+      "cells": {
+        "totp": [
+          "unconfirmed",
+          ""
+        ],
+        "passkeys": [
+          "unconfirmed",
+          ""
+        ],
+        "sharing": [
+          "limited",
+          "One password with one person at a time"
+        ],
+        "attachments": [
+          "unconfirmed",
+          ""
+        ],
+        "aliases": [
+          "unconfirmed",
+          ""
+        ],
+        "selfhost": [
+          "unconfirmed",
+          ""
+        ],
+        "export": [
+          "unconfirmed",
+          ""
+        ],
+        "opensource": [
+          "unconfirmed",
+          ""
+        ]
+      }
+    },
+    {
+      "product": "LastPass",
+      "plan": "Premium",
+      "price": "unconfirmed (not shown)",
+      "src": "lp",
+      "cells": {
+        "totp": [
+          "unconfirmed",
+          ""
+        ],
+        "passkeys": [
+          "yes",
+          "Create, store and manage passkeys"
+        ],
+        "sharing": [
+          "yes",
+          "Multiple users at once; no shared folders"
+        ],
+        "attachments": [
+          "yes",
+          "1 GB"
+        ],
+        "aliases": [
+          "unconfirmed",
+          ""
+        ],
+        "selfhost": [
+          "unconfirmed",
+          ""
+        ],
+        "export": [
+          "unconfirmed",
+          ""
+        ],
+        "opensource": [
+          "unconfirmed",
+          ""
+        ]
+      }
+    }
+  ],
+  "differentiators": [
+    "TOTP two-step codes free on every plan",
+    "Zero knowledge: the server stores ciphertext only; import, export and codes run on your device",
+    "Open source (AGPL-3.0 server and web, GPL-3.0 core, CLI, extension)",
+    "Self-host on your own Cloudflare account, with no per-member fee",
+    "Per-site email aliases show which site leaked your address",
+    "Local MCP for AI assistants: metadata by default, secrets only with your per-item approval",
+    "Export always free (encrypted, JSON or CSV)"
+  ]
+}

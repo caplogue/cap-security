@@ -1,0 +1,73 @@
+// v0.33: the desktop app answers the vault's own files from inside the app.
+import { createHash } from "node:crypto";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { HEADERS, loadBundle, respond, route } from "../src/serve.mjs";
+
+const O = "https://vault.example.com";
+function bundleDir(files, tamper) {
+  const d = mkdtempSync(join(tmpdir(), "cap-desk-"));
+  const m = {};
+  for (const [n, b] of Object.entries(files)) {
+    writeFileSync(join(d, n), b);
+    m[n] = createHash("sha256").update(b).digest("hex");
+  }
+  if (tamper) writeFileSync(join(d, tamper), "changed");
+  writeFileSync(join(d, "build.json"), JSON.stringify(m));
+  return d;
+}
+const files = { "index.html": "<!doctype html>", "app.js": "x", "app.css": "y", "sw.js": "z" };
+
+describe("desktop bundle", () => {
+  it("loads a bundle whose files match build.json", () => {
+    const b = loadBundle(bundleDir(files));
+    expect([...b.files.keys()].sort()).toEqual(["app.css", "app.js", "index.html", "sw.js"]);
+  });
+
+  it("refuses a changed or missing file", () => {
+    expect(() => loadBundle(bundleDir(files, "app.js"))).toThrow(/changed: app.js/);
+    const d = bundleDir(files);
+    writeFileSync(join(d, "build.json"), JSON.stringify({ "index.html": "0", "app.js": "0", "gone.js": "0" }));
+    expect(() => loadBundle(d)).toThrow();
+    const e = bundleDir(files);
+    writeFileSync(join(e, "build.json"), JSON.stringify({ "../x": "0" }));
+    expect(() => loadBundle(e)).toThrow(/bad file name/);
+  });
+
+  it("answers the vault's files locally and sends the rest to the network", () => {
+    const b = loadBundle(bundleDir(files));
+    const r = (url, method = "GET", navigate = false) => route(b, O, { url: O + url, method, navigate });
+    expect(r("/")).toEqual({ local: "index.html" });
+    expect(r("/app.js")).toEqual({ local: "app.js" });
+    expect(r("/app.js", "HEAD")).toEqual({ local: "app.js" });
+    expect(r("/app.js", "POST")).toEqual({ network: true });
+    expect(r("/api/sync")).toEqual({ network: true });
+    expect(r("/api/x", "GET", true)).toEqual({ network: true });
+    expect(r("/mcp")).toEqual({ network: true });
+    expect(r("/build.json")).toEqual({ network: true });
+    for (const p of ["/verify-email", "/verify-destination", "/turnstile", "/.well-known/security.txt"]) expect(r(p, "GET", true)).toEqual({ network: true });
+    expect(r("/somewhere", "GET", true)).toEqual({ local: "index.html" });
+    expect(r("/nothing.png")).toEqual({ network: true });
+    expect(route(b, O, { url: "https://api.pwnedpasswords.com/range/ABCDE", method: "GET", navigate: false })).toEqual({ network: true });
+    expect(route(b, O, { url: "https://vault.example.com.evil.test/app.js", method: "GET", navigate: false })).toEqual({ network: true });
+  });
+
+  it("sends the server's security headers with the local files", async () => {
+    const b = loadBundle(bundleDir(files));
+    const res = respond(b, "app.js", "GET");
+    for (const [k, v] of Object.entries(HEADERS)) expect(res.headers.get(k)).toBe(v);
+    expect(res.headers.get("content-type")).toMatch(/javascript/);
+    expect(await res.text()).toBe("x");
+    expect(await respond(b, "index.html", "HEAD").text()).toBe("");
+  });
+
+  it("uses the same CSP as the server", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync(join(import.meta.dirname, "..", "..", "server", "src", "index.ts"), "utf8");
+    const m = src.match(/const CSP_WEB =\s*([\s\S]*?);\n/)[1];
+    const server = [...m.matchAll(/"([^"]*)"/g)].map((x) => x[1]).join("");
+    expect(HEADERS["content-security-policy"]).toBe(server);
+  });
+});
