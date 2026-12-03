@@ -43,7 +43,7 @@ describe("security.txt", () => {
     expect(r.headers.get("content-type")).toBe("text/plain; charset=utf-8");
     expect(r.headers.get("x-content-type-options")).toBe("nosniff");
     const t = await r.text();
-    expect(t).toMatch(/^Contact: mailto:security@caplogue\.com\nExpires: \d{4}-\d\d-\d\dT00:00:00Z\n/);
+    expect(t).toMatch(/^Contact: mailto:security@example\.test\nExpires: \d{4}-\d\d-\d\dT00:00:00Z\n/);
     const old = await fetch(`${base}/security.txt`, { redirect: "manual" });
     expect(old.status).toBe(301);
     expect(old.headers.get("location")).toBe("/.well-known/security.txt");

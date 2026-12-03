@@ -233,7 +233,9 @@ export default async function setup(project: TestProject) {
   const fakeCf = await fakeServices(port + 3, cloud?.fakes);
   try {
     const [open, invite, sso, relay, gate] = await Promise.all([
-      start(port, { PEPPER: randomBytes(32).toString("hex"), SIGNUP: "open", ALIAS_DOMAIN: "alias.example.com" }),
+      // the vars the tests rely on are given here, not read from wrangler.jsonc (the open export blanks them)
+      start(port, { PEPPER: randomBytes(32).toString("hex"), SIGNUP: "open", ALIAS_DOMAIN: "alias.example.com",
+        PUBLIC_ORIGIN: "https://vault.example.test", SECURITY_CONTACT: "mailto:security@example.test" }),
       start(port + 1, { PEPPER: randomBytes(32).toString("hex"), SIGNUP: "invite", ADMIN_TOKEN: adminToken, SUPPORT_NOTIFY_URL: `${fakeCf.url}/notify`, SUPPORT_NOTIFY_KEY: "notify-key" }),
       start(port + 5, {
         PEPPER: randomBytes(32).toString("hex"),
