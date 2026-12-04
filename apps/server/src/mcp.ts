@@ -26,6 +26,10 @@ export interface McpContext {
   aliasDomain: string;
   /** Per-alias Email Routing rules; null when a catch-all routes the domain. */
   aliasRouting?: RoutingConfig | null;
+  /** The domain a new relayed alias goes on (the alias-domain pool); default aliasDomain. null = none free. */
+  pickDomain?: () => Promise<string | null>;
+  /** A reason the account may not make a relayed alias (e.g. its plan), or null. */
+  relayRefused?: () => Promise<string | null>;
 }
 
 type Id = string | number | null;
@@ -114,8 +118,12 @@ async function callTool(ctx: McpContext, name: string, args: Record<string, unkn
     }
     case "create_alias": {
       if (!ctx.aliasDomain) return text("Email aliases are not enabled on this server.", true);
+      const refused = ctx.relayRefused ? await ctx.relayRefused() : null;
+      if (refused) return text(refused, true);
+      const domain = ctx.pickDomain ? await ctx.pickDomain() : ctx.aliasDomain;
+      if (!domain) return text("no alias address is free right now; try again later", true);
       for (let i = 0; i < 3; i++) {
-        const r = await insertAlias(ctx.db, ctx.accountId, generateAliasLocal(), args.commitment ?? null, ctx.aliasDomain, ctx.aliasRouting ?? null);
+        const r = await insertAlias(ctx.db, ctx.accountId, generateAliasLocal(), args.commitment ?? null, domain, ctx.aliasRouting ?? null);
         if (r.ok) return text({ address: r.address, bound_to_site: r.bound });
         if (r.status !== 409) return text(r.error, true);
       }

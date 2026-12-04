@@ -34,7 +34,7 @@ execFileSync(process.execPath, [wrangler, "d1", "migrations", "apply", "DB", "--
 const port = 22000 + Math.floor(Math.random() * 2000);
 const base = `http://localhost:${port}`;
 const child = spawn(process.execPath, [wrangler, "dev", "--local", "--port", String(port), "--ip", "127.0.0.1", "--persist-to", persist,
-  "--var", `PEPPER:${randomBytes(32).toString("hex")}`, "--var", "SIGNUP:open", "--var", "ALIAS_DOMAIN:relay.example.com",
+  ...["EMAIL_VERIFY", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY"].flatMap((k) => ["--var", `${k}:`]), "--var", `PEPPER:${randomBytes(32).toString("hex")}`, "--var", "SIGNUP:open", "--var", "ALIAS_DOMAIN:relay.example.com",
   "--var", "ALIAS_SENDER:relay@mail.example.test", "--var", `RELAY_API_BASE:${relayBase}`, "--var", `PUBLIC_ORIGIN:${base}`,
   "--show-interactive-dev-session=false"], { cwd: serverDir, env, stdio: ["ignore", "pipe", "pipe"] });
 let log = "";
@@ -62,7 +62,7 @@ try {
     await page.getByLabel("Repeat master password").fill(master);
     await page.getByRole("button", { name: "Create account" }).click();
     await page.getByTestId("recovery-code").waitFor({ timeout: 60_000 });
-    await page.getByLabel("I have stored the recovery code").check();
+    await page.getByTestId("recovery-download").click();
     await page.getByRole("button", { name: "Continue" }).click();
     await page.getByRole("button", { name: "Aliases" }).click();
     const dest = `me-${tag}@example.org`;

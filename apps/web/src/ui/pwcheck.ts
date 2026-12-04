@@ -9,8 +9,12 @@ import { h, show } from "./dom.ts";
 import { items } from "./state.ts";
 import { header, hostOf, renderList } from "./screens.ts";
 import { renderEdit } from "./attachments.ts";
+import { at } from "./router.ts";
+import { navOn } from "./shell.ts";
 
 export async function renderAudit() {
+  navOn("check");
+  at("/check");
   const list = h("ul", { class: "items", "data-testid": "audit" });
   const summary = h("p", { "data-testid": "audit-summary" }, "Checking…");
   const again = h("button", { type: "button", onclick: () => void renderAudit() }, "Check again");

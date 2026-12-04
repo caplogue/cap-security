@@ -5,6 +5,9 @@ import { utf8 } from "@cap/core/encoding";
 import { POLICY } from "../config.ts";
 import { handleRpc, MCP_PROTOCOL_VERSIONS, MCP_TOKEN_RE } from "../mcp.ts";
 import { sha256Hex } from "../util.ts";
+import { pickAliasDomain } from "../aliaspool.ts";
+import { relayCount } from "../aliases.ts";
+import { edition } from "../edition.ts";
 import { type App, audit, ipOf, isLimited, overLimit, recordFailure, unauthorized } from "../http.ts";
 
 export function mcpRemoteRoutes(app: Hono<App>) {
@@ -43,7 +46,22 @@ export function mcpRemoteRoutes(app: Hono<App>) {
     } catch {
       return c.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } }, 400);
     }
-    const out = await handleRpc({ db: c.env.DB, accountId: row.account_id, appName: cfg.appName, aliasDomain: cfg.aliasDomain, aliasRouting: cfg.aliasRouting }, msg);
+    const out = await handleRpc(
+      {
+        db: c.env.DB,
+        accountId: row.account_id,
+        appName: cfg.appName,
+        aliasDomain: cfg.aliasDomain,
+        aliasRouting: cfg.aliasRouting,
+        pickDomain: () => pickAliasDomain(c.env.DB, cfg),
+        // the same plan limit as POST /api/aliases
+        relayRefused: async () =>
+          (await edition.overLimit(c.env.DB, cfg, row.account_id, "relayAliases", await relayCount(c.env.DB, row.account_id)))
+            ? "Relayed aliases need the Premium plan."
+            : null,
+      },
+      msg,
+    );
     if (!out) return c.body(null, 202);
     if ((msg as { method?: unknown } | null)?.method === "tools/call") await audit(c, row.account_id, "mcp_tool_call");
     return c.json(out);

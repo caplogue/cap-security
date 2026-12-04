@@ -2,7 +2,7 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { createHash, createSign, generateKeyPairSync, randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -11,6 +11,25 @@ import type { TestProject } from "vitest/node";
 const serverDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 const wrangler = join(serverDir, "..", "..", "node_modules", "wrangler", "bin", "wrangler.js");
 const env = { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false", NO_COLOR: "1" };
+
+/**
+ * The test servers start from wrangler.jsonc with the operator's values taken out: the block
+ * between the "--- hosted" markers (and the send_email binding) is removed and SIGNUP / ALIAS_DOMAIN
+ * go back to the open defaults, so each test sets what it relies on with --var. Written next to
+ * wrangler.jsonc (relative paths stay right) under a gitignored name.
+ */
+const testConfig = join(serverDir, "wrangler.test.local.jsonc");
+function writeTestConfig() {
+  const t = readFileSync(join(serverDir, "wrangler.jsonc"), "utf8")
+    .replace(/\r\n/g, "\n")
+    .replace(/,\n {4}\/\/ --- hosted edition[^\n]*\n[\s\S]*? {4}\/\/ --- end hosted edition ---\n/, "\n")
+    .replace(/ {2}\/\/ --- hosted send_email ---\n[\s\S]*? {2}\/\/ --- end hosted send_email ---\n/, "")
+    .replace(/"SIGNUP": "[^"]*"/, '"SIGNUP": "invite"')
+    .replace(/"ALIAS_DOMAIN": "[^"]*"/, '"ALIAS_DOMAIN": ""');
+  if (t.includes("--- hosted") || t.includes("send_email")) throw new Error("test config: could not take out the hosted block of wrangler.jsonc");
+  writeFileSync(testConfig, t);
+}
+writeTestConfig();
 
 declare module "vitest" {
   export interface ProvidedContext {
@@ -76,7 +95,7 @@ function stop(s: Server) {
 async function start(port: number, vars: Record<string, string>): Promise<{ url: string; persist: string; logFile: string }> {
   const s: Server = { persist: mkdtempSync(join(tmpdir(), "cap-test-")) };
   servers.push(s);
-  execFileSync(process.execPath, [wrangler, "d1", "migrations", "apply", "DB", "--local", "--persist-to", s.persist], {
+  execFileSync(process.execPath, [wrangler, "d1", "migrations", "apply", "DB", "-c", testConfig, "--local", "--persist-to", s.persist], {
     cwd: serverDir,
     env,
     stdio: "pipe",
@@ -84,7 +103,7 @@ async function start(port: number, vars: Record<string, string>): Promise<{ url:
   const varArgs = Object.entries(vars).flatMap(([k, v]) => ["--var", `${k}:${v}`]);
   const child = spawn(
     process.execPath,
-    [wrangler, "dev", "--local", "--port", String(port), "--ip", "127.0.0.1", "--persist-to", s.persist,
+    [wrangler, "dev", "-c", testConfig, "--local", "--port", String(port), "--ip", "127.0.0.1", "--persist-to", s.persist,
       ...varArgs, "--test-scheduled", "--show-interactive-dev-session=false"],
     { cwd: serverDir, env, stdio: ["ignore", "pipe", "pipe"] },
   );
@@ -131,7 +150,12 @@ function fakeServices(port: number, extra?: FakeHandler): Promise<{ url: string;
     req.on("end", () => {
       const path = req.url ?? "";
       if (path.startsWith("/idp/")) return fakeIdp(`http://127.0.0.1:${port}`, req.method ?? "", path, raw, req.headers.authorization ?? "", res);
-      const body = raw ? JSON.parse(raw) : null;
+      let body: any = null;
+      try {
+        body = raw ? JSON.parse(raw) : null;
+      } catch {
+        // a form body (the Google token request): handlers read `raw`
+      }
       res.setHeader("content-type", "application/json");
       if (path === "/__calls") return res.end(JSON.stringify(calls));
       if (path === "/turnstile/siteverify") {

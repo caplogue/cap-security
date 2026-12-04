@@ -15,7 +15,11 @@ import { copy } from "./pwcheck.ts";
 export function deleteAccountSection(): HTMLElement {
   const err = errorBox();
   const master = h("input", { type: "password", name: "delete-master", autocomplete: "current-password", required: true });
-  const typed = h("input", { type: "email", name: "delete-email", autocomplete: "off", required: true, spellcheck: "false" });
+  // Must be typed by hand: not type=email, so browsers and password managers do not fill it in.
+  const typed = h("input", {
+    type: "text", name: "delete-confirm", inputmode: "email", autocomplete: "off", autocapitalize: "off", required: true, spellcheck: "false",
+    "data-1p-ignore": "", "data-lpignore": "true", "data-bwignore": "", "data-form-type": "other",
+  });
   const go = h("button", { type: "submit", class: "danger" }, "Delete my account");
   const form = h(
     "form",

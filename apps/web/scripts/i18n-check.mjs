@@ -19,6 +19,7 @@ const strict = process.argv.includes("--strict");
 
 const files = [
   ...readdirSync(join(web, "src/ui")).filter((f) => f.endsWith(".ts")).map((f) => join(web, "src/ui", f)),
+  ...readdirSync(join(web, "src/cloud")).filter((f) => f.endsWith(".ts")).map((f) => join(web, "src/cloud", f)),
   join(web, "src/main.ts"),
   join(web, "src/webauthn.ts"),
   join(repo, "packages/core/src/kinds.ts"),
@@ -36,7 +37,7 @@ for (const f of files) {
   const name = f.split(/[\\/]/).pop();
   for (const m of src.matchAll(/"((?:[^"\\\n]|\\.)*)"/g)) {
     const v = JSON.parse(`"${m[1]}"`);
-    if (/[a-z]{2,}/i.test(v) && (/ /.test(v) || /^[A-Z][a-z]/.test(v)) && !/^[a-z-]+\/|^\/|^#|^\w+:\/\/|^\[|^\.|[{};=<>]/.test(v)) plain.set(v.trim(), name);
+    if (/[a-z]{2,}/i.test(v) && (/ /.test(v) || /^[A-Z][a-z]/.test(v)) && !/^[a-z-]+\/|^\/|^#|^\w+:\/\/|^\[|^\.|[{}=<>]|;\S|^[^ ]*;/.test(v)) plain.set(v.trim(), name);
   }
   for (const m of src.matchAll(/`((?:[^`\\]|\\.)*)`/g)) {
     if (m[1].includes("`") || m[1].includes("\n")) continue;

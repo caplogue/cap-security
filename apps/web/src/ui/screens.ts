@@ -1,10 +1,11 @@
 // ---------- screens ----------
 
-import { ApiError, DeviceKeyRequired, folderNames, folderOf, hasTotp, type ItemBody, itemKey, itemKind, itemSummary, type VaultItem } from "@cap/core";
+import { ApiError, DeviceKeyRequired, ITEM_KINDS, folderNames, folderOf, hasTotp, type ItemBody, itemKey, itemKind, itemSummary, type VaultItem } from "@cap/core";
 import { MIN_MASTER_PASSWORD } from "../config.ts";
 import { loadSnapshot } from "../offline.ts";
 import { createPasskey, passkeysAvailable } from "../webauthn.ts";
-import { busy, type Child, errorBox, explain, field, h, show, subLine } from "./dom.ts";
+import { busy, type Child, download, errorBox, explain, field, h, show, subLine } from "./dom.ts";
+import { t } from "../i18n/index.ts";
 import { client, items, linkInvite, state } from "./state.ts";
 import { armAutoLock, disarmAutoLock, load, lockVault, signOut, unreadable } from "./autolock.ts";
 import { offlineSection, renderOffline, savedAt, sentNotice } from "./offline.ts";
@@ -21,7 +22,12 @@ import { securityKeysSection, webSecondFactor } from "./seckeys.ts";
 import { deviceKeySection } from "./devicekey.ts";
 import { emailBanner, turnstileBox } from "./emailcheck.ts";
 import { trashLink } from "./trash.ts";
-import { supportLink } from "./support.ts";
+import { renderSupport } from "./support.ts";
+import { renderTrash } from "./trash.ts";
+import { ICON, navOn, plainNext, redrawNav, setupShell } from "./shell.ts";
+import { renderSecurity, isSecurityPage, isAccountPage, pagePath, SECURITY_PAGES, DATA_PAGES, ACCOUNT_PAGES } from "./security.ts";
+import { renderThread } from "./support.ts";
+import { at, openCurrent, replaceAt, route, whenReady } from "./router.ts";
 
 export function header(...actions: Child[]): HTMLElement {
   return h("header", { class: "bar" }, h("strong", { class: "brand", translate: "no" }, state.appName), h("div", { class: "actions" }, ...actions));
@@ -128,7 +134,7 @@ export function renderAuth(mode: "signin" | "register", notice = "") {
             if (!recovery) throw e2;
           }
           if (recovery) renderRecovery(recovery);
-          else renderList();
+          else resume();
         } catch (e2) {
           done();
           if (e2 instanceof DeviceKeyRequired) {
@@ -208,16 +214,29 @@ function passkeyLabel(kind: "signin" | "unlock"): string {
 }
 
 function renderRecovery(code: string, replaced = false) {
+  plainNext();
   // Shown once: the idle timer must not replace this screen before the code is stored.
   disarmAutoLock();
   const next = () => {
     if (!client.accountId) return renderAuth("signin", "Sign in with your new master password.");
     armAutoLock();
-    renderList();
+    resume();
   };
-  const ok = h("input", { type: "checkbox", id: "saved" });
-  const go = h("button", { type: "button", class: "primary", disabled: true, onclick: next }, "Continue");
-  ok.addEventListener("change", () => (go.disabled = !ok.checked));
+  // The copy is one text file. "Continue" appears only after it was downloaded.
+  const go = h("button", { type: "button", class: "primary", hidden: true, onclick: next }, "Continue");
+  const save: HTMLButtonElement = h("button", {
+    type: "button",
+    class: "primary",
+    "data-testid": "recovery-download",
+    onclick: () => {
+      const text = [t("CAP SECURITY recovery code"), "", code, "", t("Keep this file offline. Anyone who has it can reset your master password.")].join("\r\n");
+      download(new Blob([text + "\r\n"], { type: "text/plain;charset=utf-8" }), "cap-security-recovery-code.txt");
+      save.textContent = "Download again";
+      save.className = "";
+      go.hidden = false;
+      go.focus();
+    },
+  }, "Download the recovery code") as HTMLButtonElement;
   show(
     header(),
     h(
@@ -225,10 +244,9 @@ function renderRecovery(code: string, replaced = false) {
       { class: "card" },
       h("h1", {}, replaced ? "Your new recovery code" : "Your recovery code"),
       replaced ? h("p", { class: "notice" }, "Your master password was changed and the old recovery code no longer works.") : null,
-      h("p", {}, "This is shown once. It is the only way back in if you forget your master password. Write it down and keep it offline."),
+      h("p", {}, "This is shown once. It is the only way back in if you forget your master password. Download it as a text file and keep it offline."),
       h("code", { class: "recovery", "data-testid": "recovery-code" }, code),
-      h("label", { class: "check" }, ok, h("span", {}, "I have stored the recovery code")),
-      go,
+      h("div", { class: "actions start" }, save, go),
     ),
   );
 }
@@ -280,165 +298,29 @@ function renderRecover(prefill = "") {
   );
 }
 
-export async function renderPasskeys(notice = "") {
-  const err = errorBox();
-  const list = h("ul", { class: "items", "data-testid": "passkeys" });
-  const load = async () => {
-    const r = await guarded(() => client.listPasskeys());
-    if (!r) return;
-    list.replaceChildren(
-      ...r.passkeys.map((p) =>
-        h(
-          "li",
-          { class: "pk" },
-          h("span", {}, `Passkey added ${new Date(p.created_at).toLocaleString()}`),
-          h(
-            "button",
-            {
-              type: "button",
-              class: "danger",
-              onclick: async () => {
-                if (!confirm("Remove this passkey? It will no longer unlock the vault.")) return;
-                await guarded(() => client.deletePasskey(p.id));
-                await load();
-              },
-            },
-            "Remove",
-          ),
-        ),
-      ),
-    );
-    if (!r.passkeys.length) list.append(h("li", { class: "muted pk" }, "No passkeys yet."));
-  };
-  const devList = h("ul", { class: "items", "data-testid": "sessions" });
-  const devErr = errorBox();
-  const revokeOthers = h("button", { type: "button", class: "ghost full" }, "Sign out all other devices");
-  revokeOthers.addEventListener("click", async () => {
-    if (!confirm("Sign out every other device? They will need the master password or a passkey again.")) return;
-    await guarded(() => client.revokeSessions());
-    await loadDevices();
-  });
-  const loadDevices = async () => {
-    devErr.set("");
-    const r = await guarded(() => client.listSessions());
-    if (!r) return;
-    devList.replaceChildren(
-      ...r.sessions.map((s) =>
-        h(
-          "li",
-          { class: "pk" },
-          h(
-            "span",
-            { class: "dev" },
-            h("strong", {}, deviceName(s.ua)),
-            s.current ? h("span", { class: "tag" }, "This device") : null,
-            h("span", { class: "sub" }, [s.ip ?? "", `last used ${new Date(s.last_seen_at).toLocaleString()}`].filter(Boolean).join(" · ")),
-          ),
-          s.current
-            ? null
-            : h(
-                "button",
-                {
-                  type: "button",
-                  class: "danger",
-                  onclick: async () => {
-                    try {
-                      await guarded(() => client.revokeSessions(s.id));
-                    } catch (e) {
-                      devErr.set(explain(e));
-                    }
-                    await loadDevices();
-                  },
-                },
-                "Sign out",
-              ),
-        ),
-      ),
-    );
-    revokeOthers.hidden = r.sessions.length < 2;
-  };
-  const devices = h(
-    "div",
-    { class: "section" },
-    h("h2", {}, "Signed-in devices"),
-    h("p", { class: "muted" }, "Signing a device out ends its session. It cannot read the vault without the master password or a passkey anyway."),
-    devList,
-    devErr,
-    revokeOthers,
-  );
-  const seckeys = securityKeysSection();
-  const devkey = deviceKeySection();
-  const mcp = mcpSection();
-  const removal = deleteAccountSection();
-  const backup = exportSection();
-  const offlineCopy = offlineSection();
-  const emergency = emergencySection();
-  const plan = await edition.planSection();
-  const add = h("button", { type: "button", class: "primary", disabled: !passkeysAvailable() }, "Add a passkey");
-  add.addEventListener("click", async () => {
-    err.set("");
-    const done = busy(add, "Waiting for passkey…");
-    try {
-      const ch = await guarded(() => client.passkeyRegistrationOptions());
-      if (!ch) return;
-      const created = await createPasskey(ch);
-      if (!created.prf) {
-        done();
-        return err.set(
-          "This authenticator cannot unlock the vault (it does not support the PRF extension), so it was not added. Keep using your master password, or try another passkey provider.",
-        );
-      }
-      await guarded(() => client.addPasskey(ch.challenge_id, created.credential, created.prf!));
-      created.prf.fill(0);
-      done();
-      await load();
-    } catch (e) {
-      done();
-      err.set(explain(e));
-    }
-  });
-  show(
-    header(
-      h("button", { type: "button", class: "ghost", onclick: () => renderList() }, "Back"),
-      h("button", { type: "button", class: "ghost", onclick: () => lockVault() }, "Lock"),
-    ),
-    h(
-      "section",
-      { class: "card wide" },
-      h("h1", {}, "Security"),
-      h("h2", {}, "Passkeys"),
-      notice ? h("p", { class: "notice" }, notice) : null,
-      h(
-        "p",
-        { class: "muted" },
-        "A passkey can unlock this vault instead of the master password. Only passkeys whose authenticator supports the PRF extension can be added. Your master password and recovery code keep working.",
-      ),
-      passkeysAvailable() ? null : h("p", { class: "notice" }, "This browser does not support passkeys."),
-      list,
-      err,
-      add,
-      seckeys.el,
-      devkey.el,
-      plan,
-      devices,
-      backup,
-      offlineCopy.el,
-      emergency.el,
-      mcp.el,
-      removal,
-    ),
-  );
-  await load();
-  devkey.load();
-  await loadDevices();
-  await seckeys.load();
-  await offlineCopy.load();
-  await emergency.load();
-  await mcp.load();
+export { renderSecurity } from "./security.ts";
+
+/** After unlocking or signing in: the screen of the address bar, else the item list. */
+export function resume() {
+  // The menu's Plan and Your own domains pages show only where the server has them.
+  void client
+    .planInfo()
+    .then((p) => {
+      const plans = !!p?.cloud, domains = !!p?.domains;
+      if (plans === state.plansOn && domains === state.domainsOn) return;
+      state.plansOn = plans;
+      state.domainsOn = domains;
+      redrawNav();
+    })
+    .catch(() => {});
+  if (location.pathname === "/" || !openCurrent()) {
+    replaceAt("/items");
+    renderList();
+  }
 }
 
 /** "Chrome on Windows" from a user agent string; falls back to a short raw string. */
-function deviceName(ua: string | null): string {
+export function deviceName(ua: string | null): string {
   if (!ua) return "Unknown device";
   if (/cap-cli|node/i.test(ua) && !/Mozilla/.test(ua)) return "Command line";
   const browser = /Edg\//.test(ua) ? "Edge" : /Firefox\//.test(ua) ? "Firefox" : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : "";
@@ -464,7 +346,7 @@ export function renderLocked(reason = "") {
             await client.unlock(state.email, pwIn.value);
             pwIn.value = "";
             await afterUnlock();
-            renderList();
+            resume();
           } catch (e2) {
             done();
             if (e2 instanceof ApiError && e2.status === 401) {
@@ -528,7 +410,9 @@ const NO_FOLDER = " none"; // folder names are trimmed, so none starts with a sp
 
 export function renderList() {
   // Just unlocked after coming back from the card page: finish the subscription first.
-  if (edition.pendingReturn()) return void renderPasskeys();
+  if (edition.pendingReturn()) return void renderSecurity("plan");
+  navOn("items");
+  at("/items");
   const search = h("input", {
     type: "search",
     placeholder: "Search this vault",
@@ -648,20 +532,11 @@ export function renderList() {
   }
   if (offline)
     return show(
-      header(h("button", { type: "button", class: "ghost", onclick: () => lockVault() }, "Lock")),
       h("section", { class: "card wide" }, h("h1", { class: "visually-hidden" }, "Items"), snapNote, h("div", { class: "row" }, search, folderSel, favFilter, newBtn()), count, list),
     );
   const sent = sentNotice.lines;
   sentNotice.lines = [];
   show(
-    header(
-      state.aliasesOn ? h("button", { type: "button", class: "ghost", onclick: () => void renderAliases() }, "Aliases") : null,
-      h("button", { type: "button", class: "ghost", onclick: () => void renderSharing() }, "Sharing"),
-      h("button", { type: "button", class: "ghost", onclick: () => void renderAudit() }, "Check"),
-      h("button", { type: "button", class: "ghost", onclick: () => void renderPasskeys() }, "Security"),
-      h("button", { type: "button", class: "ghost", onclick: () => lockVault() }, "Lock"),
-      h("button", { type: "button", class: "ghost", onclick: () => void signOut() }, "Sign out"),
-    ),
     h(
       "section",
       { class: "card wide" },
@@ -672,7 +547,112 @@ export function renderList() {
       count,
       list,
       trashLink(),
-      supportLink(),
     ),
   );
 }
+
+// the signed-in frame (src/ui/shell.ts): the side menu lists the screens that used to be buttons above the list
+const online = () => !client.isOffline;
+setupShell({
+  appName: state.appName,
+  nav: [
+    { key: "items", label: "Items", icon: ICON.items, href: "/items" },
+    {
+      key: "aliases",
+      label: "Aliases",
+      icon: ICON.alias,
+      when: () => online() && state.aliasesOn,
+      children: [
+        { key: "aliases/list", label: "Your aliases", icon: "", href: "/aliases" },
+        { key: "aliases/settings", label: "Settings", icon: "", href: "/aliases/settings" },
+      ],
+    },
+    { key: "check", label: "Check", icon: ICON.check, href: "/check", when: online },
+    { key: "trash", label: "Trash", icon: ICON.trash, href: "/trash", when: online },
+    {
+      key: "security",
+      label: "Security",
+      icon: ICON.security,
+      when: online,
+      children: SECURITY_PAGES.map(([k, label]) => ({ key: `security/${k}`, label, icon: "", href: `/security/${k}` })),
+    },
+  ],
+  // the account menu (top right): what is not about protecting the vault
+  account: [
+    {
+      label: "Sharing",
+      items: [
+        { key: "sharing/you", label: "Your contact code", icon: "", href: "/sharing", when: online },
+        { key: "sharing/vaults", label: "Shared vaults", icon: "", href: "/sharing/vaults", when: online },
+      ],
+    },
+    {
+      label: "Your data",
+      items: DATA_PAGES.map(([k, label]) => ({ key: `account/${k}`, label, icon: "", href: `/account/${k}`, when: online })),
+    },
+    {
+      label: "Account",
+      items: ACCOUNT_PAGES.map(([k, label]) => ({
+        key: `account/${k}`,
+        label,
+        icon: "",
+        href: `/account/${k}`,
+        when: k === "plan" ? () => online() && state.plansOn : online,
+      })),
+    },
+    {
+      label: "Support",
+      items: [
+        { key: "support/list", label: "Your requests", icon: "", href: "/support", when: online, testid: "support-open" },
+        { key: "support/new", label: "New request", icon: "", href: "/support/new", when: online },
+      ],
+    },
+  ],
+  lock: () => lockVault(),
+  signOut: () => void signOut(),
+  who: () => state.email,
+  open: () => client.personalVaultId !== null,
+  footer: () => edition.footer?.(),
+});
+
+// one path per screen (src/ui/router.ts)
+const findItem = (id: string) => [...items.values()].find((it) => it.id === id);
+whenReady(() => client.personalVaultId !== null);
+route(/^\/$/, () => {
+  replaceAt("/items");
+  renderList();
+});
+route(/^\/items\/?$/, () => renderList());
+route(/^\/items\/new$/, (_m, q) => {
+  const k = ITEM_KINDS.find((x) => x.value === q.get("kind"));
+  renderEdit(null, k ? k.value : "login");
+});
+route(/^\/items\/([^/]+)$/, (m) => {
+  const it = findItem(m[1]);
+  if (it) return renderEdit(it);
+  replaceAt("/items");
+  renderList();
+});
+route(/^\/aliases\/?$/, () => renderAliases());
+route(/^\/aliases\/settings$/, () => renderAliases("", "settings"));
+// the old pages: creating an alias moved into the item (Generate), the forwarding address into Settings
+route(/^\/aliases\/(new|forward|domains)$/, () => {
+  replaceAt("/aliases/settings");
+  return renderAliases("", "settings");
+});
+route(/^\/sharing\/?$/, () => renderSharing());
+route(/^\/sharing\/vaults$/, () => renderSharing("", "vaults"));
+route(/^\/sharing\/vaults\/([^/]+)$/, (m) => renderSharing("", m[1]));
+route(/^\/check$/, () => renderAudit());
+route(/^\/trash$/, () => renderTrash());
+route(/^\/security\/?$/, () => renderSecurity());
+route(/^\/security\/([a-z-]+)$/, (m) => {
+  if (!isSecurityPage(m[1])) return renderSecurity();
+  // the account pages used to be under /security: old links keep working
+  if (isAccountPage(m[1])) replaceAt(pagePath(m[1]));
+  return renderSecurity(m[1]);
+});
+route(/^\/account\/([a-z-]+)$/, (m) => (isSecurityPage(m[1]) && isAccountPage(m[1]) ? renderSecurity(m[1]) : renderSecurity()));
+route(/^\/support\/?$/, () => renderSupport());
+route(/^\/support\/new$/, () => renderSupport("new"));
+route(/^\/support\/([^/]+)$/, (m) => renderThread(m[1]));

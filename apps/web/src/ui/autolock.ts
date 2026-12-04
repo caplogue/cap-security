@@ -5,6 +5,7 @@ import { AUTO_LOCK_MS } from "../config.ts";
 import { client, items, state, trash } from "./state.ts";
 import { keepOfflineCopy, renderOffline } from "./offline.ts";
 import { renderAuth, renderLocked } from "./screens.ts";
+import { replaceAt } from "./router.ts";
 
 export let lockTimer: ReturnType<typeof setTimeout> | undefined;
 let lastReset = 0;
@@ -57,6 +58,8 @@ export async function signOut() {
   emergencyVaults.clear();
   state.cursors = {};
   state.query = "";
+  // the next sign-in starts at the list, not on the page the last person had open
+  replaceAt("/");
   renderAuth("signin");
 }
 

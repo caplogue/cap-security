@@ -50,6 +50,9 @@ export const state = {
   signup: "open",
   /** whether this server has email aliases turned on (ALIAS_DOMAIN set) */
   aliasesOn: false,
+  /** whether this server sells plans / own domains (from /api/plan after sign-in): the menu shows those pages */
+  plansOn: false,
+  domainsOn: false,
   /** company sign-in (/api/health sso): on = offered, required = no sign-in or sign-up without it */
   sso: { on: false, required: false },
   /** the identity provider's ticket for state.email, spent by the next sign-up or sign-in */

@@ -11,7 +11,8 @@
 // subject or the body.
 import { ALIAS_LOCAL_RE } from "@cap/core/alias";
 import { espOf, normHost, registrableDomain } from "@cap/core/leak";
-import { isActiveUserDomain } from "./userdomain.ts";
+import { forwardDomainOfIntake, isActiveUserDomain, recipientsAt } from "./userdomain.ts";
+import { isServerAliasDomain } from "./aliaspool.ts";
 import { loadConfig, type Env } from "./config.ts";
 import { RELAY_MAX_BYTES, rewriteForRelay, sendRaw } from "./relay.ts";
 
@@ -237,14 +238,29 @@ export async function recordMessage(db: D1Database, aliasId: string, facts: Mess
 /** The Worker `email` handler. */
 export async function handleEmail(message: ForwardableEmailMessage, env: Env): Promise<void> {
   const cfg = loadConfig(env);
-  const address = aliasAddressOf(message.to, cfg.aliasDomain) ?? (await userDomainAddress(env.DB, message.to));
-  const route = address
-    ? await env.DB.prepare(
-        "SELECT al.id, al.disabled_at, a.alias_destination AS destination, a.alias_destination_verified_at AS verified FROM alias al JOIN account a ON a.id = al.account_id WHERE al.address = ?",
-      )
-        .bind(address)
-        .first<AliasRoute>()
-    : null;
+  const lookup = (address: string) =>
+    env.DB.prepare(
+      "SELECT al.id, al.disabled_at, a.alias_destination AS destination, a.alias_destination_verified_at AS verified FROM alias al JOIN account a ON a.id = al.account_id WHERE al.address = ? AND al.kind = 'relay'",
+    )
+      .bind(address)
+      .first<AliasRoute>();
+  const toDomain = message.to.slice(message.to.lastIndexOf("@") + 1).toLowerCase();
+  const serverDomain = (d: string) => isServerAliasDomain(cfg, d);
+  const address = (serverDomain(toDomain) ? aliasAddressOf(message.to, toDomain) : null) ?? (await userDomainAddress(env.DB, message.to));
+  let route = address ? await lookup(address) : null;
+  if (!address) {
+    // A forward domain's catch-all, forwarded by the user's own mail provider to fwd-<token>@ALIAS_DOMAIN:
+    // the alias is the recipient named in the headers (src/userdomain.ts).
+    const fwd = await forwardDomainOfIntake(env.DB, message.to, serverDomain);
+    if (fwd) {
+      for (const a of recipientsAt(message.headers, fwd)) {
+        if (!aliasAddressOf(a, fwd)) continue;
+        route = await lookup(a);
+        if (route) break;
+      }
+      await env.DB.prepare("UPDATE forward_domain SET last_mail_at = ? WHERE domain = ?").bind(Date.now(), fwd).run();
+    }
+  }
   const plan = planEmail(route, message.headers.get("from"), message.headers.get("authentication-results"), cfg.relay !== null);
   const now = Date.now();
   if (plan.action === "reject") {

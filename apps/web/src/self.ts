@@ -7,12 +7,20 @@ export interface WebEdition {
   planSection(): Promise<HTMLElement | null>;
   /** true = just back from a payment page: open the Security screen after unlock */
   pendingReturn(): boolean;
-  /** the user's own alias domains: the active ones (offered when creating an alias) and their section (null = none) */
-  ownDomains(p: PlanInfo | null): Promise<{ active: { domain: string }[]; section(): HTMLElement } | null>;
+  /**
+   * the user's own alias domains (null = this server has none, aliases use the server's domain):
+   * the active ones, the way already in use ("ns" name servers / "txt" TXT record + forwarding),
+   * and the form and domains of each way
+   */
+  ownDomains(p: PlanInfo | null): Promise<{ active: { domain: string }[]; way: "ns" | "txt" | null; ways(): { ns: HTMLElement | null; txt: HTMLElement | null } } | null>;
   /** a 402 on adding a file: "retry" = upload again with the user's consent, otherwise the message to show */
   attachRefused(e: ApiError, info: PlanInfo | null, consented: boolean): "retry" | string;
   /** notice when the plan allows no files (null = none) */
   attachBlocked(p: PlanInfo): string | null;
+  /** a bar above every screen linking back to the operator's own site (none = no bar) */
+  siteBar?(): HTMLElement | null;
+  /** the footer of the signed-in screens: a copyright line and links to the operator's pages (none = the app name only) */
+  footer?(): { copyright: string; links: { href: string; label: string }[]; siteTop?: string };
 }
 
 export const selfEdition: WebEdition = {

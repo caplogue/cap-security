@@ -1,4 +1,4 @@
-// CAP SECURITY for Android. No libraries beyond the Android SDK itself.
+// CAP SECURITY for Android. One library beyond the Android SDK: Google Play Billing (plans bought in the app).
 plugins {
     id "com.android.application"
 }
@@ -34,4 +34,8 @@ android {
         // the vault's files are read as they are and checked byte for byte
         noCompress += ["js", "css", "html", "json", "webmanifest", "svg", "ico", "png", "txt"]
     }
+}
+
+dependencies {
+    implementation "com.android.billingclient:billing:7.1.1"
 }

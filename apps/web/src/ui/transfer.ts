@@ -8,7 +8,8 @@ import { busy, download, errorBox, explain, field, h } from "./dom.ts";
 import { client, items, state } from "./state.ts";
 import { guarded, refresh } from "./install.ts";
 
-export function exportSection(): HTMLElement {
+/** The export page ("export") or the import page ("import") of Security: one form each. */
+export function exportSection(part: "export" | "import"): HTMLElement {
   const err = errorBox();
   const done = h("p", { class: "notice", hidden: true, role: "status" });
   const kind = h(
@@ -64,7 +65,6 @@ export function exportSection(): HTMLElement {
         }
       },
     },
-    h("h3", {}, "Export"),
     field("Format", kind),
     warn,
     pwFields,
@@ -130,7 +130,6 @@ export function exportSection(): HTMLElement {
         }
       },
     },
-    h("h3", {}, "Import"),
     h("p", { class: "muted" }, "From Bitwarden (JSON or CSV), 1Password (1PUX or CSV), Chrome, Edge, Firefox, Safari (CSV) or a CAP SECURITY export. The file is read on this device; delete a file in clear when you are done."),
     field("File", file),
     ipwField,
@@ -141,11 +140,12 @@ export function exportSection(): HTMLElement {
   sync();
   return h(
     "div",
-    { class: "section", "data-testid": "export" },
-    h("h2", {}, "Export and import"),
-    h("p", { class: "muted" }, "Export writes every item of every vault to a file on this device. Nothing is sent to the server. Import adds the items of a file from another password manager or a CAP SECURITY export to your personal vault."),
-    form,
-    importForm,
+    { class: "section", "data-testid": part },
+    h("h2", {}, part === "export" ? "Export" : "Import"),
+    part === "export"
+      ? h("p", { class: "muted" }, "Export writes every item of every vault to a file on this device. Nothing is sent to the server.")
+      : h("p", { class: "muted" }, "Import adds the items of a file from another password manager or a CAP SECURITY export to your personal vault."),
+    part === "export" ? form : importForm,
     done,
     err,
   );

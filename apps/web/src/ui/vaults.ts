@@ -7,9 +7,11 @@
 import { ApiError, type ContactPreview, type VaultInfo, type VaultMember, type VaultRole } from "@cap/core";
 import { busy, errorBox, explain, field, h, show } from "./dom.ts";
 import { client, items } from "./state.ts";
-import { load, lockVault } from "./autolock.ts";
+import { load } from "./autolock.ts";
 import { guarded, refresh } from "./install.ts";
 import { header, matches, renderList } from "./screens.ts";
+import { at, go } from "./router.ts";
+import { navOn } from "./shell.ts";
 import { copy } from "./pwcheck.ts";
 
 export function vaultOf(id: string): VaultInfo {
@@ -23,7 +25,14 @@ export function vaultLabel(v: VaultInfo): string {
 
 const ROLE_LABEL: Record<VaultRole, string> = { owner: "owner", write: "can edit", read: "read only" };
 
-export async function renderSharing(notice = "") {
+/**
+ * The Sharing pages: "you" = your fingerprint and contact code (/sharing), "vaults" = the shared
+ * vaults and creating one (/sharing/vaults), or one vault's members (/sharing/vaults/<id>).
+ */
+export async function renderSharing(notice = "", page: "you" | "vaults" | string = "you") {
+  const vaultId = page !== "you" && page !== "vaults" ? page : "";
+  navOn(page === "you" ? "sharing/you" : "sharing/vaults");
+  at(page === "you" ? "/sharing" : vaultId ? `/sharing/vaults/${vaultId}` : "/sharing/vaults");
   const err = errorBox();
   const vaultsBox = h("div", { "data-testid": "shared-vaults" });
   const myFp = h("code", { class: "recovery", "data-testid": "my-fingerprint" });
@@ -141,7 +150,7 @@ export async function renderSharing(notice = "") {
     const count = [...items.values()].filter((it) => it.vault_id === v.id).length;
     const reload = async () => {
       await guarded(refresh);
-      await renderSharing();
+      await renderSharing("", v.id);
     };
     const load = async () => {
       try {
@@ -154,8 +163,8 @@ export async function renderSharing(notice = "") {
     };
     void load();
     box.append(
-      h("h2", {}, vaultLabel(v)),
       h("p", { class: "muted" }, `You: ${ROLE_LABEL[v.role]} · ${count} item${count === 1 ? "" : "s"}`),
+      h("h2", {}, "Members"),
       list,
       v.role === "owner" ? addForm(v, reload) : "",
     );
@@ -164,7 +173,35 @@ export async function renderSharing(notice = "") {
 
   const draw = () => {
     const shared = client.vaults().filter((v) => v.kind === "shared");
-    vaultsBox.replaceChildren(...shared.map(vaultCard));
+    if (vaultId) {
+      const v = shared.find((x) => x.id === vaultId);
+      vaultsBox.replaceChildren(v ? vaultCard(v) : h("p", { class: "muted" }, "This shared vault is not open to you."));
+      return;
+    }
+    vaultsBox.replaceChildren(
+      h(
+        "ul",
+        { class: "items" },
+        ...shared.map((v) => {
+          const count = [...items.values()].filter((it) => it.vault_id === v.id).length;
+          return h(
+            "li",
+            { class: "item-row" },
+            h(
+              "a",
+              { class: "item", href: `/sharing/vaults/${v.id}`, "data-testid": `open-vault-${v.id}`, onclick: (ev: Event) => {
+                const e = ev as MouseEvent;
+                if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
+                e.preventDefault();
+                go(`/sharing/vaults/${v.id}`);
+              } },
+              h("span", { class: "title" }, vaultLabel(v)),
+              h("span", { class: "sub" }, `You: ${ROLE_LABEL[v.role]} · ${count} item${count === 1 ? "" : "s"}`),
+            ),
+          );
+        }),
+      ),
+    );
     if (!shared.length) vaultsBox.append(h("p", { class: "muted" }, "You are not in any shared vault yet."));
   };
 
@@ -172,7 +209,10 @@ export async function renderSharing(notice = "") {
     err.set("");
     const done = busy(create, "Creating…");
     try {
+      const before = new Set(client.vaults().map((v) => v.id));
       await guarded(() => client.createSharedVault());
+      const made = client.vaults().find((v) => v.kind === "shared" && !before.has(v.id));
+      if (made) return void renderSharing("Shared vault created. Add members below.", made.id);
     } catch (e) {
       err.set(explain(e));
     }
@@ -183,28 +223,32 @@ export async function renderSharing(notice = "") {
   show(
     header(
       h("button", { type: "button", class: "ghost", onclick: () => renderList() }, "Back"),
-      h("button", { type: "button", class: "ghost", onclick: () => lockVault() }, "Lock"),
     ),
     h(
       "section",
       { class: "card wide" },
-      h("h1", {}, "Sharing"),
-      notice ? h("p", { class: "notice" }, notice) : null,
-      h(
-        "p",
-        { class: "muted" },
-        "A shared vault has its own key, encrypted on your device to each member's key. The server stores only those encrypted copies and cannot open the vault.",
-      ),
-      h("h2", {}, "You"),
-      h("p", { class: "muted" }, "To join someone's shared vault, give them your contact code, then read them your fingerprint so they can check it."),
-      h("h3", {}, "Your fingerprint"),
-      myFp,
-      h("h3", {}, "Your contact code"),
-      myCode,
-      h("div", { class: "row end" }, copyCode),
-      err,
-      vaultsBox,
-      h("div", { class: "row end" }, create),
+      page === "you"
+        ? h("div", {},
+            h("h1", {}, "Your contact code"),
+            notice ? h("p", { class: "notice" }, notice) : null,
+            h("p", { class: "muted" }, "To join someone's shared vault, give them your contact code, then read them your fingerprint so they can check it."),
+            h("h2", {}, "Your fingerprint"),
+            myFp,
+            h("h2", {}, "Your contact code"),
+            myCode,
+            h("div", { class: "row end" }, copyCode),
+            err,
+          )
+        : h("div", {},
+            h("h1", {}, vaultId ? vaultLabel(vaultOf(vaultId)) : "Shared vaults"),
+            notice ? h("p", { class: "notice" }, notice) : null,
+            vaultId
+              ? null
+              : h("p", { class: "muted" }, "A shared vault has its own key, encrypted on your device to each member's key. The server stores only those encrypted copies and cannot open the vault."),
+            err,
+            vaultsBox,
+            vaultId ? null : h("div", { class: "row end" }, create),
+          ),
     ),
   );
   // The first load redraws every vault card; until it is done, creating a vault

@@ -16,11 +16,60 @@ export async function aliasDomainFor(db: D1Database, serverDomain: string, accou
   const d = normDomain(requested);
   if (!d) return null;
   if (serverDomain && d === serverDomain.toLowerCase()) return d;
-  const r = await db.prepare("SELECT 1 AS x FROM user_domain WHERE domain = ? AND account_id = ? AND status = 'active'").bind(d, accountId).first();
+  const r = await db
+    .prepare(
+      `SELECT 1 AS x FROM user_domain WHERE domain = ?1 AND account_id = ?2 AND status = 'active'
+       UNION ALL SELECT 1 FROM forward_domain WHERE domain = ?1 AND account_id = ?2 AND status = 'active' LIMIT 1`,
+    )
+    .bind(d, accountId)
+    .first();
   return r ? d : null;
 }
 
-/** For incoming mail: is `domain` an active user domain? */
+/** Is `domain` one whose mail reaches this server (an active user or forward domain)? */
 export async function isActiveUserDomain(db: D1Database, domain: string): Promise<boolean> {
-  return !!(await db.prepare("SELECT 1 AS x FROM user_domain WHERE domain = ? AND status = 'active'").bind(domain).first());
+  return !!(await db
+    .prepare("SELECT 1 AS x FROM user_domain WHERE domain = ?1 AND status = 'active' UNION ALL SELECT 1 FROM forward_domain WHERE domain = ?1 AND status = 'active' LIMIT 1")
+    .bind(domain)
+    .first());
+}
+
+/** Local part of the intake address of a forward domain: fwd-<16 hex>. */
+export const INTAKE_RE = /^fwd-([0-9a-f]{16})$/;
+export const intakeAddress = (token: string, aliasDomain: string) => `fwd-${token}@${aliasDomain.toLowerCase()}`;
+/** The TXT record that proves a forward domain: name and value. */
+export const forwardTxt = (domain: string, token: string) => ({ name: `_cap-security.${domain}`, value: `cap-security-verify=${token}` });
+
+/**
+ * Mail sent to an intake address: the active forward domain of the token, or null.
+ * The alias itself is found in the message's recipient headers (src/email.ts).
+ */
+export async function forwardDomainOfIntake(db: D1Database, to: string, isServerDomain: (d: string) => boolean): Promise<string | null> {
+  const a = to.trim().toLowerCase();
+  const at = a.lastIndexOf("@");
+  if (at <= 0 || !isServerDomain(a.slice(at + 1))) return null;
+  const m = INTAKE_RE.exec(a.slice(0, at));
+  if (!m) return null;
+  // A routed intake is stored whole (it lives on one pool subdomain); an older one is fwd-<token>@ALIAS_DOMAIN.
+  const r = await db
+    .prepare("SELECT domain FROM forward_domain WHERE status = 'active' AND (intake = ?1 OR (intake IS NULL AND token = ?2))")
+    .bind(a, m[1])
+    .first<{ domain: string }>();
+  return r?.domain ?? null;
+}
+
+/**
+ * Pure: the addresses at `domain` named in recipient headers, in header order
+ * (Delivered-To / X-Original-To first: a forwarder that keeps them names the real recipient).
+ */
+export function recipientsAt(headers: { get(name: string): string | null }, domain: string): string[] {
+  const out: string[] = [];
+  const re = /[a-z0-9._%+-]+@[a-z0-9.-]+/gi;
+  for (const h of ["x-original-to", "delivered-to", "x-forwarded-to", "to", "cc"]) {
+    for (const m of (headers.get(h) ?? "").matchAll(re)) {
+      const a = m[0].toLowerCase().replace(/\.$/, "");
+      if (a.endsWith(`@${domain}`) && !out.includes(a)) out.push(a);
+    }
+  }
+  return out;
 }

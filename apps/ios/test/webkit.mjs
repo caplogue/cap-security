@@ -58,7 +58,7 @@ execFileSync(process.execPath, [wrangler, "d1", "migrations", "apply", "DB", "--
 const child = spawn(
   process.execPath,
   [wrangler, "dev", "--local", "--port", String(PORT), "--ip", "127.0.0.1", "--persist-to", persist,
-    "--var", `PEPPER:${randomBytes(32).toString("hex")}`, "--var", "SIGNUP:open", "--var", `PUBLIC_ORIGIN:${base}`,
+    ...["EMAIL_VERIFY", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY"].flatMap((k) => ["--var", `${k}:`]), "--var", `PEPPER:${randomBytes(32).toString("hex")}`, "--var", "SIGNUP:open", "--var", `PUBLIC_ORIGIN:${base}`,
     "--show-interactive-dev-session=false"],
   { cwd: serverDir, env, stdio: ["ignore", "pipe", "pipe"] },
 );
@@ -93,6 +93,14 @@ try {
     if (req.isNavigationRequest() && !p.startsWith("/api")) return route.fulfill({ status: 200, headers: headers(cspVault), body: vaultHtml });
     return route.continue();
   });
+  // every violation is reported by the page itself, with where it came from: Playwright's WebKit puts
+  // its own inline stylesheet into the page (from web-inspector://), which the policy refuses; that
+  // one is the test tool's, not the app's, so it is not counted
+  await ctx.addInitScript(() =>
+    document.addEventListener("securitypolicyviolation", (e) => {
+      if (!/web-inspector:\/\//.test(String(new Error().stack))) console.log("CSP-VIOLATION " + JSON.stringify({ directive: e.violatedDirective, file: e.sourceFile, line: e.lineNumber, sample: e.sample, blocked: e.blockedURI }));
+    }),
+  );
   const page = await ctx.newPage();
   const problems = [];
   let step = "start";
@@ -108,7 +116,11 @@ try {
   };
   page.on("pageerror", (e) => problems.push(String(e)));
   page.on("console", (m) => {
-    if (!snapping && /Content Security Policy|Refused to/i.test(m.text())) problems.push(`[${step}] ${m.text()}`);
+    const t = m.text();
+    if (t.startsWith("CSP-VIOLATION ")) return problems.push(`[${step}] ${t}`);
+    // the browser's own line for a refused stylesheet comes with the event above, which says whose it was
+    if (/^Refused to apply a stylesheet/.test(t)) return;
+    if (!snapping && /Content Security Policy|Refused to/i.test(t)) problems.push(`[${step}] ${t}`);
   });
   page.on("dialog", (d) => d.accept());
   await page.goto(base + "/");
@@ -137,7 +149,7 @@ try {
   await page.getByLabel("Repeat master password").fill(master);
   await page.getByRole("button", { name: "Create account" }).click();
   await page.getByTestId("recovery-code").waitFor({ timeout: 120_000 });
-  await page.getByLabel("I have stored the recovery code").check();
+  await page.getByTestId("recovery-download").click();
   await page.getByRole("button", { name: "Continue" }).click();
   step = "item";
   await page.getByRole("button", { name: "New item" }).click({ timeout: 30_000 });

@@ -53,6 +53,7 @@ public class MainActivity extends Activity {
     private com.caplogue.capsecurity.Bundle bundle;
     private WebView web;
     private BroadcastReceiver screenOff;
+    private StoreBridge store;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -166,6 +167,9 @@ public class MainActivity extends Activity {
         frame.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(frame);
         padForSystemBars(frame);
+        // plans are bought through Google Play inside the app (its rules); the page asks through this bridge
+        store = new StoreBridge(this, web, origin);
+        web.addJavascriptInterface(store, "CAPStore");
         web.loadUrl(origin + "/");
 
         screenOff = new BroadcastReceiver() {
@@ -225,6 +229,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (screenOff != null) unregisterReceiver(screenOff);
+        if (store != null) store.close();
         if (web != null) {
             web.destroy();
             web = null;

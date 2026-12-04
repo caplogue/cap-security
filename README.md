@@ -1,7 +1,7 @@
 # CAP SECURITY
 
 A password manager service by CAPLOGUE: https://vault.caplogue.com
-(invite-only for now). Your vault is encrypted on your device; the server only
+(sign up with an email address). Your vault is encrypted on your device; the server only
 ever stores ciphertext.
 
 The source code of the service is public in this repository under AGPL-3.0.
@@ -9,7 +9,7 @@ Engineers are free to read it, check how it handles their data, and run their
 own instance on a Cloudflare account (Workers + D1) — see "Deploy to your own
 Cloudflare account" below.
 
-Status: **v0.41.** Crypto library, API server, web vault with passkey unlock and
+Status: **v1.0.** Crypto library, API server, web vault with passkey unlock and
 recovery-code reset, CLI, local MCP, **per-site email aliases with leak
 monitoring**, a **remote MCP** endpoint for alias tools, **emergency access**
 (v0.7), **shared vaults** (v0.8), **encrypted file attachments** (v0.13),
@@ -25,7 +25,8 @@ not yet distributed) whose vault code ships inside the app (v0.33) and that stay
 with a shortcut to open it (v0.35) and that opens with Windows Hello or
 Touch ID (v0.36), and an **Android app** (built, not yet in Google Play) whose vault
 code also ships inside the app (v0.37), and the source of an **iOS app** (v0.40; built and
-tested on CI, not yet signed or in the App Store), and an in-app **support desk** (v0.41).
+tested on CI, not yet signed or in the App Store), and an in-app **support desk** (v0.41). v1.0 is the first stable
+release of everything above.
 
 ```
 packages/core   TypeScript crypto + vault model (WebCrypto + Argon2id via hash-wasm)

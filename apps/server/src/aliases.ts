@@ -9,6 +9,8 @@ import { addAliasRoute, type RoutingConfig } from "./routing.ts";
 export interface AliasRow {
   id: string;
   address: string;
+  /** "relay" = forwarded by this server; "own" = on the user's own mail, never seen here */
+  kind: "relay" | "own";
   created_at: number;
   disabled_at: number | null;
   bound: boolean;
@@ -63,11 +65,95 @@ export async function insertAlias(
   return { ok: true, id, address, bound };
 }
 
+/**
+ * Inserts an alias on a ready-made address whose routing rule already exists (src/aliasstock.ts).
+ * On any refusal the address goes back to the stock, so its rule is not lost.
+ */
+export async function insertStockAlias(
+  db: D1Database,
+  accountId: string,
+  commitment: unknown,
+  stock: { address: string; ruleId: string },
+): Promise<CreateAliasResult> {
+  const giveBack = () =>
+    db
+      .prepare("INSERT INTO alias_stock (address, route_rule_id, created_at) VALUES (?, ?, ?) ON CONFLICT(address) DO NOTHING")
+      .bind(stock.address, stock.ruleId, Date.now())
+      .run();
+  if (commitment !== undefined && commitment !== null && (typeof commitment !== "string" || !COMMITMENT_RE.test(commitment))) {
+    await giveBack();
+    return { ok: false, status: 400, error: "invalid commitment" };
+  }
+  const bound = typeof commitment === "string";
+  const id = newId();
+  const stored = bound ? commitment : toHex(crypto.getRandomValues(new Uint8Array(32)));
+  // One round trip: the per-account limit is checked inside the INSERT.
+  const res = await db
+    .prepare(
+      `INSERT INTO alias (id, account_id, address, commitment, created_at, disabled_at, bound, route_rule_id)
+       SELECT ?, ?, ?, ?, ?, NULL, ?, ? WHERE (SELECT COUNT(*) FROM alias WHERE account_id = ?) < ?
+       ON CONFLICT(address) DO NOTHING`,
+    )
+    .bind(id, accountId, stock.address, stored, Date.now(), bound ? 1 : 0, stock.ruleId, accountId, POLICY.maxAliasesPerAccount)
+    .run();
+  if (!res.meta.changes) {
+    const taken = await db.prepare("SELECT 1 AS x FROM alias WHERE address = ?").bind(stock.address).first();
+    if (taken) return { ok: false, status: 409, error: "alias already exists" };
+    await giveBack();
+    return { ok: false, status: 429, error: "too many aliases" };
+  }
+  return { ok: true, id, address: stock.address, bound };
+}
+
+/** Pure: an address the app may hand out as an "own" alias: `base+tag@domain` or `tag@domain`, tag = ALIAS_LOCAL_RE. */
+export function ownAliasAddress(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const a = v.trim().toLowerCase();
+  const m = /^(?:([a-z0-9._-]{1,64})\+)?([a-z0-9.]+)@((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63})$/.exec(a);
+  if (!m || !ALIAS_LOCAL_RE.test(m[2]!) || a.length > 254) return null;
+  return a;
+}
+
+/**
+ * Remembers an "own" alias (free on every plan): the address is the user's own mail
+ * (plus-addressing or their own catch-all), so nothing is routed and no mail reaches us.
+ * `blocked` = domains whose mail does reach this server (they need a relay alias instead).
+ */
+export async function insertOwnAlias(
+  db: D1Database,
+  accountId: string,
+  address: unknown,
+  commitment: unknown,
+  blocked: (domain: string) => Promise<boolean>,
+): Promise<CreateAliasResult> {
+  const a = ownAliasAddress(address);
+  if (!a) return { ok: false, status: 400, error: "invalid alias" };
+  if (commitment !== undefined && commitment !== null && (typeof commitment !== "string" || !COMMITMENT_RE.test(commitment)))
+    return { ok: false, status: 400, error: "invalid commitment" };
+  if (await blocked(a.slice(a.lastIndexOf("@") + 1))) return { ok: false, status: 400, error: "domain is forwarded here" };
+  const n = await db.prepare("SELECT COUNT(*) AS n FROM alias WHERE account_id = ?").bind(accountId).first<{ n: number }>();
+  if ((n?.n ?? 0) >= POLICY.maxAliasesPerAccount) return { ok: false, status: 429, error: "too many aliases" };
+  const bound = typeof commitment === "string";
+  const id = newId();
+  const stored = bound ? commitment : toHex(crypto.getRandomValues(new Uint8Array(32)));
+  const res = await db
+    .prepare("INSERT INTO alias (id, account_id, address, commitment, created_at, disabled_at, bound, kind) VALUES (?, ?, ?, ?, ?, NULL, ?, 'own') ON CONFLICT(address) DO NOTHING")
+    .bind(id, accountId, a, stored, Date.now(), bound ? 1 : 0)
+    .run();
+  if (!res.meta.changes) return { ok: false, status: 409, error: "alias already exists" };
+  return { ok: true, id, address: a, bound };
+}
+
+/** Relayed aliases of an account (the plan's relayAliases limit). */
+export async function relayCount(db: D1Database, accountId: string): Promise<number> {
+  return (await db.prepare("SELECT COUNT(*) AS n FROM alias WHERE account_id = ? AND kind = 'relay'").bind(accountId).first<{ n: number }>())?.n ?? 0;
+}
+
 /** Every alias of an account with its per-domain sender stats. */
 export async function listAliases(db: D1Database, accountId: string): Promise<AliasRow[]> {
   const [aliases, senders, msgs] = await db.batch([
     db
-      .prepare("SELECT id, address, created_at, disabled_at, bound FROM alias WHERE account_id = ? ORDER BY created_at DESC, id")
+      .prepare("SELECT id, address, kind, created_at, disabled_at, bound FROM alias WHERE account_id = ? ORDER BY created_at DESC, id")
       .bind(accountId),
     db
       .prepare(
@@ -98,9 +184,10 @@ export async function listAliases(db: D1Database, accountId: string): Promise<Al
     byAlias.set(s.alias_id, list);
   }
   const counts = new Map((msgs!.results as { alias_id: string; n: number; last: number }[]).map((m) => [m.alias_id, m]));
-  return (aliases!.results as { id: string; address: string; created_at: number; disabled_at: number | null; bound: number }[]).map((a) => ({
+  return (aliases!.results as { id: string; address: string; kind: string; created_at: number; disabled_at: number | null; bound: number }[]).map((a) => ({
     id: a.id,
     address: a.address,
+    kind: a.kind === "own" ? "own" : "relay",
     created_at: a.created_at,
     disabled_at: a.disabled_at,
     bound: a.bound === 1,
@@ -148,7 +235,7 @@ export async function syncAliasRoutes(
   fetchFn: typeof fetch = fetch,
 ): Promise<{ created: number; pending: number; error: string | null }> {
   const { results } = await db
-    .prepare("SELECT id, address FROM alias WHERE route_rule_id IS NULL ORDER BY created_at")
+    .prepare("SELECT id, address FROM alias WHERE route_rule_id IS NULL AND kind = 'relay' ORDER BY created_at")
     .all<{ id: string; address: string }>();
   let created = 0;
   for (const a of results) {

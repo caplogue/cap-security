@@ -6,7 +6,7 @@ import { loadEmailStatus } from "./emailcheck.ts";
 import { getPasskey } from "../webauthn.ts";
 import { client, rememberedEmail, state } from "./state.ts";
 import { armAutoLock, disarmAutoLock, load, lockVault } from "./autolock.ts";
-import { renderList, renderLocked } from "./screens.ts";
+import { renderList, resume, renderLocked } from "./screens.ts";
 
 export function registerServiceWorker() {
   if (!("serviceWorker" in navigator)) return;
@@ -69,5 +69,5 @@ export async function passkeySignIn(em: string) {
   state.email = em;
   if (!unlocked) return renderLocked(NO_PRF);
   await afterUnlock();
-  renderList();
+  resume();
 }

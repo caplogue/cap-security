@@ -6,6 +6,8 @@ import { client, items, trash } from "./state.ts";
 import { guarded, refresh } from "./install.ts";
 import { header, renderList } from "./screens.ts";
 import { vaultLabel, vaultOf } from "./vaults.ts";
+import { at } from "./router.ts";
+import { navOn } from "./shell.ts";
 
 /** Matches TRASH_MS on the server. */
 const TRASH_DAYS = 30;
@@ -24,6 +26,8 @@ export function trashLink() {
 }
 
 export function renderTrash() {
+  navOn("trash");
+  at("/trash");
   const err = errorBox();
   const list = h("ul", { class: "items", "data-testid": "trash" });
   const writable = (it: VaultItem) => {

@@ -2,6 +2,7 @@
 // Every deployment-specific value comes from wrangler.jsonc `vars` or a secret.
 
 import type { RoutingConfig } from "./routing.ts";
+import type { PoolConfig } from "./aliaspool.ts";
 
 export interface Env {
   DB: D1Database;
@@ -11,12 +12,17 @@ export interface Env {
   ASSETS?: Fetcher;
   APP_NAME?: string;
   PUBLIC_ORIGIN?: string;
+  /** The server's alias domain, or several comma-separated (e.g. "a.example,b.example"); the first is the default. */
   ALIAS_DOMAIN?: string;
-  /** Per-alias Email Routing rules (see routing.ts). All three or none. */
+  /** Per-alias Email Routing rules (see routing.ts). All three or none. With several ALIAS_DOMAIN, one zone id per domain, same order. */
   ALIAS_ROUTE_ZONE_ID?: string;
   ALIAS_ROUTE_WORKER?: string;
   /** Secret. API token with Zone > Email Routing Rules: Edit. */
   ALIAS_ROUTE_TOKEN?: string;
+  /** Alias-domain pool (src/aliaspool.ts): addresses per letter subdomain of ALIAS_DOMAIN, e.g. "150". Needs ALIAS_ROUTE_*. */
+  ALIAS_POOL_SIZE?: string;
+  /** Letters the pool never uses, comma-separated (e.g. "a" when a test server uses a.<domain>). */
+  ALIAS_POOL_SKIP?: string;
   /** Email Sending binding (wrangler "send_email"). With ALIAS_SENDER, alias mail is relayed to any verified inbox (src/relay.ts). */
   SEND?: SendEmail;
   /** Relay sender, an address on a domain onboarded to Email Sending, e.g. "relay@mail.example.com". Unset = forward() (self-hosted). */
@@ -94,9 +100,14 @@ export type SignupMode = "open" | "invite" | "closed" | "sso";
 export interface Config {
   appName: string;
   publicOrigin: string;
+  /** The first (default) alias domain; "" = aliases off. */
   aliasDomain: string;
+  /** Every alias domain, the first being aliasDomain. Empty when aliases are off. */
+  aliasDomains: string[];
   /** null = a catch-all already routes ALIAS_DOMAIN to this Worker. */
   aliasRouting: RoutingConfig | null;
+  /** null = every relayed alias is on ALIAS_DOMAIN itself. */
+  aliasPool: PoolConfig | null;
   centerUrl: string;
   signup: SignupMode;
   pepper: Uint8Array<ArrayBuffer>;
@@ -132,11 +143,27 @@ export function loadConfig(env: Env): Config {
   const adminToken = env.ADMIN_TOKEN ?? "";
   // Fail closed: a short admin token is a misconfiguration, not "admin off".
   if (adminToken !== "" && adminToken.length < 32) throw new ConfigError("secret ADMIN_TOKEN is shorter than 32 characters");
+  const aliasDomains = [...new Set((env.ALIAS_DOMAIN ?? "").split(",").map((x) => x.trim().toLowerCase()).filter((x) => x !== ""))];
+  if (aliasDomains.some((d) => !/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/.test(d))) throw new ConfigError("ALIAS_DOMAIN looks wrong");
   const route = [env.ALIAS_ROUTE_ZONE_ID ?? "", env.ALIAS_ROUTE_WORKER ?? "", env.ALIAS_ROUTE_TOKEN ?? ""];
   const routeSet = route.filter((v) => v !== "").length;
   if (routeSet !== 0 && routeSet !== 3) {
     throw new ConfigError("ALIAS_ROUTE_ZONE_ID, ALIAS_ROUTE_WORKER and secret ALIAS_ROUTE_TOKEN must be set together");
   }
+  let aliasPool: PoolConfig | null = null;
+  if (env.ALIAS_POOL_SIZE) {
+    const size = Number(env.ALIAS_POOL_SIZE);
+    if (!Number.isInteger(size) || size < 1 || size > 190) throw new ConfigError("ALIAS_POOL_SIZE must be a whole number from 1 to 190");
+    if (aliasDomains.length === 0 || routeSet !== 3) throw new ConfigError("ALIAS_POOL_SIZE needs ALIAS_DOMAIN and ALIAS_ROUTE_*");
+    const skip = (env.ALIAS_POOL_SKIP ?? "").split(",").map((x) => x.trim().toLowerCase()).filter((x) => x !== "");
+    if (skip.some((x) => !/^[a-z]$/.test(x))) throw new ConfigError("ALIAS_POOL_SKIP must be single letters, comma-separated");
+    aliasPool = { size, skip };
+  }
+  const zoneIds = route[0]!.split(",").map((x) => x.trim()).filter((x) => x !== "");
+  if (routeSet === 3 && aliasDomains.length > 1 && zoneIds.length !== aliasDomains.length) {
+    throw new ConfigError("with several ALIAS_DOMAIN, ALIAS_ROUTE_ZONE_ID needs one zone id per domain, in the same order");
+  }
+  if (routeSet === 3 && aliasDomains.length <= 1 && zoneIds.length !== 1) throw new ConfigError("ALIAS_ROUTE_ZONE_ID must be one zone id");
   const relay = parseRelay(env);
   const mail =
     env.MAIL_API_KEY && env.MAIL_FROM
@@ -150,8 +177,18 @@ export function loadConfig(env: Env): Config {
   return {
     appName: env.APP_NAME || "CAP SECURITY",
     publicOrigin: env.PUBLIC_ORIGIN ?? "",
-    aliasDomain: env.ALIAS_DOMAIN ?? "",
-    aliasRouting: routeSet === 3 ? { zoneId: route[0]!, worker: route[1]!, token: route[2]! } : null,
+    aliasDomain: aliasDomains[0] ?? "",
+    aliasDomains,
+    aliasRouting:
+      routeSet === 3
+        ? {
+            zoneId: zoneIds[0]!,
+            worker: route[1]!,
+            token: route[2]!,
+            ...(aliasDomains.length > 1 ? { zones: aliasDomains.map((base, i) => ({ base, zoneId: zoneIds[i]! })) } : {}),
+          }
+        : null,
+    aliasPool,
     centerUrl: env.CENTER_URL ?? "",
     signup,
     pepper: new TextEncoder().encode(pepper) as Uint8Array<ArrayBuffer>,

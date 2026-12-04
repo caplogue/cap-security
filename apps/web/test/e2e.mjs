@@ -51,12 +51,34 @@ const ok = (cond, msg) => {
 
 const persist = mkdtempSync(join(tmpdir(), "cap-e2e-"));
 execFileSync(process.execPath, [wrangler, "d1", "migrations", "apply", "DB", "--local", "--persist-to", persist], { cwd: serverDir, env, stdio: "pipe" });
+/**
+ * Opens a screen from the side menu (on a phone the menu is a drawer: open it first).
+ * "Group/Page" opens the group's accordion (if closed) and follows the page's link.
+ */
+// sections that live in the account menu (top right), not the side menu
+const ACCOUNT_MENU = new Set(["Sharing", "Your data", "Account", "Support"]);
+async function go(p, name) {
+  const [grp, sub] = name.split("/");
+  if (ACCOUNT_MENU.has(grp)) {
+    await p.getByTestId("account-menu").click();
+    return p.locator("details.um .dd").getByRole("link", { name: sub, exact: true }).click();
+  }
+  if ((p.viewportSize()?.width ?? 1280) <= 900) await p.locator("#navtg").click();
+  const side = p.locator("aside.side");
+  if (!sub) return side.getByRole("link", { name: grp, exact: true }).click();
+  const fold = side.locator("details.fold").filter({ has: p.locator("summary .lb", { hasText: new RegExp(`^${grp}$`) }) });
+  if (!(await fold.evaluate((d) => d.open))) await fold.locator("summary").click();
+  await fold.getByRole("link", { name: sub, exact: true }).click();
+}
+
 const port = 20000 + Math.floor(Math.random() * 2000);
 const child = spawn(
   process.execPath,
   [wrangler, "dev", "--local", "--port", String(port), "--ip", "127.0.0.1", "--persist-to", persist,
     "--var", `PEPPER:${randomBytes(32).toString("hex")}`, "--var", "SIGNUP:open",
-    "--var", "ALIAS_DOMAIN:alias.example.com", "--var", `PUBLIC_ORIGIN:http://localhost:${port}`, "--show-interactive-dev-session=false"],
+    "--var", "ALIAS_DOMAIN:alias.example.com",
+    // wrangler.jsonc carries the hosted operator values; this test runs the open edition
+    ...["CLOUD", "FREE_PREMIUM_DAYS", "EMAIL_VERIFY", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY"].flatMap((k) => ["--var", `${k}:`]), "--var", `PUBLIC_ORIGIN:http://localhost:${port}`, "--show-interactive-dev-session=false"],
   { cwd: serverDir, env, stdio: ["ignore", "pipe", "pipe"] },
 );
 let log = "";
@@ -116,14 +138,17 @@ try {
   const code = await page.getByTestId("recovery-code").textContent({ timeout: 60_000 });
   ok(/^[A-Z2-7]{4}(-[A-Z2-7]{1,4})+$/.test(code ?? ""), "recovery code shown once after registration");
   if (shots) await page.screenshot({ path: join(shots, "pc-recovery.png") });
-  await page.getByLabel("I have stored the recovery code").check();
+  ok(!(await page.getByRole("button", { name: "Continue" }).isVisible()), "recovery: Continue is hidden until the code is downloaded");
+  const [dl] = await Promise.all([page.waitForEvent("download"), page.getByTestId("recovery-download").click()]);
+  const saved = readFileSync(await dl.path(), "utf8");
+  ok(dl.suggestedFilename().endsWith(".txt") && saved.includes(code), "recovery: the text file holds the code");
   await page.getByRole("button", { name: "Continue" }).click();
 
   // add an item with a generated password
   await page.getByRole("button", { name: "New item" }).click();
   await page.getByLabel("Title").fill(item.title);
   await page.getByLabel("Username").fill(item.username);
-  await page.getByRole("button", { name: "Generate" }).click();
+  await page.getByRole("button", { name: "Generate", exact: true }).click();
   const generated = await page.locator('input[name="item-password"]').inputValue();
   ok(generated.length === 20, "generator fills a 20-character password");
   await page.getByLabel("Website").fill(item.url);
@@ -160,11 +185,27 @@ try {
     await page.screenshot({ path: join(shots, "pc-fav.png") });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.screenshot({ path: join(shots, "phone-fav.png") });
+    await page.locator("#navtg").click();
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: join(shots, "phone-drawer.png") });
+    await page.locator(".backdrop").click({ position: { x: 370, y: 400 } });
+    await page.waitForTimeout(400);
+    await page.getByTestId("account-menu").click();
+    await page.screenshot({ path: join(shots, "phone-account-menu.png") });
+    await page.getByTestId("account-menu").click();
     await page.locator("footer.lang select").selectOption("ja");
     await page.getByText("お気に入り", { exact: false }).first().waitFor();
     await page.screenshot({ path: join(shots, "phone-fav-ja.png") });
     await page.setViewportSize({ width: 1280, height: 860 });
+    await page.waitForTimeout(400);
     await page.screenshot({ path: join(shots, "pc-fav-ja.png") });
+    await page.getByTestId("account-menu").click();
+    await page.screenshot({ path: join(shots, "pc-account-menu-ja.png") });
+    await page.getByTestId("account-menu").click();
+    await page.locator("#navtg").click();
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: join(shots, "pc-mini-ja.png") });
+    await page.locator("#navtg").click();
     await page.locator("footer.lang select").selectOption("en");
     await page.getByTestId("fav-filter").click();
   }
@@ -290,7 +331,8 @@ try {
   await page.getByRole("button", { name: "Cancel" }).click();
 
   // sign out, sign in again → decrypts
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByTestId("account-menu").click();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Master password").fill(master);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
@@ -358,7 +400,7 @@ try {
     options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, hasPrf, automaticPresenceSimulation: true },
   });
   const { authenticatorId: prfAuth } = await cdp.send("WebAuthn.addVirtualAuthenticator", authOpts(true));
-  await page.getByRole("button", { name: "Security" }).click();
+  await go(page, "Security/Passkeys");
   await page.getByRole("button", { name: "Add a passkey" }).click();
   await page.getByTestId("passkeys").getByText("Passkey added").waitFor({ timeout: 30_000 });
   ok(true, "passkey with PRF added");
@@ -366,10 +408,13 @@ try {
 
   await page.getByRole("button", { name: "Lock" }).click();
   await page.getByRole("button", { name: "Unlock with a passkey" }).click();
+  await page.getByTestId("security-passkeys").waitFor({ timeout: 30_000 });
+  ok(new URL(page.url()).pathname === "/security/passkeys", "locked vault unlocks with the passkey and reopens the same page");
+  await go(page, "Items");
   await page.getByTestId("items").getByText(item.title).waitFor({ timeout: 30_000 });
-  ok(true, "locked vault unlocks with the passkey (no master password)");
 
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByTestId("account-menu").click();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await page.getByLabel("Email").fill(email);
   await page.getByRole("button", { name: "Sign in with a passkey" }).click();
   await page.getByTestId("items").getByText(item.title).click({ timeout: 30_000 });
@@ -380,7 +425,7 @@ try {
   const { credentials } = await cdp.send("WebAuthn.getCredentials", { authenticatorId: prfAuth });
   await cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: prfAuth });
   const { authenticatorId: plainAuth } = await cdp.send("WebAuthn.addVirtualAuthenticator", authOpts(false));
-  await page.getByRole("button", { name: "Security" }).click();
+  await go(page, "Security/Passkeys");
   await page.getByRole("button", { name: "Add a passkey" }).click();
   await page.getByText("does not support the PRF extension").waitFor({ timeout: 30_000 });
   ok((await page.getByTestId("passkeys").getByText("Passkey added").count()) === 1, "a passkey without PRF is not added (message shown)");
@@ -394,7 +439,7 @@ try {
     await cdp.send("WebAuthn.addCredential", { authenticatorId: plainAuth, credential: { credentialId, isResidentCredential: false, rpId, privateKey, signCount } });
   }
   await page.getByRole("button", { name: "Lock" }).click();
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await page.getByLabel("Email").fill(email);
   await page.getByRole("button", { name: "Sign in with a passkey" }).click();
   await page.getByText("cannot unlock the vault on this device").waitFor({ timeout: 30_000 });
@@ -406,7 +451,8 @@ try {
   ok(true, "…and the master password unlocks it (fallback)");
 
   // ---------- recovery code ----------
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByTestId("account-menu").click();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await page.getByRole("button", { name: "Forgot your master password?" }).click();
   const newMaster = "brand new master password 77";
   await page.getByLabel("Email").fill(email);
@@ -418,13 +464,14 @@ try {
   const code2 = await page.getByTestId("recovery-code").textContent({ timeout: 60_000 });
   ok(!!code2 && code2 !== code, "recovery shows a NEW recovery code");
   master = newMaster;
-  await page.getByLabel("I have stored the recovery code").check();
+  await page.getByTestId("recovery-download").click();
   await page.getByRole("button", { name: "Continue" }).click();
   await page.getByTestId("items").getByText(item.title).click();
   ok((await page.locator('input[name="item-password"]').inputValue()) === generated, "after recovery the items still decrypt");
   await page.getByRole("button", { name: "Cancel" }).click();
 
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByTestId("account-menu").click();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Master password").fill(firstMaster);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
@@ -457,7 +504,7 @@ try {
     return { other, p };
   };
   const b1 = await signInOther();
-  await page.getByRole("button", { name: "Security" }).click();
+  await go(page, "Security/Signed-in devices");
   const rows = page.getByTestId("sessions").locator("li");
   await rows.nth(1).waitFor({ timeout: 30_000 });
   ok((await rows.count()) === 2 && (await page.getByTestId("sessions").getByText("This device").count()) === 1, "devices list shows both sessions, one marked as this device");
@@ -465,7 +512,7 @@ try {
   if (shots) await page.screenshot({ path: join(shots, "pc-security.png"), fullPage: true });
   await page.getByTestId("sessions").getByRole("button", { name: "Sign out" }).click();
   await page.getByTestId("sessions").locator("li").nth(1).waitFor({ state: "detached", timeout: 30_000 });
-  await b1.p.getByRole("button", { name: "Security" }).click();
+  await go(b1.p, "Security/Passkeys");
   await b1.p.getByText("Your session ended. Sign in again.").waitFor({ timeout: 30_000 });
   ok(true, "signing out one device sends it back to sign-in on its next action");
   await b1.other.close();
@@ -473,24 +520,44 @@ try {
   const b2 = await signInOther();
   const b3 = await signInOther();
   await page.getByRole("button", { name: "Back" }).click();
-  await page.getByRole("button", { name: "Security" }).click();
+  await go(page, "Security/Signed-in devices");
   await page.getByTestId("sessions").locator("li").nth(2).waitFor({ timeout: 30_000 });
   await page.getByRole("button", { name: "Sign out all other devices" }).click();
   await page.getByTestId("sessions").locator("li").nth(1).waitFor({ state: "detached", timeout: 30_000 });
   let both = 0;
   for (const b of [b2, b3]) {
-    await b.p.getByRole("button", { name: "Security" }).click();
+    await go(b.p, "Security/Passkeys");
     if (await b.p.getByText("Your session ended. Sign in again.").waitFor({ timeout: 30_000 }).then(() => true, () => false)) both++;
     await b.other.close();
   }
   ok(both === 2 && (await page.getByTestId("sessions").locator("li").count()) === 1, "sign out all other devices ends both, keeps this one");
   await page.getByRole("button", { name: "Back" }).click();
 
-  await page.getByRole("button", { name: "Security" }).click();
+  await go(page, "Security/Signed-in devices");
   await page.getByTestId("sessions").locator("li").first().waitFor();
-  ok((await page.getByTestId("plan").count()) === 0, "self-hosted: no plan section");
+  ok((await page.locator('a[href="/account/plan"]').count()) === 0, "self-hosted: no plan page");
+  // the side menu keeps only what protects the vault; sharing, data, the account and support are in the account menu
+  for (const gone of ["Sharing", "Support", "Plan", "Export", "Import", "Delete account"])
+    ok((await page.locator("aside.side").getByText(gone, { exact: true }).count()) === 0, `side menu: no ${gone}`);
+  // one URL per screen: a reload opens the same page, Back returns to the one before
+  ok(new URL(page.url()).pathname === "/security/devices", "the devices page has its own URL");
+  await page.reload();
+  // after a reload the vault asks for the master password again (sign-in or unlock), then opens the same page
+  await page.getByLabel("Master password").waitFor({ timeout: 60_000 });
+  if (await page.getByLabel("Email").count()) await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Master password").fill(master);
+  await page.getByRole("button", { name: /^(Unlock|Sign in)$/ }).click();
+  await page.getByTestId("sessions").locator("li").first().waitFor({ timeout: 60_000 });
+  ok(new URL(page.url()).pathname === "/security/devices", "a reload keeps the page");
+  await go(page, "Security/Device key");
 
   // ---------- device key ----------
+  await page.getByTestId("device-key-section").waitFor();
+  ok(new URL(page.url()).pathname === "/security/device-key", "the device key page has its own URL");
+  await page.goBack();
+  await page.getByTestId("sessions").locator("li").first().waitFor({ timeout: 30_000 });
+  ok(new URL(page.url()).pathname === "/security/devices", "the browser's Back returns to the page before");
+  await page.goForward();
   const dks = page.getByTestId("device-key-section");
   await dks.getByLabel("Master password").fill(master);
   await dks.getByRole("button", { name: "Turn on the device key" }).click();
@@ -518,19 +585,33 @@ try {
   await page.getByRole("button", { name: "Back" }).click();
 
   // ---------- email aliases and leak flags ----------
-  await page.getByRole("button", { name: "Aliases" }).click();
-  await page.getByLabel("Forward to").waitFor();
-  ok((await page.getByTestId("own-domains").count()) === 0 && (await page.getByLabel("Alias domain").count()) === 0,
-    "self-hosted: no own-domain section and no domain choice");
-  await page.getByLabel("Forward to").fill("me@example.com");
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  await page.getByText("Saved.").waitFor({ timeout: 30_000 });
-  await page.getByLabel("Item").first().selectOption({ label: `${item.title} · bank.example.org` });
-  await page.getByRole("button", { name: "Create alias for item" }).click();
-  const aliasRow = page.getByTestId("aliases").locator("li").first();
-  await aliasRow.getByText(`For ${item.title}`).waitFor({ timeout: 30_000 });
-  const aliasAddr = (await aliasRow.locator("strong").textContent()) ?? "";
-  ok(/^[a-z]{2,10}\.[a-z]{2,10}\.[a-z0-9]{4}@alias\.example\.com$/.test(aliasAddr), `alias created for the item (${aliasAddr})`);
+  // An alias is made when signing up to a site: in the item editor, next to the username.
+  // Until the alias settings are done, the button opens a dialog that leads to them.
+  await page.getByRole("button", { name: "New item" }).click();
+  await page.getByLabel("Title").fill("Bank sign-up");
+  await page.getByLabel("Website").fill("bank.example.org");
+  await page.getByRole("button", { name: "Generate email" }).click();
+  const setup = page.getByTestId("alias-setup");
+  await setup.waitFor({ timeout: 30_000 });
+  ok(true, "not set up yet: the button opens the setup dialog");
+  if (shots) await page.screenshot({ path: join(shots, "pc-alias-setup.png") });
+  await setup.getByRole("button", { name: "Open settings" }).click();
+  await page.getByLabel("Your email address").waitFor();
+  ok(new URL(page.url()).pathname === "/aliases/settings" && new URL(page.url()).searchParams.get("next")?.startsWith("/items/new"), "the dialog opens the alias settings, keeping the way back");
+  ok((await page.getByTestId("own-domains").count()) === 0, "self-hosted: aliases use the server's domain, no own-domain choice");
+  await page.getByLabel("Your email address").fill("me@example.com");
+  await page.getByTestId("alias-settings-save").click();
+  await page.getByRole("button", { name: "Generate email" }).waitFor({ timeout: 30_000 });
+  ok((await page.getByLabel("Title").inputValue()) === "Bank sign-up" && /bank\.example\.org/.test(await page.getByLabel("Website").inputValue()), "back in the editor with what was typed");
+  await page.getByRole("button", { name: "Generate email" }).click();
+  await page.waitForFunction(() => /@/.test(document.querySelector('input[name="username"]')?.value ?? ""), null, { timeout: 30_000 });
+  const aliasAddr = await page.locator('input[name="username"]').inputValue();
+  ok(/^[a-z]{2,10}\.[a-z]{2,10}\.[a-z0-9]{4}@alias\.example\.com$/.test(aliasAddr), `the alias fills the username (${aliasAddr})`);
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByTestId("items").getByText("Bank sign-up").waitFor();
+  await go(page, "Aliases/Your aliases");
+  await page.getByTestId("aliases").getByText("For Bank sign-up").waitFor({ timeout: 30_000 });
+  ok(true, "the alias is listed for the saved login");
   const mail = async (from, auth) =>
     fetch(`${base}/cdn-cgi/handler/email?from=${encodeURIComponent(/<(.+)>/.exec(from)[1])}&to=${encodeURIComponent(aliasAddr)}`, {
       method: "POST",
@@ -540,8 +621,8 @@ try {
   await mail("Bank <news@mail.bank.example.org>", "mx.cloudflare.net; dkim=pass header.d=example.org; dmarc=pass header.from=mail.bank.example.org");
   await mail("Deals <promo@broker.example.net>", "mx.cloudflare.net; dkim=pass header.d=broker.example.net; dmarc=pass header.from=broker.example.net");
   await mail("Spoof <x@spoof.example.net>", "mx.cloudflare.net; dkim=none; spf=none; dmarc=none");
-  await page.getByRole("button", { name: "Back" }).click();
-  await page.getByRole("button", { name: "Aliases" }).click();
+  await go(page, "Aliases/Settings");
+  await go(page, "Aliases/Your aliases");
   const row2 = page.getByTestId("aliases").locator("li").first();
   await row2.getByText("3 messages").waitFor({ timeout: 30_000 });
   ok((await row2.locator(".tag.leak", { hasText: "broker.example.net" }).count()) === 1, "authenticated third-party sender is flagged as a leak");
@@ -553,7 +634,7 @@ try {
   await page.getByRole("button", { name: "Back" }).click();
 
   // ---------- remote MCP token ----------
-  await page.getByRole("button", { name: "Security" }).click();
+  await go(page, "Security/AI agent access");
   await page.locator('input[name="mcp-token-name"]').fill("e2e agent");
   await page.getByRole("button", { name: "Create token" }).click();
   const mcpToken = (await page.getByTestId("mcp-token").textContent({ timeout: 30_000 })) ?? "";
@@ -589,18 +670,18 @@ try {
   await g.getByLabel("Repeat master password").fill("contact master password 1234");
   await g.getByRole("button", { name: "Create account" }).click();
   await g.getByTestId("recovery-code").waitFor({ timeout: 60_000 });
-  await g.getByLabel("I have stored the recovery code").check();
+  await g.getByTestId("recovery-download").click();
   await g.getByRole("button", { name: "Continue" }).click();
-  await g.getByRole("button", { name: "Security" }).click();
+  await go(g, "Security/Emergency access");
   await g.locator('[data-testid="contact-code"]', { hasText: "." }).waitFor({ timeout: 30_000 });
   const contact = (await g.getByTestId("contact-code").textContent()) ?? "";
   ok(/^[A-Za-z0-9_-]{16,64}\.[A-Za-z0-9_-]{43}$/.test(contact), "the contact shows a contact code");
   const gSecurity = async () => {
     await g.getByRole("button", { name: "Back" }).click();
-    await g.getByRole("button", { name: "Security" }).click();
+    await go(g, "Security/Emergency access");
   };
 
-  await page.getByRole("button", { name: "Security" }).click();
+  await go(page, "Security/Emergency access");
   await page.locator('input[name="contact-code"]').fill(contact);
   await page.locator('select[name="emergency-access"]').selectOption("view");
   await page.locator('input[name="emergency-wait"]').fill("3");
@@ -617,7 +698,7 @@ try {
   ok((await by.getByRole("button", { name: "Open vault" }).count()) === 0, "no vault during the wait");
 
   await page.getByRole("button", { name: "Back" }).click();
-  await page.getByRole("button", { name: "Security" }).click();
+  await go(page, "Security/Emergency access");
   const tr = page.getByTestId("emergency-trusted");
   await tr.getByText(/requested access — opens in 3 day/).waitFor({ timeout: 30_000 });
   ok(true, "grantor sees the pending request and the days left");
@@ -641,8 +722,8 @@ try {
   await page.getByRole("button", { name: "Back" }).click();
 
   // ---------- export and import ----------
-  await page.getByRole("button", { name: "Security" }).click();
-  const ex = page.getByTestId("export");
+  await go(page, "Your data/Export");
+  let ex = page.getByTestId("export");
   await ex.getByLabel("Master password (asked again for every export)").fill("not the master password");
   await ex.getByLabel("Export password (to open the file later)").fill("export file password 1");
   await ex.getByLabel("Repeat export password").fill("export file password 1");
@@ -667,6 +748,8 @@ try {
   ok(csvText.startsWith("folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp") && csvText.includes(generated),
     "CSV export uses Bitwarden's columns");
   // import the encrypted file back: the items appear twice
+  await go(page, "Your data/Import");
+  ex = page.getByTestId("import");
   await ex.getByLabel("File", { exact: true }).setInputFiles(await encDl.path());
   await ex.getByLabel("Export password of the file").fill("export file password 1");
   await ex.getByLabel("Same URL and username as an item already there").selectOption("keep");
@@ -712,16 +795,16 @@ try {
   await m.getByLabel("Repeat master password").fill("member master password 1234");
   await m.getByRole("button", { name: "Create account" }).click();
   await m.getByTestId("recovery-code").waitFor({ timeout: 60_000 });
-  await m.getByLabel("I have stored the recovery code").check();
+  await m.getByTestId("recovery-download").click();
   await m.getByRole("button", { name: "Continue" }).click();
-  await m.getByRole("button", { name: "Sharing" }).click();
+  await go(m, "Sharing/Your contact code");
   await m.locator('[data-testid="my-contact-code"]', { hasText: "." }).waitFor({ timeout: 30_000 });
   const memberCode = (await m.getByTestId("my-contact-code").textContent()) ?? "";
   const memberFp = (await m.getByTestId("my-fingerprint").textContent()) ?? "";
   ok(/^\d{5}( \d{5}){5}$/.test(memberFp), "the member sees their own fingerprint");
   if (shots) await m.screenshot({ path: join(shots, "phone-sharing-member.png"), fullPage: true });
 
-  await page.getByRole("button", { name: "Sharing" }).click();
+  await go(page, "Sharing/Shared vaults");
   await page.getByRole("button", { name: "Create a shared vault" }).click();
   const vaultCard = page.locator('[data-testid^="vault-"]').first();
   await vaultCard.waitFor({ timeout: 30_000 });
@@ -747,21 +830,23 @@ try {
   await page.getByTestId("items").getByText("Shared door code").waitFor({ timeout: 30_000 });
 
   await m.getByRole("button", { name: "Back" }).click();
-  await m.getByRole("button", { name: "Sharing" }).click();
-  await m.locator('[data-testid^="vault-"]').first().waitFor({ timeout: 30_000 });
+  await go(m, "Sharing/Shared vaults");
+  await m.locator('[data-testid^="open-vault-"]').first().waitFor({ timeout: 30_000 });
   await m.getByRole("button", { name: "Back" }).click();
   await m.getByTestId("items").getByText("Shared door code").waitFor({ timeout: 30_000 });
   ok(true, "the member opens the shared vault and sees its item");
   if (shots) await m.screenshot({ path: join(shots, "phone-shared-list.png"), fullPage: true });
 
-  await page.getByRole("button", { name: "Sharing" }).click();
+  await go(page, "Sharing/Shared vaults");
+  await page.locator('[data-testid^="open-vault-"]').first().click();
+  ok(/^\/sharing\/vaults\/[A-Za-z0-9_-]+$/.test(new URL(page.url()).pathname), "a shared vault has its own URL");
   const card2 = page.locator('[data-testid^="vault-"]').first();
   await card2.getByTestId("members").getByText(email3, { exact: true }).waitFor({ timeout: 30_000 });
   await card2.getByRole("button", { name: "Remove" }).click();
   await page.locator('[data-testid^="vault-"]').first().getByTestId("members").getByText(email3, { exact: true }).waitFor({ state: "detached", timeout: 60_000 });
   await page.locator('[data-testid^="vault-"]').first().getByTestId("members").getByText("(you)").waitFor({ timeout: 30_000 });
   ok((await page.locator('[data-testid^="vault-"]').first().getByText(email3).count()) === 0, "removing a member re-keys the vault and drops them");
-  await m.getByRole("button", { name: "Sharing" }).click();
+  await go(m, "Sharing/Shared vaults");
   await m.getByText("You are not in any shared vault yet.").waitFor({ timeout: 30_000 });
   await m.getByRole("button", { name: "Back" }).click();
   ok((await m.getByTestId("items").getByText("Shared door code").count()) === 0, "the removed member no longer sees the shared item");
@@ -786,7 +871,7 @@ try {
     const body = prefix === reusedSha.slice(0, 5) ? `${reusedSha.slice(5)}:2413\r\n0000000000000000000000000000000000A:0` : "0000000000000000000000000000000000A:0";
     return r.fulfill({ status: 200, body, headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" } });
   });
-  await page.getByRole("button", { name: "Check" }).click();
+  await go(page, "Check");
   await page.getByTestId("audit-summary").getByText(/leaked/).waitFor({ timeout: 30_000 });
   const auditRow = (t) => page.getByTestId("audit").locator("li", { hasText: t });
   ok((await auditRow("Forum A").locator(".tag.leak", { hasText: "leaked (2,413 times)" }).count()) === 1, "check: a leaked password is flagged with its count");
@@ -837,13 +922,13 @@ try {
     await d.getByLabel("Repeat master password").fill(dMaster);
     await d.getByRole("button", { name: "Create account" }).click();
     await d.getByTestId("recovery-code").waitFor({ timeout: 60_000 });
-    await d.getByLabel("I have stored the recovery code").check();
+    await d.getByTestId("recovery-download").click();
     await d.getByRole("button", { name: "Continue" }).click();
     await d.getByRole("button", { name: "New item" }).click();
     await d.getByLabel("Title").fill("To be deleted");
     await d.getByRole("button", { name: "Save" }).click();
     await d.getByTestId("items").getByText("To be deleted").waitFor({ timeout: 30_000 });
-    await d.getByRole("button", { name: "Security" }).click();
+    await go(d, "Account/Delete account");
     const box = d.getByTestId("delete-account");
     await box.scrollIntoViewIfNeeded();
     // the email must be typed, and the master password must be right
@@ -896,20 +981,20 @@ try {
     await p2.getByTestId("totp-code").waitFor({ timeout: 10_000 });
     await p2.screenshot({ path: join(shots, "phone-totp.png"), fullPage: true });
     await p2.getByRole("button", { name: "Cancel" }).click();
-    await p2.getByRole("button", { name: "Security" }).click();
+    await go(p2, "Security/Signed-in devices");
     await p2.getByTestId("sessions").locator("li").first().waitFor();
     await p2.screenshot({ path: join(shots, "phone-security.png"), fullPage: true });
     await p2.getByRole("button", { name: "Back" }).click();
     await p2.route("https://api.pwnedpasswords.com/**", (r) => r.fulfill({ status: 200, body: "0000000000000000000000000000000000A:0", headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "*" } }));
-    await p2.getByRole("button", { name: "Check" }).click();
+    await go(p2, "Check");
     await p2.getByTestId("audit-summary").getByText(/leaked/).waitFor({ timeout: 30_000 });
     await p2.screenshot({ path: join(shots, "phone-audit.png"), fullPage: true });
     ok(!(await p2.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)), "check screen: no horizontal scroll at phone width");
     await p2.getByRole("button", { name: "Back" }).click();
-    await p2.getByRole("button", { name: "Security" }).click();
-    await p2.getByTestId("export").scrollIntoViewIfNeeded();
+    await go(p2, "Your data/Export");
     await p2.getByTestId("export").screenshot({ path: join(shots, "phone-export.png") });
-    await p2.getByTestId("export").locator("form").nth(1).screenshot({ path: join(shots, "phone-import.png") });
+    await go(p2, "Your data/Import");
+    await p2.getByTestId("import").screenshot({ path: join(shots, "phone-import.png") });
     const overflow = await p2.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
     ok(!overflow, "no horizontal scroll at phone width");
     await phone.close();

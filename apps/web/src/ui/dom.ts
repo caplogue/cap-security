@@ -3,6 +3,7 @@
 import { ApiError, DeviceKeyRequired } from "@cap/core";
 import { state } from "./state.ts";
 import { translateTree } from "../i18n/index.ts";
+import { syncShell } from "./shell.ts";
 
 type Attrs = Record<string, string | boolean | ((e: Event) => void)>;
 export type Child = Node | string | null | undefined | false;
@@ -30,6 +31,7 @@ let lastScreen = "";
  * screen once (not again when the same screen redraws).
  */
 export function show(...nodes: Node[]) {
+  syncShell(root);
   root.replaceChildren(...nodes);
   translateTree(root);
   const heading = root.querySelector<HTMLElement>("h1");
@@ -43,6 +45,42 @@ export function show(...nodes: Node[]) {
     heading.tabIndex = -1;
     heading.focus({ preventScroll: true });
   }
+}
+
+/**
+ * Attributes that keep the browser and password managers (Chrome, 1Password, LastPass,
+ * Bitwarden, Keeper and the like) out of a field: the vault's own item fields hold the
+ * secret being stored, so offering a saved password there is wrong.
+ */
+export const NO_FILL: Record<string, string> = {
+  autocomplete: "off",
+  "data-1p-ignore": "",
+  "data-lpignore": "true",
+  "data-bwignore": "",
+  "data-form-type": "other",
+  "data-keeper-ignore": "true",
+};
+
+const CAN_MASK = typeof CSS !== "undefined" && CSS.supports?.("-webkit-text-security", "disc");
+
+/**
+ * A secret field of an item (password, TOTP secret, card number…). Where the browser can
+ * mask a text field it is type=text with a mask, so browsers and password managers do not
+ * treat it as a sign-in password; elsewhere it stays type=password.
+ */
+export function secretInput(attrs: Record<string, string> = {}): HTMLInputElement {
+  const el = h("input", { ...attrs, ...NO_FILL, spellcheck: "false", autocapitalize: "off" });
+  setMasked(el, true);
+  return el;
+}
+export function setMasked(el: HTMLInputElement, masked: boolean) {
+  if (CAN_MASK) {
+    el.type = "text";
+    el.classList.toggle("masked", masked);
+  } else el.type = masked ? "password" : "text";
+}
+export function isMasked(el: HTMLInputElement): boolean {
+  return CAN_MASK ? el.classList.contains("masked") : el.type === "password";
 }
 
 export function field(label: string, input: HTMLElement, extra?: Node): HTMLElement {

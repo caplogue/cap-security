@@ -6,6 +6,7 @@
 // The screens are in src/ui/, one file per part; this file starts the app.
 
 import { startI18n } from "./i18n/index.ts";
+import { edition } from "./edition.ts";
 import { loadSnapshot } from "./offline.ts";
 import { client, linkInvite, ssoReturn, state } from "./ui/state.ts";
 import { lockTimer, lockVault } from "./ui/autolock.ts";
@@ -27,6 +28,10 @@ const SSO_ERRORS: Record<string, string> = {
 // v0.34: in the desktop app (apps/desktop adds CAPSecurityDesktop/<version> to its user agent) the
 // screens fill the window like other software instead of a centred page column (style.css html.desktop).
 if (/CAPSecurityDesktop\//.test(navigator.userAgent)) document.documentElement.classList.add("desktop");
+
+// the operator's site bar (the hosted edition only), above <main>, so no screen redraws it
+const bar = document.documentElement.classList.contains("desktop") ? null : edition.siteBar?.();
+if (bar) document.body.prepend(bar);
 
 startI18n();
 

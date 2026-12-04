@@ -19,6 +19,7 @@ import { toB64url } from "@cap/core/encoding";
 import { isKdfDowngrade, SALT_BYTES } from "@cap/core/params";
 import { removeRows as removeAttachments } from "../attachments.ts";
 import { removeAliasRoute } from "../routing.ts";
+import { edition } from "../edition.ts";
 import { authHash, b64Bytes, constantTimeEqual, isBlob, normEmail } from "../util.ts";
 import { type App, audit, type C, ipOf, isDisabled, isLimited, json, kdfOf, loginKeys, newSession, parseKdf, recordFailure, requireSession, unauthorized } from "../http.ts";
 import { startSecondStep } from "./seckeys.ts";
@@ -204,9 +205,18 @@ export async function removeAccount(c: C, accountId: string, kind: "account_dele
     .all<{ vault_id: string }>();
   const gone = [accountId, ...solo.map((r) => r.vault_id)];
   const { results: rules } = await db
-    .prepare("SELECT route_rule_id FROM alias WHERE account_id = ? AND route_rule_id IS NOT NULL")
+    .prepare(
+      `SELECT route_rule_id FROM alias WHERE account_id = ?1 AND route_rule_id IS NOT NULL
+       UNION ALL SELECT route_rule_id FROM forward_domain WHERE account_id = ?1 AND route_rule_id IS NOT NULL`,
+    )
     .bind(accountId)
     .all<{ route_rule_id: string }>();
+
+  // Zones of the account's own domains: their catch-all must stop sending to us once the rows are gone.
+  const { results: zones } = await db
+    .prepare("SELECT zone_id FROM user_domain WHERE account_id = ? AND status <> 'removed' AND zone_id IS NOT NULL AND zone_id <> ''")
+    .bind(accountId)
+    .all<{ zone_id: string }>();
 
   const by = (sqlText: string) => db.prepare(sqlText).bind(accountId);
   await db.batch([
@@ -220,7 +230,7 @@ export async function removeAccount(c: C, accountId: string, kind: "account_dele
     by("DELETE FROM alias_sender WHERE alias_id IN (SELECT id FROM alias WHERE account_id = ?)"),
     by("DELETE FROM alias WHERE account_id = ?"),
     db.prepare("DELETE FROM emergency_access WHERE grantor_id = ? OR grantee_id = ?").bind(accountId, accountId),
-    ...["session", "passkey", "mcp_token", "webauthn_challenge", "account_plan", "plan_payment", "user_domain", "domain_notice", "domain_purchase", "security_key", "login_pending", "support_msg", "support_ticket", "audit"].map((tbl) =>
+    ...["session", "passkey", "mcp_token", "webauthn_challenge", "account_plan", "plan_payment", "user_domain", "forward_domain", "domain_notice", "domain_purchase", "security_key", "login_pending", "support_msg", "support_ticket", "audit"].map((tbl) =>
       by(`DELETE FROM ${tbl} WHERE account_id = ?`),
     ),
     by("UPDATE invite SET used_by = NULL WHERE used_by = ?"),
@@ -246,6 +256,13 @@ export async function removeAccount(c: C, accountId: string, kind: "account_dele
       } catch {
         /* a rule left behind only points at an address that no longer exists: the email handler rejects it */
       }
+    }
+  }
+  if (zones.length && edition.afterAccountDelete) {
+    try {
+      await edition.afterAccountDelete(cfg, zones.map((z) => z.zone_id));
+    } catch (e) {
+      console.error("after account delete", String((e as Error).message).slice(0, 200));
     }
   }
   return c.json({ ok: true, vaults: gone.length, files });

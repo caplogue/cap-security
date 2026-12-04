@@ -41,7 +41,7 @@ const port = 24000 + Math.floor(Math.random() * 2000);
 const child = spawn(
   process.execPath,
   [wrangler, "dev", "--local", "--port", String(port), "--ip", "127.0.0.1", "--persist-to", persist,
-    "--var", `PEPPER:${randomBytes(32).toString("hex")}`, "--var", "SIGNUP:open",
+    ...["EMAIL_VERIFY", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY"].flatMap((k) => ["--var", `${k}:`]), "--var", `PEPPER:${randomBytes(32).toString("hex")}`, "--var", "SIGNUP:open",
     "--var", "ALIAS_DOMAIN:alias.example.com", "--var", `PUBLIC_ORIGIN:http://localhost:${port}`, "--show-interactive-dev-session=false"],
   { cwd: serverDir, env, stdio: ["ignore", "pipe", "pipe"] },
 );
@@ -91,7 +91,7 @@ try {
       await page.getByRole("button", { name: L(loc, "Create account") }).click();
       await page.getByTestId("recovery-code").waitFor({ timeout: 60_000 });
       await look(page, `${loc.code}-recovery`, width);
-      await page.getByLabel(L(loc, "I have stored the recovery code")).check();
+      await page.getByTestId("recovery-download").click();
       await page.getByRole("button", { name: L(loc, "Continue") }).click();
       const newItem = page.getByRole("button", { name: L(loc, "New item") });
       await newItem.waitFor();

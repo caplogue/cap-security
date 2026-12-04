@@ -102,7 +102,7 @@ const base = `http://localhost:${TEST_PORT}`;
 const child = spawn(
   process.execPath,
   [wrangler, "dev", "--local", "--port", String(TEST_PORT), "--ip", "127.0.0.1", "--persist-to", persist,
-    "--var", `PEPPER:${randomBytes(32).toString("hex")}`, "--var", "SIGNUP:open", "--var", `PUBLIC_ORIGIN:${base}`,
+    ...["EMAIL_VERIFY", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY"].flatMap((k) => ["--var", `${k}:`]), "--var", `PEPPER:${randomBytes(32).toString("hex")}`, "--var", "SIGNUP:open", "--var", `PUBLIC_ORIGIN:${base}`,
     "--show-interactive-dev-session=false"],
   { cwd: serverDir, env, stdio: ["ignore", "pipe", "pipe"] },
 );
@@ -196,7 +196,7 @@ try {
   await page.getByLabel("Repeat master password").fill(master);
   await page.getByRole("button", { name: "Create account" }).click();
   await page.getByTestId("recovery-code").waitFor({ timeout: 120_000 });
-  await page.getByLabel("I have stored the recovery code").check();
+  await page.getByTestId("recovery-download").click();
   await page.getByRole("button", { name: "Continue" }).click();
   try {
     await page.getByRole("button", { name: "New item" }).click({ timeout: 30_000 });
@@ -219,6 +219,34 @@ try {
   shot("android-list-ja.png");
   await page.locator("footer.lang select").selectOption("en");
   await page.getByRole("button", { name: "New item" }).waitFor();
+
+  // ---------- the Google Play bridge (plans are bought through the store inside the app) ----------
+  // An emulator without Play (or without the plans listed) must still answer: the page shows the
+  // store's error instead of waiting forever.
+  const storeCall = (m) =>
+    page.evaluate(
+      (msg) =>
+        new Promise((resolve) => {
+          const id = "t" + Math.random().toString(36).slice(2);
+          const prev = window.__capStoreDone;
+          const timer = setTimeout(() => resolve({ timeout: true }), 20_000);
+          window.__capStoreDone = (got, json) => {
+            if (got !== id) return prev?.(got, json);
+            clearTimeout(timer);
+            window.__capStoreDone = prev;
+            resolve(JSON.parse(json));
+          };
+          window.CAPStore.call(JSON.stringify({ ...msg, id }));
+        }),
+      m,
+    );
+  ok(await page.evaluate(() => typeof window.CAPStore?.call === "function"), "the app gives the vault page its store bridge");
+  const listed = await storeCall({ op: "products", ids: ["cap.premium.month", "cap.family.year"] });
+  ok(!listed.timeout && (listed.ok === true ? Array.isArray(listed.products) : typeof listed.error === "string"), `the store bridge answers a product request (${JSON.stringify(listed)})`);
+  const odd = await storeCall({ op: "nothing" });
+  ok(odd.ok === false && !odd.timeout, `an unknown request is refused (${JSON.stringify(odd)})`);
+  const blind = await storeCall({ op: "buy", product: "cap.unknown", token: "x" });
+  ok(blind.ok === false, `buying a plan the store did not list is refused (${JSON.stringify(blind)})`);
 
   // ---------- the app stays on the vault ----------
   await page.evaluate(() => {

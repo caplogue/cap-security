@@ -171,8 +171,17 @@ export async function isDisabled(c: C, accountId: string): Promise<boolean> {
 /** Counts every request under `key` (per window) and says whether it is over `max`. */
 export async function overLimit(c: C, key: string, max: number): Promise<boolean> {
   const now = Date.now();
-  await recordFailure(c.env.DB, [[key, max]], now);
-  const r = await c.env.DB.prepare("SELECT failures FROM login_limit WHERE key = ?").bind(key).first<{ failures: number }>();
+  // One round trip: count this request and read the count back.
+  const w = POLICY.loginWindowMs;
+  const r = await c.env.DB.prepare(
+    `INSERT INTO login_limit (key, window_start, failures) VALUES (?1, ?2, 1)
+     ON CONFLICT(key) DO UPDATE SET
+       failures = CASE WHEN ?2 - window_start >= ?3 THEN 1 ELSE failures + 1 END,
+       window_start = CASE WHEN ?2 - window_start >= ?3 THEN ?2 ELSE window_start END
+     RETURNING failures`,
+  )
+    .bind(key, now, w)
+    .first<{ failures: number }>();
   return (r?.failures ?? 0) > max;
 }
 

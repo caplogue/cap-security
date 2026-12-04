@@ -1630,14 +1630,52 @@ export class CapClient {
    */
   async createAlias(siteUrl?: string | null, domain?: string | null): Promise<{ id: string; address: string; alias_nonce: string | null }> {
     const local = generateAliasLocal();
-    const settings = await this.aliasSettings();
-    if (!settings.enabled && !domain) throw new ApiError(404, "aliases are not enabled on this server");
     const site = siteOf(siteUrl);
-    const address = `${local}@${domain || settings.domain}`;
+    if (!domain) {
+      // The server's alias domain: the server picks the address (a ready-made one when it has
+      // them, on a pool subdomain), so the site is bound once the real address is known.
+      // No settings read first: a server without aliases answers this POST with 404 anyway.
+      const r = await this.call<{ id: string; address: string }>("POST", "/api/aliases", { local }).catch((e) => {
+        throw e instanceof ApiError && e.status === 404 ? new ApiError(404, "aliases are not enabled on this server") : e;
+      });
+      const nonce = site ? await this.bindAlias(r.id, r.address, siteUrl!) : null;
+      return { id: r.id, address: r.address, alias_nonce: nonce };
+    }
+    const address = `${local}@${domain}`;
     const nonce = site ? newAliasNonce() : null;
     const commitment = site && nonce ? await aliasCommitment(address, site, nonce) : undefined;
-    const r = await this.call<{ id: string; address: string }>("POST", "/api/aliases", { local, commitment, ...(domain ? { domain } : {}) });
+    const r = await this.call<{ id: string; address: string }>("POST", "/api/aliases", { local, commitment, domain });
     return { id: r.id, address: r.address, alias_nonce: nonce };
+  }
+
+  /**
+   * An alias on the user's own mail (free on every plan): `base` is either an address
+   * (plus-addressing: you+tag@example.com) or a domain whose catch-all reaches the user
+   * (tag@example.com). Nothing passes through this server; it only remembers the address.
+   */
+  async createOwnAlias(siteUrl: string | null | undefined, base: string): Promise<{ id: string; address: string; alias_nonce: string | null }> {
+    // "you@gmail.com" → you+tag@gmail.com; "example.com" or "@example.com" → tag@example.com (catch-all)
+    const b = base.trim().toLowerCase();
+    const tag = generateAliasLocal();
+    const at = b.lastIndexOf("@");
+    const local = at > 0 ? b.slice(0, at).split("+")[0] : "";
+    const domain = b.slice(at + 1);
+    const address = local ? `${local}+${tag}@${domain}` : `${tag}@${domain}`;
+    const site = siteOf(siteUrl);
+    const nonce = site ? newAliasNonce() : null;
+    const commitment = site && nonce ? await aliasCommitment(address, site, nonce) : undefined;
+    const r = await this.call<{ id: string; address: string }>("POST", "/api/aliases/own", { address, commitment });
+    return { id: r.id, address: r.address, alias_nonce: nonce };
+  }
+
+  /** Alias settings, or null when this server has no relay alias domain (own aliases still work). */
+  async aliasSettingsOrNull(): Promise<AliasSettings | null> {
+    try {
+      return await this.aliasSettings();
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) return null;
+      throw e;
+    }
   }
 
   // ---------- plan ----------
@@ -1725,6 +1763,8 @@ export interface AliasInfo {
   disabled_at: number | null;
   /** false until a site commitment was stored */
   bound: boolean;
+  /** relay = mail passes through this server (Premium); own = the user's own mail (plus-address or catch-all), free */
+  kind?: "relay" | "own";
   messages: number;
   last_message_at: number | null;
   senders: SenderStat[];

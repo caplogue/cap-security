@@ -2,6 +2,9 @@
 import { execFileSync } from "node:child_process";
 import { describe, expect, inject, it } from "vitest";
 import { ALIAS_LOCAL_RE, ApiError, CapClient, aliasCommitment, classifySenders, siteOf } from "@cap/core";
+import { spreadIps } from "./ip.ts";
+
+spreadIps();
 
 const baseUrl = inject("baseUrl");
 const inviteUrl = inject("inviteUrl");
@@ -60,10 +63,11 @@ async function deliver(to: string, from: string, authResults: string | null) {
 }
 
 describe("aliases", () => {
-  it("are off (404) when ALIAS_DOMAIN is empty", async () => {
+  it("relay aliases are off (404) when ALIAS_DOMAIN is empty; the list stays (own-mail aliases need no relay)", async () => {
     const h = await (await fetch(`${inviteUrl}/api/health`)).json();
     expect(h.aliases).toBe(false);
-    for (const [m, p] of [["GET", "/api/aliases"], ["GET", "/api/aliases/settings"], ["POST", "/api/aliases"]] as const) {
+    expect((await fetch(`${inviteUrl}/api/aliases`)).status).toBe(401);
+    for (const [m, p] of [["GET", "/api/aliases/settings"], ["POST", "/api/aliases"]] as const) {
       const r = await fetch(inviteUrl + p, { method: m, headers: { "content-type": "application/json" }, body: m === "POST" ? "{}" : undefined });
       expect(r.status).toBe(404);
     }

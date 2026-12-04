@@ -23,7 +23,7 @@ export interface AttachRule {
 
 export interface Edition {
   /** null = one more is allowed; otherwise the 402 body. `current` is the count before the addition. */
-  overLimit(db: D1Database, cfg: Config, accountId: string, key: "sharedVaultMembers", current: number): Promise<Record<string, unknown> | null>;
+  overLimit(db: D1Database, cfg: Config, accountId: string, key: "sharedVaultMembers" | "relayAliases", current: number): Promise<Record<string, unknown> | null>;
   attachRule(db: D1Database, cfg: Config, accountId: string): Promise<AttachRule>;
   /** true = users may add their own alias domains here (rows in user_domain) */
   userDomains(cfg: Config): boolean;
@@ -31,6 +31,10 @@ export interface Edition {
   routes(app: Hono<App>): void;
   /** daily cron work of the edition */
   scheduled(env: Env, cfg: Config, ctx: ExecutionContext): void;
+  /** after an account is deleted: the Cloudflare zones of its own alias domains (rows already gone) */
+  afterAccountDelete?(cfg: Config, zoneIds: string[]): Promise<void>;
+  /** right after an account is created (any sign-up path) */
+  afterRegister?(db: D1Database, cfg: Config, accountId: string, now: number): Promise<void>;
 }
 
 const NO_LIMIT: AttachRule = { verdict: () => null, ceiling: () => Number.MAX_SAFE_INTEGER, counted: false };
@@ -41,7 +45,7 @@ export async function selfPlan(db: D1Database, files: boolean, accountId: string
     cloud: false,
     domains: false,
     plan: "self",
-    limits: { sharedVaultMembers: POLICY.maxVaultMembers, customDomains: 0, attachments: null, attachmentBytes: null },
+    limits: { sharedVaultMembers: POLICY.maxVaultMembers, relayAliases: null, customDomains: 0, attachments: null, attachmentBytes: null },
     attachments: files ? { count: await countOf(db, accountId), included: null, extra_jpy_per_month: null } : null,
   };
 }

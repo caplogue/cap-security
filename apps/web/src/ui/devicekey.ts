@@ -27,7 +27,6 @@ export function deviceKeySection(): { el: HTMLElement; load: () => void } {
     const on = client.usesDeviceKey;
     if (!client.unlockedByPassword) {
       el.replaceChildren(
-        h("h2", {}, "Device key"),
         h("p", { class: "muted" }, "Lock the vault and unlock it with your master password to see or change the device key."),
       );
       return;
@@ -80,7 +79,6 @@ export function deviceKeySection(): { el: HTMLElement; load: () => void } {
       : null;
     el.replaceChildren(
       ...[
-      h("h2", {}, "Device key"),
       h(
         "p",
         { class: "muted" },

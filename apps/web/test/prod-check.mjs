@@ -65,6 +65,20 @@ const signIn = async (page) => {
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.getByTestId("items").getByText(item.title).waitFor({ timeout: 90_000 });
 };
+// The account menu holds "Account"; everything else is in the side menu (folded on phones).
+const go = async (p, name) => {
+  const [grp, sub] = name.split("/");
+  if (["Sharing", "Your data", "Account", "Support"].includes(grp)) {
+    await p.getByTestId("account-menu").click();
+    return p.locator("details.um .dd").getByRole("link", { name: sub, exact: true }).click();
+  }
+  if ((p.viewportSize()?.width ?? 1280) <= 900) await p.locator("#navtg").click();
+  const side = p.locator("aside.side");
+  if (!sub) return side.getByRole("link", { name: grp, exact: true }).click();
+  const fold = side.locator("details.fold").filter({ has: p.locator("summary .lb", { hasText: new RegExp(`^${grp}$`) }) });
+  if (!(await fold.evaluate((d) => d.open))) await fold.locator("summary").click();
+  await fold.getByRole("link", { name: sub, exact: true }).click();
+};
 const noSideScroll = (page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 
 const browser = await chromium.launch();
@@ -84,17 +98,18 @@ try {
   await pc.getByRole("button", { name: "Create account" }).click();
   await pc.getByTestId("recovery-code").waitFor({ timeout: 90_000 });
   registered = true;
-  await pc.getByLabel("I have stored the recovery code").check();
+  await pc.getByTestId("recovery-download").click();
   await pc.getByRole("button", { name: "Continue" }).click();
   await pc.getByRole("button", { name: "New item" }).click();
   await pc.getByLabel("Title").fill(item.title);
   await pc.getByLabel("Username").fill(item.username);
-  await pc.getByRole("button", { name: "Generate" }).click();
+  await pc.getByRole("button", { name: "Generate", exact: true }).click();
   const generated = await pc.locator('input[name="item-password"]').inputValue();
   await pc.getByLabel("Website").fill(item.url);
   await pc.getByRole("button", { name: "Save" }).click();
   await pc.getByTestId("items").getByText(item.title).waitFor({ timeout: 30_000 });
-  await pc.getByRole("button", { name: "Sign out" }).click();
+  await pc.getByTestId("account-menu").click();
+  await pc.getByRole("button", { name: "Sign out", exact: true }).click();
   await signIn(pc);
   ok(true, "pc: sign in → the list shows the item");
   if (shots) await pc.screenshot({ path: join(shots, "pc-list.png") });
@@ -102,10 +117,9 @@ try {
   ok((await pc.locator('input[name="item-password"]').inputValue()) === generated, "pc: the item opens and decrypts");
   if (shots) await pc.screenshot({ path: join(shots, "pc-item.png") });
   await pc.getByRole("button", { name: "Cancel" }).click();
-  await pc.getByRole("button", { name: "Security" }).click();
-  await pc.getByRole("heading", { level: 1, name: "Security" }).waitFor({ timeout: 30_000 });
+  await go(pc, "Account/Delete account");
   await pc.getByTestId("delete-account").waitFor({ timeout: 30_000 });
-  ok(true, "pc: the Security screen opens");
+  ok(true, "pc: the account screen opens");
   if (shots) await pc.screenshot({ path: join(shots, "pc-security.png"), fullPage: true });
   ok(await noSideScroll(pc), "pc: no horizontal scroll");
 
@@ -122,8 +136,7 @@ try {
   ok(await noSideScroll(phone), "phone: item has no horizontal scroll");
   if (shots) await phone.screenshot({ path: join(shots, "phone-item.png") });
   await phone.getByRole("button", { name: "Cancel" }).click();
-  await phone.getByRole("button", { name: "Security" }).click();
-  await phone.getByRole("heading", { level: 1, name: "Security" }).waitFor({ timeout: 30_000 });
+  await go(phone, "Account/Delete account");
   await phone.getByTestId("delete-account").waitFor({ timeout: 30_000 });
   ok(await noSideScroll(phone), "phone: Security has no horizontal scroll");
   if (shots) await phone.screenshot({ path: join(shots, "phone-security.png"), fullPage: true });
@@ -136,9 +149,10 @@ try {
     return { name: m?.name, display: m?.display, scope: reg.scope, active: !!reg.active };
   });
   ok(pwa.display === "standalone" && pwa.active && pwa.scope === base + "/", `phone: manifest is standalone and the service worker is active (${pwa.name})`);
-  await phone.getByText("Offline copy on this device").first().waitFor({ timeout: 30_000 });
+  await go(phone, "Your data/Offline copy");
+  await phone.getByTestId("offline-state").waitFor({ timeout: 30_000 });
   await phone.getByTestId("offline-state").filter({ hasText: /\w/ }).waitFor();
-  ok((await phone.getByTestId("offline-state").textContent()) === "Off.", "phone: Security shows the offline copy, off by default");
+  ok((await phone.getByTestId("offline-state").textContent()) === "Off.", "phone: the offline copy page shows it off by default");
   await phone.getByRole("button", { name: "Keep an offline copy on this device" }).click();
   await phone.getByTestId("offline-state").filter({ hasText: /^On\./ }).waitFor({ timeout: 30_000 });
   await phone.getByTestId("offline-state").scrollIntoViewIfNeeded();
@@ -160,7 +174,7 @@ try {
   ok(true, "phone: the offline copy was deleted from the device");
   await phoneCtx.setOffline(false);
   await signIn(phone);
-  await phone.getByRole("button", { name: "Security" }).click();
+  await go(phone, "Account/Delete account");
   await phone.getByTestId("delete-account").waitFor({ timeout: 30_000 });
 
   // ---------- leave nothing behind ----------

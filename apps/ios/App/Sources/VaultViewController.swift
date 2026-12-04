@@ -19,6 +19,7 @@ final class VaultViewController: UIViewController, WKNavigationDelegate, WKUIDel
     private var loadingOwn: URL?
     /// Covers the vault in the app switcher and while the screen is recorded.
     private let cover = UIView()
+    private var store: StoreBridge?
 
     private static var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
@@ -44,6 +45,10 @@ final class VaultViewController: UIViewController, WKNavigationDelegate, WKUIDel
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         // the vault has no use for the camera, the microphone, files offered by drag, or link previews
         config.dataDetectorTypes = []
+        // plans are bought through the App Store inside the app (its rules); the page asks through this bridge
+        let store = StoreBridge(origin: bundle.origin)
+        self.store = store
+        config.userContentController.addScriptMessageHandler(store, contentWorld: .page, name: "capStore")
         webView = WKWebView(frame: view.bounds, configuration: config)
         webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         webView.navigationDelegate = self

@@ -1,5 +1,6 @@
 // ---------- routes ----------
 
+import { edition } from "../edition.ts";
 import { type Hono } from "hono";
 import { ID_RE, toB64url, utf8 } from "@cap/core/encoding";
 import { SALT_BYTES } from "@cap/core/params";
@@ -114,6 +115,7 @@ export function authRoutes(app: Hono<App>) {
         ...personalVault(c, accountId, now),
       ]);
       if (!res!.meta.changes) return c.json({ error: "account already exists" }, 409);
+      await edition.afterRegister?.(c.env.DB, cfg, accountId, now);
       await audit(c, accountId, "register");
       if (proven === null) {
         const sent = await sendEmailLink(c, accountId, true);
@@ -163,6 +165,7 @@ export function authRoutes(app: Hono<App>) {
       await audit(c, null, invite ? "register_invite_fail" : "register_sso_fail");
       return invite ? c.json({ error: "invalid invite" }, 403) : c.json({ error: "sso required" }, 403);
     }
+    await edition.afterRegister?.(c.env.DB, cfg, accountId, now);
     await audit(c, accountId, "register");
     return c.json({ account_id: accountId }, 201);
   });

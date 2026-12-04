@@ -1,16 +1,19 @@
 // ---------- attachments (encrypted on this device; v0.13) ----------
 
-import { ApiError, type AttachmentRef, canGenerateSshKey, cardExpiryError, describeSshPrivateKey, generateSshKey, looksLikePrivateKey, parseSshPublicKey, sshFingerprint, generatePassword, ITEM_KINDS, type ItemBody, itemKey, type ItemKind, itemKind, KIND_FIELDS, luhnValid, newId, parseEnvText, parseTotp, passwordHistory, type PlanInfo, cleanFolder, folderNames, folderOf, totpUri, type VaultItem, withoutPasswordHistory, withPasswordHistory } from "@cap/core";
+import { at, replaceAt } from "./router.ts";
+import { navOn } from "./shell.ts";
+import { ApiError, type AttachmentRef, canGenerateSshKey, cardExpiryError, describeSshPrivateKey, generateSshKey, looksLikePrivateKey, parseSshPublicKey, sshFingerprint, generatePassword, ITEM_KINDS, type ItemBody, itemKey, type ItemKind, itemKind, KIND_FIELDS, luhnValid, newId, parseEnvText, parseTotp, passwordHistory, type PlanInfo, cleanFolder, folderNames, folderOf, totpUri, type VaultItem, withoutPasswordHistory, withPasswordHistory, siteOf } from "@cap/core";
 import { GENERATE_LENGTH } from "../config.ts";
-import { busy, download, errorBox, explain, field, h, show } from "./dom.ts";
+import { busy, download, errorBox, explain, field, h, isMasked, NO_FILL, secretInput, setMasked, show } from "./dom.ts";
 import { client, items } from "./state.ts";
-import { lockVault, signOut } from "./autolock.ts";
 import { guarded, refresh } from "./install.ts";
 import { header, renderList } from "./screens.ts";
 import { copy } from "./pwcheck.ts";
 import { qrFromImage, totpLive } from "./totp.ts";
 import { vaultLabel, vaultOf } from "./vaults.ts";
 import { edition } from "../edition.ts";
+import { generateAlias } from "./aliases.ts";
+import { go } from "./router.ts";
 
 const fmtSize = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 
@@ -69,7 +72,7 @@ function attachmentsEditor(
       usage.textContent =
         info.limits.attachments === 0
           ? ""
-          : `${a.count} of ${a.included} files included in your plan are in use${a.count > a.included ? `; ${a.count - a.included} extra at ¥${a.extra_jpy_per_month} each a month` : ""}.`;
+          : `${a.count} of ${a.included} files in use.`;
     } else usage.textContent = "Files are encrypted on this device before upload.";
   };
 
@@ -142,9 +145,15 @@ function attachmentsEditor(
 }
 
 export function renderEdit(it: VaultItem | null, newKind: ItemKind = "login", keepTitle = "") {
-  const b = (it?.body ?? { title: keepTitle }) as ItemBody;
+  // A new item left for the alias settings comes back with what was typed (title and website only).
+  const draft = !it ? takeDraft() : null;
+  const b = (it?.body ?? { title: draft?.title || keepTitle, ...(draft?.url ? { url: draft.url } : {}) }) as ItemBody;
   // A new item picks its kind first; an existing one keeps it (v0.16, core kinds.ts).
   const kind: ItemKind = it ? itemKind(b) : newKind;
+  navOn("items");
+  if (it) at(`/items/${it.id}`);
+  else if (location.pathname === "/items/new") replaceAt(`/items/new?kind=${kind}`);
+  else at(`/items/new?kind=${kind}`);
   const kindSel = it
     ? null
     : h("select", { name: "kind", onchange: () => renderEdit(null, kindSel!.value as ItemKind, title.value) }, ...ITEM_KINDS.map((k) => h("option", { value: k.value, selected: k.value === kind }, k.label)));
@@ -171,16 +180,16 @@ export function renderEdit(it: VaultItem | null, newKind: ItemKind = "login", ke
       setHidden(!!value && !!f.secret);
       return field(f.label, h("div", { class: "grow" }, area, masked), h("span", { class: "btns" }, showBtn, copyBtn));
     }
-    const input = h("input", {
-      type: f.secret ? "password" : "text",
+    const attrs: Record<string, string> = {
       name: f.key,
-      autocomplete: f.autocomplete ?? "off",
       spellcheck: "false",
       ...(kind === "ssh" ? { translate: "no" } : {}),
       ...(f.inputmode ? { inputmode: f.inputmode } : {}),
       ...(f.placeholder ? { placeholder: f.placeholder } : {}),
       value,
-    }) as HTMLInputElement;
+    };
+    // the item's own data: never offer the browser's or a password manager's saved values here
+    const input = f.secret ? secretInput(attrs) : (h("input", { type: "text", ...attrs, ...NO_FILL }) as HTMLInputElement);
     kindInputs.set(f.key, input);
     if (!f.secret) {
       if (f.key !== "ssh_public_key") return field(f.label, input);
@@ -190,8 +199,8 @@ export function renderEdit(it: VaultItem | null, newKind: ItemKind = "login", ke
     }
     const showBtn = h("button", { type: "button", class: "ghost" }, "Show");
     showBtn.addEventListener("click", () => {
-      input.type = input.type === "password" ? "text" : "password";
-      showBtn.textContent = input.type === "password" ? "Show" : "Hide";
+      setMasked(input, !isMasked(input));
+      showBtn.textContent = isMasked(input) ? "Show" : "Hide";
     });
     const copyBtn = h("button", { type: "button", class: "ghost" }, "Copy");
     copyBtn.addEventListener("click", () => void copy(input.value.replace(/[\s-]/g, ""), copyBtn));
@@ -201,24 +210,46 @@ export function renderEdit(it: VaultItem | null, newKind: ItemKind = "login", ke
   const err = errorBox();
   const sshTools = kind === "ssh" ? sshKeyTools(kindInputs, () => title.value.trim(), () => err.set("")) : null;
   const itemId = it?.id ?? newId();
-  const title = h("input", { type: "text", name: "title", required: true, value: b.title ?? "", autofocus: !it });
+  const title = h("input", { type: "text", name: "title", ...NO_FILL, required: true, value: b.title ?? "", autofocus: !it });
   // v0.32: one folder per item; the list offers the names already in use
-  const folderIn = h("input", { type: "text", name: "folder", list: "folder-names", maxlength: "100", autocomplete: "off", placeholder: "No folder", value: folderOf(b) });
+  const folderIn = h("input", { type: "text", name: "folder", list: "folder-names", maxlength: "100", ...NO_FILL, placeholder: "No folder", value: folderOf(b) });
   const folderList = h("datalist", { id: "folder-names" }, ...folderNames([...items.values()].map((x) => x.body as ItemBody)).map((n) => h("option", { value: n })));
-  const user = h("input", { type: "text", name: "username", autocomplete: "off", value: b.username ?? "" });
-  const pw = h("input", { type: "password", name: "item-password", autocomplete: "new-password", value: b.password ?? "" });
+  const user = h("input", { type: "text", name: "username", ...NO_FILL, value: b.username ?? "" });
+  const pw = secretInput({ name: "item-password", value: b.password ?? "" });
+  // The email to sign up with: a new alias for this site (only while the item has none).
+  let alias: { address: string; nonce: string | null } | null = null;
+  const genMail = h("button", { type: "button", class: "ghost", "data-testid": "alias-generate" }, "Generate email");
+  genMail.hidden = !!b.alias;
+  genMail.addEventListener("click", async () => {
+    err.set("");
+    const raw = url.value.trim();
+    const site = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : raw ? `https://${raw}` : "";
+    if (!siteOf(site)) {
+      url.focus();
+      return err.set("Enter the website first.");
+    }
+    const done = busy(genMail, "Generating…");
+    try {
+      const r = await generateAlias(site);
+      done();
+      if (r === "setup") return aliasSetupDialog(() => {
+        if (!it) sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ title: title.value, url: url.value }));
+      });
+      if (!r) return;
+      alias = r;
+      user.value = r.address;
+      if (!raw.includes("://")) url.value = site;
+      genMail.hidden = true;
+    } catch (e) {
+      done();
+      err.set(explain(e));
+    }
+  });
   // text, not url: an imported entry may hold "example.com" or an app id, and the browser would refuse to save it
-  const url = h("input", { type: "text", name: "url", inputmode: "url", autocapitalize: "off", spellcheck: "false", placeholder: "https://", value: b.url ?? "" });
+  const url = h("input", { type: "text", name: "url", inputmode: "url", autocapitalize: "off", spellcheck: "false", placeholder: "https://", ...NO_FILL, value: b.url ?? "" });
   const notes = h("textarea", { name: "notes", rows: "4" });
   notes.value = b.notes ?? "";
-  const totpIn = h("input", {
-    type: "password",
-    name: "totp",
-    autocomplete: "off",
-    spellcheck: "false",
-    placeholder: "otpauth://totp/… or the setup key",
-    value: typeof b.totp === "string" ? b.totp : "",
-  });
+  const totpIn = secretInput({ name: "totp", placeholder: "otpauth://totp/… or the setup key", value: typeof b.totp === "string" ? b.totp : "" });
   const live = totpLive(() => totpIn.value);
   totpIn.addEventListener("input", live.update);
   const qrFile = h("input", { type: "file", accept: "image/*", name: "totp-qr", class: "visually-hidden", tabindex: "-1" });
@@ -239,8 +270,8 @@ export function renderEdit(it: VaultItem | null, newKind: ItemKind = "login", ke
   });
   const totpShow = h("button", { type: "button", class: "ghost" }, "Show");
   totpShow.addEventListener("click", () => {
-    totpIn.type = totpIn.type === "password" ? "text" : "password";
-    totpShow.textContent = totpIn.type === "password" ? "Show" : "Hide";
+    setMasked(totpIn, !isMasked(totpIn));
+    totpShow.textContent = isMasked(totpIn) ? "Show" : "Hide";
   });
   const aiNever = h("input", { type: "checkbox", name: "ai-never", checked: b.ai === "never" });
   const files = attachmentsEditor(
@@ -263,13 +294,13 @@ export function renderEdit(it: VaultItem | null, newKind: ItemKind = "login", ke
 
   const toggle = h("button", { type: "button", class: "ghost" }, "Show");
   toggle.addEventListener("click", () => {
-    pw.type = pw.type === "password" ? "text" : "password";
-    toggle.textContent = pw.type === "password" ? "Show" : "Hide";
+    setMasked(pw, !isMasked(pw));
+    toggle.textContent = isMasked(pw) ? "Show" : "Hide";
   });
   const gen = h("button", { type: "button", class: "ghost" }, "Generate");
   gen.addEventListener("click", () => {
     pw.value = generatePassword({ length: GENERATE_LENGTH });
-    pw.type = "text";
+    setMasked(pw, false);
     toggle.textContent = "Hide";
   });
   const cp = h("button", { type: "button", class: "ghost" }, "Copy");
@@ -307,6 +338,10 @@ export function renderEdit(it: VaultItem | null, newKind: ItemKind = "login", ke
         e.preventDefault();
         err.set("");
         const body: ItemBody = { ...b, title: title.value.trim() };
+        if (alias && kind === "login") {
+          body.alias = alias.address;
+          if (alias.nonce) body.alias_nonce = alias.nonce;
+        }
         if (kind === "login") delete body.kind;
         else body.kind = kind;
         for (const [k, v] of [
@@ -392,14 +427,13 @@ export function renderEdit(it: VaultItem | null, newKind: ItemKind = "login", ke
     field("Folder", folderIn, folderList),
     ...(kind === "login"
       ? [
-          field("Username", user),
+          field("Username", user, h("span", { class: "btns" }, genMail)),
           field("Password", pw, h("span", { class: "btns" }, toggle, gen, cp)),
           hist.el,
           field("Website", url),
           field("Two-step code (TOTP)", totpIn, h("span", { class: "btns" }, totpShow, qrBtn)),
           qrFile,
           live.el,
-          b.alias ? h("p", { class: "muted" }, `Email alias: ${b.alias} (manage it under Aliases)`) : null,
         ]
       : [sshTools, ...kindFields]),
     field(kind === "note" ? "Note" : "Notes", notes),
@@ -416,11 +450,39 @@ export function renderEdit(it: VaultItem | null, newKind: ItemKind = "login", ke
   );
   show(
     header(
-      h("button", { type: "button", class: "ghost", onclick: () => lockVault() }, "Lock"),
-      client.isOffline ? null : h("button", { type: "button", class: "ghost", onclick: () => void signOut() }, "Sign out"),
     ),
     form,
   );
+}
+
+/** Shown when Generate is pressed before the settings an alias needs are done. */
+const DRAFT_KEY = "cap.itemDraft";
+function takeDraft(): { title?: string; url?: string } | null {
+  const raw = sessionStorage.getItem(DRAFT_KEY);
+  sessionStorage.removeItem(DRAFT_KEY);
+  try {
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function aliasSetupDialog(beforeLeave: () => void) {
+  const dlg = h("dialog", { class: "card", "data-testid": "alias-setup" },
+    h("h2", {}, "Set up email aliases first"),
+    h("p", {}, "Finish the alias settings to generate an address."),
+    h("div", { class: "row end" },
+      h("button", { type: "button", class: "ghost", onclick: () => dlg.close() }, "Close"),
+      h("button", { type: "button", class: "primary", onclick: () => {
+        dlg.close();
+        beforeLeave();
+        go(`/aliases/settings?next=${encodeURIComponent(location.pathname + location.search)}`);
+      } }, "Open settings"),
+    ),
+  ) as HTMLDialogElement;
+  dlg.addEventListener("close", () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
 }
 
 /** The generate button and the private → public/fingerprint follow-up of an SSH key item. */

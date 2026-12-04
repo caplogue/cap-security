@@ -2,6 +2,9 @@
 import { execFileSync } from "node:child_process";
 import { describe, expect, inject, it } from "vitest";
 import { ApiError, CapClient } from "@cap/core";
+import { spreadIps } from "./ip.ts";
+
+spreadIps();
 
 const relayUrl = inject("relayUrl");
 const fakeCfUrl = inject("fakeCfUrl");

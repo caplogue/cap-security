@@ -6,6 +6,8 @@ import { busy, errorBox, explain, h, show } from "./dom.ts";
 import { client } from "./state.ts";
 import { guarded } from "./install.ts";
 import { header, renderList } from "./screens.ts";
+import { at, go } from "./router.ts";
+import { navOn } from "./shell.ts";
 
 const SUBJECT_MAX = 120;
 const BODY_MAX = 4000;
@@ -20,10 +22,6 @@ const warning = () =>
   );
 
 /** The link under the item list. */
-export function supportLink() {
-  return h("p", {}, h("button", { type: "button", class: "link", "data-testid": "support-open", onclick: () => void renderSupport() }, "Support"));
-}
-
 const sendError = (e: unknown) => {
   const m = e instanceof Error ? e.message : "";
   if (m.endsWith("too many open requests")) return "You have 5 open requests. Close one before opening another.";
@@ -31,7 +29,10 @@ const sendError = (e: unknown) => {
   return explain(e);
 };
 
-export async function renderSupport() {
+/** The Support pages: "list" = your requests (/support), "new" = write a new one (/support/new). */
+export async function renderSupport(page: "list" | "new" = "list") {
+  navOn(page === "new" ? "support/new" : "support/list");
+  at(page === "new" ? "/support/new" : "/support");
   const err = errorBox();
   const list = h("ul", { class: "items", "data-testid": "support-list" });
   const subject = h("input", { type: "text", maxlength: String(SUBJECT_MAX), required: true, "data-testid": "support-subject", autocomplete: "off" });
@@ -40,7 +41,6 @@ export async function renderSupport() {
   const form = h(
     "form",
     { class: "support-form" },
-    h("h3", {}, "New request"),
     h("label", { class: "field" }, h("span", {}, "Subject"), subject),
     h("label", { class: "field" }, h("span", {}, "Message"), body),
     h("div", { class: "row end" }, send),
@@ -68,15 +68,23 @@ export async function renderSupport() {
     h(
       "section",
       { class: "card wide" },
-      h("h2", {}, "Support"),
-      h("p", { class: "muted" }, "Ask the people who run this server. The answer appears here, and we email you when there is one."),
-      warning(),
-      err,
-      form,
-      h("h3", {}, "Your requests"),
-      list,
+      ...(page === "new"
+        ? [
+            h("h1", {}, "New request"),
+            h("p", { class: "muted" }, "Ask the people who run this server. The answer appears here, and we email you when there is one."),
+            warning(),
+            err,
+            form,
+          ]
+        : [
+            h("h1", {}, "Your requests"),
+            err,
+            list,
+            h("div", { class: "row end" }, h("button", { type: "button", class: "primary", "data-testid": "support-new", onclick: () => go("/support/new") }, "New request")),
+          ]),
     ),
   );
+  if (page === "new") return;
   list.replaceChildren(h("li", { class: "muted" }, "Loading…"));
   try {
     const rows = await guarded(() => client.supportList());
@@ -102,11 +110,13 @@ export async function renderSupport() {
   }
 }
 
-async function renderThread(id: string, sent = false) {
+export async function renderThread(id: string, sent = false) {
+  navOn("support/list");
+  at(`/support/${id}`);
   const err = errorBox();
   const box = h("div", { class: "support-thread", "data-testid": "support-thread" });
   const back = h("button", { type: "button", class: "ghost", onclick: () => void renderSupport() }, "Back");
-  const title = h("h2", { translate: "no" }, "");
+  const title = h("h1", { translate: "no" }, "");
   const state = h("p", { class: "muted", "data-testid": "support-status" }, "");
   const reply = h("textarea", { rows: "4", maxlength: String(BODY_MAX), "data-testid": "support-reply" });
   const sendBtn = h("button", { type: "submit", "data-testid": "support-reply-send" }, "Send");

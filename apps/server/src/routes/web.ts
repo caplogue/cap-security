@@ -58,7 +58,12 @@ export function webRoutes(app: Hono<App>) {
   });
   app.on(["GET", "HEAD"], "*", async (c) => {
     if (isApiPath(c.req.path) || !c.env.ASSETS) return c.json({ error: "not found" }, 404);
-    const r = await c.env.ASSETS.fetch(c.req.raw);
+    // The app's own screens (/items/<id>, /security/passkeys…) are one page: serve "/" for them.
+    const spa = APP_PATH.test(c.req.path);
+    const r = await c.env.ASSETS.fetch(spa ? new Request(new URL("/", c.req.url), c.req.raw) : c.req.raw);
     return new Response(r.body, r); // copy so the header middleware can modify it
   });
 }
+
+/** Paths of the web app's screens (apps/web/src/ui/router.ts); each loads the app's page. */
+const APP_PATH = /^\/(items|aliases|sharing|security|support)(\/[A-Za-z0-9_-]+){0,2}\/?$|^\/(check|trash)\/?$/;

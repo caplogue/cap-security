@@ -14,6 +14,7 @@ import { vaultRoutes } from "./routes/vaults.ts";
 import { memberRoutes } from "./routes/members.ts";
 import { emergencyRoutes } from "./routes/emergency.ts";
 import { itemRoutes, purgeTrash } from "./routes/items.ts";
+import { fillStock } from "./aliasstock.ts";
 import { attachmentRoutes } from "./routes/attachments.ts";
 import { sessionRoutes } from "./routes/sessions.ts";
 import { recoveryRoutes } from "./routes/recovery.ts";
@@ -146,6 +147,8 @@ export default {
     ctx.waitUntil(purgeTrash(env.DB).then((n) => console.log("trash purged", n)));
     // Open sign-up with EMAIL_VERIFY=1: accounts that never proved their address.
     if (cfg.verifyEmail) ctx.waitUntil(purgeUnverified(env.DB).then((n) => console.log("unverified removed", n)));
+    // Ready-made relayed aliases (src/aliasstock.ts).
+    ctx.waitUntil(fillStock(env.DB, cfg).then((n) => console.log("alias stock added", n)));
     edition.scheduled(env, cfg, ctx);
   },
 } satisfies ExportedHandler<Env>;

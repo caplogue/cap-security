@@ -6,11 +6,46 @@
 import { ApiError, classifySenders, type ItemBody, itemKey, siteOf, type VaultItem } from "@cap/core";
 import { busy, errorBox, explain, field, h, show } from "./dom.ts";
 import { client, items } from "./state.ts";
-import { load, lockVault } from "./autolock.ts";
+import { load } from "./autolock.ts";
 import { guarded, refresh } from "./install.ts";
 import { header, hostOf, renderList } from "./screens.ts";
 import { copy } from "./pwcheck.ts";
 import { edition } from "../edition.ts";
+import { at, go } from "./router.ts";
+import { navOn } from "./shell.ts";
+
+export type AliasPage = "list" | "settings";
+const ALIAS_PATH: Record<AliasPage, string> = { list: "/aliases", settings: "/aliases/settings" };
+
+// The domain new aliases go on, chosen on the settings page (this device).
+const DOMAIN_KEY = "cap.aliasDomain";
+const WAY_KEY = "cap.domainWay";
+
+/**
+ * Makes an alias for a site being signed up to (the item editor's Generate button).
+ * "setup" = the settings an alias needs are not done yet: a forwarding address, and on a server
+ * that takes the user's own domains, an active domain of theirs.
+ */
+export async function generateAlias(siteUrl: string): Promise<{ address: string; nonce: string | null } | "setup" | null> {
+  // The settings and the user's own domains are read at the same time (each is a round trip).
+  const [got, own] = await Promise.all([
+    guarded(() => client.aliasSettingsOrNull()),
+    client
+      .planInfo()
+      .catch(() => null)
+      .then((p) => edition.ownDomains(p)),
+  ]);
+  if (got === undefined) return null;
+  if (!got?.destination || (got.relay && !got.destination_verified)) return "setup";
+  let domain: string | null = null;
+  if (own) {
+    if (!own.active.length) return "setup";
+    const saved = localStorage.getItem(DOMAIN_KEY) ?? "";
+    domain = own.active.some((d) => d.domain === saved) ? saved : own.active[0].domain;
+  } else if (!got.domain) return "setup";
+  const r = await guarded(() => client.createAlias(siteUrl, domain));
+  return r ? { address: r.address, nonce: r.alias_nonce } : null;
+}
 
 const VERDICT_LABEL: Record<string, string> = {
   leak: "Leak",
@@ -34,7 +69,7 @@ function itemsWithoutAlias(): VaultItem[] {
 function itemPicker(): HTMLSelectElement {
   const sel = h("select", { "aria-label": "Item" });
   const choices = itemsWithoutAlias();
-  sel.append(h("option", { value: "" }, choices.length ? "Choose an item…" : "No items with a website and no alias"));
+  sel.append(h("option", { value: "" }, choices.length ? "Choose an item…" : "No items to link"));
   for (const it of choices) {
     const b = it.body as ItemBody;
     sel.append(h("option", { value: itemKey(it), translate: "no" }, `${b.title || "(untitled)"} · ${hostOf(b.url)}`));
@@ -53,10 +88,16 @@ async function attachAlias(it: VaultItem, address: string, nonce: string | null)
   await guarded(refresh);
 }
 
-export async function renderAliases(notice = "") {
+/** The alias pages: your aliases, and the settings an alias needs (your domain, where mail goes). */
+export async function renderAliases(notice = "", page: AliasPage = "list") {
+  navOn(`aliases/${page}`);
+  if (location.pathname !== ALIAS_PATH[page]) at(ALIAS_PATH[page]); // keeps ?next=
+
   const err = errorBox();
-  const settings = await guarded(() => client.aliasSettings());
-  if (!settings) return;
+  const got = await guarded(() => client.aliasSettingsOrNull());
+  if (got === undefined) return;
+  const settings = got ?? { enabled: false, domain: "", destination: null, relay: false };
+  const planInfo = await client.planInfo().catch(() => null);
 
   const dest = h("input", {
     type: "email",
@@ -65,7 +106,6 @@ export async function renderAliases(notice = "") {
     value: settings.destination ?? "",
     placeholder: "you@example.com",
   });
-  const saveDest = h("button", { type: "button", class: "ghost" }, "Save");
   const destMsg = h("p", { class: "muted", role: "status" });
   // Relay mode (the server re-sends alias mail itself): the address is confirmed by a mailed link.
   const resend = h("button", { type: "button", class: "ghost" }, "Send the link again");
@@ -91,55 +131,91 @@ export async function renderAliases(notice = "") {
       err.set(e instanceof ApiError && e.status === 429 ? "Wait a minute before sending another link." : explain(e));
     }
   });
-  saveDest.addEventListener("click", async () => {
-    err.set("");
+  const saveDestination = async (): Promise<boolean> => {
     try {
       const r = await guarded(() => client.setAliasDestination(dest.value.trim()));
-      if (!r) return;
+      if (!r) return false;
       if (settings.relay) {
-        const same = dest.value.trim().toLowerCase() === (settings.destination ?? "");
-        if (!same) {
-          settings.destination = dest.value.trim().toLowerCase() || null;
-          showState(false, !!settings.destination, r.link === "sent");
-        }
-        destMsg.textContent = r.link === "failed" ? "Saved, but the confirmation link could not be sent. Try again in a minute." : "Saved.";
+        settings.destination = dest.value.trim().toLowerCase() || null;
+        showState(false, !!settings.destination, r.link === "sent");
+        destMsg.textContent = r.link === "failed" ? "Saved, but the confirmation link could not be sent. Try again in a minute." : "";
       } else {
         destMsg.textContent = `Saved. Mail only arrives once this address is verified as a destination in Email Routing. Forwarded mail can land in spam: add a filter for "${settings.domain}" in that mailbox that never sends it to spam.`;
       }
+      return true;
     } catch (e) {
       err.set(e instanceof ApiError && e.status === 400 ? "Enter a valid address that is not on the alias domain." : explain(e));
+      return false;
     }
-  });
+  };
 
-  const picker = itemPicker();
-  // The user's own domains (hosted edition only).
-  const planInfo = await client.planInfo().catch(() => null);
-  const own = await edition.ownDomains(planInfo);
-  const activeOwn = own?.active ?? [];
-  const domainSel = activeOwn.length
-    ? h(
-        "select",
-        { name: "alias-domain", "aria-label": "Alias domain" },
-        ...(settings.enabled ? [h("option", { value: "" }, settings.domain)] : []),
-        ...activeOwn.map((d) => h("option", { value: d.domain }, d.domain)),
-      )
-    : null;
-  const create = h("button", { type: "button", class: "primary" }, "Create alias for item");
-  create.addEventListener("click", async () => {
-    err.set("");
-    const it = items.get(picker.value);
-    if (!it) return err.set("Choose an item first.");
-    const done = busy(create, "Creating…");
-    try {
-      const r = await guarded(() => client.createAlias((it.body as ItemBody).url, domainSel?.value || null));
-      if (!r) return;
-      await attachAlias(it, r.address, r.alias_nonce);
-      await renderAliases(`Created ${r.address} for “${(it.body as ItemBody).title}”.`);
-    } catch (e) {
-      done();
-      err.set(explain(e));
+  // ---- settings: the domain aliases go on (a server that takes the user's own) and where mail goes ----
+  const own = page === "settings" ? await edition.ownDomains(planInfo) : null;
+  let domainPart: HTMLElement | null = null;
+  let domainSel: HTMLSelectElement | null = null;
+  if (own) {
+    const ways = own.ways();
+    let way: "ns" | "txt" = own.way ?? (localStorage.getItem(WAY_KEY) === "txt" && ways.txt ? "txt" : "ns");
+    if (!ways.ns) way = "txt";
+    if (!ways.txt) way = "ns";
+    const pane = h("div", { class: "way-pane" });
+    const cards: HTMLElement[] = [];
+    const choice = (k: "ns" | "txt", title: string, lead: string) => {
+      const radio = h("input", { type: "radio", name: "domain-way", value: k, checked: way === k }) as HTMLInputElement;
+      const card = h("div", { class: "choice", "data-testid": `domain-way-${k}` }, h("label", { class: "choice-head" }, radio, h("span", {}, h("strong", {}, title), h("span", { class: "muted" }, lead))));
+      const pick = () => {
+        way = k;
+        radio.checked = true;
+        localStorage.setItem(WAY_KEY, k);
+        for (const c of cards) c.classList.toggle("on", c === card);
+        pane.replaceChildren((k === "ns" ? ways.ns : ways.txt)!);
+      };
+      radio.addEventListener("change", pick);
+      cards.push(card);
+      return { card, pick };
+    };
+    const ns = ways.ns ? choice("ns", "Name servers", "Point the domain's name servers to CAP SECURITY. For a domain that has no other mail.") : null;
+    const txt = ways.txt ? choice("txt", "TXT record", "Keep your current mail service. Add one TXT record and forward the domain's mail to CAP SECURITY.") : null;
+    (way === "txt" ? txt : ns)!.pick();
+    if (own.active.length > 1) {
+      const saved = localStorage.getItem(DOMAIN_KEY) ?? "";
+      domainSel = h("select", { name: "alias-domain", "aria-label": "Domain for new aliases" }, ...own.active.map((d) => h("option", { value: d.domain, selected: d.domain === saved }, d.domain))) as HTMLSelectElement;
     }
+    domainPart = h(
+      "div",
+      { "data-testid": "own-domains" },
+      h("p", { class: "notice", "data-testid": "domain-required" }, "Email aliases need your own domain."),
+      h("h2", {}, "How do you connect your domain?"),
+      h("div", { class: "choices", role: "radiogroup", "aria-label": "How do you connect your domain?" }, ...cards),
+      pane,
+      domainSel ? field("Domain for new aliases", domainSel) : null,
+    );
+  }
+
+  const save = h("button", { type: "button", class: "primary", "data-testid": "alias-settings-save" }, "Save");
+  save.addEventListener("click", async () => {
+    err.set("");
+    if (!dest.value.trim()) return err.set("Enter the address to forward to.");
+    const done = busy(save, "Saving…");
+    if (dest.value.trim().toLowerCase() !== (settings.destination ?? "") && !(await saveDestination())) return done();
+    if (domainSel) localStorage.setItem(DOMAIN_KEY, domainSel.value);
+    done();
+    const next = new URLSearchParams(location.search).get("next");
+    if (next && next.startsWith("/") && !next.startsWith("//") && (!own || own.active.length)) return go(next);
+    await renderAliases("Saved.", "settings");
   });
+  const settingsForm = h(
+    "div",
+    {},
+    domainPart,
+    h("h2", {}, "Forward to"),
+    field("Your email address", dest),
+    destMsg,
+    destState,
+    resendRow,
+    err,
+    h("div", { class: "row end" }, save),
+  );
 
   const list = h("ul", { class: "items", "data-testid": "aliases" });
   const load = async () => {
@@ -152,9 +228,10 @@ export async function renderAliases(notice = "") {
         // Checked against the real site, which only this browser knows.
         const report = classifySenders(b?.url ?? null, a.senders);
         const flagged = report.findings.filter((f) => f.verdict === "leak" || f.verdict === "possible_leak");
-        const toggle = h("button", { type: "button", class: a.disabled_at ? "ghost" : "danger" }, a.disabled_at ? "Enable" : "Disable");
+        // An own alias is delivered by the user's mail service: we cannot reject its mail, only forget it.
+        const toggle = h("button", { type: "button", class: a.disabled_at ? "ghost" : "danger" }, a.disabled_at ? "Enable" : a.kind === "own" ? "Hide" : "Disable");
         toggle.addEventListener("click", async () => {
-          if (!a.disabled_at && !confirm(`Disable ${a.address}? Mail to it will be rejected.`)) return;
+          if (!a.disabled_at && !confirm(a.kind === "own" ? `Hide ${a.address}? Your mail service still delivers it; filter it there to stop it.` : `Disable ${a.address}? Mail to it will be rejected.`)) return;
           try {
             await guarded(() => client.setAliasDisabled(a.id, !a.disabled_at));
           } catch (e) {
@@ -180,7 +257,7 @@ export async function renderAliases(notice = "") {
                 nonce = n;
               }
               await attachAlias(target, a.address, nonce);
-              await renderAliases();
+              await renderAliases("", "list");
             } catch (e) {
               err.set(e instanceof ApiError && e.status === 409 ? "This alias is already bound to a site." : explain(e));
             }
@@ -194,6 +271,7 @@ export async function renderAliases(notice = "") {
             "span",
             { class: "dev" },
             h("strong", { translate: "no" }, a.address),
+            a.kind === "own" ? h("span", { class: "tag ok" }, "Own mail") : null,
             a.disabled_at ? h("span", { class: "tag" }, "Disabled") : null,
             ...flagged.map((f) =>
               h("span", { class: f.verdict === "leak" ? "tag leak" : "tag" }, `${VERDICT_LABEL[f.verdict]}: ${f.domain}`),
@@ -219,30 +297,19 @@ export async function renderAliases(notice = "") {
     if (!r.aliases.length) list.append(h("li", { class: "muted pk" }, "No aliases yet."));
   };
 
+  const TITLE: Record<AliasPage, string> = { list: "Your aliases", settings: "Alias settings" };
   show(
     header(
       h("button", { type: "button", class: "ghost", onclick: () => renderList() }, "Back"),
-      h("button", { type: "button", class: "ghost", onclick: () => lockVault() }, "Lock"),
     ),
     h(
       "section",
       { class: "card wide" },
-      h("h1", {}, "Email aliases"),
+      h("h1", {}, TITLE[page]),
       notice ? h("p", { class: "notice", role: "status" }, notice) : null,
-      h(
-        "p",
-        { class: "muted" },
-        `Give each site its own address on ${settings.domain}. Mail is forwarded to you. If a site's alias starts getting authenticated mail from another company, the address was passed on.`,
-      ),
-      field("Forward to", dest, saveDest),
-      destMsg,
-      destState,
-      resendRow,
-      h("div", { class: "row" }, picker, domainSel, create),
-      err,
-      h("div", { class: "section" }, h("h2", {}, "Your aliases"), list),
-      own?.section(),
+      page === "list" ? h("div", {}, err, list) : null,
+      page === "settings" ? settingsForm : null,
     ),
   );
-  await load();
+  if (page === "list") await load();
 }

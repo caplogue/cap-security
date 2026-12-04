@@ -3,6 +3,7 @@
 import { type Hono } from "hono";
 import { newId, toB64url, utf8 } from "@cap/core/encoding";
 import { syncAliasRoutes } from "../aliases.ts";
+import { fillStock, REQUEST_FILL_MAX, stockLevel } from "../aliasstock.ts";
 import { POLICY } from "../config.ts";
 import { randomToken, sha256Hex } from "../util.ts";
 import { type App, audit, idParam, requireAdmin } from "../http.ts";
@@ -62,6 +63,18 @@ export function inviteRoutes(app: Hono<App>) {
     const r = await syncAliasRoutes(c.env.DB, cfg.aliasRouting);
     await audit(c, null, "alias_routes_sync");
     return c.json(r, r.error ? 502 : 200);
+  });
+
+  // Fills the ready-made alias addresses now (src/aliasstock.ts) and says how many are kept.
+  app.post("/api/admin/aliases/stock", requireAdmin, async (c) => {
+    const cfg = c.get("cfg");
+    if (!cfg.aliasDomain || !cfg.aliasRouting) return c.json({ error: "not found" }, 404);
+    // ?max= limits this call (default REQUEST_FILL_MAX: a request has about 30 s); the cron fills the rest.
+    const q = Number(c.req.query("max"));
+    const max = Number.isSafeInteger(q) && q >= 1 && q <= 200 ? q : REQUEST_FILL_MAX;
+    const added = await fillStock(c.env.DB, cfg, fetch, max);
+    const { have, target } = await stockLevel(c.env.DB);
+    return c.json({ added, stock: have, target });
   });
 
   app.delete("/api/admin/invites/:id", requireAdmin, async (c) => {

@@ -47,8 +47,9 @@ async function account(tag: string) {
 
 /** Rows anywhere that still name the account. */
 function leftovers(id: string): Record<string, number> {
-  const q = (t: string, col = "account_id") => sql<{ n: number }>(`SELECT COUNT(*) AS n FROM ${t} WHERE ${col} = '${id}'`)[0]!.n;
-  const counts: Record<string, number> = {
+  // one query for all the tables: every sql() starts wrangler, which can take half a minute on a busy machine
+  const q = (t: string, col = "account_id") => `(SELECT COUNT(*) FROM ${t} WHERE ${col} = '${id}')`;
+  const parts: Record<string, string> = {
     account: q("account", "id"),
     vault: q("vault", "id"),
     item_personal: q("item", "vault_id"),
@@ -63,10 +64,12 @@ function leftovers(id: string): Record<string, number> {
     emergency_grantee: q("emergency_access", "grantee_id"),
     invite_used_by: q("invite", "used_by"),
   };
-  return Object.fromEntries(Object.entries(counts).filter(([, n]) => n > 0));
+  const row = sql<Record<string, number>>(`SELECT ${Object.entries(parts).map(([k, s]) => `${s} AS ${k}`).join(", ")}`)[0]!;
+  return Object.fromEntries(Object.entries(row).filter(([, n]) => n > 0));
 }
 
-describe("account deletion", () => {
+// the checks read the local D1 and R2 through the wrangler CLI (a new process each, slow on Windows)
+describe("account deletion", { timeout: 900_000 }, () => {
   it("needs the master password and the email; then removes everything of the account and keeps other people's shared vault", async () => {
     const a = await account("me");
     const b = await account("friend");

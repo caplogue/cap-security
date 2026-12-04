@@ -52,13 +52,13 @@ export async function sendDestLink(c: C, accountId: string, force = false): Prom
   try {
     await sendPlain(c.env, cfg.relay, app, {
       to: row.d,
-      subject: `${app}: confirm this address for your aliases / エイリアスの転送先の確認`,
+      subject: `${app}: confirm this address for your aliases / 別名メールの転送先の確認`,
       text: [
         `Someone (hopefully you) asked ${app} to deliver alias mail to this address.`,
         "Open the link below and press the button to confirm. It works for 24 hours.",
         "If it was not you, ignore this mail: nothing will be delivered here.",
         "",
-        `${app} で、このアドレスをエイリアスの転送先にする設定がされました。`,
+        `${app} で、このアドレスを別名メールの転送先にする設定がされました。`,
         "下のリンクを開き、ボタンを押すと確認が済みます（24 時間有効）。",
         "心当たりがなければ、このメールは無視してください。ここには何も届きません。",
         "",
@@ -102,7 +102,7 @@ export function destRoutes(app: Hono<App>) {
       return c.html(
         page("Link expired", "<h1>This link has expired or was already used</h1>" + msg(
           "Open the vault and send a new link from the alias settings.",
-          "リンクの期限が切れたか、使用済みです。保管庫のエイリアスの設定から送り直してください。",
+          "リンクの期限が切れたか、使用済みです。保管庫の別名メールの設定から送り直してください。",
         )),
         404,
       );
@@ -110,7 +110,7 @@ export function destRoutes(app: Hono<App>) {
       page(
         "Confirm address",
         `<h1>${cfg.appName}</h1>` +
-          msg("Press the button to receive alias mail at this address.", "ボタンを押すと、このアドレスでエイリアスのメールを受け取れるようになります。") +
+          msg("Press the button to receive alias mail at this address.", "ボタンを押すと、このアドレスで別名メールあてのメールを受け取れるようになります。") +
           `<form method="post" action="${VERIFY_PATH}"><input type="hidden" name="t" value="${t}"><button type="submit">Confirm / 確認する</button></form>`,
       ),
     );
@@ -125,7 +125,7 @@ export function destRoutes(app: Hono<App>) {
       return c.html(
         page("Link expired", "<h1>This link has expired or was already used</h1>" + msg(
           "Open the vault and send a new link from the alias settings.",
-          "リンクの期限が切れたか、使用済みです。保管庫のエイリアスの設定から送り直してください。",
+          "リンクの期限が切れたか、使用済みです。保管庫の別名メールの設定から送り直してください。",
         )),
         404,
       );
@@ -136,7 +136,7 @@ export function destRoutes(app: Hono<App>) {
       .run();
     await audit(c, row.id, "alias_destination_verified");
     return c.html(
-      page("Confirmed", "<h1>Confirmed</h1>" + msg("Alias mail will now be delivered to this address.", "確認しました。エイリアスのメールがこのアドレスに届くようになります。")),
+      page("Confirmed", "<h1>Confirmed</h1>" + msg("Alias mail will now be delivered to this address.", "確認しました。別名メールあてのメールがこのアドレスに届くようになります。")),
     );
   });
 }
