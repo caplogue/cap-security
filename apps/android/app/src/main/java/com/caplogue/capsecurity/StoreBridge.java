@@ -1,9 +1,12 @@
 package com.caplogue.capsecurity;
 
 import android.app.Activity;
+import android.net.Uri;
 import android.util.Log;
-import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
+import androidx.webkit.JavaScriptReplyProxy;
+import androidx.webkit.WebMessageCompat;
+import androidx.webkit.WebViewCompat;
 import com.android.billingclient.api.BillingClient;
 import com.android.billingclient.api.BillingClientStateListener;
 import com.android.billingclient.api.BillingFlowParams;
@@ -24,26 +27,27 @@ import org.json.JSONObject;
 /**
  * Google Play subscriptions for the vault page (apps/web/src/cloud/appstore.ts).
  *
- * The page calls window.CAPStore.call(json) with {id, op, ...}; the answer comes back through
- * window.__capStoreDone(id, json). Operations: products {ids} → {products: [{id, price}]},
- * buy {product, token} → {purchase_token} or {} (closed or pending), restore → {receipts}.
- * The page sends the purchase token to the server, which reads the subscription from Google
- * Play, checks that it carries this account's token (obfuscatedAccountId) and acknowledges it.
- * Only the vault's own origin is answered.
+ * The page posts a JSON string {id, op, ...} to window.CAPStore (a WebMessageListener, added only for
+ * the vault's origin); the answer is posted back to the same frame as a JSON string {id, ok, ...}.
+ * Operations: products {ids} → {products: [{id, price}]}, buy {product, token} → {purchase_token}
+ * or {} (closed or pending), restore → {receipts}. The page sends the purchase token to the server,
+ * which reads the subscription from Google Play, checks that it carries this account's token
+ * (obfuscatedAccountId) and acknowledges it.
+ * Only the vault's own origin in the top frame is answered: a message from any other frame is
+ * dropped without an answer (audit T-37: no JavascriptInterface, which every frame could reach).
  */
-final class StoreBridge {
+final class StoreBridge implements WebViewCompat.WebMessageListener {
     private static final String TAG = "cap-store";
     private final Activity activity;
-    private final WebView web;
     private final String origin;
     private final BillingClient billing;
     private final Map<String, ProductDetails> details = new HashMap<>();
-    /** The page's call waiting for the purchase sheet to close (one at a time). */
+    /** The page's call waiting for the purchase sheet to close (one at a time), and where to answer it. */
     private String buying;
+    private JavaScriptReplyProxy buyingReply;
 
-    StoreBridge(Activity activity, WebView web, String origin) {
+    StoreBridge(Activity activity, String origin) {
         this.activity = activity;
-        this.web = web;
         this.origin = origin;
         this.billing = BillingClient.newBuilder(activity)
             .setListener(this::onPurchases)
@@ -55,28 +59,30 @@ final class StoreBridge {
         billing.endConnection();
     }
 
-    @JavascriptInterface
-    public void call(String json) {
+    /** True while Google Play's purchase sheet is open (the app does not lock behind it). */
+    boolean isBuying() {
+        return buying != null;
+    }
+
+    @Override
+    public void onPostMessage(WebView view, WebMessageCompat message, Uri sourceOrigin, boolean isMainFrame, JavaScriptReplyProxy reply) {
+        // only the vault's own page, in the top frame, may use the store; anything else is dropped unanswered
+        if (!isMainFrame || sourceOrigin == null || !origin.equals(Bundle.originOf(sourceOrigin.toString()))) {
+            Log.i(TAG, "store: dropped a message from " + sourceOrigin + (isMainFrame ? "" : " (not the top frame)"));
+            return;
+        }
         String id = "";
         try {
-            JSONObject m = new JSONObject(json);
+            JSONObject m = new JSONObject(String.valueOf(message.getData()));
             id = m.optString("id");
             final String callId = id;
-            final JSONObject msg = m;
-            activity.runOnUiThread(() -> {
-                // only the vault's own page may use the store
-                if (!origin.equals(Bundle.originOf(String.valueOf(web.getUrl())))) {
-                    fail(callId, "not the vault");
-                    return;
-                }
-                connected(callId, () -> run(callId, msg));
-            });
+            connected(reply, callId, () -> run(reply, callId, m));
         } catch (Exception e) {
-            fail(id, "bad request");
+            fail(reply, id, "bad request");
         }
     }
 
-    private void connected(String id, Runnable then) {
+    private void connected(JavaScriptReplyProxy reply, String id, Runnable then) {
         if (billing.isReady()) {
             then.run();
             return;
@@ -86,7 +92,7 @@ final class StoreBridge {
             public void onBillingSetupFinished(BillingResult r) {
                 activity.runOnUiThread(() -> {
                     if (r.getResponseCode() == BillingClient.BillingResponseCode.OK) then.run();
-                    else fail(id, "Google Play is not available on this phone");
+                    else fail(reply, id, "Google Play is not available on this phone");
                 });
             }
 
@@ -97,35 +103,35 @@ final class StoreBridge {
         });
     }
 
-    private void run(String id, JSONObject m) {
+    private void run(JavaScriptReplyProxy reply, String id, JSONObject m) {
         switch (m.optString("op")) {
             case "products":
-                products(id, m.optJSONArray("ids"));
+                products(reply, id, m.optJSONArray("ids"));
                 break;
             case "buy":
-                buy(id, m.optString("product"), m.optString("token"));
+                buy(reply, id, m.optString("product"), m.optString("token"));
                 break;
             case "restore":
-                restore(id);
+                restore(reply, id);
                 break;
             default:
-                fail(id, "unknown operation");
+                fail(reply, id, "unknown operation");
         }
     }
 
-    private void products(String id, JSONArray ids) {
+    private void products(JavaScriptReplyProxy reply, String id, JSONArray ids) {
         List<QueryProductDetailsParams.Product> list = new ArrayList<>();
         for (int i = 0; ids != null && i < ids.length(); i++) {
             list.add(QueryProductDetailsParams.Product.newBuilder().setProductId(ids.optString(i)).setProductType(BillingClient.ProductType.SUBS).build());
         }
         if (list.isEmpty()) {
-            answer(id, ok().put("products", new JSONArray()));
+            answer(reply, id, ok().put("products", new JSONArray()));
             return;
         }
         billing.queryProductDetailsAsync(QueryProductDetailsParams.newBuilder().setProductList(list).build(), (r, res) -> activity.runOnUiThread(() -> {
             List<ProductDetails> found = res.getProductDetailsList();
             if (r.getResponseCode() != BillingClient.BillingResponseCode.OK) {
-                fail(id, "Google Play did not list the plans");
+                fail(reply, id, "Google Play did not list the plans");
                 return;
             }
             JSONArray out = new JSONArray();
@@ -140,7 +146,7 @@ final class StoreBridge {
                 } catch (Exception ignored) {
                 }
             }
-            answer(id, ok().put("products", out));
+            answer(reply, id, ok().put("products", out));
         }));
     }
 
@@ -152,15 +158,15 @@ final class StoreBridge {
         return offers.get(0);
     }
 
-    private void buy(String id, String product, String token) {
+    private void buy(JavaScriptReplyProxy reply, String id, String product, String token) {
         ProductDetails d = details.get(product);
         ProductDetails.SubscriptionOfferDetails offer = d == null ? null : baseOffer(d);
         if (offer == null || token.isEmpty()) {
-            fail(id, "unknown plan");
+            fail(reply, id, "unknown plan");
             return;
         }
         if (buying != null) {
-            fail(id, "a purchase is already open");
+            fail(reply, id, "a purchase is already open");
             return;
         }
         BillingFlowParams p = BillingFlowParams.newBuilder()
@@ -170,32 +176,36 @@ final class StoreBridge {
             .setObfuscatedAccountId(token)
             .build();
         buying = id;
+        buyingReply = reply;
         BillingResult r = billing.launchBillingFlow(activity, p);
         if (r.getResponseCode() != BillingClient.BillingResponseCode.OK) {
             buying = null;
-            fail(id, "Google Play could not open the purchase");
+            buyingReply = null;
+            fail(reply, id, "Google Play could not open the purchase");
         }
     }
 
     private void onPurchases(BillingResult r, List<Purchase> purchases) {
         activity.runOnUiThread(() -> {
             String id = buying;
+            JavaScriptReplyProxy reply = buyingReply;
             buying = null;
+            buyingReply = null;
             Purchase bought = null;
             if (r.getResponseCode() == BillingClient.BillingResponseCode.OK && purchases != null) {
                 for (Purchase p : purchases) if (p.getPurchaseState() == Purchase.PurchaseState.PURCHASED) bought = p;
             }
             if (id == null) return; // a purchase finished outside the page's call (pending, approved later): "Restore purchases" brings it in
-            if (bought != null) answer(id, ok().put("purchase_token", bought.getPurchaseToken()));
-            else if (r.getResponseCode() == BillingClient.BillingResponseCode.OK || r.getResponseCode() == BillingClient.BillingResponseCode.USER_CANCELED) answer(id, ok());
-            else fail(id, "the purchase did not go through");
+            if (bought != null) answer(reply, id, ok().put("purchase_token", bought.getPurchaseToken()));
+            else if (r.getResponseCode() == BillingClient.BillingResponseCode.OK || r.getResponseCode() == BillingClient.BillingResponseCode.USER_CANCELED) answer(reply, id, ok());
+            else fail(reply, id, "the purchase did not go through");
         });
     }
 
-    private void restore(String id) {
+    private void restore(JavaScriptReplyProxy reply, String id) {
         billing.queryPurchasesAsync(QueryPurchasesParams.newBuilder().setProductType(BillingClient.ProductType.SUBS).build(), (r, list) -> activity.runOnUiThread(() -> {
             if (r.getResponseCode() != BillingClient.BillingResponseCode.OK) {
-                fail(id, "Google Play did not answer");
+                fail(reply, id, "Google Play did not answer");
                 return;
             }
             JSONArray out = new JSONArray();
@@ -206,7 +216,7 @@ final class StoreBridge {
                 } catch (Exception ignored) {
                 }
             }
-            answer(id, ok().put("receipts", out));
+            answer(reply, id, ok().put("receipts", out));
         }));
     }
 
@@ -216,14 +226,21 @@ final class StoreBridge {
         return new Json().put("ok", true);
     }
 
-    private void fail(String id, String why) {
+    private void fail(JavaScriptReplyProxy reply, String id, String why) {
         Log.i(TAG, "store: " + why);
-        answer(id, new Json().put("ok", false).put("error", why));
+        answer(reply, id, new Json().put("ok", false).put("error", why));
     }
 
-    private void answer(String id, Json j) {
-        String js = "window.__capStoreDone&&window.__capStoreDone(" + JSONObject.quote(id) + "," + JSONObject.quote(j.o.toString()) + ")";
-        activity.runOnUiThread(() -> web.evaluateJavascript(js, null));
+    /** The answer goes back only to the frame that asked (a page reloaded since then gets nothing). */
+    private void answer(JavaScriptReplyProxy reply, String id, Json j) {
+        String msg = j.put("id", id).o.toString();
+        activity.runOnUiThread(() -> {
+            try {
+                reply.postMessage(msg);
+            } catch (Exception e) {
+                Log.i(TAG, "store: the page is gone");
+            }
+        });
     }
 
     /** JSONObject without the checked exception. */

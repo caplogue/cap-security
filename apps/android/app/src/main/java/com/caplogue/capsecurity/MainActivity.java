@@ -27,10 +27,13 @@ import android.webkit.WebView;
 import android.widget.FrameLayout;
 import android.webkit.WebViewClient;
 import android.widget.TextView;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -43,7 +46,8 @@ import java.util.Map;
  * passkeys work as they do on the web; API calls go to the server as usual. The screen cannot be
  * captured (no screenshots, a blank card in the recent apps), only the vault's own address is
  * ever shown, every other link opens in the browser, and the vault locks (the page is reloaded,
- * which wipes the keys from memory) when the screen turns off.
+ * which wipes the keys from memory) when the screen turns off or the app goes to the background
+ * (except behind Google Play's purchase sheet).
  */
 public class MainActivity extends Activity {
     private static final String TAG = "cap-android";
@@ -54,6 +58,8 @@ public class MainActivity extends Activity {
     private WebView web;
     private BroadcastReceiver screenOff;
     private StoreBridge store;
+    /** Locked since the app was last in front: the screen turning off and going to the background lock once. */
+    private boolean locked;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -167,9 +173,14 @@ public class MainActivity extends Activity {
         frame.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(frame);
         padForSystemBars(frame);
-        // plans are bought through Google Play inside the app (its rules); the page asks through this bridge
-        store = new StoreBridge(this, web, origin);
-        web.addJavascriptInterface(store, "CAPStore");
+        // plans are bought through Google Play inside the app (its rules); the page asks through this bridge,
+        // which exists only in the vault's origin and answers only its top frame (StoreBridge.onPostMessage)
+        store = new StoreBridge(this, origin);
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebViewCompat.addWebMessageListener(web, "CAPStore", Collections.singleton(origin), store);
+        } else {
+            Log.i(TAG, "this WebView has no message listener: no store in the app");
+        }
         web.loadUrl(origin + "/");
 
         screenOff = new BroadcastReceiver() {
@@ -186,8 +197,30 @@ public class MainActivity extends Activity {
     /** A reload drops everything the page holds in memory, keys included; the offline copy stays encrypted. */
     private void lockNow(String why) {
         if (web == null) return;
+        if (locked) {
+            Log.i(TAG, "lock " + why + " (already locked)");
+            return;
+        }
+        locked = true;
         Log.i(TAG, "lock " + why);
         web.reload();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        locked = false;
+    }
+
+    /** Out of sight (home, another app, recent apps) = locked, as with the screen off. Google Play's purchase sheet is the exception. */
+    @Override
+    protected void onStop() {
+        super.onStop();
+        if (store != null && store.isBuying()) {
+            Log.i(TAG, "stop behind the purchase sheet: not locking");
+            return;
+        }
+        lockNow("background");
     }
 
     private void external(Uri u) {
