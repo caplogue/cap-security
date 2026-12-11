@@ -6,8 +6,9 @@
 // page title (h1) replaces the section's own heading.
 
 import { createPasskey, passkeysAvailable } from "../webauthn.ts";
-import { busy, errorBox, explain, h, show } from "./dom.ts";
-import { client } from "./state.ts";
+import { busy, errorBox, explain, field, h, show } from "./dom.ts";
+import { ApiError } from "@cap/core";
+import { client, state } from "./state.ts";
 import { guarded } from "./install.ts";
 import { offlineSection } from "./offline.ts";
 import { edition } from "../edition.ts";
@@ -51,8 +52,13 @@ function bare(el: HTMLElement): HTMLElement {
   return el;
 }
 
+/** A 403 from a passkey change: the re-entered master password was wrong. */
+const passkeyError = (e: unknown) => (e instanceof ApiError && e.status === 403 ? "Wrong master password." : explain(e));
+
 function passkeysPage(): { el: HTMLElement; load: () => Promise<void> } {
   const err = errorBox();
+  // Adding or removing a passkey asks for the master password again (audit T-04)
+  const master = h("input", { type: "password", name: "passkey-master", autocomplete: "current-password" });
   const list = h("ul", { class: "items", "data-testid": "passkeys" });
   const load = async () => {
     const r = await guarded(() => client.listPasskeys());
@@ -69,8 +75,18 @@ function passkeysPage(): { el: HTMLElement; load: () => Promise<void> } {
               type: "button",
               class: "danger",
               onclick: async () => {
+                err.set("");
+                if (!master.value) {
+                  master.focus();
+                  return err.set("Enter your master password to remove a passkey.");
+                }
                 if (!confirm("Remove this passkey? It will no longer unlock the vault.")) return;
-                await guarded(() => client.deletePasskey(p.id));
+                try {
+                  await guarded(() => client.deletePasskey(p.id, state.email, master.value));
+                  master.value = "";
+                } catch (e) {
+                  return err.set(passkeyError(e));
+                }
                 await load();
               },
             },
@@ -84,9 +100,13 @@ function passkeysPage(): { el: HTMLElement; load: () => Promise<void> } {
   const add = h("button", { type: "button", class: "primary", disabled: !passkeysAvailable() }, "Add a passkey");
   add.addEventListener("click", async () => {
     err.set("");
+    if (!master.value) {
+      master.focus();
+      return err.set("Enter your master password to add a passkey.");
+    }
     const done = busy(add, "Waiting for passkey…");
     try {
-      const ch = await guarded(() => client.passkeyRegistrationOptions());
+      const ch = await guarded(() => client.passkeyRegistrationOptions(state.email, master.value));
       if (!ch) return;
       const created = await createPasskey(ch);
       if (!created.prf) {
@@ -97,11 +117,12 @@ function passkeysPage(): { el: HTMLElement; load: () => Promise<void> } {
       }
       await guarded(() => client.addPasskey(ch.challenge_id, created.credential, created.prf!));
       created.prf.fill(0);
+      master.value = "";
       done();
       await load();
     } catch (e) {
       done();
-      err.set(explain(e));
+      err.set(passkeyError(e));
     }
   });
   const el = h(
@@ -114,6 +135,8 @@ function passkeysPage(): { el: HTMLElement; load: () => Promise<void> } {
     ),
     passkeysAvailable() ? null : h("p", { class: "notice" }, "This browser does not support passkeys."),
     list,
+    field("Master password", master),
+    h("p", { class: "muted" }, "Asked again to add or remove a passkey."),
     err,
     add,
   );

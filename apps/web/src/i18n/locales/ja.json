@@ -392,6 +392,9 @@
     "Enter your master password to remove a key.": "キーを外すには、マスターパスワードを入れてください。",
     "Remove this security key? It will no longer be asked for when signing in.": "このセキュリティキーを外しますか？ログインのときに求められなくなります。",
     "Enter your master password to add a key.": "キーを登録するには、マスターパスワードを入れてください。",
+    "Enter your master password to add a passkey.": "パスキーを追加するには、マスターパスワードを入れてください。",
+    "Enter your master password to remove a passkey.": "パスキーを外すには、マスターパスワードを入れてください。",
+    "Asked again to add or remove a passkey.": "パスキーの追加と取り外しのときに、もう一度入力を求めます。",
     "Waiting for security key…": "セキュリティキーを待っています…",
     "Key name": "キーの名前",
     "Security keys (second step)": "セキュリティキー（2 段階目）",
@@ -756,6 +759,10 @@
     [
       "^The payment for (.+) did not go through, so the period it added was taken back\\. Make a new invoice and pay again\\. If the first payment confirms later after all, the period comes back by itself\\.$",
       "$t1 の支払いが確定しなかったため、追加した期間を取り消しました。新しい請求書を作って支払い直してください。あとで最初の支払いが確定した場合は、期間は自動で戻ります。"
+    ],
+    [
+      "^Received (\\S+) (\\S+) — not enough\\. Send (\\S+) (\\S+) more to the same address \\(exactly this amount: its last digits tell us it is yours\\)\\.$",
+      "$1 $2 を受け取りましたが、足りません。同じアドレスにあと $3 $4 を送ってください（この金額ちょうどで。末尾の数字でお客様の送金と分かります）。"
     ],
     [
       "^Received (\\S+) (\\S+) — (\\S+) (\\S+) short\\. Send the rest to the same address\\.$",

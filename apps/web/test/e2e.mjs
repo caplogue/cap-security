@@ -120,9 +120,11 @@ try {
   const problems = [];
   // false while the test makes the faked HIBP answer 503 on purpose
   let hibpUp = true;
+  // true while the test gives a wrong master password on purpose (the server answers 403)
+  let expect403 = false;
   page.on("console", (m) => {
     // 401s are expected: the test deliberately tries the old password and a used recovery code.
-    if (m.type() === "error" && !/status of 401/.test(m.text()) && !(!hibpUp && /status of 503/.test(m.text()))) problems.push(m.text());
+    if (m.type() === "error" && !/status of 401/.test(m.text()) && !(!hibpUp && /status of 503/.test(m.text())) && !(expect403 && /status of 403/.test(m.text()))) problems.push(m.text());
   });
   page.on("pageerror", (e) => problems.push(String(e)));
   const sent = [];
@@ -401,6 +403,11 @@ try {
   });
   const { authenticatorId: prfAuth } = await cdp.send("WebAuthn.addVirtualAuthenticator", authOpts(true));
   await go(page, "Security/Passkeys");
+  // adding a passkey asks for the master password again (audit T-04)
+  await page.getByRole("button", { name: "Add a passkey" }).click();
+  await page.getByText("Enter your master password to add a passkey.").waitFor({ timeout: 10_000 });
+  ok((await page.getByTestId("passkeys").getByText("Passkey added").count()) === 0, "adding a passkey without the master password is refused");
+  await page.locator('input[name="passkey-master"]').fill(master);
   await page.getByRole("button", { name: "Add a passkey" }).click();
   await page.getByTestId("passkeys").getByText("Passkey added").waitFor({ timeout: 30_000 });
   ok(true, "passkey with PRF added");
@@ -426,6 +433,7 @@ try {
   await cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: prfAuth });
   const { authenticatorId: plainAuth } = await cdp.send("WebAuthn.addVirtualAuthenticator", authOpts(false));
   await go(page, "Security/Passkeys");
+  await page.locator('input[name="passkey-master"]').fill(master);
   await page.getByRole("button", { name: "Add a passkey" }).click();
   await page.getByText("does not support the PRF extension").waitFor({ timeout: 30_000 });
   ok((await page.getByTestId("passkeys").getByText("Passkey added").count()) === 1, "a passkey without PRF is not added (message shown)");
@@ -448,6 +456,20 @@ try {
   await page.getByLabel("Master password").fill(master);
   await page.getByRole("button", { name: "Unlock", exact: true }).click();
   await page.getByTestId("items").getByText(item.title).waitFor({ timeout: 60_000 });
+
+  // removing a passkey asks for the master password again: a wrong one is refused, the right one removes it
+  await go(page, "Security/Passkeys");
+  await page.getByTestId("passkeys").getByText("Passkey added").waitFor({ timeout: 30_000 });
+  await page.locator('input[name="passkey-master"]').fill("not the master password at all");
+  expect403 = true; // the refused removal answers 403 on purpose
+  await page.getByTestId("passkeys").getByRole("button", { name: "Remove" }).click();
+  await page.getByText("Wrong master password.").waitFor({ timeout: 60_000 });
+  expect403 = false;
+  ok((await page.getByTestId("passkeys").getByText("Passkey added").count()) === 1, "removing a passkey with a wrong master password is refused");
+  await page.locator('input[name="passkey-master"]').fill(master);
+  await page.getByTestId("passkeys").getByRole("button", { name: "Remove" }).click();
+  await page.getByTestId("passkeys").getByText("No passkeys yet.").waitFor({ timeout: 60_000 });
+  ok(true, "removing a passkey with the master password works");
   ok(true, "…and the master password unlocks it (fallback)");
 
   // ---------- recovery code ----------
@@ -542,12 +564,9 @@ try {
   // one URL per screen: a reload opens the same page, Back returns to the one before
   ok(new URL(page.url()).pathname === "/security/devices", "the devices page has its own URL");
   await page.reload();
-  // after a reload the vault asks for the master password again (sign-in or unlock), then opens the same page
-  await page.getByLabel("Master password").waitFor({ timeout: 60_000 });
-  if (await page.getByLabel("Email").count()) await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Master password").fill(master);
-  await page.getByRole("button", { name: /^(Unlock|Sign in)$/ }).click();
+  // within the auto-lock window a reload keeps the vault open (keepopen.ts, 2026-12-08) and opens the same page
   await page.getByTestId("sessions").locator("li").first().waitFor({ timeout: 60_000 });
+  ok((await page.getByLabel("Master password").count()) === 0, "a reload within the auto-lock window keeps the vault open");
   ok(new URL(page.url()).pathname === "/security/devices", "a reload keeps the page");
   await go(page, "Security/Device key");
 

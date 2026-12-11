@@ -1,6 +1,7 @@
 {
   "note": "Source text that is never shown as a sentence: CSS classes, error codes, HTTP headers, product and brand names (kept as they are in every language), text written into item data, and templates whose ${…} holds a nested template (covered by a pattern; the checker cannot fill them in).",
   "exact": [
+    "no key",
     "tag leak",
     "tag ok",
     "muted pk",

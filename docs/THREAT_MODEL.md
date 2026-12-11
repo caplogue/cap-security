@@ -210,6 +210,7 @@ reset the master password through `/api/recovery/reset`.
 | S: guess the recovery code online | 256-bit code; attempts share the login rate limit | `apps/server/src/index.ts` (`checkRecovery`) |
 | I: D1 thief uses `recovery_auth_hash` | RAK is HKDF(code, "cap/v1/recovery-auth"), a different label from the key that wraps VK; it cannot decrypt | `packages/core/src/generate.ts` (`deriveRecoveryAuthKey`) |
 | S: an old recovery code is reused | reset stores a new wrapped VK and a new RAK hash, and signs out every session | `apps/server/src/index.ts` (`/api/recovery/reset`) |
+| S / E: a stolen session token adds its own passkey or removes the owner's | adding (`register/options` and `register/verify`) and removing a passkey need the AK (master password again, also after a passkey unlock); no AK answers 400, a wrong AK 403 and is audited as `passkey_add_fail` / `passkey_remove_fail` | `apps/server/src/routes/passkeys.ts` (`needPassword`); `packages/core/src/client.ts` (`passkeyRegistrationOptions`, `deletePasskey`); test `apps/server/test/passkeys-reauth.test.ts` |
 
 **Residual risk:**
 
@@ -218,7 +219,7 @@ reset the master password through `/api/recovery/reset`.
 - Removing a passkey or resetting with the recovery code does not rotate VK;
   someone who once held VK (e.g. a lost device while unlocked) still can
   decrypt old ciphertext. VK rotation is a later version.
-- `GET /api/passkeys` and passkey removal need only a session (A3).
+- `GET /api/passkeys` needs only a session (A3); adding and removing a passkey ask for the master password again (2026-12, audit T-04).
 
 ## C10. Browser extension (`apps/extension`) (v0.5)
 
