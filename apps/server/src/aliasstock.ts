@@ -9,6 +9,7 @@ import { generateAliasLocal } from "@cap/core/alias";
 import type { Config } from "./config.ts";
 import { pickAliasDomain } from "./aliaspool.ts";
 import { addAliasRoute } from "./routing.ts";
+import { retiredHash } from "./aliasretired.ts";
 
 // How many addresses are kept ready grows with the number of accounts: more people make more
 // aliases at the same moment, and a take is refilled only afterwards. One address per
@@ -85,7 +86,11 @@ export async function fillStock(db: D1Database, cfg: Config, fetchFn: typeof fet
     const made = await Promise.all(
       domains.map(async (domain) => {
         const address = `${generateAliasLocal()}@${domain}`;
-        const clash = await db.prepare("SELECT 1 AS x FROM alias WHERE address = ?").bind(address).first();
+        // In use, or retired (its account was deleted: src/aliasretired.ts).
+        const clash = await db
+          .prepare("SELECT 1 AS x FROM alias WHERE address = ?1 UNION ALL SELECT 1 FROM alias_retired WHERE hash = ?2")
+          .bind(address, await retiredHash(address))
+          .first();
         if (clash) return 0;
         try {
           const ruleId = await addAliasRoute(rc, address, fetchFn);

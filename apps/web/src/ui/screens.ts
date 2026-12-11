@@ -6,7 +6,7 @@ import { loadSnapshot } from "../offline.ts";
 import { createPasskey, passkeysAvailable } from "../webauthn.ts";
 import { busy, type Child, download, errorBox, explain, field, h, show, subLine } from "./dom.ts";
 import { t } from "../i18n/index.ts";
-import { client, items, linkInvite, state } from "./state.ts";
+import { client, items, linkInvite, rememberedCan, setCan, state } from "./state.ts";
 import { armAutoLock, disarmAutoLock, load, lockVault, signOut, unreadable } from "./autolock.ts";
 import { offlineSection, renderOffline, savedAt, sentNotice } from "./offline.ts";
 import { afterUnlock, guarded, passkeySignIn, refresh } from "./install.ts";
@@ -24,7 +24,7 @@ import { emailBanner, turnstileBox } from "./emailcheck.ts";
 import { trashLink } from "./trash.ts";
 import { renderSupport } from "./support.ts";
 import { renderTrash } from "./trash.ts";
-import { ICON, navOn, plainNext, redrawNav, setupShell } from "./shell.ts";
+import { ICON, navOn, plainNext, redrawNav, refreshBand, setupShell } from "./shell.ts";
 import { renderSecurity, isSecurityPage, isAccountPage, pagePath, SECURITY_PAGES, DATA_PAGES, ACCOUNT_PAGES } from "./security.ts";
 import { renderThread } from "./support.ts";
 import { at, openCurrent, replaceAt, route, whenReady } from "./router.ts";
@@ -88,7 +88,8 @@ export function renderAuth(mode: "signin" | "register", notice = "") {
   const dkField = field("Device key", dkIn);
   dkField.hidden = true;
   const inviteIn = h("input", { type: "text", name: "invite", autocomplete: "off", spellcheck: false, required: true, value: linkInvite });
-  const needInvite = mode === "register" && state.signup === "invite";
+  // open sign-up also takes an operator's invite from the link, in place of the security check
+  const needInvite = mode === "register" && (state.signup === "invite" || (state.signup === "open" && !!linkInvite));
   const ticket = state.ssoTicket;
   const submit = h("button", { type: "submit", class: "primary" }, mode === "register" ? "Create account" : "Sign in");
   // shown once we know this device keeps an offline copy
@@ -96,7 +97,7 @@ export function renderAuth(mode: "signin" | "register", notice = "") {
   if (mode === "signin") void loadSnapshot().then((s) => (offlineLink.hidden = !s));
 
   // open sign-up on a server with Turnstile asks for the check
-  const check = mode === "register" && state.signup === "open" && state.turnstile ? turnstileBox() : null;
+  const check = mode === "register" && state.signup === "open" && state.turnstile && !needInvite ? turnstileBox() : null;
   const form = h(
     "form",
     {
@@ -179,6 +180,14 @@ export function renderAuth(mode: "signin" | "register", notice = "") {
             },
           },
           passkeyLabel("signin"),
+        )
+      : null,
+    // Tor Browser (and any browser without WebAuthn): no passkey button, so say how to get in instead
+    mode === "signin" && !passkeysAvailable() && !state.sso.required
+      ? h(
+          "p",
+          { class: "muted", "data-testid": "no-passkeys" },
+          "This browser cannot use passkeys or security keys (Tor Browser turns them off). Sign in with your master password. If your account also asks for a security key, you get a link to approve the sign-in on another device.",
         )
       : null,
     mode === "signin"
@@ -302,15 +311,21 @@ export { renderSecurity } from "./security.ts";
 
 /** After unlocking or signing in: the screen of the address bar, else the item list. */
 export function resume() {
+  // What the plan includes decides the menu, the band and the item editor: the last value seen on
+  // this device first (no flash of a paid feature), then the server's.
+  state.can = rememberedCan(state.email) ?? { aliases: false, files: false, free: false };
+  redrawNav();
   // The menu's Plan and Your own domains pages show only where the server has them.
   void client
     .planInfo()
     .then((p) => {
       const plans = !!p?.cloud, domains = !!p?.domains;
-      if (plans === state.plansOn && domains === state.domainsOn) return;
+      const can = setCan(p);
+      if (!can && plans === state.plansOn && domains === state.domainsOn) return;
       state.plansOn = plans;
       state.domainsOn = domains;
       redrawNav();
+      refreshBand(document.getElementById("app")!);
     })
     .catch(() => {});
   if (location.pathname === "/" || !openCurrent()) {
@@ -561,7 +576,7 @@ setupShell({
       key: "aliases",
       label: "Aliases",
       icon: ICON.alias,
-      when: () => online() && state.aliasesOn,
+      when: () => online() && state.aliasesOn && state.can.aliases,
       children: [
         { key: "aliases/list", label: "Your aliases", icon: "", href: "/aliases" },
         { key: "aliases/settings", label: "Settings", icon: "", href: "/aliases/settings" },
@@ -613,6 +628,7 @@ setupShell({
   who: () => state.email,
   open: () => client.personalVaultId !== null,
   footer: () => edition.footer?.(),
+  band: () => (online() && state.can.free ? edition.band?.() ?? null : null),
 });
 
 // one path per screen (src/ui/router.ts)
@@ -633,6 +649,8 @@ route(/^\/items\/([^/]+)$/, (m) => {
   replaceAt("/items");
   renderList();
 });
+// the paid features' introduction (the band and the plan page link here; an edition without plans has none)
+route(/^\/premium$/, () => (edition.premiumPage ? edition.premiumPage() : (replaceAt("/items"), renderList())));
 route(/^\/aliases\/?$/, () => renderAliases());
 route(/^\/aliases\/settings$/, () => renderAliases("", "settings"));
 // the old pages: creating an alias moved into the item (Generate), the forwarding address into Settings

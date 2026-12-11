@@ -8,7 +8,7 @@ import { sha256Hex } from "../util.ts";
 import { pickAliasDomain } from "../aliaspool.ts";
 import { relayCount } from "../aliases.ts";
 import { edition } from "../edition.ts";
-import { type App, audit, ipOf, isLimited, overLimit, recordFailure, unauthorized } from "../http.ts";
+import { type App, audit, ipOf, isLimited, overLimit, perIpKey, recordFailure, unauthorized, withIpKey } from "../http.ts";
 
 export function mcpRemoteRoutes(app: Hono<App>) {
   app.post("/mcp", async (c) => {
@@ -18,12 +18,11 @@ export function mcpRemoteRoutes(app: Hono<App>) {
     if (origin && origin !== new URL(cfg.publicOrigin || c.req.url).origin) return c.json({ error: "forbidden origin" }, 403);
     const ip = ipOf(c);
     const now = Date.now();
-    const failKeys: [string, number][] = [
-      [`mcpfail:${ip}`, POLICY.mcpAuthFailMaxPerIp],
-      [`ip:${ip}`, POLICY.loginMaxPerIp],
-    ];
-    if (await isLimited(c.env.DB, failKeys, now)) return c.json({ error: "too many attempts" }, 429);
     const token = /^Bearer (\S{1,128})$/.exec(c.req.header("authorization") ?? "")?.[1] ?? "";
+    // Through the onion relay failures count per presented token (tokens are 256-bit random, so this
+    // does not help guessing), not for all Tor users together.
+    const failKeys = withIpKey(ip, [await perIpKey(c, "mcpfail", token), POLICY.mcpAuthFailMaxPerIp]);
+    if (await isLimited(c.env.DB, failKeys, now)) return c.json({ error: "too many attempts" }, 429);
     const tokenHash = MCP_TOKEN_RE.test(token) ? await sha256Hex(utf8(token)) : null;
     const row = tokenHash
       ? await c.env.DB.prepare("SELECT t.id, t.account_id, t.last_used_at FROM mcp_token t JOIN account a ON a.id = t.account_id WHERE t.token_hash = ? AND a.disabled_at IS NULL")

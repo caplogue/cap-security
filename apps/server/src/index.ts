@@ -3,10 +3,10 @@
 import { edition } from "./edition.ts";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { type Config, ConfigError, type Env, POLICY, loadConfig } from "./config.ts";
+import { type Config, ConfigError, type Env, ONION_ORIGIN_RE, POLICY, loadConfig } from "./config.ts";
 import { handleEmail } from "./email.ts";
 import { sweep as sweepAttachments } from "./attachments.ts";
-import { type App, isApiPath } from "./http.ts";
+import { type App, isApiPath, requireClientIp, setAdminHook, viaRelay } from "./http.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { inviteRoutes } from "./routes/invites.ts";
 import { accountRoutes } from "./routes/account.ts";
@@ -20,6 +20,7 @@ import { sessionRoutes } from "./routes/sessions.ts";
 import { recoveryRoutes } from "./routes/recovery.ts";
 import { passkeyRoutes } from "./routes/passkeys.ts";
 import { securityKeyRoutes } from "./routes/seckeys.ts";
+import { secondFactorRoutes } from "./second.ts";
 import { aliasRoutes } from "./routes/aliases.ts";
 import { mcpTokenRoutes } from "./routes/mcp-tokens.ts";
 import { mcpRemoteRoutes } from "./routes/mcp-remote.ts";
@@ -27,20 +28,26 @@ import { ssoRoutes } from "./routes/sso.ts";
 import { scimRoutes } from "./routes/scim.ts";
 import { webRoutes } from "./routes/web.ts";
 import { supportRoutes } from "./routes/support.ts";
+import { auditKey, auditRetention, auditRoutes, retentionCfg } from "./auditchain.ts";
 import { CSP_VERIFY, destRoutes, VERIFY_PATH } from "./destcheck.ts";
 import { cspTurnstile, EMAIL_PATH, emailRoutes, purgeUnverified, TURNSTILE_PATH } from "./emailcheck.ts";
 
 const app = new Hono<App>();
+setAdminHook(edition.onAdmin);
 
 // ---------- middleware ----------
 
 // API responses load nothing. The web vault may load only its own SRI-pinned
 // script and stylesheet, compile Argon2id's WebAssembly, and call this origin.
+// Where the browser reports CSP violations (the operator's watchdog). Empty: no reports.
+const CSP_REPORT = "";
 const CSP_API = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 const CSP_WEB =
   "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; " +
   "connect-src 'self' https://api.pwnedpasswords.com; manifest-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; " +
-  "require-trusted-types-for 'script'";
+  "require-trusted-types-for 'script'" +
+  // violations go to the login watchdog (login-guard, #1266)
+  (CSP_REPORT ? `; report-uri ${CSP_REPORT}; report-to login-guard` : "");
 
 
 app.use("*", async (c, next) => {
@@ -60,6 +67,7 @@ app.use("*", async (c, next) => {
           ? cspTurnstile(nonce)
           : CSP_WEB,
   );
+  if (CSP_REPORT && h.get("Content-Security-Policy")?.includes(CSP_REPORT)) h.set("Reporting-Endpoints", `login-guard="${CSP_REPORT}"`);
   h.set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()");
   h.set("X-Content-Type-Options", "nosniff");
   // the Turnstile page alone is framed, by the vault itself
@@ -69,12 +77,19 @@ app.use("*", async (c, next) => {
   h.set("Cross-Origin-Resource-Policy", "same-origin");
   // no-transform: a proxy in front (Cloudflare's analytics, for one) must not add scripts to these pages
   h.set("Cache-Control", "no-store, no-transform");
+  // Tor Browser offers the onion entrance (docs/onion.md) on the pages people open, not on the API.
+  const onion = c.env.ONION_ORIGIN ?? "";
+  if (onion && ONION_ORIGIN_RE.test(onion) && (c.env.ONION_RELAY_KEY ?? "").length >= 32 && !isApiPath(path) && !viaRelay(c)) {
+    const u = new URL(c.req.url);
+    h.set("Onion-Location", onion + u.pathname + u.search);
+  }
 });
 
 /** File uploads carry their own size rule (the edition's rule; none in the open edition). */
 const isUpload = (c: Context) => c.req.method === "PUT" && c.req.path.startsWith("/api/attachments/");
 const jsonBodyLimit = bodyLimit({ maxSize: POLICY.maxBodyBytes, onError: (c) => c.json({ error: "body too large" }, 413) });
 for (const path of ["/api/*", "/mcp"]) {
+  app.use(path, requireClientIp);
   app.use(path, (c, next) => (isUpload(c) ? next() : jsonBodyLimit(c, next)));
   app.use(path, async (c, next) => {
     c.set("cfg", loadConfig(c.env));
@@ -108,11 +123,13 @@ for (const register of [
   recoveryRoutes,
   passkeyRoutes,
   securityKeyRoutes,
+  secondFactorRoutes,
   aliasRoutes,
   mcpTokenRoutes,
   mcpRemoteRoutes,
   (a: typeof app) => edition.routes(a),
   supportRoutes,
+  auditRoutes,
   ssoRoutes,
   scimRoutes,
   destRoutes,
@@ -125,13 +142,14 @@ for (const register of [
 export default {
   fetch: app.fetch,
   email: (message, env) => handleEmail(message, env),
-  scheduled: async (_event, env, ctx) => {
+  scheduled: async (event, env, ctx) => {
     let cfg: Config;
     try {
       cfg = loadConfig(env);
     } catch {
       return;
     }
+    if (edition.ownCron?.(event.cron, env, cfg, ctx)) return;
     // Attachments of deleted items, never-saved uploads and gone vaults (both editions).
     if (env.FILES) ctx.waitUntil(sweepAttachments(env.DB, env.FILES).then((n) => console.log("attachments swept", n)));
     // Rows that only matter for a while: closed rate-limit windows, sessions past their limits, unused challenges.
@@ -147,6 +165,12 @@ export default {
     ctx.waitUntil(purgeTrash(env.DB).then((n) => console.log("trash purged", n)));
     // Open sign-up with EMAIL_VERIFY=1: accounts that never proved their address.
     if (cfg.verifyEmail) ctx.waitUntil(purgeUnverified(env.DB).then((n) => console.log("unverified removed", n)));
+    // The audit log: seal what is left into the chain, erase old addresses, delete old rows (src/auditchain.ts).
+    ctx.waitUntil(
+      auditRetention(env.DB, auditKey(env.AUDIT_KEY), retentionCfg(env), now)
+        .then((r) => console.log("audit kept", JSON.stringify(r)))
+        .catch((e) => console.error("audit retention", String((e as Error).message).slice(0, 200))),
+    );
     // Ready-made relayed aliases (src/aliasstock.ts).
     ctx.waitUntil(fillStock(env.DB, cfg).then((n) => console.log("alias stock added", n)));
     edition.scheduled(env, cfg, ctx);

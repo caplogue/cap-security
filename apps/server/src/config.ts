@@ -32,6 +32,12 @@ export interface Env {
   CENTER_URL?: string;
   SIGNUP?: string;
   PEPPER?: string;
+  /** Secret, 32+ characters. Seals the audit log into a keyed chain (src/auditchain.ts). Unset = no chain. */
+  AUDIT_KEY?: string;
+  /** Audit rows older than this many days are deleted by the daily cron. Unset = kept. */
+  AUDIT_RETENTION_DAYS?: string;
+  /** The address (ip) of audit rows older than this many days is erased by the daily cron. Unset = kept. */
+  AUDIT_IP_DAYS?: string;
   /** Secret. Bearer token for /api/admin/*. Unset = admin API off. */
   ADMIN_TOKEN?: string;
   /** Optional: an https:// address that is POSTed {source, content} when a support request comes in (never the text). */
@@ -42,6 +48,10 @@ export interface Env {
   SECURITY_CONTACT?: string;
   /** With SECURITY_CONTACT: an https:// page with the disclosure policy (optional). */
   SECURITY_POLICY?: string;
+  /** With SECURITY_CONTACT: an https:// URL of the OpenPGP key to encrypt reports with (security.txt "Encryption:"). Unset = no line. */
+  SECURITY_ENCRYPTION?: string;
+  /** The ASCII-armored OpenPGP public key served at /.well-known/pgp-key.txt (point SECURITY_ENCRYPTION there). Unset = 404. */
+  SECURITY_PGP_KEY?: string;
   /** /.well-known/apple-app-site-association: the iOS apps (TEAMID.bundle.id, comma-separated) that may use this server's passkeys and passwords. Unset = no file (404). */
   APPLE_APP_IDS?: string;
   /** Tests only: a fake mail API. */
@@ -65,7 +75,19 @@ export interface Env {
   SSO_REQUIRED?: string;
   /** Secret. Bearer token for SCIM 2.0 provisioning at /api/scim/v2 (32+ characters). Unset = SCIM off. */
   SCIM_TOKEN?: string;
+  /**
+   * Onion entrance (docs/onion.md). ONION_RELAY_KEY (secret, 32+ characters) is the header x-cap-relay the
+   * relay in front of the hidden service adds: requests carrying it count as one client, "onion", in the
+   * rate limits and logs, never as the relay's address. ONION_ORIGIN ("http://vault.<56 letters>.onion",
+   * or the bare address when the onion serves only the vault) is announced to Tor Browser with Onion-Location; it needs the key. Both unset = no onion entrance.
+   */
+  ONION_ORIGIN?: string;
+  ONION_RELAY_KEY?: string;
 }
+
+// A label in front (vault.<onion>) is allowed: Tor ignores it, and the relay sends the vault's name to the
+// vault and the bare address to the public site (deploy/onion/Caddyfile).
+export const ONION_ORIGIN_RE = /^http:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)?[a-z2-7]{56}\.onion$/;
 
 export interface SsoConfig {
   issuer: string;
@@ -174,6 +196,15 @@ export function loadConfig(env: Env): Config {
   const ts = [env.TURNSTILE_SITE_KEY ?? "", env.TURNSTILE_SECRET ?? ""];
   if (ts.filter((v) => v !== "").length === 1) throw new ConfigError("TURNSTILE_SITE_KEY and secret TURNSTILE_SECRET must be set together");
   if (ts[0] && !/^[0-9A-Za-z_-]{10,64}$/.test(ts[0])) throw new ConfigError("TURNSTILE_SITE_KEY looks wrong");
+  const relayKey = env.ONION_RELAY_KEY ?? "";
+  if (relayKey !== "" && relayKey.length < 32) throw new ConfigError("secret ONION_RELAY_KEY is shorter than 32 characters (docs/onion.md: openssl rand -base64 48)");
+  // The relay sends the key as a header: a pasted newline or space would never match, and every relayed
+  // request would silently count as the relay's own address.
+  if (relayKey !== "" && !/^[\x21-\x7e]+$/.test(relayKey)) throw new ConfigError("secret ONION_RELAY_KEY must be printable characters without spaces or line breaks (docs/onion.md)");
+  if (env.ONION_ORIGIN) {
+    if (!ONION_ORIGIN_RE.test(env.ONION_ORIGIN)) throw new ConfigError("ONION_ORIGIN must look like http://vault.<56 lowercase letters>.onion (or without vault.), with no path or trailing slash (docs/onion.md)");
+    if (!relayKey) throw new ConfigError("ONION_ORIGIN needs the secret ONION_RELAY_KEY: put the key in first (docs/onion.md, step 5), then publish the onion");
+  }
   return {
     appName: env.APP_NAME || "CAP SECURITY",
     publicOrigin: env.PUBLIC_ORIGIN ?? "",

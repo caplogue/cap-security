@@ -1,0 +1,12 @@
+# gitleaks settings for CI: the default rules, plus one narrow exception.
+# packages/core/src/ssh.ts holds the OpenSSH key header inside a regular expression and an
+# error message (no key material). A real key has a line break and base64 after the header.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "OpenSSH key header used as a pattern or message in the SSH key parser"
+condition = "AND"
+paths = ['''^packages/core/src/ssh\.ts$''']
+regexTarget = "secret"
+regexes = ['''^-----BEGIN OPENSSH PRIVATE KEY-----[()"]''']

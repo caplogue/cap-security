@@ -3,7 +3,7 @@
 // the hosted service plugs its own in at the same seams (the Edition interface).
 import type { Hono } from "hono";
 import { type Config, type Env, POLICY } from "./config.ts";
-import { type App, requireSession } from "./http.ts";
+import { type App, type C, requireSession } from "./http.ts";
 import { countOf } from "./attachments.ts";
 
 /** 402/413 answers about adding a file; null = allowed. */
@@ -21,7 +21,15 @@ export interface AttachRule {
   counted: boolean;
 }
 
+/**
+ * May a relayed alias of this account still forward mail? "full" = as usual; "lapsed" = the paid plan
+ * ended at `since`: only senders known before then, a few per month, until `until`; "stopped" = no more.
+ */
+export type RelayGate = { state: "full" } | { state: "lapsed"; since: number; until: number; perMonth: number } | { state: "stopped" };
+
 export interface Edition {
+  /** how far relayed aliases of an account still forward (absent = always "full") */
+  relayGate?(db: D1Database, cfg: Config, accountId: string, now: number): Promise<RelayGate>;
   /** null = one more is allowed; otherwise the 402 body. `current` is the count before the addition. */
   overLimit(db: D1Database, cfg: Config, accountId: string, key: "sharedVaultMembers" | "relayAliases", current: number): Promise<Record<string, unknown> | null>;
   attachRule(db: D1Database, cfg: Config, accountId: string): Promise<AttachRule>;
@@ -31,8 +39,12 @@ export interface Edition {
   routes(app: Hono<App>): void;
   /** daily cron work of the edition */
   scheduled(env: Env, cfg: Config, ctx: ExecutionContext): void;
+  /** a cron of the edition's own (not the daily one): true = handled, the daily work is skipped */
+  ownCron?(cron: string, env: Env, cfg: Config, ctx: ExecutionContext): boolean;
   /** after an account is deleted: the Cloudflare zones of its own alias domains (rows already gone) */
   afterAccountDelete?(cfg: Config, zoneIds: string[]): Promise<void>;
+  /** a call passed ADMIN_TOKEN (requireAdmin): the operator's alert, if the edition has one */
+  onAdmin?(c: C): void;
   /** right after an account is created (any sign-up path) */
   afterRegister?(db: D1Database, cfg: Config, accountId: string, now: number): Promise<void>;
 }

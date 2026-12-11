@@ -5,6 +5,7 @@ import { newId, toHex } from "@cap/core/encoding";
 import type { SenderStat } from "@cap/core/leak";
 import { POLICY } from "./config.ts";
 import { addAliasRoute, type RoutingConfig } from "./routing.ts";
+import { retiredHash } from "./aliasretired.ts";
 
 export interface AliasRow {
   id: string;
@@ -46,9 +47,14 @@ export async function insertAlias(
   const id = newId();
   const address = `${local}@${domain.toLowerCase()}`;
   const stored = bound ? commitment : toHex(crypto.getRandomValues(new Uint8Array(32)));
+  // A retired address (its account was deleted) answers like one in use: nobody may take it again.
   const res = await db
-    .prepare("INSERT INTO alias (id, account_id, address, commitment, created_at, disabled_at, bound) VALUES (?, ?, ?, ?, ?, NULL, ?) ON CONFLICT(address) DO NOTHING")
-    .bind(id, accountId, address, stored, Date.now(), bound ? 1 : 0)
+    .prepare(
+      `INSERT INTO alias (id, account_id, address, commitment, created_at, disabled_at, bound)
+       SELECT ?, ?, ?, ?, ?, NULL, ? WHERE NOT EXISTS (SELECT 1 FROM alias_retired WHERE hash = ?)
+       ON CONFLICT(address) DO NOTHING`,
+    )
+    .bind(id, accountId, address, stored, Date.now(), bound ? 1 : 0, await retiredHash(address))
     .run();
   if (!res.meta.changes) return { ok: false, status: 409, error: "alias already exists" };
   if (routing) {
@@ -115,7 +121,7 @@ export function ownAliasAddress(v: unknown): string | null {
 }
 
 /**
- * Remembers an "own" alias (free on every plan): the address is the user's own mail
+ * Remembers an "own" alias (a paid plan where plans are sold): the address is the user's own mail
  * (plus-addressing or their own catch-all), so nothing is routed and no mail reaches us.
  * `blocked` = domains whose mail does reach this server (they need a relay alias instead).
  */

@@ -7,20 +7,36 @@ def pkg = new groovy.json.JsonSlurper().parse(file("../package.json"))
 
 android {
     namespace "com.caplogue.capsecurity"
-    compileSdk 35
+    compileSdk 36
 
     defaultConfig {
         applicationId "com.caplogue.capsecurity"
         minSdk 26
-        targetSdk 35
+        targetSdk 36
         versionName pkg.version
         // 0.37.0 -> 3700, 1.2.3 -> 1000203
         versionCode pkg.version.tokenize(".").with { it[0].toInteger() * 1000000 + it[1].toInteger() * 100 + it[2].toInteger() }
     }
 
+    // Google Play upload key. Read from a JSON outside the repository (CAP_ANDROID_SIGNING, or the default path on the
+    // release machine). Without it the release build stays unsigned (public builds of the source still work).
+    def signingJson = file(System.getenv("CAP_ANDROID_SIGNING") ?: "${System.getProperty('user.home')}/.config/cap-security/android-upload.json")
+    def signing = signingJson.exists() ? new groovy.json.JsonSlurper().parse(signingJson) : null
+    signingConfigs {
+        if (signing) {
+            upload {
+                storeFile file(signing.keystore)
+                storePassword signing.store_password
+                keyAlias signing.alias
+                keyPassword signing.key_password
+            }
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled false
+            if (signing) signingConfig signingConfigs.upload
         }
     }
     compileOptions {
@@ -37,5 +53,5 @@ android {
 }
 
 dependencies {
-    implementation "com.android.billingclient:billing:7.1.1"
+    implementation "com.android.billingclient:billing:8.0.0"
 }

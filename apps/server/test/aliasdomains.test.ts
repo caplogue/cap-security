@@ -95,7 +95,7 @@ describe("pool over several bases", () => {
       s.prepare("INSERT INTO alias (address) VALUES (?)").run(`x${i}@${d}`);
     }
     expect(got).toEqual(["b.one.test", "b.two.test", "b.three.test", "c.one.test"]);
-    expect(calls.map((c) => c.url.split("/zones/")[1])).toEqual([
+    expect(calls.filter((c) => c.url.includes("/zones/")).map((c) => c.url.split("/zones/")[1])).toEqual([
       "z1/email/routing/dns",
       "z2/email/routing/dns",
       "z3/email/routing/dns",
@@ -125,13 +125,41 @@ describe("random pick", () => {
     const cfg = loadConfig({ ...env, ALIAS_POOL_SIZE: "150" });
     const { db } = d1();
     let n = 0;
-    const flaky = (async () => {
+    const flaky = (async (url: string) => {
+      if (url.includes("dns-query")) return new Response(JSON.stringify({ Status: 0 }));
       n++;
       return n === 1
         ? new Response(JSON.stringify({ success: false, errors: [{ message: "nope" }] }), { status: 500 })
         : new Response(JSON.stringify({ success: true, result: {} }));
     }) as unknown as typeof fetch;
     expect(await pickAliasDomain(db, cfg, flaky, () => 0)).toBe("a.two.test");
+  });
+});
+
+describe("a base not yet in the DNS", () => {
+  it("is never handed out (a .jp just bought answers NXDOMAIN); the others still are", async () => {
+    const cfg = loadConfig({ ...env, ALIAS_POOL_SIZE: "150", ALIAS_POOL_SKIP: "a" });
+    const { db } = d1();
+    const doh: string[] = [];
+    const fn = (async (url: string) => {
+      if (url.includes("dns-query")) {
+        doh.push(url);
+        return new Response(JSON.stringify({ Status: url.includes("three.test") ? 3 : 0 }));
+      }
+      return new Response(JSON.stringify({ success: true, result: {} }));
+    }) as unknown as typeof fetch;
+    const seen = new Set<string>();
+    for (let i = 0; i < 60; i++) seen.add((await pickAliasDomain(db, cfg, fn))!);
+    expect([...seen].some((d) => d.endsWith(".three.test"))).toBe(false);
+    expect([...seen].some((d) => d.endsWith(".one.test"))).toBe(true);
+    expect([...seen].some((d) => d.endsWith(".two.test"))).toBe(true);
+  });
+  it("a DoH failure does not block the pool", async () => {
+    const cfg = loadConfig({ ...env, ALIAS_DOMAIN: "one.test", ALIAS_ROUTE_ZONE_ID: "z1", ALIAS_POOL_SIZE: "150", ALIAS_POOL_SKIP: "a" });
+    const { db } = d1();
+    const fn = (async (url: string) =>
+      url.includes("dns-query") ? new Response("down", { status: 502 }) : new Response(JSON.stringify({ success: true, result: {} }))) as unknown as typeof fetch;
+    expect(await pickAliasDomain(db, cfg, fn, () => 0)).toBe("b.one.test");
   });
 });
 

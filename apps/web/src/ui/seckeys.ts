@@ -11,13 +11,54 @@ import { createSecurityKey, passkeysAvailable, touchSecurityKey } from "../webau
 import { busy, errorBox, explain, field, h, show } from "./dom.ts";
 import { client, state } from "./state.ts";
 import { guarded } from "./install.ts";
-import { header } from "./screens.ts";
+import { header, renderAuth } from "./screens.ts";
+import { approveByCode, codeStep } from "./second.ts";
 
-/** The web vault's second step: the browser asks for the key right away. */
+/**
+ * The web vault's second step: the browser asks for the key right away. A browser without WebAuthn
+ * (Tor Browser turns it off) shows the approve link instead: the owner opens it on a device where the
+ * key works, touches it there, and this page finishes by itself (the same way as the CLI).
+ */
 export const webSecondFactor: SecondFactorHandler = async (step) => {
-  if (!passkeysAvailable()) throw new Error("This account asks for its security key, and this browser cannot use one.");
-  const credential = await touchSecurityKey(step.options);
-  return step.finish(credential);
+  // only a key and this browser can use it: ask for it right away (as before the authenticator app)
+  if (step.kinds.length === 1 && step.kinds[0] === "security_key") {
+    if (!passkeysAvailable()) return approveElsewhere(step);
+    return step.finish(await touchSecurityKey(step.options));
+  }
+  return codeStep(step, approveElsewhere);
+};
+
+const approveElsewhere: SecondFactorHandler = (step) => {
+  const stop = new AbortController();
+  const link = h("input", { type: "text", readonly: "", value: step.approveUrl, "aria-label": "Approve link", translate: "no", onfocus: (e: Event) => (e.target as HTMLInputElement).select() });
+  const copy = h("button", { type: "button", class: "ghost" }, "Copy link");
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(step.approveUrl);
+      copy.textContent = "Copied";
+    } catch {
+      link.select();
+    }
+  });
+  const cancel = h("button", { type: "button", class: "ghost full" }, "Cancel");
+  cancel.addEventListener("click", () => {
+    stop.abort();
+    renderAuth("signin");
+  });
+  show(
+    header(),
+    h(
+      "section",
+      { class: "card", "data-testid": "approve-elsewhere" },
+      h("h1", {}, "Approve on another device"),
+      h("p", {}, "Your account asks for its security key, and this browser cannot use one (Tor Browser turns security keys off)."),
+      h("p", {}, "Open this link on a phone or computer where your security key works, and touch the key there. This page then finishes signing in by itself."),
+      field("Approve link", link, copy),
+      h("p", { class: "muted", "aria-live": "polite" }, "Waiting for approval…"),
+      cancel,
+    ),
+  );
+  return step.poll(stop.signal);
 };
 
 function keyError(e: unknown): string {
@@ -146,28 +187,35 @@ export async function renderApprove(id: string) {
       ),
     );
   }
-  const go = h("button", { type: "button", class: "primary", disabled: !passkeysAvailable() }, "Touch my security key");
   const p = info;
-  go.addEventListener("click", async () => {
+  const kinds = p.kinds ?? ["security_key"];
+  const approved = () =>
+    show(
+      header(),
+      h(
+        "section",
+        { class: "card" },
+        h("h1", {}, "Sign-in approved"),
+        h("p", {}, "Go back to where you started signing in (the command line, the browser extension or the other browser): it finishes by itself."),
+        back,
+      ),
+    );
+  const go = kinds.includes("security_key") ? h("button", { type: "button", class: "primary", disabled: !passkeysAvailable() }, "Touch my security key") : null;
+  go?.addEventListener("click", async () => {
     err.set("");
     const done = busy(go, "Waiting for security key…");
     try {
-      const credential = await touchSecurityKey(p.options);
+      const credential = await touchSecurityKey(p.options ?? {});
       await api.approveSignIn(id, credential);
-      show(
-        header(),
-        h(
-          "section",
-          { class: "card" },
-          h("h1", {}, "Sign-in approved"),
-          h("p", {}, "Go back to the command line or the browser extension: it finishes signing in by itself."),
-          back,
-        ),
-      );
+      approved();
     } catch (e) {
       done();
       err.set(keyError(e));
     }
+  });
+  const byCode = approveByCode(kinds, async (kind, code) => {
+    await api.approveSignInCode(id, kind, code);
+    approved();
   });
   show(
     header(),
@@ -175,7 +223,7 @@ export async function renderApprove(id: string) {
       "section",
       { class: "card" },
       h("h1", {}, "Approve sign-in"),
-      h("p", {}, "Someone entered your master password and is waiting for your security key. Approve only if it is you."),
+      h("p", {}, go ? "Someone entered your master password and is waiting for your security key. Approve only if it is you." : "Someone entered your master password and is waiting for the second step. Approve only if it is you."),
       h(
         "dl",
         { class: "facts" },
@@ -187,9 +235,11 @@ export async function renderApprove(id: string) {
         h("dd", {}, new Date(p.created_at).toLocaleString()),
       ),
       h("p", { class: "muted" }, "If this was not you, close this page and change your master password."),
-      passkeysAvailable() ? null : h("p", { class: "notice" }, "This browser cannot use security keys."),
+      go && !passkeysAvailable() ? h("p", { class: "notice" }, "This browser cannot use security keys.") : null,
       err,
       go,
+      byCode && go ? h("p", { class: "muted" }, "Or:") : null,
+      byCode,
     ),
   );
 }

@@ -66,8 +66,11 @@ describe("desktop bundle", () => {
   it("uses the same CSP as the server", async () => {
     const { readFileSync } = await import("node:fs");
     const src = readFileSync(join(import.meta.dirname, "..", "..", "server", "src", "index.ts"), "utf8");
-    const m = src.match(/const CSP_WEB =\s*([\s\S]*?);\n/)[1];
+    // the checkout may have CRLF line ends; the server adds where violations are reported
+    // (report-uri / report-to, #1266), which the app does not send: compare the rules themselves
+    const m = src.replace(/\r\n/g, "\n").match(/const CSP_WEB =\s*([\s\S]*?);\n/)[1];
+    const rules = (csp) => csp.split(";").map((x) => x.trim()).filter((x) => x && !/^report-(uri|to)\b/.test(x));
     const server = [...m.matchAll(/"([^"]*)"/g)].map((x) => x[1]).join("");
-    expect(HEADERS["content-security-policy"]).toBe(server);
+    expect(rules(HEADERS["content-security-policy"])).toEqual(rules(server));
   });
 });

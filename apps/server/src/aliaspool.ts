@@ -68,6 +68,24 @@ async function usage(db: D1Database): Promise<Map<string, number>> {
 }
 
 /**
+ * Whether a base domain exists in the public DNS. A domain just bought (a zone still pending, a .jp not yet
+ * delegated) answers NXDOMAIN: no address is handed out under it, since mail to it would bounce.
+ * Only a definite NXDOMAIN says no; a DoH error does not block the pool.
+ */
+export async function baseIsLive(base: string, fetchFn: typeof fetch = fetch): Promise<boolean> {
+  try {
+    const r = await fetchFn(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(base)}&type=NS`, {
+      headers: { accept: "application/dns-json" },
+    });
+    if (!r.ok) return true;
+    const j = (await r.json()) as { Status?: number };
+    return j.Status !== 3;
+  } catch {
+    return true;
+  }
+}
+
+/**
  * The domain a new relayed alias (or intake) goes on: a base (at random) without a pool, else a random
  * letter subdomain with room (see above), turned on in Email Routing the first time it is used.
  * null = every subdomain is full, or the next one could not be turned on (logged).
@@ -85,6 +103,7 @@ export async function pickAliasDomain(
   if (!cfg.aliasPool || !cfg.aliasRouting) return bases[Math.floor(random() * bases.length)]!;
   const used = await usage(db);
   for (const [d, n] of pending ?? []) used.set(d, (used.get(d) ?? 0) + n);
+  const live = new Map<string, boolean>();
   for (let band = 0; band < POOL_LETTERS.length; band += POOL_SPREAD) {
     const letters = POOL_LETTERS.slice(band, band + POOL_SPREAD).filter((l) => !cfg.aliasPool!.skip.includes(l));
     const room = letters.flatMap((l) => bases.map((b) => `${l}.${b}`)).filter((d) => (used.get(d) ?? 0) < cfg.aliasPool!.size);
@@ -93,6 +112,12 @@ export async function pickAliasDomain(
       const d = room.splice(Math.floor(random() * room.length), 1)[0]!;
       const ready = await db.prepare("SELECT 1 AS x FROM alias_pool WHERE domain = ?").bind(d).first();
       if (!ready) {
+        const base = d.slice(2);
+        if (!live.has(base)) live.set(base, await baseIsLive(base, fetchFn));
+        if (!live.get(base)) {
+          console.error(`alias pool: ${base} is not in the DNS yet; ${d} not used`);
+          continue;
+        }
         try {
           await enableRoutingSubdomain(cfg.aliasRouting, d, fetchFn);
         } catch (e) {

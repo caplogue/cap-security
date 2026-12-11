@@ -25,9 +25,12 @@ final class VaultViewController: UIViewController, WKNavigationDelegate, WKUIDel
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
     }
 
+    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemBackground
+        // the vault's page is always dark: the bands under the status bar and the home indicator match it
+        view.backgroundColor = .black
         do {
             guard let dir = Bundle.main.url(forResource: "web", withExtension: nil) else { throw VaultBundle.Broken("the web vault inside the app is missing") }
             bundle = try VaultBundle.load { try? Data(contentsOf: dir.appendingPathComponent($0)) }
@@ -50,7 +53,15 @@ final class VaultViewController: UIViewController, WKNavigationDelegate, WKUIDel
         self.store = store
         config.userContentController.addScriptMessageHandler(store, contentWorld: .page, name: "capStore")
         webView = WKWebView(frame: view.bounds, configuration: config)
-        webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        // The page lays itself out for the whole web view: the web view sits between the status
+        // bar and the home indicator (the safe area), and its scroll view adds no insets of its own.
+        // (v0.40 filled view.bounds with the automatic insets: the simulator showed a wide empty
+        // band above the page and cut the unlock card off at the bottom.)
+        webView.translatesAutoresizingMaskIntoConstraints = false
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
+        webView.scrollView.contentInset = .zero
+        webView.isOpaque = false
+        webView.backgroundColor = .black
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsLinkPreview = false
@@ -60,8 +71,15 @@ final class VaultViewController: UIViewController, WKNavigationDelegate, WKUIDel
         if #available(iOS 16.4, *) { webView.isInspectable = true }
         #endif
         view.addSubview(webView)
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            webView.topAnchor.constraint(equalTo: safe.topAnchor),
+            webView.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
+            webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        ])
 
-        cover.backgroundColor = .systemBackground
+        cover.backgroundColor = .black
         cover.frame = view.bounds
         cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         cover.isHidden = true
@@ -134,6 +152,18 @@ final class VaultViewController: UIViewController, WKNavigationDelegate, WKUIDel
         present(a, animated: true)
     }
 
+    // one line in the log after each page: where the web view sits and what the page sees
+    // (the CI screenshot check reads it to tell a layout fault from a page fault)
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        let sv = webView.scrollView
+        webView.evaluateJavaScript("[innerWidth, innerHeight, scrollY, document.documentElement.scrollHeight].join(' ')") { r, _ in
+            NSLog("[cap-ios] layout view %@ web %@ safe %@ inset %@ offset %@ page %@",
+                  NSCoder.string(for: self.view.bounds), NSCoder.string(for: webView.frame),
+                  NSCoder.string(for: self.view.safeAreaInsets), NSCoder.string(for: sv.adjustedContentInset),
+                  NSCoder.string(for: sv.contentOffset), (r as? String) ?? "-")
+        }
+    }
+
     // the page died (memory pressure): show the vault again from the start
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         lock()
@@ -163,6 +193,7 @@ final class VaultViewController: UIViewController, WKNavigationDelegate, WKUIDel
         label.numberOfLines = 0
         label.textAlignment = .center
         label.font = .preferredFont(forTextStyle: .body)
+        label.textColor = .white
         label.text = "The vault inside this app could not be checked, so it will not open. Install the app again from the App Store.\n\n" + why
         label.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(label)

@@ -2,7 +2,9 @@
 
 ## Reporting a vulnerability
 
-Email **security@caplogue.com**. Please do not open a public issue.
+Email **security@caplogue.com**, or use GitHub's private vulnerability
+reporting: the **Security** tab of this repository → **Report a vulnerability**.
+Both reach the same people. Please do not open a public issue.
 
 Include what you can of:
 
@@ -32,6 +34,16 @@ We will not take legal action against research done in good faith that:
 stays within your own accounts and data, does not degrade the service for
 others, does not keep or share other people's data, and is reported to us
 first.
+
+## Advisories and CVE IDs
+
+A confirmed vulnerability gets a GitHub Security Advisory in this repository.
+We score it with CVSS v4.0, request a CVE ID through GitHub (a CVE Numbering
+Authority) for every confirmed issue in released code, and publish the
+advisory with the CVE ID when the fix is out. If you reported it through
+GitHub, you are added to the advisory as a collaborator and can follow the
+draft; otherwise we send you the advisory link. If you already hold a CVE ID
+for the issue, tell us and we will use it instead of requesting a new one.
 
 ## Supported versions
 

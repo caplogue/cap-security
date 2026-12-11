@@ -2,7 +2,7 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { createHash, createSign, generateKeyPairSync, randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -33,9 +33,11 @@ writeTestConfig();
 
 declare module "vitest" {
   export interface ProvidedContext {
-    /** SIGNUP=open, no admin token */
+    /** SIGNUP=open, no admin token; onion entrance on (ONION_ORIGIN, ONION_RELAY_KEY = onionKey) */
     baseUrl: string;
-    /** SIGNUP=invite, with ADMIN_TOKEN */
+    onionKey: string;
+    onionOrigin: string;
+    /** SIGNUP=invite, with ADMIN_TOKEN; the audit log chained (AUDIT_KEY, AUDIT_RETENTION_DAYS 396, AUDIT_IP_DAYS 90) */
     inviteUrl: string;
     adminToken: string;
     /** local D1 directory of the inviteUrl server */
@@ -53,7 +55,7 @@ declare module "vitest" {
     /** SIGNUP=open, aliases relayed through Email Sending (RELAY_API_BASE = fakeCf /relay) */
     relayUrl: string;
     relayPersist: string;
-    /** SIGNUP=open with EMAIL_VERIFY=1 and Turnstile (siteverify = fakeCf /turnstile; "good" passes) */
+    /** SIGNUP=open with EMAIL_VERIFY=1 and Turnstile (siteverify = fakeCf /turnstile; "good" passes); the onion relay key is onionKey too */
     gateUrl: string;
     gatePersist: string;
     serverDir: string;
@@ -91,19 +93,35 @@ function stop(s: Server) {
   } catch {}
 }
 
+/** A local D1 with all migrations applied, made on first use and copied by each server. */
+let migrated: Server | undefined;
+function migratedD1(): string {
+  if (!migrated) {
+    migrated = { persist: mkdtempSync(join(tmpdir(), "cap-test-")) };
+    servers.push(migrated);
+    execFileSync(process.execPath, [wrangler, "d1", "migrations", "apply", "DB", "-c", testConfig, "--local", "--persist-to", migrated.persist], {
+      cwd: serverDir,
+      env,
+      stdio: "pipe",
+    });
+  }
+  return migrated.persist;
+}
+
 /** Fresh local D1 (all migrations) + `wrangler dev` with the given vars. Resolves to the base URL. */
 async function start(port: number, vars: Record<string, string>): Promise<{ url: string; persist: string; logFile: string }> {
   const s: Server = { persist: mkdtempSync(join(tmpdir(), "cap-test-")) };
   servers.push(s);
-  execFileSync(process.execPath, [wrangler, "d1", "migrations", "apply", "DB", "-c", testConfig, "--local", "--persist-to", s.persist], {
-    cwd: serverDir,
-    env,
-    stdio: "pipe",
-  });
+  // Every server starts from the same freshly migrated D1: migrate once, copy for the rest.
+  // (One `migrations apply` takes about a minute on a busy machine; seven of them in a row were
+  // most of the run, and blocked the event loop while the first servers' deadlines ran out.)
+  cpSync(migratedD1(), s.persist, { recursive: true });
   const varArgs = Object.entries(vars).flatMap(([k, v]) => ["--var", `${k}:${v}`]);
   const child = spawn(
     process.execPath,
     [wrangler, "dev", "-c", testConfig, "--local", "--port", String(port), "--ip", "127.0.0.1", "--persist-to", s.persist,
+      // its own inspector port: several servers start at once, and picking a free one each raced (Address already in use)
+      "--inspector-port", String(port + 1000),
       ...varArgs, "--test-scheduled", "--show-interactive-dev-session=false"],
     { cwd: serverDir, env, stdio: ["ignore", "pipe", "pipe"] },
   );
@@ -118,7 +136,7 @@ async function start(port: number, vars: Record<string, string>): Promise<{ url:
   child.stderr!.on("data", onData);
 
   const baseUrl = `http://127.0.0.1:${port}`;
-  const deadline = Date.now() + 90_000;
+  const deadline = Date.now() + 240_000; // seven workerd start at once; slow when the machine is busy
   for (;;) {
     try {
       const r = await fetch(`${baseUrl}/api/health`);
@@ -253,14 +271,19 @@ export default async function setup(project: TestProject) {
   const port = 18000 + Math.floor(Math.random() * 2000);
   const adminToken = randomBytes(32).toString("base64url");
   const scimToken = randomBytes(32).toString("base64url");
+  const onionKey = randomBytes(32).toString("base64url");
+  const onionOrigin = `http://${"a".repeat(50)}234567.onion`;
   const cloud: CloudTests | null = existsSync(join(cloudDir, "servers.ts")) ? await import(pathToFileURL(join(cloudDir, "servers.ts")).href) : null;
   const fakeCf = await fakeServices(port + 3, cloud?.fakes);
   try {
     const [open, invite, sso, relay, gate] = await Promise.all([
       // the vars the tests rely on are given here, not read from wrangler.jsonc (the open export blanks them)
       start(port, { PEPPER: randomBytes(32).toString("hex"), SIGNUP: "open", ALIAS_DOMAIN: "alias.example.com",
-        PUBLIC_ORIGIN: "https://vault.example.test", SECURITY_CONTACT: "mailto:security@example.test" }),
-      start(port + 1, { PEPPER: randomBytes(32).toString("hex"), SIGNUP: "invite", ADMIN_TOKEN: adminToken, SUPPORT_NOTIFY_URL: `${fakeCf.url}/notify`, SUPPORT_NOTIFY_KEY: "notify-key" }),
+        PUBLIC_ORIGIN: "https://vault.example.test", SECURITY_CONTACT: "mailto:security@example.test",
+        ONION_ORIGIN: onionOrigin, ONION_RELAY_KEY: onionKey }),
+      // the audit log is chained here (AUDIT_KEY) and kept 396 days, addresses 90 (test/auditchain.test.ts)
+      start(port + 1, { PEPPER: randomBytes(32).toString("hex"), SIGNUP: "invite", ADMIN_TOKEN: adminToken, SUPPORT_NOTIFY_URL: `${fakeCf.url}/notify`, SUPPORT_NOTIFY_KEY: "notify-key",
+        AUDIT_KEY: randomBytes(32).toString("hex"), AUDIT_RETENTION_DAYS: "396", AUDIT_IP_DAYS: "90" }),
       start(port + 5, {
         PEPPER: randomBytes(32).toString("hex"),
         SIGNUP: "sso",
@@ -290,6 +313,8 @@ export default async function setup(project: TestProject) {
         TURNSTILE_SITE_KEY: "1x00000000000000000000AA",
         TURNSTILE_SECRET: "ts-secret",
         TURNSTILE_VERIFY_URL: `${fakeCf.url}/turnstile/siteverify`,
+        ONION_RELAY_KEY: onionKey,
+        ADMIN_TOKEN: adminToken,
       }),
       cloud?.servers(project, (p, vars) => start(p, { PEPPER: randomBytes(32).toString("hex"), ...vars }), [port + 2, port + 4], fakeCf.url),
     ]);
@@ -302,6 +327,8 @@ export default async function setup(project: TestProject) {
     project.provide("scimToken", scimToken);
     project.provide("fakeCfUrl", fakeCf.url);
     project.provide("baseUrl", open.url);
+    project.provide("onionKey", onionKey);
+    project.provide("onionOrigin", onionOrigin);
     project.provide("persist", open.persist);
     project.provide("baseLog", open.logFile);
     project.provide("serverDir", serverDir);

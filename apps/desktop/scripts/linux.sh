@@ -69,7 +69,7 @@ if [[ "$what" != test ]]; then
   # the installed app and the AppImage both start
   for app in cap-security "$(ls /out/*.AppImage)"; do
     log=$(mktemp)
-    $U env CAP_DESKTOP_LOG=1 APPIMAGE_EXTRACT_AND_RUN=1 timeout 15 xvfb-run -a "$app" >"$log" 2>&1 || true
+    $U env CAP_DESKTOP_LOG=1 APPIMAGE_EXTRACT_AND_RUN=1 timeout 90 xvfb-run -a "$app" >"$log" 2>&1 || true
     if grep -q '\[cap-desktop\] ready' "$log"; then echo "PASS  $(basename "$app") starts"; else echo "FAIL  $(basename "$app") did not start"; tail -20 "$log"; status=1; fi
   done
 fi

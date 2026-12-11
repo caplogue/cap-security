@@ -8,7 +8,8 @@
     "./params": "./src/params.ts",
     "./encoding": "./src/encoding.ts",
     "./alias": "./src/alias.ts",
-    "./leak": "./src/leak.ts"
+    "./leak": "./src/leak.ts",
+    "./tor": "./src/tor.ts"
   },
   "scripts": {
     "test": "vitest run",

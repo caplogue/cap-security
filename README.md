@@ -178,6 +178,9 @@ instance has no limit on the number or size of attachments.
 `apps/server/migrations/`, including `0004_aliases.sql` on an existing
 instance. Run it before deploying a version that needs it.
 
+To also open your instance as a Tor onion service (a small relay in front of your Worker), see
+[docs/onion.md](docs/onion.md), "On your own Worker".
+
 ### Invite-only signup
 
 `SIGNUP` has three values: `open` (anyone can register), `closed` (nobody can)
@@ -377,8 +380,25 @@ file so you can compare a running instance with your own build.
 `npm run deploy` (in `apps/server`) builds it first.
 
 All encryption happens in the browser through `packages/core`. Keys and
-decrypted items live in memory only and are dropped after 15 minutes without
-activity (settings in `apps/web/src/config.ts`).
+decrypted items live in memory and are dropped after 15 minutes without
+activity (settings in `apps/web/src/config.ts`). Reloading a browser tab within
+those 15 minutes keeps the vault open: the session is sealed in that tab's
+`sessionStorage` under a non-extractable AES-GCM key kept in IndexedDB, and is
+wiped on lock, sign-out, auto-lock or when the tab closes
+(`apps/web/src/ui/keepopen.ts`). The desktop, Android and iOS apps never keep it.
+
+### Second step at sign-in (security keys, authenticator app, backup codes)
+
+Signing in with the master password can ask for a second step (Security › Second step): a
+security key (WebAuthn, v0.19), a 6-digit code from an authenticator app (TOTP, RFC 6238: SHA-1,
+30 s, ±1 step, a code is never accepted twice) or one of 10 backup codes (shown once, stored only
+as SHA-256, each used once). Turning one on or off and new backup codes ask for the master
+password again. None of them takes part in encryption; the TOTP secret is sealed with a key
+derived from `PEPPER`. `POST /api/login` then answers `{ second_factor: { challenge_id, kinds,
+options?, approve_url } }`, finished with `POST /api/login/2fa` (`credential`, or `kind` +
+`code`). The CLI asks for the code in the terminal; the CLI and the extension can also send you to
+`approve_url`, which takes the key or a code. Signing in with a passkey does not ask (it is
+already two factors); the recovery-code reset removes every second step.
 
 ### Trash (v0.29)
 
@@ -434,6 +454,22 @@ The CLI saves only `{server, email, token}` to `~/.cap/session.json`. The master
 password is asked for on every command that decrypts, and keys exist only in
 memory for that command. `CAP_PASSWORD` can supply the password for scripting;
 avoid it on shared machines.
+
+### Through Tor (`--tor`)
+
+```sh
+node src/cap.ts login you@example.com --tor                       # clearnet server, reached through Tor
+node src/cap.ts login you@example.com --server http://<56 letters>.onion   # the onion entrance (docs/onion.md)
+CAP_TOR=1 CAP_TOR_SOCKS=127.0.0.1:9150 node src/cap.ts ls          # Tor Browser's port instead of tor's 9050
+```
+
+With `--tor` (or `CAP_TOR=1`) every request goes through the local Tor's SOCKS5 port
+(`127.0.0.1:9050`, or `CAP_TOR_SOCKS=host:port`), and Tor resolves the server's name: it is never
+looked up on this machine. A login through Tor is remembered in the session (`"tor": true`), so
+later commands, `cap audit`'s leak lookup and the local MCP use Tor too; a `.onion` server always
+does. `http://` is accepted for a v3 `.onion` (Tor encrypts to the onion service and its name is
+its key) and still refused for any other host but localhost. If Tor cannot be reached the command
+stops with "cannot reach Tor"; it never falls back to a direct connection.
 
 ## Browser extension
 
@@ -702,7 +738,10 @@ claude mcp add --transport stdio cap -- node <path>/apps/mcp-local/src/index.ts
 
 Options after the script path: `--no-open` (do not open the confirmation page in
 the browser; the URL is still returned), `--wait SECONDS` (how long `unlock` /
-`reveal` wait for you before returning the URL, default 45).
+`reveal` wait for you before returning the URL, default 45), `--tor` (reach the
+server only through Tor, as `cap --tor`; also `CAP_TOR=1`, `CAP_TOR_SOCKS`, and
+automatic for a session saved by `cap login --tor` or a `.onion` server — `status`
+then shows `"via": "tor"`).
 
 Tools:
 

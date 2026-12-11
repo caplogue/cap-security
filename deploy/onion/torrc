@@ -1,0 +1,14 @@
+# Tor on the onion relay (docs/onion.md). The relay only serves the hidden service; it is not a Tor relay
+# or exit, and it has no SOCKS port.
+SocksPort 0
+Log notice syslog
+
+HiddenServiceDir /var/lib/tor/cap-vault/
+# Tor Browser → 127.0.0.1:8080 (Caddy, Caddyfile) → the vault over HTTPS
+HiddenServicePort 80 127.0.0.1:8080
+# Floods: proof-of-work when the service is busy (Tor 0.4.8+), rate limits at the introduction points,
+# and no single circuit opening endless streams.
+HiddenServicePoWDefensesEnabled 1
+HiddenServiceEnableIntroDoSDefense 1
+HiddenServiceMaxStreams 64
+HiddenServiceMaxStreamsCloseCircuit 1

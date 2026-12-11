@@ -1,5 +1,6 @@
 // The unlocked vault, held only in this process's memory.
 import { ApiError, CapClient, DeviceKeyRequired, type DeviceKeyStore, type ItemBody, type ItemKind, type SyncCursors, type VaultItem, applySync, itemKey, itemKind, itemSummary } from "@cap/core";
+import { TorUnavailable } from "@cap/core/tor";
 
 export interface Session {
   server: string;
@@ -7,6 +8,8 @@ export interface Session {
   token: string;
   /** Device keys kept by `cap login` (read only here). */
   deviceKeys?: DeviceKeyStore;
+  /** How requests reach the server: torFetch() for `--tor` / CAP_TOR=1 / a session that logged in through Tor (v0.40). */
+  fetch?: typeof fetch;
 }
 
 /** Fields that are secret: never part of metadata, only via `fill` / approved `reveal`. */
@@ -124,6 +127,7 @@ export class Vault {
   async tryUnlock(password: string): Promise<string | null> {
     const c = new CapClient(this.session.server, this.session.token);
     c.deviceKeys = this.session.deviceKeys ?? null;
+    if (this.session.fetch) c.fetch = this.session.fetch;
     const epoch = this.epoch;
     const err = await unlockError(c, this.session.email, password);
     if (err) return err;
@@ -142,6 +146,7 @@ export class Vault {
   async checkPassword(password: string): Promise<string | null> {
     const c = new CapClient(this.session.server, this.session.token);
     c.deviceKeys = this.session.deviceKeys ?? null;
+    if (this.session.fetch) c.fetch = this.session.fetch;
     const err = await unlockError(c, this.session.email, password);
     const same = !err && c.accountId === this.client?.accountId;
     c.lock();
@@ -200,6 +205,8 @@ async function unlockError(c: CapClient, email: string, password: string): Promi
     if (e instanceof DeviceKeyRequired) return "This account uses a device key. Run `cap login` on this computer once and enter it there.";
     if ((e as Error).message === "decryption failed") return "Wrong master password.";
     if (e instanceof ApiError && e.status === 401) return "The saved session has expired. Run `cap login` again.";
+    // --tor never falls back to a direct connection: say why nothing was sent
+    if (e instanceof TorUnavailable) return "Could not reach Tor (this MCP was started with --tor or the session logged in through Tor). Start Tor or Tor Browser and try again.";
     return "Could not reach the vault server.";
   }
 }

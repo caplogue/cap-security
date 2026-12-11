@@ -188,6 +188,9 @@ export interface PlainMail {
   to: string;
   subject: string;
   text: string;
+  /** Another sender on the same sending domain set-up (default: the relay sender). */
+  from?: string;
+  replyTo?: string;
 }
 
 /** Sends a short notice from the relay sender (the destination check). */
@@ -196,10 +199,16 @@ export async function sendPlain(env: Env, relay: RelayConfig, appName: string, m
     const r = await fetch(`${relay.apiBase}/plain`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ from: relay.from, ...m }),
+      body: JSON.stringify({ ...m, from: m.from || relay.from }),
     });
     if (!r.ok) throw new Error(`relay HTTP ${r.status}`);
     return;
   }
-  await env.SEND!.send({ from: { email: relay.from, name: appName }, to: m.to, subject: m.subject, text: m.text });
+  await env.SEND!.send({
+    from: { email: m.from || relay.from, name: appName },
+    to: m.to,
+    subject: m.subject,
+    text: m.text,
+    ...(m.replyTo ? { replyTo: m.replyTo } : {}),
+  });
 }

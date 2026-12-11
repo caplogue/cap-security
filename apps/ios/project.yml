@@ -33,14 +33,16 @@ targets:
         buildPhase: resources
     dependencies:
       - package: CapBundle
-    info:
-      path: App/Info.plist
     entitlements:
       path: App/App.entitlements
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.capsecurity
         PRODUCT_NAME: CAPSecurity
+        # the hand-written App/Info.plist as it is. (An `info:` block makes XcodeGen write that file
+        # anew from its own defaults, which dropped UILaunchScreen: iOS then ran the app letterboxed
+        # at 320x480, scaled up with wide bands above and below the vault.)
+        INFOPLIST_FILE: App/Info.plist
         CAP_VAULT_HOST: vault.example.com
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

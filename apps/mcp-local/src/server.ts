@@ -192,6 +192,7 @@ export function createCapMcp(opts: CapMcpOptions): CapMcp {
         logged_in: true,
         server: s.server,
         email: s.email,
+        ...(s.fetch ? { via: "tor" } : {}),
         unlocked: v.unlocked,
         auto_lock_minutes: Math.round(idleMs / 60_000),
         ...(left !== null ? { locks_in_seconds: Math.ceil(left / 1000) } : {}),

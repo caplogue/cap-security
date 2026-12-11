@@ -33,7 +33,7 @@ const child = spawn(
     "--var", `PEPPER:${randomBytes(32).toString("hex")}`, "--var", "SIGNUP:open", "--var", "ALIAS_DOMAIN:alias.example.com",
     // LOOK_CLOUD=1: the hosted edition as it runs (plans on, a free Premium month, no name-server access)
     ...(process.env.LOOK_CLOUD ? ["--var", "CLOUD:1", "--var", "FREE_PREMIUM_DAYS:30"] : []),
-    ...[...(process.env.LOOK_CLOUD ? [] : ["CLOUD", "FREE_PREMIUM_DAYS"]), "EMAIL_VERIFY", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY"].flatMap((k) => ["--var", `${k}:`]),
+    ...[...(process.env.LOOK_CLOUD ? [] : ["CLOUD", "FREE_PREMIUM_DAYS"]), "EMAIL_VERIFY", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY", "ONION_ORIGIN"].flatMap((k) => ["--var", `${k}:`]),
     "--var", `PUBLIC_ORIGIN:http://localhost:${port}`, "--show-interactive-dev-session=false"],
   { cwd: serverDir, env, stdio: "ignore" },
 );

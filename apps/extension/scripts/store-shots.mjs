@@ -1,5 +1,7 @@
 // Store screenshots (1280×800) of the real built extension in Chromium:
-// the popup and the options page, each framed on a plain backdrop. The popup
+// the popup and the options page, each on a plain backdrop. No added text or
+// claims (Chrome Web Store, 2026-12-08: the listing was refused as "spam and
+// placement"): the real screens only. The popup
 // opened as a page is refused by the background (it accepts only the real
 // popup), so for the picture only its channel answers with demo data: what is
 // drawn is the real popup.html / popup.js.
@@ -26,11 +28,10 @@ try {
   let [sw] = ctx.serviceWorkers();
   if (!sw) sw = await ctx.waitForEvent("serviceworker", { timeout: 15_000 });
   const id = new URL(sw.url()).host;
-  const frame = async (page, path, name, caption, w, hgt) => {
+  const frame = async (page, path, name, w, hgt) => {
     const shot = await page.screenshot({ type: "png" });
     const stage = await ctx.newPage();
-    await stage.setContent(`<html><body style="margin:0;width:1280px;height:800px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px;background:#0f172a;font:600 28px system-ui,sans-serif;color:#e2e8f0">
-      <div>${caption}</div>
+    await stage.setContent(`<html><body style="margin:0;width:1280px;height:800px;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#0f172a">
       <img src="data:image/png;base64,${shot.toString("base64")}" style="width:${w}px;height:${hgt}px;border-radius:12px;box-shadow:0 20px 60px rgba(0,0,0,.5);background:#fff">
     </body></html>`);
     await stage.screenshot({ path: join(out, name) });
@@ -60,12 +61,12 @@ try {
   await popup.setViewportSize({ width: 360, height: 520 });
   await popup.goto(`chrome-extension://${id}/popup.html`);
   await popup.waitForTimeout(800);
-  await frame(popup, "popup.html", "1-popup.png", "Logins for this site only — never for a look-alike", 360, 520);
+  await frame(popup, "popup.html", "1-popup.png", 360, 520);
   const opts = await ctx.newPage();
   await opts.setViewportSize({ width: 900, height: 560 });
   await opts.goto(`chrome-extension://${id}/options.html`);
   await opts.waitForTimeout(800);
-  await frame(opts, "options.html", "2-options.png", "Your own vault: self-hosted or hosted", 900, 560);
+  await frame(opts, "options.html", "2-options.png", 900, 560);
 } finally {
   await ctx.close();
   rmSync(profile, { recursive: true, force: true });

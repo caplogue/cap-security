@@ -5,6 +5,7 @@ import { toB64url } from "@cap/core/encoding";
 import { isKdfDowngrade, SALT_BYTES } from "@cap/core/params";
 import { authHash, b64Bytes, constantTimeEqual, isBlob, normEmail } from "../util.ts";
 import { type App, audit, type C, ipOf, isLimited, json, kdfOf, loginKeys, parseKdf, recordFailure } from "../http.ts";
+import { clearCodes } from "../second.ts";
 
 /** Checks RAK against recovery_auth_hash with the login rate limit. Returns the account or a response. */
 async function checkRecovery(c: C, b: Record<string, unknown> | null) {
@@ -63,6 +64,8 @@ export function recoveryRoutes(app: Hono<App>) {
       c.env.DB.prepare("DELETE FROM session WHERE account_id = ?").bind(r.row.id),
       // The recovery code is the way back when a security key is lost: the keys go too.
       c.env.DB.prepare("DELETE FROM security_key WHERE account_id = ?").bind(r.row.id),
+      // ... and so do the authenticator app and its backup codes
+      clearCodes(c, r.row.id),
       c.env.DB.prepare("DELETE FROM login_pending WHERE account_id = ?").bind(r.row.id),
       c.env.DB.prepare("DELETE FROM login_limit WHERE key = ?").bind(r.keys[0]![0]),
     ]);

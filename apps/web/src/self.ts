@@ -15,8 +15,10 @@ export interface WebEdition {
   ownDomains(p: PlanInfo | null): Promise<{ active: { domain: string }[]; way: "ns" | "txt" | null; ways(): { ns: HTMLElement | null; txt: HTMLElement | null } } | null>;
   /** a 402 on adding a file: "retry" = upload again with the user's consent, otherwise the message to show */
   attachRefused(e: ApiError, info: PlanInfo | null, consented: boolean): "retry" | string;
-  /** notice when the plan allows no files (null = none) */
-  attachBlocked(p: PlanInfo): string | null;
+  /** the band at the top of a free account's screens: links to the paid features (none = no band) */
+  band?(): HTMLElement | null;
+  /** the page introducing the paid features, with the way to switch (none = no such page) */
+  premiumPage?(): Promise<void>;
   /** a bar above every screen linking back to the operator's own site (none = no bar) */
   siteBar?(): HTMLElement | null;
   /** the footer of the signed-in screens: a copyright line and links to the operator's pages (none = the app name only) */
@@ -28,5 +30,4 @@ export const selfEdition: WebEdition = {
   pendingReturn: () => false,
   ownDomains: async () => null,
   attachRefused: () => "This server does not take more files.",
-  attachBlocked: () => null,
 };

@@ -90,7 +90,8 @@ describe.skipIf(!tools)("cap ssh agent with OpenSSH", () => {
   });
 });
 
-describe("agent protocol", () => {
+// needs ssh-keygen to make a key file, like the OpenSSH tests above
+describe.skipIf(!tools)("agent protocol", () => {
   it("answers failure to an unknown key, an unknown message and a broken request", () => {
     const d = mkdtempSync(join(tmpdir(), "cap-proto-"));
     execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", "x", "-f", join(d, "p")]);

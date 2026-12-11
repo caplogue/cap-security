@@ -7,7 +7,7 @@ import { type Hono } from "hono";
 import { fromB64url, toB64url, utf8 } from "@cap/core/encoding";
 import { POLICY, relyingParty } from "../config.ts";
 import { hmacSha256, isBlob, normEmail, randomToken } from "../util.ts";
-import { type App, audit, type C, ipOf, isDisabled, isLimited, json, kdfOf, loginKeys, newSession, overLimit, recordFailure, requireSession, unauthorized } from "../http.ts";
+import { type App, audit, type C, ipOf, isDisabled, isLimited, json, kdfOf, loginKeys, newSession, overLimit, perIpKey, recordFailure, requireSession, unauthorized } from "../http.ts";
 
 const PRF_SALT_BYTES = 32;
 
@@ -118,8 +118,8 @@ export function passkeyRoutes(app: Hono<App>) {
     const cfg = c.get("cfg");
     // with company sign-in required, every sign-in goes through the identity provider (password + ticket)
     if (cfg.sso?.required) return c.json({ error: "sso required" }, 403);
-    if (await overLimit(c, `pre:${ipOf(c)}`, POLICY.preloginMaxPerIp)) return c.json({ error: "too many requests" }, 429);
     const email = normEmail((await json(c))?.email);
+    if (await overLimit(c, await perIpKey(c, "pre", email ?? ""), POLICY.preloginMaxPerIp)) return c.json({ error: "too many requests" }, 429);
     if (!email) return c.json({ error: "invalid email" }, 400);
     const rp = relyingParty(cfg, c.req.url);
     const { results } = await c.env.DB.prepare(

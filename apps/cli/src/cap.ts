@@ -7,6 +7,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { stdin, stdout, stderr } from "node:process";
 import { CapClient, DeviceKeyRequired, type DeviceKeyStore, auditLabel, auditPasswords, DEFAULT_KDF, type ExportKind, type ItemBody, PLAINTEXT_EXPORTS, buildExport, checkServerUrl, type DuplicateMode, DUPLICATE_MODES, generatePassword, IMPORT_SOURCE_NAMES, parseTotp, totpCode, totpUri, importNeedsPassword, itemKey, maskCardNumber, newId, readImport, describeSshPrivateKey, generateSshKey, parseSshPrivateKey, parseEnvText } from "@cap/core";
+import { type TorSettings, torFetch, torSettings } from "@cap/core/tor";
 import { type AgentKey, defaultAgentPath, serveAgent } from "./sshagent.ts";
 import { describeError } from "./errors.ts";
 import { envCommand, injectCommand, readCommand, runCommand } from "./envcmd.ts";
@@ -39,10 +40,23 @@ const fileDeviceKeys: DeviceKeyStore = {
   },
 };
 
-/** A client that keeps device keys in ~/.cap/devicekeys.json. */
-function newClient(server: string, token?: string): CapClient {
+/** --tor or CAP_TOR=1 on this command line (a saved session may also ask for Tor). */
+let torAsked = false;
+
+/** Tor for this server: asked now, kept by the session that logged in through Tor, or a .onion server. */
+function torFor(server: string, saved: Saved | null = null): TorSettings | null {
+  return torSettings(torAsked || (saved?.tor === true && saved.server === server), server);
+}
+
+/**
+ * A client that keeps device keys in ~/.cap/devicekeys.json and, when Tor is
+ * wanted, sends every request through Tor's SOCKS port (never directly).
+ */
+function newClient(server: string, token?: string, saved: Saved | null = null): CapClient {
   const c = new CapClient(server, token);
   c.deviceKeys = fileDeviceKeys;
+  const tor = torFor(server, saved);
+  if (tor) c.fetch = torFetch(tor);
   return c;
 }
 
@@ -65,6 +79,8 @@ interface Saved {
   server: string;
   email: string;
   token: string;
+  /** logged in through Tor (v0.40): every later command goes through Tor too */
+  tor?: boolean;
 }
 
 /** Company sign-in: the browser does the identity provider's part, the person pastes the code it shows. */
@@ -81,8 +97,8 @@ async function ssoCode(client: CapClient): Promise<string> {
 }
 
 const USAGE = `usage:
-  cap register <email> [--server URL] [--invite CODE] [--sso]
-  cap login <email> [--server URL] [--sso]
+  cap register <email> [--server URL] [--invite CODE] [--sso] [--tor]
+  cap login <email> [--server URL] [--sso] [--tor]
   cap ls [query]
   cap add <title> [--user NAME] [--url URL] [--password PW | --generate [LEN]] [--totp URI-OR-KEY]
   cap get <id-or-title> [--show]
@@ -110,6 +126,10 @@ const USAGE = `usage:
 The master password is read from the terminal (or CAP_PASSWORD for scripting).
 If the account uses a device key, it is asked once (or CAP_DEVICE_KEY) and kept in ~/.cap/devicekeys.json.
 The server URL comes from --server, CAP_SERVER, or the saved session.
+--tor (or CAP_TOR=1) sends everything through the local Tor (SOCKS5 127.0.0.1:9050, or
+CAP_TOR_SOCKS=host:port; Tor Browser uses 127.0.0.1:9150). Tor resolves the server's name.
+A login through Tor is remembered: later commands use Tor too. A .onion server always uses Tor.
+If Tor cannot be reached the command stops; it never falls back to a direct connection.
 On a server with SIGNUP=invite, pass the code from the admin with --invite (or CAP_INVITE).
 On a server with company sign-in, --sso prints a link: sign in there with the company account
 and paste the code it shows (or CAP_SSO_CODE). A code used by register also works for the next login.
@@ -187,13 +207,13 @@ function askHidden(prompt: string): Promise<string> {
 function serverFrom(flags: Record<string, string | true>, saved: Saved | null): string {
   const s = (typeof flags.server === "string" && flags.server) || process.env.CAP_SERVER || saved?.server;
   if (!s) throw new Error("no server: pass --server URL or set CAP_SERVER");
-  return checkServerUrl(s); // https only (http allowed for localhost)
+  return checkServerUrl(s); // https only (http allowed for localhost and a .onion)
 }
 
 async function unlocked(): Promise<{ client: CapClient; saved: Saved }> {
   const saved = load();
   if (!saved) throw new Error("not logged in: run `cap login <email>`");
-  const client = newClient(saved.server, saved.token);
+  const client = newClient(saved.server, saved.token, saved);
   const pw = await askHidden("Master password: ");
   await withDeviceKey(client, saved.email, () => client.unlock(saved.email, pw));
   return { client, saved };
@@ -232,7 +252,13 @@ async function liveItems(client: CapClient) {
 const refOf = (personal: string | null, i: { vault_id: string; id: string }) => (i.vault_id === personal ? i.id : itemKey(i));
 
 async function main() {
-  const [cmd, ...rest] = process.argv.slice(2);
+  const [cmd, ...all] = process.argv.slice(2);
+  // --tor is a switch: take it out before parsing (so "--tor you@example.com" keeps the email),
+  // but never from a program's own arguments after "--" (cap run).
+  const end = all.indexOf("--");
+  const own = end < 0 ? all : all.slice(0, end);
+  torAsked = own.includes("--tor") || /^(1|true|yes|on)$/i.test(process.env.CAP_TOR ?? "");
+  const rest = [...own.filter((a) => a !== "--tor"), ...(end < 0 ? [] : all.slice(end))];
   const envDeps = { unlocked, liveItems, usage: USAGE };
   // the program's own arguments (after --) are not ours to parse
   if (cmd === "run") {
@@ -245,7 +271,7 @@ async function main() {
     case "register": {
       const email = pos[0];
       if (!email) throw new Error(USAGE);
-      const client = new CapClient(serverFrom(flags, load()));
+      const client = newClient(serverFrom(flags, load()));
       const pw = await askHidden("New master password: ");
       if (!process.env.CAP_PASSWORD && pw !== (await askHidden("Repeat master password: "))) throw new Error("passwords do not match");
       if (pw.length < 12) throw new Error("use at least 12 characters");
@@ -264,9 +290,17 @@ async function main() {
       const pw = await askHidden("Master password: ");
       await withDeviceKey(client, email, () => client.login(email, pw, {
         ssoTicket,
-        // the security key belongs to the web page, so it is touched there
+        // a code from the authenticator app (or a backup code) is typed here; the security key belongs to
+        // the web page, so it is touched there
         secondFactor: async (step) => {
-          stdout.write(`This account asks for its security key. Open this link, check the device and address, and touch the key:
+          const codes = step.kinds.filter((k) => k === "totp" || k === "backup");
+          if (codes.length) {
+            const v = (await askLine(
+              `Second step: the 6-digit code from your authenticator app${codes.includes("backup") ? " or a backup code" : ""} (empty: approve in the browser): `,
+            )).trim();
+            if (v) return step.finishCode(/^\d{6}$/.test(v.replace(/\s/g, "")) ? "totp" : "backup", v);
+          }
+          stdout.write(`This account asks for a second step. Open this link, check the device and address, and approve there:
 
   ${step.approveUrl}
 
@@ -275,7 +309,7 @@ Waiting (5 minutes)…
           return step.poll();
         },
       }));
-      save({ server, email, token: client.token! });
+      save({ server, email, token: client.token!, ...(torFor(server) ? { tor: true } : {}) });
       client.lock();
       stdout.write(`Logged in as ${email}. Session saved to ${FILE} (token only).\n`);
       return;
@@ -283,7 +317,8 @@ Waiting (5 minutes)…
     case "logout": {
       const saved = load();
       if (saved) {
-        await new CapClient(saved.server, saved.token).logout().catch(() => {});
+        // through Tor when the session was; if Tor is down the token is only forgotten here
+        await newClient(saved.server, saved.token, saved).logout().catch(() => {});
         rmSync(FILE, { force: true });
       }
       stdout.write("Logged out.\n");
@@ -304,7 +339,8 @@ Waiting (5 minutes)…
       const { client } = await unlocked();
       const items = (await liveItems(client)).map((i) => ({ id: refOf(client.personalVaultId, i), title: i.body!.title, password: i.body!.password }));
       client.lock();
-      const rows = await auditPasswords(items);
+      // the leak lookup goes the same way as the vault (through Tor when asked)
+      const rows = await auditPasswords(items, client.fetch);
       for (const r of rows) stdout.write(`${r.id}  ${r.title}  — ${auditLabel(r).join(", ")}\n`);
       const bad = rows.filter((r) => r.leaked.status !== "clean" || r.reusedWith.length || r.weak).length;
       stdout.write(`${rows.length} passwords checked, ${bad} need attention\n`);
@@ -404,7 +440,7 @@ Waiting (5 minutes)…
       }
       const saved = load();
       if (!saved) throw new Error("not logged in: run `cap login <email>`");
-      const client = newClient(saved.server, saved.token);
+      const client = newClient(saved.server, saved.token, saved);
       const master = await askHidden("Master password: ");
       await withDeviceKey(client, saved.email, () => client.unlock(saved.email, master));
       try {

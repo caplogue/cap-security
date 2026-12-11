@@ -19,9 +19,12 @@ import { loadBundle, respond, route } from "./serve.mjs";
 import { SHORTCUT, shortcutLabel, wordsFor } from "./words.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
+/** The CAP_* switches (test server, log, test hooks) work only when running from source: a packaged app
+ *  ignores them, so nothing on the computer can point the installed app at another server or turn on its test hooks. */
+const devEnv = (name) => (app.isPackaged ? undefined : process.env[name]);
 /** The server the app talks to: written into the app when it is built (scripts/copy-web.mjs); CAP_VAULT_ORIGIN overrides it for the tests. */
 function serverOrigin() {
-  if (process.env.CAP_VAULT_ORIGIN) return new URL(process.env.CAP_VAULT_ORIGIN).origin;
+  if (devEnv("CAP_VAULT_ORIGIN")) return new URL(devEnv("CAP_VAULT_ORIGIN")).origin;
   return new URL(readFileSync(join(here, "..", "web", "origin.txt"), "utf8").trim()).origin;
 }
 let ORIGIN;
@@ -33,7 +36,7 @@ try {
   ORIGIN = "https://invalid.invalid";
 }
 const SCHEME = new URL(ORIGIN).protocol.slice(0, -1);
-const LOG = process.env.CAP_DESKTOP_LOG === "1";
+const LOG = devEnv("CAP_DESKTOP_LOG") === "1";
 const log = (...a) => LOG && console.log("[cap-desktop]", ...a);
 
 // A second start brings the open window forward instead of opening another vault.
@@ -54,7 +57,7 @@ app.commandLine.appendSwitch("disable-features", "Autofill,AutofillServerCommuni
 let win = null;
 let tray = null;
 let quitting = false;
-const TEST = process.env.CAP_DESKTOP_TEST === "1";
+const TEST = devEnv("CAP_DESKTOP_TEST") === "1";
 // started by the computer at sign-in: stay in the tray until asked
 const HIDDEN = process.argv.includes("--hidden") || app.getLoginItemSettings().wasOpenedAsHidden;
 
@@ -93,6 +96,8 @@ function createWindow(show = !HIDDEN) {
       devTools: !app.isPackaged || LOG,
     },
   });
+  // other apps (screen recorders, screen sharing, screenshots) see a blank window instead of the vault
+  win.setContentProtection(true);
   win.on("closed", () => (win = null));
   // closing the window locks the vault and keeps the app in the tray; Quit (tray menu) ends it
   win.on("close", (e) => {
@@ -165,7 +170,7 @@ app.on("web-contents-created", (_e, wc) => {
       const u = new URL(url);
       if (u.protocol !== "https:" && u.protocol !== "mailto:") log("blocked link", url);
       // the test must not open the tester's browser
-      else if (process.env.CAP_DESKTOP_TEST === "1") log("external", u.toString());
+      else if (TEST) log("external", u.toString());
       else void shell.openExternal(u.toString());
     } catch {}
   };
@@ -254,8 +259,8 @@ app.on("window-all-closed", () => app.quit());
 
 // test hook: the test drives the app through a control file (lock without locking the machine,
 // resize, report). Electron's main process has no readable stdin on Windows.
-if (process.env.CAP_DESKTOP_TEST === "1" && process.env.CAP_DESKTOP_CTL) {
-  const ctl = process.env.CAP_DESKTOP_CTL;
+if (TEST && devEnv("CAP_DESKTOP_CTL")) {
+  const ctl = devEnv("CAP_DESKTOP_CTL");
   setInterval(() => {
     let text = "";
     try {
@@ -273,7 +278,7 @@ if (process.env.CAP_DESKTOP_TEST === "1" && process.env.CAP_DESKTOP_CTL) {
       else if (cmd === "traymenu") tray?.popUpContextMenu();
       else if (cmd === "report") {
         const p = win?.webContents.getLastWebPreferences() ?? {};
-        console.log("[cap-desktop] report " + JSON.stringify({ windows: BrowserWindow.getAllWindows().length, title: win?.getTitle(), sandbox: p.sandbox, contextIsolation: p.contextIsolation, nodeIntegration: p.nodeIntegration, visible: !!win?.isVisible(), tray: !!tray && !tray.isDestroyed(), trayLabels, login: openAtLogin(), shortcut: globalShortcut.isRegistered(SHORTCUT) }));
+        console.log("[cap-desktop] report " + JSON.stringify({ windows: BrowserWindow.getAllWindows().length, title: win?.getTitle(), sandbox: p.sandbox, contextIsolation: p.contextIsolation, nodeIntegration: p.nodeIntegration, contentProtected: !!win?.isContentProtected(), visible: !!win?.isVisible(), tray: !!tray && !tray.isDestroyed(), trayLabels, login: openAtLogin(), shortcut: globalShortcut.isRegistered(SHORTCUT) }));
       }
     }
   }, 100);

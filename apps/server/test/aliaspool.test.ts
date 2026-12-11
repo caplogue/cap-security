@@ -21,7 +21,8 @@ function d1() {
           CREATE TABLE forward_domain (domain TEXT PRIMARY KEY, token TEXT, status TEXT, intake TEXT, route_rule_id TEXT);
           CREATE TABLE alias_pool (domain TEXT PRIMARY KEY, created_at INTEGER NOT NULL);
           CREATE TABLE alias_stock (address TEXT PRIMARY KEY, route_rule_id TEXT NOT NULL, created_at INTEGER NOT NULL);
-          CREATE TABLE account (id TEXT PRIMARY KEY);`);
+          CREATE TABLE account (id TEXT PRIMARY KEY);
+          CREATE TABLE alias_retired (hash TEXT PRIMARY KEY, retired_at INTEGER NOT NULL);`);
   const prep = (q: string, args: unknown[] = []) => ({
     bind: (...a: unknown[]) => prep(q, a),
     all: async () => ({ results: s.prepare(q).all(...(args as never[])) }),

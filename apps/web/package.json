@@ -12,10 +12,12 @@
   },
   "dependencies": {
     "@cap/core": "*",
-    "jsqr": "^1.4.0"
+    "@worldcoin/minikit-js": "^2.0.3",
+    "jsqr": "^1.4.0",
+    "qrcode": "^1.5.4",
+    "viem": "^2.58.10"
   },
   "devDependencies": {
-    "esbuild": "^0.28.2",
-    "qrcode": "^1.5.4"
+    "esbuild": "^0.28.2"
   }
 }

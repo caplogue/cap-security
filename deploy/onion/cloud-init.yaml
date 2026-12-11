@@ -1,0 +1,32 @@
+#cloud-config
+# The onion relay (docs/onion.md): Debian 12, Tor from the Tor Project's repository (0.4.8+ for the
+# proof-of-work defence), Caddy from Debian. Nothing secret is in here: the hidden-service keys and
+# CAP_RELAY_KEY are copied on afterwards (docs/onion.md, "Setting up the relay").
+# Firewall (the provider's security group): no inbound port at all except SSH from the operator. The hidden
+# service needs only outbound connections.
+package_update: true
+package_upgrade: true
+packages: [apt-transport-https, gpg, curl, caddy, unattended-upgrades]
+write_files:
+  - path: /etc/apt/apt.conf.d/52unattended-tor
+    content: |
+      Unattended-Upgrade::Origins-Pattern { "origin=TorProject"; };
+  - path: /etc/systemd/system/caddy.service.d/relay.conf
+    content: |
+      [Service]
+      EnvironmentFile=/etc/caddy/relay.env
+      # Debian's unit runs "caddy run --environ", which prints every variable, CAP_RELAY_KEY included, to the journal
+      ExecStart=
+      ExecStart=/usr/bin/caddy run --config /etc/caddy/Caddyfile
+runcmd:
+  - curl -fsSL https://deb.torproject.org/torproject.org/A3C4F0F979CAA22CDBA8F512EE8CBC9E886DDD89.asc | gpg --dearmor -o /usr/share/keyrings/tor-archive-keyring.gpg
+  # the source goes in only after its key: written earlier, the first apt-get update fails and cloud-init ends in error
+  - echo 'deb [signed-by=/usr/share/keyrings/tor-archive-keyring.gpg] https://deb.torproject.org/torproject.org bookworm main' > /etc/apt/sources.list.d/tor.list
+  - apt-get update
+  - apt-get install -y tor deb.torproject.org-keyring
+  - systemctl stop tor caddy
+  - install -d -o debian-tor -g debian-tor -m 700 /var/lib/tor/cap-vault
+  - install -m 600 /dev/null /etc/caddy/relay.env
+  - systemctl daemon-reload
+  - systemctl enable tor caddy
+  # tor and caddy start once the operator has copied the keys, torrc and Caddyfile (docs/onion.md)

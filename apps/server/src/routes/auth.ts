@@ -5,13 +5,23 @@ import { type Hono } from "hono";
 import { ID_RE, toB64url, utf8 } from "@cap/core/encoding";
 import { SALT_BYTES } from "@cap/core/params";
 import { POLICY } from "../config.ts";
-import { MCP_SERVER_VERSION } from "../mcp.ts";
+import { CAP_VERSION } from "../version.ts";
 import { fakePrelogin, preloginAnswer } from "../prelogin.ts";
 import { authHash, b64Bytes, isBlob, normEmail, sha256Hex } from "../util.ts";
 import { claimTicketForSignup, ssoTicketOf } from "./sso.ts";
 import { scimAllows } from "./scim.ts";
 import { sendEmailLink, turnstileOk } from "../emailcheck.ts";
-import { type App, audit, type C, inviteCodeOf, ipOf, json, kdfOf, overLimit, parseKdf } from "../http.ts";
+import { type App, audit, type C, inviteCodeOf, ipOf, json, kdfOf, ONION_IP, overLimit, parseKdf, perIpKey } from "../http.ts";
+
+/**
+ * Sign-up asks for Turnstile (SIGNUP=open with the keys), except through the onion relay: the widget is
+ * registered for the vault's own host name, so on vault.<onion> it can never pass (SEC-003, Tor). There
+ * the shared `reg:onion` limit and the email check are the guard.
+ */
+const turnstileOn = (c: C) => {
+  const cfg = c.get("cfg");
+  return cfg.signup === "open" && !!cfg.turnstile && ipOf(c) !== ONION_IP;
+};
 
 /**
  * The personal vault of a just-inserted account: id = account id, key = its VK.
@@ -40,16 +50,16 @@ export function authRoutes(app: Hono<App>) {
       signup: cfg.signup,
       aliases: cfg.aliasDomain !== "",
       sso: { on: !!cfg.sso, required: !!cfg.sso?.required },
-      turnstile: cfg.signup === "open" && !!cfg.turnstile,
+      turnstile: turnstileOn(c),
       email_verify: cfg.verifyEmail,
-      version: MCP_SERVER_VERSION,
+      version: CAP_VERSION,
     });
   });
 
   app.post("/api/prelogin", async (c) => {
-    if (await overLimit(c, `pre:${ipOf(c)}`, POLICY.preloginMaxPerIp)) return c.json({ error: "too many requests" }, 429);
     const b = await json(c);
     const email = normEmail(b?.email);
+    if (await overLimit(c, await perIpKey(c, "pre", email ?? ""), POLICY.preloginMaxPerIp)) return c.json({ error: "too many requests" }, 429);
     if (!email) return c.json({ error: "invalid email" }, 400);
     // The fake answer is computed on every request so the work does not depend on
     // whether the account exists; unknown emails get it. See prelogin.ts.
@@ -67,14 +77,27 @@ export function authRoutes(app: Hono<App>) {
     if (cfg.signup === "closed") return c.json({ error: "signup is closed" }, 403);
     if (await overLimit(c, `reg:${ipOf(c)}`, POLICY.registerMaxPerIp)) return c.json({ error: "too many requests" }, 429);
     const b = await json(c);
-    // Open sign-up behind Turnstile: the token is checked before anything heavy.
-    if (cfg.signup === "open" && cfg.turnstile && !(await turnstileOk(cfg, b?.turnstile, ipOf(c)))) {
+    // SIGNUP=invite: a well-formed code is required before anything else is looked at.
+    // SIGNUP=open also takes an operator's invite (minted with ADMIN_TOKEN, one use, with a TTL) in place of
+    // Turnstile: it stands for the check, so it must be live before anything else is looked at. A code that
+    // is sent but not live is refused outright, never passed on to the Turnstile path.
+    const invite = cfg.signup === "invite" || (cfg.signup === "open" && b?.invite != null) ? inviteCodeOf(b?.invite) : null;
+    if ((cfg.signup === "invite" || cfg.signup === "open") && b?.invite != null && !invite) return c.json({ error: "invalid invite" }, 403);
+    if (cfg.signup === "invite" && !invite) return c.json({ error: "invalid invite" }, 403);
+    if (cfg.signup === "open" && invite) {
+      const live = await c.env.DB.prepare("SELECT 1 AS x FROM invite WHERE code_hash = ? AND used_at IS NULL AND (expires_at IS NULL OR expires_at > ?)")
+        .bind(await sha256Hex(utf8(invite)), Date.now())
+        .first();
+      if (!live) {
+        await audit(c, null, "register_invite_fail");
+        return c.json({ error: "invalid invite" }, 403);
+      }
+    }
+    // Open sign-up behind Turnstile (unless an operator's invite stands for it): checked before anything heavy.
+    if (!invite && turnstileOn(c) && !(await turnstileOk(cfg, b?.turnstile, ipOf(c)))) {
       await audit(c, null, "register_turnstile_fail");
       return c.json({ error: "turnstile failed" }, 403);
     }
-    // SIGNUP=invite: a well-formed code is required before anything else is looked at.
-    const invite = cfg.signup === "invite" ? inviteCodeOf(b?.invite) : null;
-    if (cfg.signup === "invite" && !invite) return c.json({ error: "invalid invite" }, 403);
     // SIGNUP=sso: the identity provider's ticket for this email, spent with the insert.
     const ticket = cfg.signup === "sso" ? ssoTicketOf(b?.sso_ticket) : null;
     if (cfg.signup === "sso" && !ticket) return c.json({ error: "sso required" }, 403);

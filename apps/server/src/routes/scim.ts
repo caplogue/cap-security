@@ -11,7 +11,7 @@ import { type Hono, type MiddlewareHandler } from "hono";
 import { newId, utf8 } from "@cap/core/encoding";
 import { POLICY } from "../config.ts";
 import { constantTimeEqual, normEmail, sha256Hex } from "../util.ts";
-import { type App, audit, type C, ipOf, isLimited, recordFailure } from "../http.ts";
+import { type App, audit, type C, ipOf, isLimited, recordFailure, withIpKey } from "../http.ts";
 
 const USER = "urn:ietf:params:scim:schemas:core:2.0:User";
 const LIST = "urn:ietf:params:scim:api:messages:2.0:ListResponse";
@@ -57,10 +57,7 @@ const requireScim: MiddlewareHandler<App> = async (c, next) => {
   if (!token) return c.json({ error: "not found" }, 404);
   const ip = ipOf(c);
   const now = Date.now();
-  const keys: [string, number][] = [
-    [`scim:${ip}`, POLICY.scimMaxPerIp],
-    [`ip:${ip}`, POLICY.loginMaxPerIp],
-  ];
+  const keys = withIpKey(ip, [`scim:${ip}`, POLICY.scimMaxPerIp]);
   if (await isLimited(c.env.DB, keys, now)) return scimError(c as C, 429, "too many attempts");
   const given = /^Bearer (\S{1,512})$/.exec(c.req.header("authorization") ?? "")?.[1] ?? "";
   if (!constantTimeEqual(await sha256Hex(utf8(given)), await sha256Hex(utf8(token)))) {

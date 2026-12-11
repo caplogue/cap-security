@@ -12,9 +12,11 @@ import { generateAliasLocal } from "@cap/core/alias";
 import { classifySenders } from "@cap/core/leak";
 import { insertAlias, listAliases, vaultHealth } from "./aliases.ts";
 import type { RoutingConfig } from "./routing.ts";
+import { CAP_VERSION } from "./version.ts";
 
 export const MCP_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"] as const;
-export const MCP_SERVER_VERSION = "0.15.0";
+/** serverInfo.version: the released version (src/version.ts). */
+export const MCP_SERVER_VERSION = CAP_VERSION;
 /** Remote MCP tokens: a fixed prefix (easy to spot in a leaked file) + 256 bits base64url. */
 export const MCP_TOKEN_RE = /^capmcp_[A-Za-z0-9_-]{43}$/;
 

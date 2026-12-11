@@ -5,7 +5,7 @@ import { navOn } from "./shell.ts";
 import { ApiError, type AttachmentRef, canGenerateSshKey, cardExpiryError, describeSshPrivateKey, generateSshKey, looksLikePrivateKey, parseSshPublicKey, sshFingerprint, generatePassword, ITEM_KINDS, type ItemBody, itemKey, type ItemKind, itemKind, KIND_FIELDS, luhnValid, newId, parseEnvText, parseTotp, passwordHistory, type PlanInfo, cleanFolder, folderNames, folderOf, totpUri, type VaultItem, withoutPasswordHistory, withPasswordHistory, siteOf } from "@cap/core";
 import { GENERATE_LENGTH } from "../config.ts";
 import { busy, download, errorBox, explain, field, h, isMasked, NO_FILL, secretInput, setMasked, show } from "./dom.ts";
-import { client, items } from "./state.ts";
+import { client, items, state } from "./state.ts";
 import { guarded, refresh } from "./install.ts";
 import { header, renderList } from "./screens.ts";
 import { copy } from "./pwcheck.ts";
@@ -109,6 +109,13 @@ function attachmentsEditor(
   });
 
   draw();
+  // A plan without files (a free account where plans are sold): no attachments section at all,
+  // unless the item already holds files (they stay readable). The last plan seen decides until
+  // the server answers, so nothing paid flashes up.
+  if (!state.can.files) {
+    add.hidden = true;
+    box.hidden = !refs.length;
+  }
   // the offline copy has no network: no new files
   if (client.isOffline) {
     add.hidden = true;
@@ -119,16 +126,10 @@ function attachmentsEditor(
     .then((p) => {
       info = p;
       // The server has no file storage: no attachments at all.
-      if (!p.attachments) {
-        box.hidden = !refs.length;
-        add.hidden = true;
-      } else {
-        const blocked = edition.attachBlocked(p);
-        if (blocked) {
-          add.hidden = true;
-          box.append(h("p", { class: "notice", "data-testid": "attach-upgrade" }, blocked));
-        }
-      }
+      // A plan without files: the same, and nothing is offered in its place.
+      const none = !p.attachments || (p.cloud && p.limits.attachments === 0);
+      box.hidden = none && !refs.length;
+      add.hidden = none;
       draw();
     })
     .catch(() => {});
@@ -219,7 +220,8 @@ export function renderEdit(it: VaultItem | null, newKind: ItemKind = "login", ke
   // The email to sign up with: a new alias for this site (only while the item has none).
   let alias: { address: string; nonce: string | null } | null = null;
   const genMail = h("button", { type: "button", class: "ghost", "data-testid": "alias-generate" }, "Generate email");
-  genMail.hidden = !!b.alias;
+  // Aliases are a paid feature where plans are sold: a plan without them shows no button.
+  genMail.hidden = !!b.alias || !state.can.aliases;
   genMail.addEventListener("click", async () => {
     err.set("");
     const raw = url.value.trim();

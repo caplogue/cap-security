@@ -45,7 +45,7 @@ const port = 22000 + Math.floor(Math.random() * 2000);
 const child = spawn(
   process.execPath,
   [wrangler, "dev", "--local", "--port", String(port), "--ip", "127.0.0.1", "--persist-to", persist,
-    ...["EMAIL_VERIFY", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY"].flatMap((k) => ["--var", `${k}:`]), "--var", `PEPPER:${randomBytes(32).toString("hex")}`, "--var", "SIGNUP:open",
+    ...["EMAIL_VERIFY", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY", "ONION_ORIGIN"].flatMap((k) => ["--var", `${k}:`]), "--var", `PEPPER:${randomBytes(32).toString("hex")}`, "--var", "SIGNUP:open",
     "--var", "ALIAS_DOMAIN:alias.example.com", "--var", `PUBLIC_ORIGIN:http://localhost:${port}`, "--show-interactive-dev-session=false"],
   { cwd: serverDir, env, stdio: ["ignore", "pipe", "pipe"] },
 );
@@ -162,12 +162,17 @@ try {
     await page.getByRole("button", { name: "New item" }).waitFor();
     const lt = await page.getByTestId("items").textContent();
     ok(lt.includes("Secure note") && !lt.includes("hunter2"), `${width} note: list hides the text`);
-    await page.getByRole("button", { name: "Sharing" }).click();
-    await page.getByRole("heading", { name: "Sharing" }).waitFor();
+    // Sharing sits in the account menu and Security is a menu group: open their screens by path
+    const visit = (path) =>
+      page.evaluate((p) => {
+        history.pushState(null, "", p);
+        dispatchEvent(new PopStateEvent("popstate"));
+      }, path);
+    await visit("/sharing");
+    await page.getByRole("heading", { name: "Your contact code" }).first().waitFor();
     await screen(page, "sharing", width);
-    await page.getByRole("button", { name: "Back" }).first().click();
-    await page.getByRole("button", { name: "Security" }).click();
-    await page.getByRole("heading", { name: "Security", exact: true }).waitFor();
+    await visit("/security");
+    await page.locator("[data-testid^='security-']").first().waitFor();
     await page.waitForTimeout(1500);
     await screen(page, "security", width);
     await page.getByRole("button", { name: "Lock" }).first().click();

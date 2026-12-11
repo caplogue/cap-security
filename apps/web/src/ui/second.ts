@@ -1,0 +1,277 @@
+// ---------- the second step: authenticator app (TOTP) and backup codes ----------
+// - codeStep: during sign-in, when the account takes a code (app or backup code), or has a key this
+//   browser cannot use. Shows what the account has: touch the key, type the app's code, or a backup code.
+// - approveByCode: the same code box on the approve page (/#approve=<id>) for the CLI and the extension.
+// - secondStepPage: Security › Second step. Everything at a glance (keys, app, backup codes left),
+//   setting the app up (secret + link for the app, then its first code), removing it, new backup
+//   codes. All of these ask for the master password again, except confirming the app's first code.
+
+import { ApiError, type SecondFactorHandler, type SecondKind } from "@cap/core";
+import { passkeysAvailable, touchSecurityKey } from "../webauthn.ts";
+import { busy, errorBox, explain, field, h, show } from "./dom.ts";
+import { client, state } from "./state.ts";
+import { guarded } from "./install.ts";
+import { header, renderAuth } from "./screens.ts";
+import { securityKeysSection } from "./seckeys.ts";
+
+type Step = Parameters<SecondFactorHandler>[0];
+type Answer = Awaited<ReturnType<SecondFactorHandler>>;
+
+export function codeError(e: unknown): string {
+  if (e instanceof ApiError && e.status === 401) return "That code is not right. Try the newest code from the app.";
+  if (e instanceof ApiError && e.status === 429) return "Too many attempts. Wait 15 minutes and try again.";
+  if (e instanceof ApiError && e.message.endsWith("challenge expired")) return "This sign-in has expired. Start signing in again.";
+  if (e instanceof ApiError && e.message.endsWith("wrong code")) return "That code is not right. Check the time on your phone and try the newest code.";
+  if (e instanceof ApiError && e.message.endsWith("setup expired")) return "Setting up took too long. Start again.";
+  if (e instanceof ApiError && e.status === 403) return "Wrong master password.";
+  return explain(e);
+}
+
+/** A form with one code box. kind switches between the app's 6 digits and a backup code. */
+function codeForm(kinds: SecondKind[], submitCode: (kind: "totp" | "backup", code: string) => Promise<void>) {
+  const err = errorBox();
+  let kind: "totp" | "backup" = kinds.includes("totp") ? "totp" : "backup";
+  const input = h("input", { type: "text", name: "second-code", autocomplete: "one-time-code", inputmode: "numeric", maxlength: "6", spellcheck: "false", translate: "no" });
+  const label = h("span", {});
+  const go = h("button", { type: "submit", class: "primary" }, "Continue");
+  const swap = h("button", { type: "button", class: "ghost" });
+  const set = (k: "totp" | "backup") => {
+    kind = k;
+    input.value = "";
+    input.setAttribute("inputmode", k === "totp" ? "numeric" : "text");
+    input.setAttribute("maxlength", k === "totp" ? "6" : "11");
+    input.setAttribute("autocomplete", k === "totp" ? "one-time-code" : "off");
+    label.textContent = k === "totp" ? "6-digit code from your authenticator app" : "Backup code";
+    swap.textContent = k === "totp" ? "Use a backup code" : "Use the authenticator app";
+    swap.hidden = !(kinds.includes("totp") && kinds.includes("backup"));
+  };
+  set(kind);
+  swap.addEventListener("click", () => {
+    set(kind === "totp" ? "backup" : "totp");
+    err.set("");
+    input.focus();
+  });
+  const form = h(
+    "form",
+    {
+      "data-testid": "second-code",
+      onsubmit: async (e: Event) => {
+        e.preventDefault();
+        err.set("");
+        const v = input.value.trim();
+        if (!v) return err.set(kind === "totp" ? "Enter the 6-digit code." : "Enter a backup code.");
+        const done = busy(go, "Checking…");
+        try {
+          await submitCode(kind, v);
+        } catch (e2) {
+          done();
+          input.value = "";
+          err.set(codeError(e2));
+          input.focus();
+        }
+      },
+    },
+    h("label", { class: "field" }, label, h("div", { class: "row" }, input)),
+    err,
+    go,
+    swap,
+  );
+  return { form, input };
+}
+
+/**
+ * Sign-in: the account asks for a second step that is not just "touch the key in this browser".
+ * Resolves with the session once one of them passed; Cancel goes back to the sign-in screen.
+ */
+export function codeStep(step: Step, elsewhere: SecondFactorHandler): Promise<Answer> {
+  return new Promise<Answer>((resolve, reject) => {
+    const hasKey = step.kinds.includes("security_key");
+    const codes = step.kinds.filter((k): k is "totp" | "backup" => k === "totp" || k === "backup");
+    const keyErr = errorBox();
+    const key = hasKey && passkeysAvailable() ? h("button", { type: "button", class: "primary full" }, "Touch my security key") : null;
+    key?.addEventListener("click", async () => {
+      keyErr.set("");
+      const done = busy(key, "Waiting for security key…");
+      try {
+        resolve(await step.finish(await touchSecurityKey(step.options)));
+      } catch (e) {
+        done();
+        keyErr.set(codeError(e));
+      }
+    });
+    const other = hasKey && !passkeysAvailable() ? h("button", { type: "button", class: "ghost full" }, "Approve on another device") : null;
+    other?.addEventListener("click", () => elsewhere(step).then(resolve, reject));
+    const cf = codes.length
+      ? codeForm(codes, async (kind, code) => {
+          resolve(await step.finishCode(kind, code));
+        })
+      : null;
+    const cancel = h("button", { type: "button", class: "ghost full" }, "Cancel");
+    cancel.addEventListener("click", () => {
+      renderAuth("signin");
+      reject(new Error("cancelled"));
+    });
+    show(
+      header(),
+      h(
+        "section",
+        { class: "card", "data-testid": "second-step" },
+        h("h1", {}, "Second step"),
+        h("p", {}, "Your master password was right. Your account also asks for a second step."),
+        key,
+        key ? keyErr : null,
+        other,
+        cf && hasKey ? h("p", { class: "muted" }, "Or:") : null,
+        cf?.form ?? null,
+        cancel,
+      ),
+    );
+    if (!key) cf?.input.focus();
+  });
+}
+
+/** The approve page (/#approve=<id>): approve with a code instead of the key. */
+export function approveByCode(kinds: SecondKind[], approve: (kind: "totp" | "backup", code: string) => Promise<void>): HTMLElement | null {
+  const codes = kinds.filter((k): k is "totp" | "backup" => k === "totp" || k === "backup");
+  return codes.length ? codeForm(codes, approve).form : null;
+}
+
+function codesBox(codes: string[]): HTMLElement {
+  const text = codes.join("\n");
+  const copy = h("button", { type: "button", class: "ghost" }, "Copy");
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      copy.textContent = "Copied";
+    } catch {
+      /* the codes are on screen */
+    }
+  });
+  return h(
+    "div",
+    { class: "section", "data-testid": "backup-codes" },
+    h("p", { class: "notice" }, "Your backup codes. Write them down or keep them somewhere safe now: they are shown only this once. Each works once, in place of the authenticator app or a security key."),
+    h("pre", { class: "codes", translate: "no" }, text),
+    copy,
+  );
+}
+
+export function secondStepPage(): { el: HTMLElement; load(): Promise<void> } {
+  const keys = securityKeysSection();
+  const err = errorBox();
+  const status = h("ul", { class: "facts", "data-testid": "second-status" });
+  const app = h("div", { class: "section", "data-testid": "totp-section" });
+  const backup = h("div", { class: "section" });
+  const shown = h("div", {});
+  const master = h("input", { type: "password", name: "second-master", autocomplete: "current-password" });
+
+  const needMaster = () => {
+    if (master.value) return true;
+    err.set("Enter your master password first.");
+    master.focus();
+    return false;
+  };
+
+  const load = async () => {
+    await keys.load();
+    const s = await guarded(() => client.secondFactors());
+    if (!s) return;
+    status.replaceChildren(
+      ...(s.security_keys || s.totp
+        ? [
+            h("li", {}, `Security keys: ${s.security_keys}`),
+            h("li", {}, s.totp ? "Authenticator app: on" : "Authenticator app: off"),
+            h("li", {}, `Backup codes left: ${s.backup_codes}`),
+          ]
+        : [h("li", {}, "Off. Signing in needs only the master password.")]),
+    );
+    // the authenticator app
+    if (s.totp) {
+      const off = h("button", { type: "button", class: "danger" }, "Turn off the authenticator app");
+      off.addEventListener("click", async () => {
+        err.set("");
+        if (!needMaster()) return;
+        if (!confirm("Turn off the authenticator app? Signing in will no longer ask for its code.")) return;
+        try {
+          await client.removeTotp(state.email, master.value);
+          master.value = "";
+          shown.replaceChildren();
+          await load();
+        } catch (e) {
+          err.set(codeError(e));
+        }
+      });
+      app.replaceChildren(
+        h("h2", {}, "Authenticator app"),
+        h("p", {}, s.totp_at ? `On since ${new Date(s.totp_at).toLocaleDateString()}` : "Authenticator app: on"),
+        off,
+      );
+    } else {
+      const start = h("button", { type: "button", class: "primary" }, "Set up an authenticator app");
+      start.addEventListener("click", async () => {
+        err.set("");
+        if (!needMaster()) return;
+        const done = busy(start, "Preparing…");
+        try {
+          const setup = await client.setupTotp(state.email, master.value);
+          master.value = "";
+          done();
+          const cf = codeForm(["totp"], async (_k, code) => {
+            const codes = await client.enableTotp(code);
+            shown.replaceChildren(codesBox(codes));
+            await load();
+          });
+          app.replaceChildren(
+            h("h2", {}, "Authenticator app"),
+            h("p", {}, "1. Add this key to an authenticator app (Google Authenticator, Microsoft Authenticator, 1Password, Aegis …). On a phone, the link opens the app."),
+            h("p", { class: "secret", translate: "no", "data-testid": "totp-secret" }, setup.secret.replace(/(.{4})/g, "$1 ").trim()),
+            h("p", {}, h("a", { href: setup.otpauth, rel: "noopener" }, "Open in the authenticator app")),
+            h("p", {}, "2. Enter the 6-digit code the app shows. The app is turned on, and you get 10 backup codes."),
+            cf.form,
+          );
+          cf.input.focus();
+        } catch (e) {
+          done();
+          err.set(codeError(e));
+        }
+      });
+      app.replaceChildren(
+        h("h2", {}, "Authenticator app"),
+        h("p", { class: "muted" }, "A 6-digit code from an app on your phone as the second step, in place of a security key or next to it."),
+        start,
+      );
+    }
+    // backup codes
+    const renew = h("button", { type: "button", class: "ghost" }, "New backup codes");
+    renew.addEventListener("click", async () => {
+      err.set("");
+      if (!needMaster()) return;
+      if (!confirm("Make 10 new backup codes? The old ones stop working.")) return;
+      try {
+        const codes = await client.newBackupCodes(state.email, master.value);
+        master.value = "";
+        shown.replaceChildren(codesBox(codes));
+        await load();
+      } catch (e) {
+        err.set(codeError(e));
+      }
+    });
+    backup.replaceChildren(
+      h("h2", {}, "Backup codes"),
+      h("p", { class: "muted" }, "Use one when your phone or security key is out of reach. Each code works once."),
+      h("p", {}, `Backup codes left: ${s.backup_codes}`),
+      s.security_keys || s.totp ? renew : h("p", { class: "muted" }, "Turn on a security key or the authenticator app first."),
+    );
+  };
+
+  const el = h(
+    "div",
+    {},
+    h("div", { class: "section" }, status, field("Master password", master), h("p", { class: "muted" }, "Asked again to turn a second step on or off and for new backup codes."), err),
+    shown,
+    app,
+    backup,
+    keys.el,
+  );
+  return { el, load };
+}

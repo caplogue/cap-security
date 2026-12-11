@@ -40,7 +40,7 @@ const port = 22000 + Math.floor(Math.random() * 2000);
 const child = spawn(
   process.execPath,
   [wrangler, "dev", "--local", "--port", String(port), "--ip", "127.0.0.1", "--persist-to", persist,
-    ...["EMAIL_VERIFY", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY"].flatMap((k) => ["--var", `${k}:`]), "--var", `PEPPER:${randomBytes(32).toString("hex")}`, "--var", "SIGNUP:open", "--var", `PUBLIC_ORIGIN:http://localhost:${port}`,
+    ...["EMAIL_VERIFY", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY", "ONION_ORIGIN"].flatMap((k) => ["--var", `${k}:`]), "--var", `PEPPER:${randomBytes(32).toString("hex")}`, "--var", "SIGNUP:open", "--var", `PUBLIC_ORIGIN:http://localhost:${port}`,
     "--show-interactive-dev-session=false"],
   { cwd: serverDir, env, stdio: ["ignore", "pipe", "pipe"] },
 );
@@ -121,6 +121,8 @@ ${out}`);
   const prefs = await report();
   ok(String(prefs.title).includes("CAP SECURITY"), `the window is titled CAP SECURITY (${prefs.title})`);
   ok(prefs.sandbox === true && prefs.contextIsolation === true && prefs.nodeIntegration === false, "the window is sandboxed with no Node.js");
+  // screen capture by other apps is blocked (Windows and macOS; Linux has no such switch)
+  if (process.platform !== "linux") ok(prefs.contentProtected === true, "other apps cannot capture the window (content protection)");
   ok((await page.evaluate(() => typeof globalThis.require + typeof globalThis.process)) === "undefinedundefined", "the page has no require and no process");
   ok(!(await page.evaluate(async () => (await navigator.serviceWorker?.getRegistrations())?.length ?? 0)), "no service worker runs in the app");
   ok(await page.evaluate(() => document.documentElement.classList.contains("desktop")), "the page knows it is in the desktop app (html.desktop)");
@@ -201,10 +203,18 @@ ${out}`);
     options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, hasPrf: true, automaticPresenceSimulation: true },
   });
   ok(await page.evaluate(() => PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()), "the app can use the computer's own authenticator (Windows Hello)");
-  await page.getByRole("button", { name: "Security" }).click();
+  // Security is a folding group in the side menu (Security › Passkeys), as in apps/web/test/e2e.mjs go()
+  if (await page.locator("#navtg").isVisible()) await page.locator("#navtg").click();
+  const fold = page.locator("aside.side details.fold").filter({ has: page.locator("summary .lb", { hasText: /^Security$/ }) });
+  if (!(await fold.evaluate((d) => d.open))) await fold.locator("summary").click();
+  await fold.getByRole("link", { name: "Passkeys", exact: true }).click();
   await page.getByRole("button", { name: "Add a passkey" }).click();
   await page.getByTestId("passkeys").getByText("Passkey added").waitFor({ timeout: 30_000 });
   ok(true, "a passkey with PRF is added from inside the app");
+  // back to the items: a lock reload keeps the page it was on (#494172b)
+  if (await page.locator("#navtg").isVisible()) await page.locator("#navtg").click();
+  await page.locator("aside.side").getByRole("link", { name: "Items", exact: true }).click();
+  await page.getByTestId("items").getByText("Desktop Bank").waitFor();
   send("lock");
   const helloBtn = page.getByRole("button", { name: process.platform === "darwin" ? "Sign in with Touch ID" : process.platform === "win32" ? "Sign in with Windows Hello" : "Sign in with a passkey" });
   await helloBtn.waitFor({ timeout: 20_000 });

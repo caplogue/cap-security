@@ -1,6 +1,6 @@
 // /.well-known/security.txt (RFC 9116, src/routes/web.ts). Only when SECURITY_CONTACT is set.
 import { describe, expect, inject, it } from "vitest";
-import { SECURITY_TXT_DAYS, securityTxt } from "../src/routes/web.ts";
+import { pgpKey, SECURITY_TXT_DAYS, securityTxt } from "../src/routes/web.ts";
 
 describe("security.txt", () => {
   const now = Date.UTC(2026, 11, 2, 15, 30);
@@ -47,5 +47,25 @@ describe("security.txt", () => {
     const old = await fetch(`${base}/security.txt`, { redirect: "manual" });
     expect(old.status).toBe(301);
     expect(old.headers.get("location")).toBe("/.well-known/security.txt");
+  });
+});
+
+describe("Encryption (audit T-27)", () => {
+  const base = { SECURITY_CONTACT: "mailto:security@example.test" };
+  it("adds the Encryption line only for an https:// key URL", () => {
+    const t = securityTxt({ ...base, SECURITY_ENCRYPTION: "https://vault.example.test/.well-known/pgp-key.txt" }, "https://a.test/", "", 0)!;
+    expect(t).toContain("\nEncryption: https://vault.example.test/.well-known/pgp-key.txt\n");
+    expect(securityTxt({ ...base, SECURITY_ENCRYPTION: "" }, "https://a.test/", "", 0)).not.toContain("Encryption:");
+    expect(securityTxt({ ...base, SECURITY_ENCRYPTION: "http://a.test/k" }, "https://a.test/", "", 0)).not.toContain("Encryption:");
+    expect(securityTxt({ ...base, SECURITY_ENCRYPTION: "https://a.test/k\nContact: x" }, "https://a.test/", "", 0)).not.toContain("Encryption:");
+  });
+
+  it("serves only an armored public key", () => {
+    const key = "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nmDMEabc\n=xyz\n-----END PGP PUBLIC KEY BLOCK-----";
+    expect(pgpKey({ SECURITY_PGP_KEY: key })).toBe(key + "\n");
+    expect(pgpKey({})).toBeNull();
+    expect(pgpKey({ SECURITY_PGP_KEY: key.replaceAll("PUBLIC", "PRIVATE") })).toBeNull();
+    expect(pgpKey({ SECURITY_PGP_KEY: key + "\n" + key })).toBeNull();
+    expect(pgpKey({ SECURITY_PGP_KEY: "<script>" })).toBeNull();
   });
 });

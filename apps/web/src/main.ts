@@ -1,7 +1,8 @@
 // CAP SECURITY web vault. All crypto happens here, in the browser, through
 // packages/core. The server only ever receives ciphertext, AK and the session
-// token. Keys and decrypted items live in memory only (never in storage) and
-// are dropped on lock. The opt-in offline copy (v0.17, src/offline.ts) keeps
+// token. Keys and decrypted items live in memory and are dropped on lock. In a
+// browser tab, a reload within the 15-minute window reopens the vault from a
+// session sealed in this tab under a non-extractable key (src/ui/keepopen.ts). The opt-in offline copy (v0.17, src/offline.ts) keeps
 // ciphertext only, as the server holds it.
 // The screens are in src/ui/, one file per part; this file starts the app.
 
@@ -11,8 +12,9 @@ import { loadSnapshot } from "./offline.ts";
 import { client, linkInvite, ssoReturn, state } from "./ui/state.ts";
 import { lockTimer, lockVault } from "./ui/autolock.ts";
 import { renderOffline } from "./ui/offline.ts";
-import { registerServiceWorker } from "./ui/install.ts";
-import { renderAuth, renderSsoCode } from "./ui/screens.ts";
+import { afterUnlock, registerServiceWorker } from "./ui/install.ts";
+import { forgetKept, keepAllowed, restoreKept } from "./ui/keepopen.ts";
+import { renderAuth, renderSsoCode, resume } from "./ui/screens.ts";
 import { renderApprove } from "./ui/seckeys.ts";
 import { copy } from "./ui/pwcheck.ts";
 import { cryptoReady, renderUnsupported } from "./ui/unsupported.ts";
@@ -36,9 +38,14 @@ if (bar) document.body.prepend(bar);
 startI18n();
 
 addEventListener("pagehide", () => client.lock());
-// A page restored from the back/forward cache still has decrypted text in its DOM: replace it with the lock screen.
+// A page restored from the back/forward cache still has decrypted text in its DOM: load the page
+// again (it reopens from the session kept in this tab while within the 15 minutes), or lock it.
 addEventListener("pageshow", (e) => {
-  if (e.persisted && lockTimer !== undefined) lockVault();
+  if (!e.persisted || lockTimer === undefined) return;
+  if (keepAllowed()) {
+    document.getElementById("app")?.replaceChildren();
+    location.reload();
+  } else lockVault();
 });
 
 registerServiceWorker();
@@ -72,6 +79,16 @@ fetch("/api/health")
         return renderAuth("signin", "Your company account was confirmed. Enter your master password to unlock. New here? Create your account below.");
       } catch {
         return renderAuth("signin", SSO_ERRORS.expired!);
+      }
+    }
+    // reloaded within 15 minutes of the last activity: the vault opens again without signing in
+    if (reachable && !linkInvite && (await restoreKept())) {
+      try {
+        await afterUnlock();
+        return resume();
+      } catch {
+        client.token = null;
+        await forgetKept();
       }
     }
     renderAuth(linkInvite && state.signup !== "closed" ? "register" : "signin");

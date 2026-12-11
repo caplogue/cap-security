@@ -402,7 +402,6 @@
     "This sign-in request has expired or was already used. Start signing in again.": "このログインの求めは期限が切れたか、もう使われています。もう一度ログインしてください。",
     "Touch my security key": "セキュリティキーにタッチする",
     "Sign-in approved": "ログインを承認しました",
-    "Go back to the command line or the browser extension: it finishes signing in by itself.": "コマンドラインかブラウザ拡張に戻ってください。ログインはそちらで自動で終わります。",
     "Someone entered your master password and is waiting for your security key. Approve only if it is you.": "マスターパスワードが入力され、セキュリティキーを待っています。ご自身の操作のときだけ承認してください。",
     "Device": "端末",
     "Started": "始めた時刻",
@@ -640,10 +639,164 @@
     "Purchases restored.": "購入を復元しました。",
     "Privacy": "プライバシー",
     "Terms of use": "利用規約",
+    "Terms": "利用規約",
+    "Commercial transactions notice": "特定商取引法に基づく表記",
+    "Apple's terms of use": "Apple の利用規約",
     "bad answer from the app": "アプリから正しい返事がありませんでした。",
-    "the store did not answer": "ストアから返事がありませんでした。"
+    "the store did not answer": "ストアから返事がありませんでした。",
+    "Pay with bitcoin (prepaid)": "ビットコインで払う（前払い）",
+    "Pay one month or one year ahead. Nothing renews by itself: pay again before it ends.": "1 か月分か 1 年分を前払いします。自動では更新されません。終わる前にもう一度お支払いください。",
+    "Testnet — test coins only.": "テストネット（テスト用のコインだけ）。",
+    "1 month": "1 か月",
+    "1 year": "1 年",
+    "Making the invoice…": "請求を作っています…",
+    "Period paid in bitcoin": "ビットコインで払う期間",
+    "The price in bitcoin is fixed for 30 minutes at the current rate.": "ビットコインでの金額は、いまの相場で 30 分間固定されます。",
+    "Your plan is being extended…": "プランを延長しています…",
+    "Your plan has been extended.": "プランを延長しました。",
+    "Done": "閉じる",
+    "Bitcoin arrived after this invoice expired. We will contact you about a refund or adding it by hand.": "この請求の期限が過ぎてからビットコインが届きました。返金か手作業での反映について、運営からご連絡します。",
+    "This invoice has expired. Do not send to its address any more; make a new one.": "この請求は期限切れです。このアドレスにはもう送らず、新しい請求を作ってください。",
+    "New invoice": "新しい請求",
+    "Copy address": "アドレスをコピー",
+    "Copy amount": "金額をコピー",
+    "Send exactly": "ちょうど",
+    "to:": "を次のアドレスへ送ってください：",
+    "Open in wallet": "ウォレットで開く",
+    "Payment seen — waiting for one confirmation (about 10 minutes, sometimes longer).": "入金を確認しました。1 承認を待っています（10 分ほど、長いときはもっとかかります）。",
+    "Renew automatically with a card": "カードで自動更新にする",
+    "Pay with Monero (prepaid)": "モネロで払う（前払い）",
+    "Test network — test coins only.": "テスト用のネットワーク（テスト用のコインだけ）。",
+    "Period paid in Monero": "モネロで払う期間",
+    "The price in Monero is fixed for 30 minutes at the current rate.": "モネロでの金額は、いまの相場で 30 分間固定されます。",
+    "Monero arrived after this invoice expired. We will contact you about a refund or adding it by hand.": "この請求の期限が過ぎてからモネロが届きました。返金か手作業での反映について、運営からご連絡します。",
+    "Payment seen — waiting for 10 confirmations (about 20 minutes).": "入金を確認しました。10 承認を待っています（20 分ほど）。",
+    "Pay with Zcash (prepaid)": "ジーキャッシュで払う（前払い）",
+    "Period paid in Zcash": "ジーキャッシュで払う期間",
+    "The price in Zcash is fixed for 30 minutes at the current rate.": "ジーキャッシュでの金額は、いまの相場で 30 分間固定されます。",
+    "Zcash arrived after this invoice expired. We will contact you about a refund or adding it by hand.": "この請求の期限が過ぎてからジーキャッシュが届きました。返金か手作業での反映について、運営からご連絡します。",
+    "Payment seen — waiting for 10 confirmations (about 15 minutes).": "入金を確認しました。10 承認を待っています（15 分ほど）。",
+    "Pay with ether (prepaid)": "イーサリアムで払う（前払い）",
+    "Period paid in ether": "イーサリアムで払う期間",
+    "The price in ether is fixed for 30 minutes at the current rate. Ethereum mainnet only. Send the exact amount (its last digits tell us it is yours) from an ordinary wallet address, not from an exchange or a smart-contract wallet.": "イーサでの金額は、いまの相場で 30 分間固定されます。イーサリアムのメインネットだけです。取引所やスマートコントラクトのウォレットではなく、ふつうのウォレットのアドレスから、ちょうどの金額を送ってください（末尾の端数でお客様の支払いと分かります）。",
+    "Ether arrived after this invoice expired. We will contact you about a refund or adding it by hand.": "この請求の期限が過ぎてからイーサが届きました。返金か手作業での反映について、運営からご連絡します。",
+    "Payment seen — waiting for 12 confirmations (about 3 minutes).": "入金を確認しました。12 承認を待っています（3 分ほど）。",
+    "Address type": "アドレスの種類",
+    "Shielded (unified address)": "シールド（統合アドレス）",
+    "Transparent address": "透明アドレス",
+    "Use the transparent address only if your wallet cannot send to the shielded one: a transparent payment is visible on the blockchain.": "透明アドレスは、ウォレットがシールドのアドレスへ送れないときだけ使ってください。透明アドレスへの送金はブロックチェーン上で誰でも見られます。",
+    "QR code": "QR コード",
+    "The payment is waiting for its first confirmation. If it does not go through, this period is taken back and we will email you.": "お支払いは最初の承認を待っています。取引が確定しなかった場合は、この期間を取り消してメールでお知らせします。",
+    "This browser cannot use passkeys or security keys (Tor Browser turns them off). Sign in with your master password. If your account also asks for a security key, you get a link to approve the sign-in on another device.": "このブラウザではパスキーとセキュリティキーを使えません（Tor Browser は最初から切っています）。マスターパスワードでログインしてください。アカウントにセキュリティキーを登録している場合は、別の端末でログインを承認するリンクが出ます。",
+    "Approve link": "承認のリンク",
+    "Copy link": "リンクをコピー",
+    "Approve on another device": "別の端末で承認してください",
+    "Your account asks for its security key, and this browser cannot use one (Tor Browser turns security keys off).": "このアカウントはセキュリティキーを求めていますが、このブラウザではセキュリティキーを使えません（Tor Browser は最初から切っています）。",
+    "Open this link on a phone or computer where your security key works, and touch the key there. This page then finishes signing in by itself.": "セキュリティキーが使えるスマホかパソコンでこのリンクを開き、そこでキーに触れてください。承認されると、このページのログインは自動で終わります。",
+    "Waiting for approval…": "承認を待っています…",
+    "Go back to where you started signing in (the command line, the browser extension or the other browser): it finishes by itself.": "ログインを始めた所（コマンドライン・ブラウザ拡張・もう一方のブラウザ）に戻ってください。ログインは自動で終わります。",
+    "Email aliases: not included": "別名メール：含まれません",
+    "Free plan": "無料プラン",
+    "Use email aliases (upgrade to Premium)": "別名メール機能を利用する（プレミアムにアップグレード）",
+    "Keep your documents here too (upgrade to Premium)": "書類も合わせて管理する（プレミアムプランにアップグレード）",
+    "Pay now instead": "いま支払って始める",
+    "Your plan": "ご利用中のプラン",
+    "Everything in the free plan, plus the tools that keep your identity and your papers safe.": "無料プランのすべてに加えて、あなたの身元と大事な書類を守る機能が使えます。",
+    "A different email address for every site you sign up to, made with one press in the item. Mail to it reaches your own inbox.": "登録するサイトごとに別のメールアドレスを、アイテムの中からワンタップで作れます。届いたメールはいつもの受信箱に届きます。",
+    "When a site leaks or sells your address, you see which one did it. Turn that alias off and the spam stops, without changing your real address.": "アドレスが漏れたり売られたりしたとき、どのサイトからかがわかります。その別名を止めれば、本当のアドレスを変えずに迷惑メールが止まります。",
+    "Documents and files": "書類とファイル",
+    "Your own domain": "自分のドメイン",
+    "Sharing with more people": "より多くの人との共有",
+    "What Premium adds": "プレミアムでできること",
+    "Premium": "プレミアム",
+    "Pay with WLD in World App (prepaid)": "World App の WLD で払う（前払い）",
+    "Period paid in WLD": "WLD で払う期間",
+    "The price in WLD is fixed for 30 minutes at the current rate. You pay inside World App.": "WLD の金額はいまの相場で 30 分間固定です。支払いは World App の中で行います。",
+    "The WLD payment arrived after this invoice expired. We will contact you about a refund or adding it by hand.": "WLD の支払いがこの請求の期限の後に届きました。返金か手での反映について、こちらからご連絡します。",
+    "Payment sent — waiting for World App to confirm it (usually under a minute).": "支払いが送られました。World App での確定を待っています（ふつうは 1 分以内）。",
+    "Open in World App": "World App で開く",
+    "Amount:": "金額：",
+    "On a computer, scan this with your phone's camera to open it in World App:": "パソコンでは、スマホのカメラでこれを読み取ると World App で開きます：",
+    "Someone entered your master password and is waiting for the second step. Approve only if it is you.": "誰かがあなたのマスターパスワードを入力し、2 段階目を待っています。ご本人の場合だけ承認してください。",
+    "Or:": "または：",
+    "That code is not right. Try the newest code from the app.": "コードが違います。アプリのいちばん新しいコードを入れてください。",
+    "This sign-in has expired. Start signing in again.": "このサインインは期限が切れました。はじめからサインインし直してください。",
+    "That code is not right. Check the time on your phone and try the newest code.": "コードが違います。スマホの時刻を確かめ、いちばん新しいコードを入れてください。",
+    "Setting up took too long. Start again.": "設定に時間がかかりすぎました。はじめからやり直してください。",
+    "6-digit code from your authenticator app": "認証アプリの 6 桁のコード",
+    "Backup code": "2 段階目の回復用コード",
+    "Use a backup code": "回復用コードを使う",
+    "Use the authenticator app": "認証アプリを使う",
+    "Enter the 6-digit code.": "6 桁のコードを入れてください。",
+    "Enter a backup code.": "回復用コードを入れてください。",
+    "Second step": "2 段階目",
+    "Your master password was right. Your account also asks for a second step.": "マスターパスワードは合っています。このアカウントは 2 段階目も求めます。",
+    "Your backup codes. Write them down or keep them somewhere safe now: they are shown only this once. Each works once, in place of the authenticator app or a security key.": "2 段階目の回復用コードです。いま書き留めるか安全な場所に保管してください（表示はこの 1 回だけです）。それぞれ 1 回だけ、認証アプリやセキュリティキーの代わりに使えます。",
+    "Enter your master password first.": "先にマスターパスワードを入れてください。",
+    "Authenticator app: on": "認証アプリ：オン",
+    "Authenticator app: off": "認証アプリ：オフ",
+    "Off. Signing in needs only the master password.": "オフ。サインインはマスターパスワードだけです。",
+    "Turn off the authenticator app": "認証アプリをオフにする",
+    "Turn off the authenticator app? Signing in will no longer ask for its code.": "認証アプリをオフにしますか？サインインでコードを求めなくなります。",
+    "Authenticator app": "認証アプリ",
+    "Set up an authenticator app": "認証アプリを設定する",
+    "Preparing…": "準備中…",
+    "1. Add this key to an authenticator app (Google Authenticator, Microsoft Authenticator, 1Password, Aegis …). On a phone, the link opens the app.": "1. このキーを認証アプリ（Google Authenticator・Microsoft Authenticator・1Password・Aegis など）に追加してください。スマホではリンクからアプリが開きます。",
+    "Open in the authenticator app": "認証アプリで開く",
+    "2. Enter the 6-digit code the app shows. The app is turned on, and you get 10 backup codes.": "2. アプリに出る 6 桁のコードを入れてください。認証アプリがオンになり、回復用コードが 10 個出ます。",
+    "A 6-digit code from an app on your phone as the second step, in place of a security key or next to it.": "スマホのアプリの 6 桁のコードを 2 段階目にします。セキュリティキーの代わりにも、併用にも使えます。",
+    "New backup codes": "回復用コードを作り直す",
+    "Make 10 new backup codes? The old ones stop working.": "回復用コードを 10 個作り直しますか？前のコードは使えなくなります。",
+    "Backup codes": "2 段階目の回復用コード",
+    "Turn on a security key or the authenticator app first.": "先にセキュリティキーか認証アプリをオンにしてください。",
+    "Asked again to turn a second step on or off and for new backup codes.": "2 段階目のオン・オフと回復用コードの作り直しのときに、もう一度入力を求めます。",
+    "Use one when your phone or security key is out of reach. Each code works once.": "スマホやセキュリティキーが手元に無いときに使います。どのコードも 1 回だけ使えます。"
   },
   "patterns": [
+    [
+      "^The payment for (.+) did not go through, so the period it added was taken back\\. Make a new invoice and pay again\\. If the first payment confirms later after all, the period comes back by itself\\.$",
+      "$t1 の支払いが確定しなかったため、追加した期間を取り消しました。新しい請求書を作って支払い直してください。あとで最初の支払いが確定した場合は、期間は自動で戻ります。"
+    ],
+    [
+      "^Received (\\S+) (\\S+) — (\\S+) (\\S+) short\\. Send the rest to the same address\\.$",
+      "$1 $2 を受け取りました。$3 $4 足りません。残りを同じアドレスに送ってください。"
+    ],
+    [
+      "^Upgrade to (.+)$",
+      "$t1 にアップグレード"
+    ],
+    [
+      "^You are on (.+)\\. These features are on\\.$",
+      "ご利用中のプランは $t1 です。これらの機能が使えます。"
+    ],
+    [
+      "^Keep scans of your passport, insurance cards, contracts and certificates inside the items they belong to(?:, up to (\\d+) files)?\\. They are encrypted on your device before they are uploaded, like your passwords\\.$",
+      "パスポート・保険証・契約書・証明書などのスキャンを、関係するアイテムの中に保管できます（最大 $1 件）。パスワードと同じく、端末の中で暗号化してから送ります。"
+    ],
+    [
+      "^Make aliases on a domain of your own \\(up to (\\d+)\\), so they stay yours even if you leave\\.$",
+      "自分のドメインで別名メールを作れます（最大 $1 件）。サービスを離れてもアドレスはあなたのものです。"
+    ],
+    [
+      "^Shared vaults for up to (\\d+) people\\.$",
+      "共有の保管庫を最大 $1 人で使えます。"
+    ],
+    [
+      "^The first (\\d+) days are free\\. Switching needs no card; nothing is charged unless you add one to keep (.+)\\.$",
+      "最初の $1 日間は無料です。切り替えにカードは要りません。$t2 を続けるためにカードを登録しない限り、料金はかかりません。"
+    ],
+    [
+      "^Switch to Premium — free for (\\d+) days$",
+      "プレミアムに切り替える（$1 日間無料）"
+    ],
+    [
+      "^Switched to Premium\\. Free until (.+)\\. Nothing is charged unless you add a card\\.$",
+      "プレミアムに切り替えました。$1 まで無料です。カードを登録しない限り料金はかかりません。"
+    ],
+    [
+      "^(.+): ¥([\\d,]+) a month, or ¥([\\d,]+) a year$",
+      "$t1：月 ¥$2、または年 ¥$3"
+    ],
     [
       "^(.+): the TXT record is not visible yet\\. DNS changes can take up to an hour\\.$",
       "$1：TXT レコードがまだ見えません。DNS の変更は反映まで最大 1 時間かかります。"
@@ -1335,6 +1488,58 @@
     [
       "^(.+) needs the (.+) plan, or remove one first\\. See Account → Plan\\.$",
       "$t1 には $2 プランが必要です。または先に 1 つ外してください。「アカウント」→「プラン」をご覧ください。"
+    ],
+    [
+      "^Received ([0-9.]+) (BTC|XMR) — ([0-9.]+) (?:BTC|XMR) short\\. Send the rest to the same address\\.$",
+      "$1 $2 を受け取りました。$3 $2 足りません。残りを同じアドレスへ送ってください。"
+    ],
+    [
+      "^Waiting for the payment\\. Send by (.+)\\.$",
+      "お支払いを待っています。$1 までに送ってください。"
+    ],
+    [
+      "^Rate: (.+) per (BTC|XMR|ZEC|ETH|WLD)\\.$",
+      "相場：1 $2＝$1。"
+    ],
+    [
+      "^(.+), (1 month|1 year): (¥[\\d,]+)$",
+      "$1・$t2：$3"
+    ],
+    [
+      "^(.+), (1 month|1 year) \\((¥[\\d,]+)\\)$",
+      "$1・$t2（$3）"
+    ],
+    [
+      "^Paid: (.+), (1 month|1 year) \\((¥[\\d,]+)\\)\\. (Your plan is being extended…|Your plan has been extended\\.)$",
+      "お支払いを受け取りました：$1・$t2（$3）。$t4"
+    ],
+    [
+      "^Paid ahead until (.+)\\. Pay again before then, or add a card, to keep (.+)\\.$",
+      "$1 まで前払い済みです。続けて $2 を使うには、それまでにもう一度お支払いいただくか、カードを登録してください。"
+    ],
+    [
+      "^The payment for (.+), (1 month|1 year) \\((¥[\\d,]+)\\) did not go through, so the period it added was taken back\\. Make a new invoice and pay again\\. If the first payment confirms later after all, the period comes back by itself\\.$",
+      "$1・$t2（$3）のお支払いが確定しなかったため、延ばした期間を取り消しました。新しい請求を作ってもう一度お支払いください。最初の送金があとで確定した場合は、期間は自動で戻ります。"
+    ],
+    [
+      "^Waiting for the payment\\. Pay by (.+)\\.$",
+      "お支払いを待っています。$1 までに払ってください。"
+    ],
+    [
+      "^Received (\\S+) (\\S+), less than (\\S+) (\\S+)\\. We will contact you about it\\.$",
+      "$1 $2 を受け取りましたが、請求の $3 $4 に足りません。こちらからご連絡します。"
+    ],
+    [
+      "^Security keys: (\\d+)$",
+      "セキュリティキー：$1"
+    ],
+    [
+      "^Backup codes left: (\\d+)$",
+      "残りの回復用コード：$1"
+    ],
+    [
+      "^On since (.+)$",
+      "$1 から使用中"
     ]
   ]
 }

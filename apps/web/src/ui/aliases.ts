@@ -11,7 +11,7 @@ import { guarded, refresh } from "./install.ts";
 import { header, hostOf, renderList } from "./screens.ts";
 import { copy } from "./pwcheck.ts";
 import { edition } from "../edition.ts";
-import { at, go } from "./router.ts";
+import { at, go, replaceAt } from "./router.ts";
 import { navOn } from "./shell.ts";
 
 export type AliasPage = "list" | "settings";
@@ -98,6 +98,11 @@ export async function renderAliases(notice = "", page: AliasPage = "list") {
   if (got === undefined) return;
   const settings = got ?? { enabled: false, domain: "", destination: null, relay: false };
   const planInfo = await client.planInfo().catch(() => null);
+  // A plan without aliases (a free account where plans are sold) gets the paid features' page instead.
+  if (planInfo?.cloud && planInfo.limits.relayAliases === 0 && edition.premiumPage) {
+    replaceAt("/premium");
+    return edition.premiumPage();
+  }
 
   const dest = h("input", {
     type: "email",

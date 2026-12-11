@@ -122,7 +122,8 @@ final class StoreBridge {
             answer(id, ok().put("products", new JSONArray()));
             return;
         }
-        billing.queryProductDetailsAsync(QueryProductDetailsParams.newBuilder().setProductList(list).build(), (r, found) -> activity.runOnUiThread(() -> {
+        billing.queryProductDetailsAsync(QueryProductDetailsParams.newBuilder().setProductList(list).build(), (r, res) -> activity.runOnUiThread(() -> {
+            List<ProductDetails> found = res.getProductDetailsList();
             if (r.getResponseCode() != BillingClient.BillingResponseCode.OK) {
                 fail(id, "Google Play did not list the plans");
                 return;

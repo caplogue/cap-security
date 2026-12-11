@@ -3,7 +3,7 @@
 import { ApiError, DeviceKeyRequired } from "@cap/core";
 import { state } from "./state.ts";
 import { translateTree } from "../i18n/index.ts";
-import { syncShell } from "./shell.ts";
+import { refreshBand, syncShell } from "./shell.ts";
 
 type Attrs = Record<string, string | boolean | ((e: Event) => void)>;
 export type Child = Node | string | null | undefined | false;
@@ -33,6 +33,7 @@ let lastScreen = "";
 export function show(...nodes: Node[]) {
   syncShell(root);
   root.replaceChildren(...nodes);
+  refreshBand(root);
   translateTree(root);
   const heading = root.querySelector<HTMLElement>("h1");
   const title = heading?.textContent?.trim() ?? "";

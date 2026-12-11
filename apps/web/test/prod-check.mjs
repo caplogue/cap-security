@@ -2,7 +2,9 @@
 //
 //   BASE=https://vault.example.com ADMIN_TOKEN=... node apps/web/test/prod-check.mjs --shots DIR
 //
-// Creates one invite, registers a throwaway account (@example.test), adds one
+// The labels it looks for are the English ones, so both contexts run in en-US (a Japanese PC otherwise gets the Japanese screens).
+// Creates one invite (on open sign-up with Turnstile too: an operator's invite stands
+// for the check, so the run never needs to solve it), registers a throwaway account (@example.test), adds one
 // item, signs in again at both widths (list → open the item → Security), on the
 // phone also keeps an offline copy, reads it with the network off and deletes it, fails
 // on any console error (CSP and SRI violations show up there), and then deletes
@@ -37,7 +39,7 @@ ok(idx.status === 200 && csp.includes("script-src 'self'") && !csp.includes("uns
 ok(/<script[^>]+integrity="sha384-/.test(html) && /<link[^>]+integrity="sha384-/.test(html), "script and stylesheet carry SRI");
 
 let invite;
-if (hBody.signup === "invite") {
+if (hBody.signup === "invite" || (hBody.signup === "open" && hBody.turnstile === true)) {
   const r = await fetch(base + "/api/admin/invites", {
     method: "POST",
     headers: { authorization: `Bearer ${admin}`, "content-type": "application/json" },
@@ -85,12 +87,18 @@ const browser = await chromium.launch();
 let registered = false;
 try {
   // ---------- PC ----------
-  const pc = await (await browser.newContext({ viewport: { width: 1280, height: 860 } })).newPage();
+  const pc = await (await browser.newContext({ viewport: { width: 1280, height: 860 }, locale: "en-US" })).newPage();
   watch(pc, "pc");
   await pc.goto(base + "/");
   await pc.getByRole("button", { name: "Create an account" }).waitFor();
   if (shots) await pc.screenshot({ path: join(shots, "pc-signin.png") });
-  await pc.getByRole("button", { name: "Create an account" }).click();
+  if (invite) {
+    // the invite comes in the link (#invite=…), as an operator hands it out; it opens the sign-up form
+    await pc.goto("about:blank");
+    await pc.goto(`${base}/#invite=${invite}`);
+    await pc.getByRole("button", { name: "Create account" }).waitFor();
+    ok((await pc.getByTestId("turnstile").count()) === 0, "pc: with an invite the form asks for no security check");
+  } else await pc.getByRole("button", { name: "Create an account" }).click();
   await pc.getByLabel("Email").fill(email);
   await pc.getByLabel("Master password", { exact: true }).fill(master);
   await pc.getByLabel("Repeat master password").fill(master);
@@ -117,6 +125,18 @@ try {
   ok((await pc.locator('input[name="item-password"]').inputValue()) === generated, "pc: the item opens and decrypts");
   if (shots) await pc.screenshot({ path: join(shots, "pc-item.png") });
   await pc.getByRole("button", { name: "Cancel" }).click();
+  // A new account is on the free plan: the band leads to the Premium page, then to the plan page.
+  const band = pc.getByTestId("premium-band");
+  ok(await band.isVisible(), "pc: the free plan shows the Premium band");
+  ok((await pc.locator("aside.side").getByRole("link", { name: /alias/i }).count()) === 0, "pc: the side menu has no paid features");
+  await band.getByTestId("band-aliases").click();
+  await pc.getByTestId("premium").waitFor({ timeout: 30_000 });
+  ok(true, "pc: the band opens the Premium page");
+  if (shots) await pc.screenshot({ path: join(shots, "pc-premium.png"), fullPage: true });
+  await pc.getByTestId("premium-plan").click();
+  await pc.getByTestId("plan").waitFor({ timeout: 30_000 });
+  ok(await pc.getByTestId("plan-trial").isVisible(), "pc: the plan page offers the free switch to Premium");
+  if (shots) await pc.screenshot({ path: join(shots, "pc-plan.png"), fullPage: true });
   await go(pc, "Account/Delete account");
   await pc.getByTestId("delete-account").waitFor({ timeout: 30_000 });
   ok(true, "pc: the account screen opens");
@@ -124,12 +144,14 @@ try {
   ok(await noSideScroll(pc), "pc: no horizontal scroll");
 
   // ---------- phone ----------
-  const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: "en-US" });
   const phone = await phoneCtx.newPage();
   watch(phone, "phone");
   await signIn(phone);
   ok(true, "phone: sign in → the list shows the item");
   ok(await noSideScroll(phone), "phone: list has no horizontal scroll");
+  // the plan is read after the list is shown, so the band can arrive a moment later
+  ok(await phone.getByTestId("premium-band").waitFor({ timeout: 15_000 }).then(() => true, () => false), "phone: the free plan shows the Premium band");
   if (shots) await phone.screenshot({ path: join(shots, "phone-list.png") });
   await phone.getByTestId("items").getByText(item.title).click();
   ok((await phone.locator('input[name="item-password"]').inputValue()) === generated, "phone: the item opens and decrypts");
@@ -174,8 +196,17 @@ try {
   ok(true, "phone: the offline copy was deleted from the device");
   await phoneCtx.setOffline(false);
   await signIn(phone);
+
+  // ---------- the free switch to Premium: the band goes at once ----------
+  await phone.getByTestId("band-aliases").click();
+  await phone.getByTestId("premium").waitFor({ timeout: 30_000 });
+  await phone.getByTestId("premium-trial").click();
+  await phone.getByTestId("plan").waitFor({ timeout: 30_000 });
+  ok(await phone.getByTestId("premium-band").waitFor({ state: "detached", timeout: 15_000 }).then(() => true, () => false), "phone: after the free switch the Premium band is gone");
+  if (shots) await phone.screenshot({ path: join(shots, "phone-after-switch.png") });
   await go(phone, "Account/Delete account");
   await phone.getByTestId("delete-account").waitFor({ timeout: 30_000 });
+  ok((await phone.getByTestId("premium-band").count()) === 0, "phone: the band stays gone on other screens");
 
   // ---------- leave nothing behind ----------
   const box = phone.getByTestId("delete-account");

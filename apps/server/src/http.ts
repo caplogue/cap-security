@@ -4,6 +4,7 @@ import { ID_RE, toB64url, utf8 } from "@cap/core/encoding";
 import { isKdfOnLadder, type KdfParams } from "@cap/core/params";
 import { type Config, type Env, POLICY } from "./config.ts";
 import { constantTimeEqual, randomToken, sha256Hex } from "./util.ts";
+import { auditKey, sealAudit } from "./auditchain.ts";
 
 export interface Session {
   tokenHash: string;
@@ -67,7 +68,52 @@ export const needsVerified = (method: string, path: string) =>
 
 // ---------- helpers ----------
 
-export const ipOf = (c: C) => c.req.header("cf-connecting-ip") ?? "unknown";
+/** Every request that came through the onion relay is this one client (the relay's own address is never kept). */
+export const ONION_IP = "onion";
+/** Per-address limits of that one client are this many times higher: all Tor users share it. Per-email limits are not raised. */
+export const ONION_LIMIT_FACTOR = 10;
+
+/** True when the onion relay sent it: header x-cap-relay equals the secret ONION_RELAY_KEY. */
+export function viaRelay(c: Context<App>): boolean {
+  const key = c.env.ONION_RELAY_KEY ?? "";
+  const given = c.req.header("x-cap-relay");
+  return key.length >= 32 && given !== undefined && constantTimeEqual(given, key);
+}
+
+/**
+ * The caller's address: "onion" through the relay, else cf-connecting-ip (Cloudflare always sets it).
+ * An /api/ or /mcp request with neither never gets here: requireClientIp turns it away with 400, so callers
+ * without an address are not all counted as one shared "unknown" (audit T-27).
+ */
+export const ipOf = (c: C) => (viaRelay(c) ? ONION_IP : (c.req.header("cf-connecting-ip") ?? "unknown"));
+
+/** Middleware on /api/* and /mcp: a request with no cf-connecting-ip that did not come through the onion relay is refused (400). */
+export const requireClientIp = async (c: C, next: () => Promise<void>) => {
+  if (!viaRelay(c) && !(c.req.header("cf-connecting-ip") ?? "").trim()) return c.json({ error: "missing client address" }, 400);
+  await next();
+};
+
+/** The max for a limit key: keys of the onion client itself (`…:onion`) get ONION_LIMIT_FACTOR times. */
+export const limitFor = (key: string, max: number) => (key.endsWith(`:${ONION_IP}`) ? max * ONION_LIMIT_FACTOR : max);
+
+/**
+ * The key of a per-address request limit (`pre:`, `poll:`…). A direct caller is counted by its address, as
+ * always. Through the onion relay every Tor user is the one address "onion": one shared key would let a single
+ * person use up the room of every Tor user, so there the count is per `subject` (the email, the challenge id…)
+ * instead, with the normal max (`pre:onion|<sha256>` does not end in ":onion", so it is not raised).
+ */
+export async function perIpKey(c: C, prefix: string, subject: string): Promise<string> {
+  const ip = ipOf(c);
+  return ip === ONION_IP ? `${prefix}:${ONION_IP}|${await sha256Hex(utf8(subject))}` : `${prefix}:${ip}`;
+}
+
+/**
+ * Failure keys of a credential check (isLimited / recordFailure): `[own key, max]` plus, for a direct
+ * caller, the shared `ip:<address>` key every check counts into. The onion client never gets `ip:onion`:
+ * failures of one Tor user must not lock out the others (their own keys still stop each of them).
+ */
+export const withIpKey = (ip: string, own: [string, number]): [string, number][] =>
+  ip === ONION_IP ? [own] : [own, [`ip:${ip}`, POLICY.loginMaxPerIp]];
 
 export async function json(c: C): Promise<Record<string, unknown> | null> {
   try {
@@ -78,10 +124,25 @@ export async function json(c: C): Promise<Record<string, unknown> | null> {
   }
 }
 
-export const audit = (c: C, accountId: string | null, kind: string) =>
-  c.env.DB.prepare("INSERT INTO audit (account_id, at, kind, ip) VALUES (?, ?, ?, ?)")
+export async function audit(c: C, accountId: string | null, kind: string) {
+  const r = await c.env.DB.prepare("INSERT INTO audit (account_id, at, kind, ip) VALUES (?, ?, ?, ?)")
     .bind(accountId, Date.now(), kind, ipOf(c))
     .run();
+  sealSoon(c);
+  return r;
+}
+
+/** With AUDIT_KEY: seal the new audit rows into the chain after the response (the cron catches up on a failure). */
+export function sealSoon(c: C) {
+  const key = auditKey(c.env.AUDIT_KEY);
+  if (!key) return;
+  const p = sealAudit(c.env.DB, key).catch((e) => console.error("audit seal", String((e as Error).message).slice(0, 200)));
+  try {
+    c.executionCtx.waitUntil(p);
+  } catch {
+    // no execution context (not in a Worker request): the promise runs on its own
+  }
+}
 
 export const kdfOf = (r: { kdf_m: number; kdf_t: number; kdf_p: number }): KdfParams => ({ m: r.kdf_m, t: r.kdf_t, p: r.kdf_p });
 
@@ -98,21 +159,20 @@ export function parseIfMatch(c: C): number | null {
   return /^\d{1,15}$/.test(v) ? Number(v) : null;
 }
 
-// Rate limit on failed logins, per (email, ip) and per ip.
+// Rate limit on failed logins: per (email, ip) and per ip. Through the onion relay only per (email, onion)
+// = per account, so one Tor user's failures cannot lock the other Tor users out (withIpKey). The per-email
+// max is the same either way.
 export async function loginKeys(email: string, ip: string): Promise<[string, number][]> {
-  return [
-    [`e:${await sha256Hex(utf8(email))}|${ip}`, POLICY.loginMaxPerEmailIp],
-    [`ip:${ip}`, POLICY.loginMaxPerIp],
-  ];
+  return withIpKey(ip, [`e:${await sha256Hex(utf8(email))}|${ip}`, POLICY.loginMaxPerEmailIp]);
 }
 
 export async function isLimited(db: D1Database, keys: [string, number][], now: number): Promise<boolean> {
   const { results } = await db
-    .prepare("SELECT key, window_start, failures FROM login_limit WHERE key IN (?, ?)")
-    .bind(keys[0]![0], keys[1]![0])
+    .prepare(`SELECT key, window_start, failures FROM login_limit WHERE key IN (${keys.map(() => "?").join(", ")})`)
+    .bind(...keys.map(([k]) => k))
     .all<{ key: string; window_start: number; failures: number }>();
   return results.some((r) => {
-    const max = keys.find(([k]) => k === r.key)![1];
+    const max = limitFor(r.key, keys.find(([k]) => k === r.key)![1]);
     return now - r.window_start < POLICY.loginWindowMs && r.failures >= max;
   });
 }
@@ -131,16 +191,20 @@ export function recordFailure(db: D1Database, keys: [string, number][], now: num
 /** An invite code as issued by POST /api/admin/invites: 256 bits, base64url. */
 export const inviteCodeOf = (v: unknown): string | null => (typeof v === "string" && /^[A-Za-z0-9_-]{43}$/.test(v) ? v : null);
 
+/** Told of every call that passed ADMIN_TOKEN (the edition's operator alert; none in the open edition). Set once by index.ts. */
+let onAdmin: ((c: C) => void) | undefined;
+export const setAdminHook = (f: ((c: C) => void) | undefined) => {
+  onAdmin = f;
+};
+
 // Admin API: Authorization: Bearer <ADMIN_TOKEN>. Off (404) when the secret is unset.
 export const requireAdmin: MiddlewareHandler<App> = async (c, next) => {
   const cfg = c.get("cfg");
   if (!cfg.adminToken) return c.json({ error: "not found" }, 404);
   const ip = ipOf(c);
   const now = Date.now();
-  const keys: [string, number][] = [
-    [`admin:${ip}`, POLICY.adminMaxPerIp],
-    [`ip:${ip}`, POLICY.loginMaxPerIp],
-  ];
+  // through the onion relay `admin:onion` is shared (raised ten times): the admin token is not random enough to count per guess
+  const keys = withIpKey(ip, [`admin:${ip}`, POLICY.adminMaxPerIp]);
   if (await isLimited(c.env.DB, keys, now)) return c.json({ error: "too many attempts" }, 429);
   const given = /^Bearer (\S{1,512})$/.exec(c.req.header("authorization") ?? "")?.[1] ?? "";
   // Compare fixed-length digests in constant time, so neither the content nor
@@ -150,6 +214,11 @@ export const requireAdmin: MiddlewareHandler<App> = async (c, next) => {
     await recordFailure(c.env.DB, keys, now);
     await audit(c, null, "admin_auth_fail");
     return unauthorized(c);
+  }
+  try {
+    onAdmin?.(c);
+  } catch (e) {
+    console.error("admin hook", String(e).slice(0, 200));
   }
   await next();
 };
@@ -182,7 +251,7 @@ export async function overLimit(c: C, key: string, max: number): Promise<boolean
   )
     .bind(key, now, w)
     .first<{ failures: number }>();
-  return (r?.failures ?? 0) > max;
+  return (r?.failures ?? 0) > limitFor(key, max);
 }
 
 /** The 401 every authenticated route answers when the caller is not signed in. */

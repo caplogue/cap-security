@@ -27,26 +27,29 @@ minifies with esbuild, so AMO needs the source and the build steps above.
 **Name**: CAP SECURITY
 
 **Summary** (≤ 132 characters, same as the manifest):
-Fill and save logins and passkeys from your CAP SECURITY vault. End-to-end encrypted; open source.
+Fills and saves your logins and passkeys from your own CAP SECURITY vault, on the site each login belongs to.
 
-**Description**:
+**Description** (plain paragraphs, no feature list; Chrome refused 0.8.0 on 2026-12-08 for
+"spam and placement" — keep it free of repeated claims and extra links: the vault and the source only):
 
-> CAP SECURITY is an open-source, zero-knowledge password manager. This
-> extension connects to your own vault — the hosted one at
-> https://vault.caplogue.com or one you run on your own Cloudflare account —
-> and fills logins on the site they belong to.
+> CAP SECURITY is a password manager. This extension connects to your CAP
+> SECURITY vault — the hosted vault at https://vault.caplogue.com or a copy you
+> run yourself — and fills your saved logins on the website each one belongs to.
 >
-> - Fills only where the tab's registrable domain is the item's (the full
->   Public Suffix List decides), never on look-alike domains, never into a
->   cross-site iframe, never over plain http. Nothing is filled on page load:
->   only when you click Fill or press Alt+Shift+L.
-> - Saves new logins, creates a per-site email alias, shows two-step codes.
-> - Optional: stores website passkeys in your vault (asks every time).
-> - The master password is never stored. Decrypted items live only in
->   memory; the vault locks after 15 minutes, when the computer is idle or
->   locked, and whenever the browser stops the background.
-> - Copied passwords are cleared from the clipboard after 30 seconds.
-> - Source code and threat model: https://github.com/caplogue/cap-security
+> You unlock the vault in the extension's window with your email address and
+> master password. Nothing is filled when a page loads: a login is filled only
+> after you click Fill or press Alt+Shift+L, and only when the page's domain
+> matches the saved login. The extension can also save a new login after you
+> sign in somewhere, show a two-step code, make an email alias for a site and,
+> if you turn it on, keep website passkeys in your vault.
+>
+> Your items are encrypted on your device before they are sent to the vault,
+> and the master password is never stored. Unlocked items stay in memory only,
+> and the vault locks after 15 minutes or when the computer is idle. A copied
+> password is cleared from the clipboard after 30 seconds.
+>
+> The source code and the security notes are at
+> https://github.com/caplogue/cap-security.
 
 **Category**: Productivity (Chrome) / Privacy & Security (Firefox)
 **Language**: English (the extension's UI is English)
@@ -96,6 +99,8 @@ the manifest (same reason).
 
 > **CAP SECURITY browser extension — privacy policy**
 >
+> CAP SECURITY is operated by <operator name>, <operator address>.
+>
 > The extension stores its settings in the browser: the address of your
 > vault, your email address, and whether site passkeys are turned on. Your
 > master password is never stored.
@@ -111,10 +116,15 @@ the manifest (same reason).
 > answers passkey requests of the websites you visit, asking you each time.
 >
 > You can delete any item at any time. You can delete your account and all
-> its data yourself in the vault (Security → Delete account): the items,
+> its data yourself in the vault (Account → Delete account, https://vault.caplogue.com/account/delete): the items,
 > attached files, email aliases, passkeys and sessions are removed from the
 > server at once, and shared vaults that other people use stay with them.
-> Questions: see https://github.com/caplogue/cap-security/security
+> For the whole service: data is held on Cloudflare, and a daily backup is
+> kept for 30 days at Exoscale (Akenes SA, Switzerland) in its Vienna, Austria
+> data centre. The database copy is encrypted again with a key held offline,
+> and attached files are copied in the end-to-end encrypted form they already
+> have. Deleted data leaves the backups within 30 days.
+> Questions: security@caplogue.com, see https://github.com/caplogue/cap-security/security
 > or the contact on https://caplogue.com/.
 
 ## Screenshots
@@ -123,3 +133,13 @@ the manifest (same reason).
 `2-options.png`, 1280×800. The popup picture is the real `popup.html` with
 demo data answered to its channel (`scripts/store-shots.mjs`): the background
 refuses a popup opened as a page.
+
+## Re-review request (Chrome Web Store, 0.8.1)
+
+Sent with 0.8.1 after the 2026-12-08 refusal (Yellow Nickel, spam and placement), in the form's text box:
+
+> We rewrote the listing for 0.8.1: the description is now four plain paragraphs that say what the extension does,
+> where it fills, and how data is handled, with no feature list, no repeated claims and only two links (the vault and the source).
+> The summary now matches the manifest description word for word.
+> The screenshots are the real popup and options page only, with no added text.
+> Permissions and functionality are unchanged from 0.8.0.

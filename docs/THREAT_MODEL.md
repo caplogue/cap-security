@@ -88,7 +88,7 @@ Runs in the browser, the CLI and the local MCP. Uses only WebCrypto and
 | E | reading or writing another account's vault (v0.6) | every `/api/sync` and `/api/items/:id` call checks `vault_member`; non-members get 404 (same as a missing vault) and `vault_denied` is audited; `read` members cannot write | `apps/server/src/index.ts` → `vaultAccess`, `roleIn`; test `apps/server/test/vaults.test.ts` ("refuses reads and writes …") |
 | E | taking over a shared vault by registering an account with its id, or creating a shared vault with an account's id | register refuses an id that names a vault; `POST /api/vaults` refuses an account id; a personal membership is only written into a personal vault created in the same batch | `POST /api/register` → `personalVault`; `POST /api/vaults` |
 | T | replacing an account's public key with a stolen session | `PUT /api/account/keys` sets the pair once (409 afterwards) | `PUT /api/account/keys` |
-| R | denying an action | `register`, `register_invite_fail`, `login`, `login_fail`, `logout`, `password_change(_fail)`, `item_put`, `item_delete` (no item ids), `admin_auth_fail`, `invite_create`, `invite_revoke` audited with IP | `apps/server/src/index.ts` → `audit` |
+| R | denying an action | `register`, `register_invite_fail`, `login`, `login_fail`, `logout`, `password_change(_fail)`, `item_put`, `item_delete` (no item ids), `admin_auth_fail`, `invite_create`, `invite_revoke` audited with IP; with the secret `AUDIT_KEY` the rows form an HMAC chain, so a database writer without the key cannot add, remove, reorder or change a row unnoticed (`GET /api/admin/audit/verify`) | `apps/server/src/http.ts` → `audit`; `apps/server/src/auditchain.ts`; test `apps/server/test/auditchain.test.ts` |
 | I | account enumeration through prelogin | identical-shape answers; unknown emails get a deterministic fake salt **and** fake KDF parameters from the same ladder real accounts use (see A9) | `apps/server/src/prelogin.ts` → `fakePrelogin`, `fakeKdf`, `preloginAnswer` |
 | I | timing on hash comparison | `crypto.subtle.timingSafeEqual`; also run for unknown emails at login | `apps/server/src/util.ts` → `constantTimeEqual`; `POST /api/login` |
 | I | error details leak | generic error bodies; details only in the Worker log | `apps/server/src/index.ts` → `app.onError` |
@@ -99,7 +99,7 @@ Runs in the browser, the CLI and the local MCP. Uses only WebCrypto and
 | E | missing / short pepper or admin token | Worker refuses to serve (500 "server misconfigured") | `apps/server/src/config.ts` → `loadConfig`, `ConfigError` |
 | S / E | a stolen session token deletes the account | deletion needs the AK (master password again, also after a passkey unlock) and the account email typed; a wrong AK is audited as `account_delete_fail` and answers 403 | `apps/server/src/index.ts` → `POST /api/account/delete`; `packages/core/src/client.ts` → `deleteAccount`; test `apps/server/test/account-delete.test.ts` |
 | T / D | deleting an account breaks other people's shared vault or loses something paid for | refused (409) while the account is the only owner of a shared vault with other members, or has a purchased domain still running / a purchase in progress; otherwise only the caller's membership is removed and items they wrote stay with the vault | `POST /api/account/delete` (`shared_vaults`, `domains` in the 409 body) |
-| I | data left behind after "delete account" | one D1 batch removes the personal vault and its items, shared vaults with no other member, memberships, aliases with their senders and messages, passkeys, sessions, MCP tokens, emergency access both ways, plan rows, domains and the account's own audit rows; the invite keeps no link to it; R2 files of removed vaults follow (the daily sweep removes any that remain); per-alias routing rules are deleted best-effort. One audit row `account_delete` without account id or IP remains | `POST /api/account/delete`; `apps/server/src/attachments.ts` → `sweep`; `apps/server/src/routing.ts` → `removeAliasRoute` |
+| I | data left behind after "delete account" | one D1 batch removes the personal vault and its items, shared vaults with no other member, memberships, aliases with their senders and messages, passkeys, sessions, MCP tokens, emergency access both ways, plan rows and domains; the account's own audit rows stay without the account id and the IP (so a chained log keeps its order); the invite keeps no link to it; R2 files of removed vaults follow (the daily sweep removes any that remain); per-alias routing rules are deleted best-effort. One audit row `account_delete` without account id or IP remains | `POST /api/account/delete`; `apps/server/src/attachments.ts` → `sweep`; `apps/server/src/routing.ts` → `removeAliasRoute` |
 
 ## C3. D1 (database)
 
@@ -362,6 +362,23 @@ unlock cannot open the copy: offline, only the master password does.
 - On a shared computer the copy stays after "Sign out" (the next start offers
   it again) until it is turned off or deleted from the offline screen.
 
+## C14. The onion entrance (docs/onion.md)
+
+A relay (tor + Caddy, `deploy/onion/`) serves the web vault as a Tor onion service and passes every
+request to the Worker over HTTPS, adding the secret header `X-Cap-Relay`.
+
+| STRIDE | threat | mitigation | code |
+|---|---|---|---|
+| T | the relay (or whoever takes it over) rewrites `app.js` to steal master passwords | the relay is a plain pass-through with no body rewriting; `scripts/onion-check.py` compares every page and script over Tor with the clearnet copy; the relay has no inbound port but SSH | `deploy/onion/Caddyfile`; `scripts/onion-check.py` |
+| S | anyone sends `X-Cap-Relay` to get the onion client's raised limits | the header counts only when it equals the secret `ONION_RELAY_KEY` (32+ characters, constant-time compare); otherwise the caller's own address is used | `apps/server/src/http.ts` → `viaRelay`, `ipOf` |
+| D | one Tor user uses up the limits every Tor user shares | the onion client's per-address limits are 10× (`ONION_LIMIT_FACTOR`); per-email sign-in limits are not raised; Tor's proof-of-work and introduction-point defences are on | `apps/server/src/http.ts` → `limitFor`; `deploy/onion/torrc` |
+| I | the relay's or the visitor's address ends up in sessions and the audit log | relayed requests are stored as `onion`; the relay strips forwarding headers, Origin and Referer and keeps no access log | `ipOf`; `deploy/onion/Caddyfile` |
+| S | a fake onion address is passed around | the published address is announced only by the clearnet vault itself (`Onion-Location`, set from `ONION_ORIGIN`) | `apps/server/src/index.ts` |
+
+**Residual risk:** the relay operator holds the onion's private key; whoever takes it over can serve
+another page under the same address until it is noticed. The hosting provider of the relay sees when
+relayed traffic flows, not who sent it.
+
 ---
 
 # Part II — Attackers
@@ -532,7 +549,7 @@ Malware running as the user, or an extension with access to the vault's page.
 
 | threat | mitigation | code |
 |---|---|---|
-| read keys from disk | no key or password is ever written to disk | `apps/cli/src/cap.ts` → `save`; `apps/web/src/main.ts` (memory only) |
+| read keys from disk | no password is ever written to disk; the web vault keeps an unlocked session across a reload only inside the 15-minute window, sealed in the tab's `sessionStorage` with an AES-GCM key generated non-extractable in IndexedDB (the stored bytes alone do not open it; wiped on lock, sign-out and auto-lock; the browser may hold sessionStorage on disk until the tab closes). The desktop and phone apps never keep it | `apps/cli/src/cap.ts` → `save`; `apps/web/src/ui/keepopen.ts` |
 | read keys from memory later | `lock()` / `logout()` overwrite AK and VK; web and MCP auto-lock after 15 min | `packages/core/src/client.ts` → `CapClient.lock`; `apps/web/src/main.ts` → `armAutoLock` |
 | inject script into the page | strict CSP and Trusted Types stop page-level injection (not extensions with host permissions) | `apps/server/src/index.ts` → `CSP_WEB` |
 | frame the vault | `frame-ancestors 'none'` | `CSP_WEB` |
@@ -839,7 +856,7 @@ cannot help either). The shipped
 | web register form has no invite field | A10 | invite field — planned (v0.2) |
 | AK is an offline oracle | A5, A8 | OPAQUE — planned (v1.0) |
 | rollback / withholding | A5 | VK-keyed manifest MAC — planned (v0.4) |
-| no session / audit retention | A1 | scheduled purge — planned (v0.2) |
+| no session / audit retention | A1 | sessions: daily purge. Audit: `AUDIT_RETENTION_DAYS` / `AUDIT_IP_DAYS` (daily cron, `apps/server/src/auditchain.ts`) |
 | passkey removal / recovery reset do not rotate VK | C9 | VK rotation — planned (later version) |
 | admin token has no rotation or scope | A10 | scoped admin sessions — planned (v0.6) |
 | MCP tokens do not expire and have one scope | A16 | expiry + read-only tokens — planned (later version) |

@@ -176,7 +176,7 @@ describe("audit and sessions", () => {
     );
     expect(rows.map((r) => r.kind)).toEqual(["item_put", "item_put", "item_delete"]);
     const cols = sql<{ name: string }>("SELECT name FROM pragma_table_info('audit')").map((r) => r.name);
-    expect(cols.sort()).toEqual(["account_id", "at", "id", "ip", "kind"]);
+    expect(cols.sort()).toEqual(["a_mac", "account_id", "at", "i_mac", "id", "ip", "kind", "mac", "prev_mac"]);
     const all = JSON.stringify(sql("SELECT * FROM audit"));
     expect(all).not.toContain(id);
   });

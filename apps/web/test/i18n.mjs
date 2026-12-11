@@ -41,7 +41,7 @@ const port = 24000 + Math.floor(Math.random() * 2000);
 const child = spawn(
   process.execPath,
   [wrangler, "dev", "--local", "--port", String(port), "--ip", "127.0.0.1", "--persist-to", persist,
-    ...["EMAIL_VERIFY", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY"].flatMap((k) => ["--var", `${k}:`]), "--var", `PEPPER:${randomBytes(32).toString("hex")}`, "--var", "SIGNUP:open",
+    ...["EMAIL_VERIFY", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY", "ONION_ORIGIN"].flatMap((k) => ["--var", `${k}:`]), "--var", `PEPPER:${randomBytes(32).toString("hex")}`, "--var", "SIGNUP:open",
     "--var", "ALIAS_DOMAIN:alias.example.com", "--var", `PUBLIC_ORIGIN:http://localhost:${port}`, "--show-interactive-dev-session=false"],
   { cwd: serverDir, env, stdio: ["ignore", "pipe", "pipe"] },
 );
@@ -109,7 +109,7 @@ try {
           await page.getByLabel(L(loc, "Title")).fill("Main card");
           await page.getByLabel(L(loc, "Card number")).fill("4242 4242 4242 4241");
           await page.getByRole("button", { name: L(loc, "Save") }).click();
-          await page.locator(".error").first().waitFor();
+          await page.locator(".error:visible").first().waitFor();
           await page.getByLabel(L(loc, "Card number")).fill("4242 4242 4242 4242");
         }],
         ["address", async () => {
@@ -124,8 +124,11 @@ try {
           await page.getByLabel(L(loc, "Title")).fill("Build server");
           // something that is not a key file: the error is translated too
           await page.getByLabel(L(loc, "Private key")).fill("not a key");
+          // leave the field first: its complaint appears above Save and moves the button
+          await page.getByLabel(L(loc, "Private key")).blur();
+          await page.waitForTimeout(300);
           await page.getByRole("button", { name: L(loc, "Save") }).click();
-          await page.locator(".error").first().waitFor();
+          await page.locator(".error:visible").first().waitFor();
           await page.getByLabel(L(loc, "Private key")).fill("");
           await page.getByRole("button", { name: L(loc, "Generate a new Ed25519 key") }).click();
           await page.waitForFunction(() => /^ssh-ed25519 /.test(document.querySelector('[name="ssh_public_key"]')?.value ?? ""));
@@ -140,8 +143,8 @@ try {
           const vars = page.getByLabel(L(loc, "Variables (.env)"));
           await vars.fill("API_KEY=abc\nnot a pair");
           await page.getByRole("button", { name: L(loc, "Save") }).click();
-          await page.locator(".error").first().waitFor();
-          const msg = (await page.locator(".error").first().textContent()) ?? "";
+          await page.locator(".error:visible").first().waitFor();
+          const msg = (await page.locator(".error:visible").first().textContent()) ?? "";
           ok(/2/.test(msg), `${tag}: a broken .env line is reported with its line number (${msg})`);
           await look(page, `${loc.code}-new-env-error`, width);
           await vars.fill("API_KEY=abc\nDB_URL=postgres://u:p@h/db");
@@ -159,12 +162,18 @@ try {
       ok(titles.includes("Login"), `${tag}: an item titled "Login" keeps its title (${titles.join(", ")})`);
       await look(page, `${loc.code}-list`, width);
 
-      for (const [nav, heading] of [["Sharing", "Sharing"], ["Check", "Password check"], ["Security", "Security"]]) {
-        await page.getByRole("button", { name: L(loc, nav), exact: true }).click();
+      // the menu holds links (Sharing is in the account menu, Security is a group): open each screen by path
+      const visit = (path) =>
+        page.evaluate((p) => {
+          history.pushState(null, "", p);
+          dispatchEvent(new PopStateEvent("popstate"));
+        }, path);
+      for (const [path, nav, heading] of [["/sharing", "Sharing", "Your contact code"], ["/check", "Check", "Password check"], ["/security/passkeys", "Security", "Passkeys"]]) {
+        await visit(path);
         await page.getByRole("heading", { name: L(loc, heading), exact: true }).first().waitFor();
         await page.waitForTimeout(1500);
         await look(page, `${loc.code}-${nav}`, width);
-        await page.getByRole("button", { name: L(loc, "Back") }).first().click();
+        await visit("/items");
         await newItem.waitFor();
       }
 

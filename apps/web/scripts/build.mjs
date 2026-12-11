@@ -3,7 +3,7 @@
 // same hashes, which are written to dist/build.json so anyone can compare a
 // running instance with their own build.
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -70,5 +70,20 @@ const manifest = {
   ...Object.fromEntries(Object.entries(pwa).map(([f, b]) => [f, sha256(b)])),
   "sw.js": sha256(sw),
 };
+// Extra stand-alone pages of this edition (src/cloud/pages/<name>.html + <name>.ts → /<name>), if any:
+// each its own small script, outside the vault and its service worker.
+const pagesDir = join(root, "src", "cloud", "pages");
+if (existsSync(pagesDir)) {
+  for (const f of readdirSync(pagesDir).filter((f) => f.endsWith(".html")).sort()) {
+    const name = f.slice(0, -5);
+    const built = await build({ entryPoints: [join(pagesDir, `${name}.ts`)], bundle: true, format: "esm", target: "es2022", minify: true, legalComments: "none", write: false, charset: "utf8" });
+    const pjs = built.outputFiles[0].contents;
+    const phtml = readFileSync(join(pagesDir, f), "utf8").replace("%APP_CSS_SRI%", sri(css)).replace("%PAGE_JS_SRI%", sri(pjs));
+    writeFileSync(join(dist, `${name}.js`), pjs);
+    writeFileSync(join(dist, `${name}.html`), phtml);
+    manifest[`${name}.js`] = sha256(pjs);
+    manifest[`${name}.html`] = sha256(phtml);
+  }
+}
 writeFileSync(join(dist, "build.json"), JSON.stringify(manifest, null, 2) + "\n");
 console.log("web vault built:", manifest);

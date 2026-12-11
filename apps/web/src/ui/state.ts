@@ -1,6 +1,6 @@
 // ---------- state ----------
 
-import { CapClient, type DeviceKeyStore, itemKey, type SyncCursors, type VaultItem } from "@cap/core";
+import { CapClient, type DeviceKeyStore, itemKey, type PlanInfo, type SyncCursors, type VaultItem } from "@cap/core";
 
 /** An invite code handed over in the link (#invite=… keeps it out of server logs; ?invite= also accepted). */
 export const linkInvite = (() => {
@@ -53,6 +53,12 @@ export const state = {
   /** whether this server sells plans / own domains (from /api/plan after sign-in): the menu shows those pages */
   plansOn: false,
   domainsOn: false,
+  /**
+   * What the account's plan includes (from /api/plan after sign-in). Where plans are sold a free
+   * account sees no paid feature at all: not in the menu, not in the item editor. Until the plan
+   * is read the last value on this device counts, and on a first visit nothing paid is shown.
+   */
+  can: { aliases: false, files: false, free: false },
   /** company sign-in (/api/health sso): on = offered, required = no sign-in or sign-up without it */
   sso: { on: false, required: false },
   /** the identity provider's ticket for state.email, spent by the next sign-up or sign-in */
@@ -67,6 +73,33 @@ export const state = {
   query: "",
 };
 export const client = new CapClient(location.origin);
+
+type Can = typeof state.can;
+const canSlot = (email: string) => `cap.can:${email.trim().toLowerCase()}`;
+/** What a plan includes, as state.can holds it. Without plans (the open edition) everything is included. */
+export function canOf(p: PlanInfo): Can {
+  if (!p.cloud) return { aliases: true, files: true, free: false };
+  return { aliases: p.limits.relayAliases > 0, files: p.limits.attachments > 0, free: p.plan === "free" };
+}
+/** The last plan seen on this device for this account (null = none yet). */
+export function rememberedCan(email: string): Can | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(canSlot(email)) ?? "null");
+    return v && typeof v.aliases === "boolean" && typeof v.files === "boolean" && typeof v.free === "boolean" ? v : null;
+  } catch {
+    return null;
+  }
+}
+/** Sets state.can from a plan; true when it changed. */
+export function setCan(p: PlanInfo): boolean {
+  const next = canOf(p);
+  const same = next.aliases === state.can.aliases && next.files === state.can.files && next.free === state.can.free;
+  state.can = next;
+  try {
+    localStorage.setItem(canSlot(state.email), JSON.stringify(next));
+  } catch {}
+  return !same;
+}
 
 const dkSlot = (email: string) => `cap.dk:${email.trim().toLowerCase()}`;
 /** Device keys (v0.22) kept in this browser, per account email. */

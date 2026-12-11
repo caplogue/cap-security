@@ -44,7 +44,7 @@ export async function turnstileOk(cfg: Config, token: unknown, ip: string): Prom
     const r = await fetch(ts.verifyUrl, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ secret: ts.secret, response: token, ...(ip && ip !== "unknown" ? { remoteip: ip } : {}) }),
+      body: JSON.stringify({ secret: ts.secret, response: token, ...(ip && ip !== "unknown" && ip !== "onion" ? { remoteip: ip } : {}) }),
     });
     if (!r.ok) return false;
     return ((await r.json()) as { success?: boolean }).success === true;
@@ -72,17 +72,24 @@ function turnstilePage(siteKey: string, nonce: string) {
 // ---------- mail ----------
 
 /** Sends a short notice through the relay sender, or the notice mail API. */
-export async function sendNotice(env: Env, cfg: Config, to: string, subject: string, text: string): Promise<boolean> {
+export async function sendNotice(
+  env: Env,
+  cfg: Config,
+  to: string,
+  subject: string,
+  text: string,
+  opts: { from?: string; replyTo?: string } = {},
+): Promise<boolean> {
   try {
     if (cfg.relay) {
-      await sendPlain(env, cfg.relay, cfg.appName, { to, subject, text });
+      await sendPlain(env, cfg.relay, cfg.appName, { to, subject, text, ...opts });
       return true;
     }
     if (cfg.mail) {
       const r = await fetch(`${cfg.mail.apiBase}/emails`, {
         method: "POST",
         headers: { authorization: `Bearer ${cfg.mail.key}`, "content-type": "application/json" },
-        body: JSON.stringify({ from: cfg.mail.from, to: [to], subject, text }),
+        body: JSON.stringify({ from: cfg.mail.from, to: [to], subject, text, ...(opts.replyTo ? { reply_to: opts.replyTo } : {}) }),
       });
       return r.ok;
     }
@@ -188,9 +195,11 @@ function removeUnverifiedStatements(db: D1Database, id: string, now: number): D1
     by(`DELETE FROM vault WHERE id = ?1 AND ${still}`),
     by(`DELETE FROM vault_member WHERE account_id = ?1 AND ${still}`),
     by(`DELETE FROM emergency_access WHERE (grantor_id = ?1 OR grantee_id = ?1) AND ${still}`),
-    ...["session", "passkey", "mcp_token", "webauthn_challenge", "security_key", "login_pending", "audit"].map((t) =>
+    ...["session", "passkey", "mcp_token", "webauthn_challenge", "security_key", "login_pending"].map((t) =>
       by(`DELETE FROM ${t} WHERE account_id = ?1 AND ${still}`),
     ),
+    // audit rows stay without the account id and the address (the chained log keeps its order)
+    by(`UPDATE audit SET account_id = NULL, ip = NULL WHERE account_id = ?1 AND ${still}`),
     by("UPDATE invite SET used_by = NULL WHERE used_by = ?1 AND " + still),
     db.prepare(`INSERT INTO audit (account_id, at, kind, ip) SELECT NULL, ?2, 'unverified_removed', NULL WHERE ${still}`).bind(id, now),
     by("DELETE FROM account WHERE id = ?1 AND email_verified_at IS NULL"),

@@ -87,6 +87,7 @@ h3 { font-size: .95rem; margin: 20px 0 8px; }
 .card > h1 + .section, .card > h1 + .notice + .section { border-top: 0; margin-top: 0; padding-top: 0; }
 .subsection { border-top: 1px dashed var(--line); margin-top: 18px; padding-top: 12px; }
 .subsection h3 { font-size: 1rem; margin: 0 0 8px; }
+.btc-address, .xmr-address, .zec-address, .eth-address { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; word-break: break-all; }
 ul.plain { list-style: none; padding: 0; margin: 8px 0; }
 ul.plain li { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; padding: 6px 0; }
 ul.plain li + li { border-top: 1px solid var(--line); }
@@ -240,7 +241,11 @@ html.mini .side .fold>summary{justify-content:center;height:42px;margin:2px 10px
 .backdrop{position:fixed;left:0;right:0;bottom:0;top:var(--hh);background:rgba(0,0,0,.4);z-index:14}html.nav-open .backdrop{display:block}
 }
 @media(max-width:640px){.pkm.hn{display:none}.pkm .pg.nw{display:block}.pkm>summary{max-width:34vw}.swm>summary .nm{display:none}.swm .sh{display:inline;overflow:hidden;text-overflow:ellipsis}.swm>summary{max-width:38vw}details.skm .dd{position:fixed;top:calc(var(--hh) + 4px);left:8px;right:8px;max-width:none;min-width:0}}
-@media print{.side,.backdrop,.top,.asbar,footer.ft{display:none!important}.hs main{margin-left:0!important;padding:0}}
+.upband{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;padding:12px 18px;background:var(--accent);color:#fff;font-weight:700;font-size:14px;border-radius:0 0 12px 12px;margin:0 0 18px}.upband svg{width:20px;height:20px;flex:none;color:#ffd24d}.upband .lbl{font-size:12px;letter-spacing:.08em;padding:2px 10px;border:1.5px solid rgba(255,255,255,.7);border-radius:999px;white-space:nowrap}.upband .links{display:flex;flex-wrap:wrap;gap:8px 12px;flex:1}.upband a{color:#fff;background:rgba(0,0,0,.22);border:1.5px solid rgba(255,255,255,.55);border-radius:999px;padding:5px 14px;text-decoration:none;line-height:1.4}.upband a:hover,.upband a:focus-visible{background:#fff;color:var(--accent)}
+.hs main>.upband{margin:-22px -28px 18px;border-radius:0}
+.premium .lead{font-size:15px}.premium .feat{border-top:1px solid var(--sk-line);padding:14px 0 4px;scroll-margin-top:calc(var(--hh) + 12px)}.premium .feat h2{margin:0 0 6px;font-size:17px}.premium .feat p{margin:0 0 8px}.premium .feat.cta .row{gap:10px;align-items:center;flex-wrap:wrap}
+@media(max-width:900px){.hs main>.upband{margin:-18px -16px 14px;padding:10px 14px;font-size:13px}.upband .links{flex-direction:column}.upband a{display:block}}
+@media print{.side,.backdrop,.top,.asbar,.upband,footer.ft{display:none!important}.hs main{margin-left:0!important;padding:0}}
 :root{--sk-top:#000;--sk-top-ink:#f4f4f2;--sk-ink:#f4f4f2;--sk-muted:#8f8f8a;--sk-line:#262626;--sk-hover:#161616;--sk-on:#1c0a0c;--sk-on-ink:#fff;--sk-on-bar:var(--accent);--sk-accent:var(--accent);
 --sk-side:#050505;--sk-dd:#0b0b0b;--sk-foot:#050505;--sk-foot-ink:#8f8f8a;--sk-foot-link:#e0e0dc;--sk-foot-hover:#ff4d5e;--sk-avatar:var(--accent)}
 .hs .top{border-bottom:1px solid #1d1d1d}
@@ -290,3 +295,11 @@ details.um .dd .um-top{border-top:1px solid var(--sk-line);border-radius:0;margi
 dialog.card { margin: auto; color: inherit; width: min(440px, calc(100vw - 32px)); box-shadow: 0 12px 40px rgba(0,0,0,.25); }
 dialog.card::backdrop { background: rgba(0,0,0,.45); }
 dialog.card h2 { margin-top: 0; }
+.qr-box { margin: .5rem 0; }
+.qr-box .qr { display: block; width: 200px; height: 200px; max-width: 100%; background: #fff; border-radius: 4px; }
+/* WLD in World App (cloud edition): the "Open in World App" link of the plan box, and the mini app page /world */
+a.button { display: inline-block; border-radius: 8px; padding: 10px 14px; background: var(--accent); color: var(--accent-text); font-weight: 600; text-decoration: none; }
+.world-pay { padding-top: 24px; }
+.world-pay h1 { font-size: 1.3rem; }
+.world-pay .big { font-size: 1.8rem; font-weight: 700; margin: 8px 0; }
+.world-pay button { width: 100%; background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; font-size: 1.1rem; margin-top: 8px; }

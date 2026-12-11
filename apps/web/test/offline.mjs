@@ -38,7 +38,7 @@ const port = 22000 + Math.floor(Math.random() * 2000);
 const child = spawn(
   process.execPath,
   [wrangler, "dev", "--local", "--port", String(port), "--ip", "127.0.0.1", "--persist-to", persist,
-    ...["EMAIL_VERIFY", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY"].flatMap((k) => ["--var", `${k}:`]), "--var", `PEPPER:${randomBytes(32).toString("hex")}`, "--var", "SIGNUP:open",
+    ...["EMAIL_VERIFY", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY", "ONION_ORIGIN"].flatMap((k) => ["--var", `${k}:`]), "--var", `PEPPER:${randomBytes(32).toString("hex")}`, "--var", "SIGNUP:open",
     "--var", "ALIAS_DOMAIN:alias.example.com", "--var", `PUBLIC_ORIGIN:http://localhost:${port}`, "--show-interactive-dev-session=false"],
   { cwd: serverDir, env, stdio: ["ignore", "pipe", "pipe"] },
 );
@@ -101,8 +101,11 @@ try {
     await page.getByRole("button", { name: "Save" }).click();
     await page.getByRole("button", { name: /Train bank/ }).waitFor();
 
-    // off by default; turn it on in Security
-    await page.getByRole("button", { name: "Security" }).click();
+    // off by default; turn it on in Your data → Offline copy (in the account menu)
+    await page.evaluate(() => {
+      history.pushState(null, "", "/account/offline");
+      dispatchEvent(new PopStateEvent("popstate"));
+    });
     await page.getByTestId("offline-state").filter({ hasText: /\w/ }).waitFor();
     ok((await page.getByTestId("offline-state").textContent()) === "Off.", `${width} offline copy is off by default`);
     await page.getByRole("button", { name: "Keep an offline copy on this device" }).click();

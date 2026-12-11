@@ -19,9 +19,11 @@ import { toB64url } from "@cap/core/encoding";
 import { isKdfDowngrade, SALT_BYTES } from "@cap/core/params";
 import { removeRows as removeAttachments } from "../attachments.ts";
 import { removeAliasRoute } from "../routing.ts";
+import { isServerAliasDomain } from "../aliaspool.ts";
+import { retireStatements } from "../aliasretired.ts";
 import { edition } from "../edition.ts";
 import { authHash, b64Bytes, constantTimeEqual, isBlob, normEmail } from "../util.ts";
-import { type App, audit, type C, ipOf, isDisabled, isLimited, json, kdfOf, loginKeys, newSession, parseKdf, recordFailure, requireSession, unauthorized } from "../http.ts";
+import { type App, audit, type C, ipOf, isDisabled, isLimited, json, kdfOf, loginKeys, newSession, parseKdf, recordFailure, requireSession, sealSoon, unauthorized } from "../http.ts";
 import { startSecondStep } from "./seckeys.ts";
 import { claimTicket, ssoTicketOf, ticketValid } from "./sso.ts";
 
@@ -218,8 +220,17 @@ export async function removeAccount(c: C, accountId: string, kind: "account_dele
     .bind(accountId)
     .all<{ zone_id: string }>();
 
+  // Relayed aliases on the server's shared domains are retired, never handed out again (src/aliasretired.ts).
+  const { results: relayed } = await db
+    .prepare("SELECT address FROM alias WHERE account_id = ? AND kind = 'relay'")
+    .bind(accountId)
+    .all<{ address: string }>();
+  const shared = relayed.map((r) => r.address).filter((a) => isServerAliasDomain(cfg, a.slice(a.lastIndexOf("@") + 1)));
+  const retire = await retireStatements(db, shared, now);
+
   const by = (sqlText: string) => db.prepare(sqlText).bind(accountId);
   await db.batch([
+    ...retire,
     ...gone.flatMap((v) => [
       db.prepare("DELETE FROM item WHERE vault_id = ?").bind(v),
       db.prepare("DELETE FROM vault_member WHERE vault_id = ?").bind(v),
@@ -230,14 +241,17 @@ export async function removeAccount(c: C, accountId: string, kind: "account_dele
     by("DELETE FROM alias_sender WHERE alias_id IN (SELECT id FROM alias WHERE account_id = ?)"),
     by("DELETE FROM alias WHERE account_id = ?"),
     db.prepare("DELETE FROM emergency_access WHERE grantor_id = ? OR grantee_id = ?").bind(accountId, accountId),
-    ...["session", "passkey", "mcp_token", "webauthn_challenge", "account_plan", "plan_payment", "user_domain", "forward_domain", "domain_notice", "domain_purchase", "security_key", "login_pending", "support_msg", "support_ticket", "audit"].map((tbl) =>
+    ...["session", "passkey", "mcp_token", "webauthn_challenge", "account_plan", "plan_payment", "user_domain", "forward_domain", "domain_notice", "domain_purchase", "security_key", "login_pending", "support_msg", "support_ticket"].map((tbl) =>
       by(`DELETE FROM ${tbl} WHERE account_id = ?`),
     ),
+    // the account's audit rows stay without the account id and the address (the chained log keeps its order)
+    by("UPDATE audit SET account_id = NULL, ip = NULL WHERE account_id = ?"),
     by("UPDATE invite SET used_by = NULL WHERE used_by = ?"),
     by("DELETE FROM account WHERE id = ?"),
     // One line without the account id or address: that an account was deleted, and when.
     db.prepare("INSERT INTO audit (account_id, at, kind, ip) VALUES (NULL, ?, ?, NULL)").bind(now, kind),
   ]);
+  sealSoon(c);
 
   let files = 0;
   if (c.env.FILES) {

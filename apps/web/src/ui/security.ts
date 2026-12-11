@@ -14,7 +14,7 @@ import { edition } from "../edition.ts";
 import { exportSection } from "./transfer.ts";
 import { deleteAccountSection } from "./account.ts";
 import { emergencySection, mcpSection } from "./mcp.ts";
-import { securityKeysSection } from "./seckeys.ts";
+import { secondStepPage } from "./second.ts";
 import { deviceKeySection } from "./devicekey.ts";
 import { deviceName, header, renderList } from "./screens.ts";
 import { at } from "./router.ts";
@@ -22,7 +22,7 @@ import { navOn } from "./shell.ts";
 
 export const SECURITY_PAGES = [
   ["passkeys", "Passkeys"],
-  ["keys", "Security keys"],
+  ["keys", "Second step"],
   ["device-key", "Device key"],
   ["devices", "Signed-in devices"],
   ["emergency", "Emergency access"],
@@ -196,8 +196,8 @@ export async function renderSecurity(page: SecurityPage = "passkeys", notice = "
       break;
     }
     case "keys": {
-      const p = securityKeysSection();
-      body = bare(p.el);
+      const p = secondStepPage();
+      body = p.el;
       load = p.load;
       break;
     }

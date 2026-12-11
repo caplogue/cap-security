@@ -6,6 +6,7 @@ import { client, items, state, trash } from "./state.ts";
 import { keepOfflineCopy, renderOffline } from "./offline.ts";
 import { renderAuth, renderLocked } from "./screens.ts";
 import { replaceAt } from "./router.ts";
+import { forgetKept, keepSession, touchKept } from "./keepopen.ts";
 
 export let lockTimer: ReturnType<typeof setTimeout> | undefined;
 let lastReset = 0;
@@ -13,6 +14,8 @@ let lastReset = 0;
 export function armAutoLock() {
   clearTimeout(lockTimer);
   lastReset = Date.now();
+  // a reload within the same window reopens the vault (keepopen.ts): its deadline moves with the timer
+  touchKept();
   lockTimer = setTimeout(() => lockVault("Locked after 15 minutes without activity."), AUTO_LOCK_MS);
 }
 export function disarmAutoLock() {
@@ -32,6 +35,7 @@ for (const ev of ["pointerdown", "keydown", "touchstart"]) {
 
 export function lockVault(reason = "") {
   disarmAutoLock();
+  void forgetKept();
   const wasOffline = client.isOffline;
   client.lock();
   items.clear();
@@ -47,6 +51,7 @@ export function lockVault(reason = "") {
 
 export async function signOut() {
   disarmAutoLock();
+  void forgetKept();
   try {
     await client.logout();
   } catch {
@@ -93,4 +98,6 @@ export async function load(full: boolean) {
   for (const u of r.unreadable) if (!emergencyVaults.has(u.vault_id)) unreadable.add(itemKey(u));
   state.cursors = r.cursors;
   void keepOfflineCopy();
+  // vault keys can change with a sync (a shared vault joined or re-keyed): seal them again
+  void keepSession().catch(() => {});
 }

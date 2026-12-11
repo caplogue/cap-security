@@ -13,4 +13,9 @@ xcrun safari-web-extension-converter dist/safari \
   --app-name "CAP SECURITY" \
   --bundle-identifier "$BUNDLE_ID" \
   --macos-only --swift --copy-resources --no-open --force
+# The converter names the app's bundle id after --app-name (com.example.CAP-SECURITY), not
+# --bundle-identifier, and Xcode then refuses the extension (BUNDLE_ID.Extension) as not inside it.
+pbx="dist/safari-xcode/CAP SECURITY/CAP SECURITY.xcodeproj/project.pbxproj"
+BUNDLE_ID="$BUNDLE_ID" perl -pi -e 's/(PRODUCT_BUNDLE_IDENTIFIER = )(?!"?\Q$ENV{BUNDLE_ID}\E\.Extension"?;).*;/$1"$ENV{BUNDLE_ID}";/' "$pbx"
+grep -q "PRODUCT_BUNDLE_IDENTIFIER = \"$BUNDLE_ID\";" "$pbx" || { echo "could not set the app's bundle id in $pbx" >&2; exit 1; }
 echo "Xcode project: dist/safari-xcode/CAP SECURITY/CAP SECURITY.xcodeproj"

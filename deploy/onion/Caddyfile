@@ -1,0 +1,89 @@
+# Caddy on the onion relay (docs/onion.md): plain HTTP from Tor on 127.0.0.1:8080, passed on over HTTPS.
+# One onion address, laid out like the clearnet domain:
+#   vault.<onion>  → CAP_VAULT_HOST (the vault; marked with the relay key)
+#   <onion>, any other name under it → CAP_SITE_HOST (the public site)
+# It changes no body: the page, app.js and the ciphertext are what the upstream sends
+# (scripts/onion-check.py checks that). CAP_VAULT_HOST, CAP_SITE_HOST ({$…}: read when the file is loaded;
+# Caddy 2.6 refuses a runtime placeholder in the upstream address) and CAP_RELAY_KEY come from
+# /etc/caddy/relay.env (never in git). With no separate site, set CAP_SITE_HOST to the vault's host too;
+# logins then belong on vault.<onion>, where the vault knows the requests come through the relay.
+{
+	admin off
+	auto_https off
+	# no access log is configured: who came through Tor is not recorded here either
+}
+
+# nothing about the client or this relay goes on
+(strip_up) {
+	header_up -X-Forwarded-For
+	header_up -X-Forwarded-Host
+	header_up -X-Forwarded-Proto
+	header_up -X-Real-Ip
+	header_up -Forwarded
+	header_up -Via
+	header_up -Cf-Connecting-Ip
+	header_up -True-Client-Ip
+	header_up -Origin
+	header_up -Referer
+}
+
+# the onion has no use for these: HSTS and Alt-Svc only name the clearnet host, and Onion-Location would
+# point the onion at itself
+(strip_down) {
+	header_down -Alt-Svc
+	header_down -Strict-Transport-Security
+	header_down -Report-To
+	header_down -Nel
+	header_down -Server
+	header_down -Cf-Ray
+	header_down -Onion-Location
+}
+
+# any Host: requests from Tor carry the .onion name, and a site named 127.0.0.1 would answer them with an
+# empty 200. Only 127.0.0.1 can reach the port (bind).
+http://:8080 {
+	bind 127.0.0.1
+	request_body {
+		max_size 110MB
+	}
+
+	@vault header_regexp Host ^vault\.
+	handle @vault {
+		reverse_proxy https://{$CAP_VAULT_HOST} {
+			header_up Host {$CAP_VAULT_HOST}
+			# The vault counts every relayed request as one client, "onion". The value is set here, so a
+			# copy sent by the client is replaced, never passed on.
+			header_up X-Cap-Relay {env.CAP_RELAY_KEY}
+			# the onion name is for the public site only (the site rewrites its own links with it)
+			header_up -X-Cap-Onion
+			import strip_up
+			transport http {
+				tls_server_name {$CAP_VAULT_HOST}
+				dial_timeout 10s
+				response_header_timeout 60s
+			}
+			flush_interval -1
+			import strip_down
+		}
+	}
+
+	handle {
+		reverse_proxy https://{$CAP_SITE_HOST} {
+			header_up Host {$CAP_SITE_HOST}
+			# the relay key goes to the vault only
+			header_up -X-Cap-Relay
+			# the site rewrites its links to https://(vault.)<its domain> into this onion name, so a click
+			# stays inside Tor. Set here: a client's copy is replaced.
+			header_up X-Cap-Onion {host}
+			import strip_up
+			transport http {
+				tls_server_name {$CAP_SITE_HOST}
+				dial_timeout 10s
+				response_header_timeout 60s
+			}
+			import strip_down
+			# the onion is plain http: upgrading would send the browser to https://<onion>, where nothing listens
+			header_down Content-Security-Policy "^(.*?);? ?upgrade-insecure-requests(.*)$" "$1$2"
+		}
+	}
+}

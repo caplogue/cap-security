@@ -18,10 +18,17 @@
     // /.well-known/security.txt. A self-hosted copy: put your own address here, or remove it (no file).
     "SECURITY_CONTACT": "",
     "SECURITY_POLICY": "",
-    // Domain for per-site email aliases (empty = feature off, v0.3).
+    // Encrypted reports (security.txt "Encryption:"): the URL of your OpenPGP public key, and the armored key
+    // itself if this server should serve it at /.well-known/pgp-key.txt. Keep the private key off the server.
+    "SECURITY_ENCRYPTION": "",
+    "SECURITY_PGP_KEY": "",
+    // Domain for per-site email aliases (empty = feature off, v0.3). Several: comma-separated,
+    // with one ALIAS_ROUTE_ZONE_ID per domain in the same order.
     "ALIAS_DOMAIN": "",
     // Optional central leak feed (empty = off, v0.9).
     "CENTER_URL": "",
+    // Onion entrance (docs/onion.md, optional): once your relay passes scripts/onion-check.py, set
+    // "ONION_ORIGIN": "http://<56 letters>.onion" here. Needs the secret ONION_RELAY_KEY first.
     // "open" | "invite" | "closed". Set to "closed" after creating your account,
     // or to "invite" and hand out one-time codes (needs the ADMIN_TOKEN secret).
     "SIGNUP": "invite"

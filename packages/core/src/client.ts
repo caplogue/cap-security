@@ -50,25 +50,33 @@ export class ApiError extends Error {
   }
 }
 
-/** What POST /api/login answers: a session, or (with a security key) the second step to finish. */
+/** The second steps a sign-in can be finished with: a security key, a code from an authenticator app, a backup code. */
+export type SecondKind = "security_key" | "totp" | "backup";
+
+/** What POST /api/login answers: a session, or (with a security key or an authenticator app) the second step to finish. */
 interface LoginAnswer {
   token?: string;
   account_id?: string;
   wrapped_vk?: string;
-  second_factor?: { challenge_id: string; options: Record<string, unknown>; approve_url: string };
+  /** options: only when the account has a security key. kinds: absent from servers before v0.40 (= security key). */
+  second_factor?: { challenge_id: string; kinds?: SecondKind[]; options?: Record<string, unknown>; approve_url: string };
 }
 
 /**
- * Finishes the second step of a sign-in (a security key). The web vault calls
- * the key itself and passes the answer to finish(); the CLI and the extension
- * cannot reach the key for this site, so they show approveUrl (the owner opens
- * it and touches the key there) and wait with poll().
+ * Finishes the second step of a sign-in (a security key, an authenticator app
+ * or a backup code). The web vault calls the key itself and passes the answer to
+ * finish(), or a typed code to finishCode(); the CLI and the extension cannot
+ * reach the key for this site, so they show approveUrl (the owner opens it and
+ * touches the key or types a code there) and wait with poll().
  */
 export type SecondFactorHandler = (step: {
   challengeId: string;
+  kinds: SecondKind[];
+  /** WebAuthn request options; empty when the account has no security key */
   options: Record<string, unknown>;
   approveUrl: string;
   finish(credential: unknown): Promise<LoginAnswer>;
+  finishCode(kind: "totp" | "backup", code: string): Promise<LoginAnswer>;
   poll(signal?: AbortSignal): Promise<LoginAnswer>;
 }) => Promise<LoginAnswer>;
 
@@ -86,6 +94,15 @@ export interface SecurityKeyInfo {
   name: string;
   created_at: number;
   last_used_at: number | null;
+}
+
+/** GET /api/second-factor: every second step of the account at a glance. */
+export interface SecondFactorStatus {
+  security_keys: number;
+  totp: boolean;
+  totp_at: number | null;
+  /** unused backup codes */
+  backup_codes: number;
 }
 
 export interface ItemBody {
@@ -180,6 +197,20 @@ export type SyncCursors = Record<string, number>;
 
 type VaultEntry = VaultInfo & { key: Bytes; keyGen?: number };
 
+/** An unlocked session written out by CapClient.exportSession() (key bytes as base64url). */
+export interface KeptSession {
+  v: 1;
+  origin: string;
+  token: string;
+  accountId: string;
+  ak: string | null;
+  vk: string;
+  kdf: KdfParams;
+  sk: string | null;
+  vaults: (VaultInfo & { key: string; keyGen?: number })[];
+  dk: string | null;
+}
+
 /** 409 bodies that mean "reload the vault key and try again". */
 const isKeyChanged = (e: unknown) => e instanceof ApiError && e.status === 409 && /vault (key )?changed/.test(e.message);
 
@@ -196,10 +227,24 @@ interface Keys {
   vaults: Map<string, VaultEntry>;
 }
 
+/** A v3 onion service name (56 base32 letters + ".onion"), or a name under one (vault.<onion>: Tor reaches
+ * the same service, which reads the Host to route it). */
+const ONION_HOST = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z2-7]{56}\.onion$/i;
+
+/** Whether the URL names a Tor onion service (reach it only through Tor). */
+export function isOnionUrl(url: string): boolean {
+  try {
+    return ONION_HOST.test(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The server URL must be https, except on this machine (localhost, 127.0.0.0/8,
- * ::1) for development. Over plain http the AK and the session token would
- * travel in clear. Returns the URL without a trailing slash.
+ * ::1) for development, and a v3 .onion (v0.40): Tor encrypts the whole way to
+ * the onion service and its name is its key. Elsewhere, over plain http the AK
+ * and the session token would travel in clear. Returns the URL without a trailing slash.
  */
 export function checkServerUrl(url: string): string {
   let u: URL;
@@ -209,8 +254,9 @@ export function checkServerUrl(url: string): string {
     throw new Error(`invalid server URL: ${url}`);
   }
   const loopback = u.hostname === "localhost" || u.hostname === "[::1]" || /^127\.\d+\.\d+\.\d+$/.test(u.hostname);
-  if (u.protocol !== "https:" && !(u.protocol === "http:" && loopback)) {
-    throw new Error(`refusing insecure server URL ${u.origin}: use https:// (http is allowed only for localhost)`);
+  const onion = ONION_HOST.test(u.hostname);
+  if (u.protocol !== "https:" && !(u.protocol === "http:" && (loopback || onion))) {
+    throw new Error(`refusing insecure server URL ${u.origin}: use https:// (http is allowed only for localhost and a .onion)`);
   }
   return url.replace(/\/+$/, "");
 }
@@ -316,6 +362,12 @@ export class CapClient {
   /** The device key the vault was last unlocked with by password (kept to re-wrap on a password change). */
   private dkInUse: string | null = null;
 
+  /**
+   * How requests reach the server (v0.40). The global fetch by default; the
+   * command line and the local MCP put torFetch() from "@cap/core/tor" here.
+   */
+  fetch: typeof fetch = (input, init) => globalThis.fetch(input, init);
+
   constructor(baseUrl: string, token: string | null = null) {
     this.baseUrl = checkServerUrl(baseUrl);
     this.token = token;
@@ -350,6 +402,50 @@ export class CapClient {
     this.offline = null;
     this.pending = [];
     this.dkInUse = null;
+  }
+
+  /**
+   * The open session (token and keys) as plain values, for the web vault to carry
+   * across a page reload (apps/web/src/ui/keepopen.ts seals it with a key the page
+   * cannot read out). null while locked or while an offline copy is open.
+   */
+  exportSession(): KeptSession | null {
+    const k = this.keys;
+    if (!k || this.offline || !this.token) return null;
+    return {
+      v: 1,
+      origin: this.baseUrl,
+      token: this.token,
+      accountId: k.accountId,
+      ak: k.ak ? toB64url(k.ak) : null,
+      vk: toB64url(k.vk),
+      kdf: k.kdf,
+      sk: k.sk ? toB64url(k.sk) : null,
+      vaults: [...k.vaults.values()].map(({ key, ...v }) => ({ ...v, key: toB64url(key) })),
+      dk: this.dkInUse,
+    };
+  }
+
+  /** Opens a session kept by exportSession(); false (and still locked) when it cannot be used. */
+  restoreSession(s: KeptSession): boolean {
+    if (!s || s.v !== 1 || s.origin !== this.baseUrl || typeof s.token !== "string" || typeof s.accountId !== "string") return false;
+    if (typeof s.vk !== "string" || !isKdfParams(s.kdf) || !Array.isArray(s.vaults)) return false;
+    this.lock();
+    const vaults = new Map<string, VaultEntry>();
+    for (const v of s.vaults) {
+      const { key, ...info } = v;
+      vaults.set(v.id, { ...info, key: fromB64url(key) } as VaultEntry);
+    }
+    const vk = fromB64url(s.vk);
+    const personal = vaults.get(s.accountId);
+    if (personal) {
+      personal.key.fill(0);
+      personal.key = vk;
+    }
+    this.keys = { accountId: s.accountId, ak: s.ak ? fromB64url(s.ak) : null, vk, kdf: s.kdf, sk: s.sk ? fromB64url(s.sk) : null, vaults };
+    this.token = s.token;
+    this.dkInUse = typeof s.dk === "string" ? s.dk : null;
+    return true;
   }
 
   /** True while an offline copy is open (no network; changes wait in the copy). */
@@ -908,7 +1004,7 @@ export class CapClient {
     const h: Record<string, string> = { ...headers };
     if (body !== undefined) h["content-type"] = "application/json";
     if (this.token) h["authorization"] = `Bearer ${this.token}`;
-    const res = await fetch(this.baseUrl + path, {
+    const res = await this.fetch(this.baseUrl + path, {
       method,
       headers: h,
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -1015,9 +1111,11 @@ export class CapClient {
       try {
         r = await opts.secondFactor({
           challengeId: sf.challenge_id,
-          options: sf.options,
+          kinds: sf.kinds ?? ["security_key"],
+          options: sf.options ?? {},
           approveUrl: sf.approve_url,
           finish: (credential) => this.call<LoginAnswer>("POST", "/api/login/2fa", { challenge_id: sf.challenge_id, credential }),
+          finishCode: (kind, code) => this.call<LoginAnswer>("POST", "/api/login/2fa", { challenge_id: sf.challenge_id, kind, code }),
           poll: async (signal) => {
             for (;;) {
               if (signal?.aborted) throw new Error("cancelled");
@@ -1061,13 +1159,45 @@ export class CapClient {
     await this.call("POST", `/api/security-keys/${encodeURIComponent(id)}/remove`, { ak: toB64url(ak) });
   }
 
-  /** The approve page (/#approve=<id>): what is signing in, and the options to touch the key with. */
-  async pendingSignIn(id: string): Promise<{ ip: string | null; ua: string | null; created_at: number; expires_at: number; options: Record<string, unknown> }> {
+  /** The approve page (/#approve=<id>): what is signing in, which second steps it takes, and the options to touch the key with. */
+  async pendingSignIn(id: string): Promise<{ ip: string | null; ua: string | null; created_at: number; expires_at: number; kinds?: SecondKind[]; options?: Record<string, unknown> }> {
     return this.call("GET", `/api/login/2fa/${encodeURIComponent(id)}`);
   }
 
   async approveSignIn(id: string, credential: unknown): Promise<void> {
     await this.call("POST", `/api/login/2fa/${encodeURIComponent(id)}/approve`, { credential });
+  }
+
+  /** Approves with a code from the authenticator app or a backup code instead of the key. */
+  async approveSignInCode(id: string, kind: "totp" | "backup", code: string): Promise<void> {
+    await this.call("POST", `/api/login/2fa/${encodeURIComponent(id)}/approve`, { kind, code });
+  }
+
+  // ----- authenticator app (TOTP) and backup codes (more second steps) -----
+  async secondFactors(): Promise<SecondFactorStatus> {
+    return this.call<SecondFactorStatus>("GET", "/api/second-factor");
+  }
+
+  /** A new secret for the authenticator app (master password again). Off until enableTotp() gets a code from the app. */
+  async setupTotp(email: string, password: string): Promise<{ secret: string; otpauth: string }> {
+    const ak = await this.authKeyOf(email, password);
+    return this.call("POST", "/api/totp/setup", { ak: toB64url(ak) });
+  }
+
+  /** Turns the app on with its first code. Returns the 10 backup codes (shown once). */
+  async enableTotp(code: string): Promise<string[]> {
+    return (await this.call<{ backup_codes: string[] }>("POST", "/api/totp/enable", { code })).backup_codes;
+  }
+
+  async removeTotp(email: string, password: string): Promise<void> {
+    const ak = await this.authKeyOf(email, password);
+    await this.call("POST", "/api/totp/remove", { ak: toB64url(ak) });
+  }
+
+  /** 10 new backup codes; the old ones stop working. */
+  async newBackupCodes(email: string, password: string): Promise<string[]> {
+    const ak = await this.authKeyOf(email, password);
+    return (await this.call<{ backup_codes: string[] }>("POST", "/api/backup-codes", { ak: toB64url(ak) })).backup_codes;
   }
 
   private async authKeyOf(email: string, password: string): Promise<Bytes> {
@@ -1252,7 +1382,7 @@ export class CapClient {
     const h: Record<string, string> = { "content-type": "application/octet-stream" };
     if (this.token) h["authorization"] = `Bearer ${this.token}`;
     if (opts.acceptCharge) h["x-cap-accept-charge"] = "1";
-    const res = await fetch(`${this.baseUrl}/api/attachments/${ref.id}?vault=${encodeURIComponent(v.id)}&item=${encodeURIComponent(itemId)}`, {
+    const res = await this.fetch(`${this.baseUrl}/api/attachments/${ref.id}?vault=${encodeURIComponent(v.id)}&item=${encodeURIComponent(itemId)}`, {
       method: "PUT",
       headers: h,
       body: blob,
@@ -1269,7 +1399,7 @@ export class CapClient {
     const v = this.vaultKey(vaultId);
     const h: Record<string, string> = {};
     if (this.token) h["authorization"] = `Bearer ${this.token}`;
-    const res = await fetch(`${this.baseUrl}/api/attachments/${ref.id}?vault=${encodeURIComponent(v.id)}`, { headers: h });
+    const res = await this.fetch(`${this.baseUrl}/api/attachments/${ref.id}?vault=${encodeURIComponent(v.id)}`, { headers: h });
     if (!res.ok) {
       const d = (await res.json().catch(() => ({}))) as { error?: string };
       throw new ApiError(res.status, d.error ?? res.statusText);

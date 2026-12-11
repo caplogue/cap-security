@@ -15,6 +15,8 @@ import { forwardDomainOfIntake, isActiveUserDomain, recipientsAt } from "./userd
 import { isServerAliasDomain } from "./aliaspool.ts";
 import { loadConfig, type Env } from "./config.ts";
 import { RELAY_MAX_BYTES, rewriteForRelay, sendRaw } from "./relay.ts";
+import { edition } from "./edition.ts";
+import type { RelayGate } from "./self.ts";
 
 /**
  * Email Routing prepends one Authentication-Results header with this
@@ -149,6 +151,7 @@ async function userDomainAddress(db: D1Database, to: string): Promise<string | n
 
 export interface AliasRoute {
   id: string;
+  account_id?: string;
   disabled_at: number | null;
   /** the account's alias_destination */
   destination: string | null;
@@ -235,12 +238,46 @@ export async function recordMessage(db: D1Database, aliasId: string, facts: Mess
   await db.batch(stmts);
 }
 
+/** UTC month key of `ms`, e.g. "2026-12". */
+export const monthKey = (ms: number) => new Date(ms).toISOString().slice(0, 7);
+
+/** Pure: a sender a lapsed account still receives from: its domain wrote to the alias before the plan ended, and is authenticated. */
+export function lapsedSenderOk(facts: MessageFacts, knownBefore: boolean): boolean {
+  return !!facts.domain && facts.domain !== OTHER_DOMAIN && facts.auth !== "none" && knownBefore;
+}
+
+/**
+ * A lapsed account's message: the sender must be known from before `since`, and one of the month's
+ * `perMonth` slots is taken (atomically). Returns the month key of the slot, or null = refuse.
+ */
+async function takeLapsedSlot(db: D1Database, aliasId: string, accountId: string, facts: MessageFacts, since: number, perMonth: number, now: number): Promise<string | null> {
+  if (!facts.domain) return null;
+  const known = await db
+    .prepare("SELECT 1 AS x FROM alias_sender WHERE alias_id = ? AND domain = ? AND first_seen < ?")
+    .bind(aliasId, facts.domain, since)
+    .first();
+  if (!lapsedSenderOk(facts, !!known)) return null;
+  const month = monthKey(now);
+  const r = await db
+    .prepare(
+      `INSERT INTO alias_lapsed_use (account_id, month, n) VALUES (?1, ?2, 1)
+       ON CONFLICT(account_id, month) DO UPDATE SET n = n + 1 WHERE n < ?3 RETURNING n`,
+    )
+    .bind(accountId, month, perMonth)
+    .first<{ n: number }>();
+  return r ? month : null;
+}
+
+async function giveBackLapsedSlot(db: D1Database, accountId: string, month: string) {
+  await db.prepare("UPDATE alias_lapsed_use SET n = MAX(n - 1, 0) WHERE account_id = ? AND month = ?").bind(accountId, month).run();
+}
+
 /** The Worker `email` handler. */
 export async function handleEmail(message: ForwardableEmailMessage, env: Env): Promise<void> {
   const cfg = loadConfig(env);
   const lookup = (address: string) =>
     env.DB.prepare(
-      "SELECT al.id, al.disabled_at, a.alias_destination AS destination, a.alias_destination_verified_at AS verified FROM alias al JOIN account a ON a.id = al.account_id WHERE al.address = ? AND al.kind = 'relay'",
+      "SELECT al.id, al.account_id, al.disabled_at, a.alias_destination AS destination, a.alias_destination_verified_at AS verified FROM alias al JOIN account a ON a.id = al.account_id WHERE al.address = ? AND al.kind = 'relay'",
     )
       .bind(address)
       .first<AliasRoute>();
@@ -268,10 +305,23 @@ export async function handleEmail(message: ForwardableEmailMessage, env: Env): P
     if (route && plan.record) await recordMessage(env.DB, route.id, plan.record, "rejected", now);
     return;
   }
+  // The account's paid plan has ended: known senders only, a few a month, then nothing (cloud edition).
+  const gate: RelayGate = route!.account_id && edition.relayGate ? await edition.relayGate(env.DB, cfg, route!.account_id, now) : { state: "full" };
+  let slot: string | null = null;
+  if (gate.state !== "full") {
+    slot = gate.state === "lapsed" ? await takeLapsedSlot(env.DB, route!.id, route!.account_id!, plan.record, gate.since, gate.perMonth, now) : null;
+    if (!slot) {
+      message.setReject(REJECT_REASON);
+      await recordMessage(env.DB, route!.id, plan.record, "rejected", now);
+      return;
+    }
+  }
+  const giveBack = () => (slot ? giveBackLapsedSlot(env.DB, route!.account_id!, slot) : Promise.resolve());
   if (cfg.relay) {
     // Re-sent from our own sender through Email Sending (src/relay.ts).
     if (message.rawSize > RELAY_MAX_BYTES) {
       message.setReject("5.3.4 message too big");
+      await giveBack();
       await recordMessage(env.DB, route!.id, plan.record, "rejected", now);
       return;
     }
@@ -280,6 +330,7 @@ export async function handleEmail(message: ForwardableEmailMessage, env: Env): P
       const out = rewriteForRelay(raw, { sender: cfg.relay.from, senderAuth: plan.headers["X-CAP-Sender-Auth"]! });
       if (!out) {
         message.setReject("5.6.0 malformed message");
+        await giveBack();
         await recordMessage(env.DB, route!.id, plan.record, "rejected", now);
         return;
       }
@@ -287,6 +338,7 @@ export async function handleEmail(message: ForwardableEmailMessage, env: Env): P
       await recordMessage(env.DB, route!.id, plan.record, "forwarded", now);
     } catch (err) {
       console.error("alias relay failed", err);
+      await giveBack();
       await recordMessage(env.DB, route!.id, plan.record, "failed", now);
       message.setReject("4.4.0 destination unavailable");
     }
@@ -298,6 +350,7 @@ export async function handleEmail(message: ForwardableEmailMessage, env: Env): P
   } catch (err) {
     // Typically: the destination is not a verified address in Email Routing.
     console.error("alias forward failed", err);
+    await giveBack();
     await recordMessage(env.DB, route!.id, plan.record, "failed", now);
     message.setReject("4.4.0 destination unavailable");
   }

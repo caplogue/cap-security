@@ -52,7 +52,7 @@ export function buildManifest(target: Target, version: string): Record<string, u
     name: "CAP SECURITY",
     short_name: "CAP SECURITY",
     version,
-    description: "Fill and save logins and passkeys from your CAP SECURITY vault. End-to-end encrypted; open source.",
+    description: "Fills and saves your logins and passkeys from your own CAP SECURITY vault, on the site each login belongs to.",
     icons: ICONS,
     permissions: [...BASE_PERMISSIONS],
     optional_host_permissions: [...OPTIONAL_HOSTS],

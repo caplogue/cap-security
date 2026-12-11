@@ -4,6 +4,7 @@
 // shared vaults that other people still use keep working, and a vault whose
 // only owner is leaving (while others are members) blocks the deletion.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { describe, expect, inject, it } from "vitest";
 import { spreadIps } from "./ip.ts";
 import { ApiError, CapClient, newId, utf8, memoryDeviceKeys, newDeviceKey } from "@cap/core";
@@ -111,6 +112,16 @@ describe("account deletion", { timeout: 900_000 }, () => {
     expect(sql(`SELECT id FROM vault WHERE id = '${mine}'`)).toEqual([]);
     expect(sql(`SELECT id FROM item WHERE vault_id = '${mine}'`)).toEqual([]);
     expect(sql(`SELECT id FROM alias WHERE id = '${alias.id}'`)).toEqual([]);
+    // the address is retired (only its hash is kept) and nobody can take it again (2026-12-05)
+    const hash = createHash("sha256").update(alias.address.trim().toLowerCase()).digest("hex");
+    expect(sql(`SELECT COUNT(*) AS n FROM alias_retired WHERE hash = '${hash}'`)).toEqual([{ n: 1 }]);
+    await b.c.setAliasDestination("friend@example.org");
+    const retake = await fetch(`${baseUrl}/api/aliases`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${b.c.token}` },
+      body: JSON.stringify({ local: alias.address.split("@")[0] }),
+    });
+    expect(retake.status).toBe(409);
     expect(sql(`SELECT COUNT(*) AS n FROM attachment WHERE vault_id IN ('${id}', '${mine}')`)).toEqual([{ n: 0 }]);
     expect(r2Has(ref.id)).toBe(false);
     expect(r2Has(mineRef.id)).toBe(false);

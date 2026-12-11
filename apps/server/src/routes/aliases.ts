@@ -24,7 +24,7 @@ const aliasIdOf = (c: C) => idParam(c);
 
 export function aliasRoutes(app: Hono<App>) {
   // Relayed aliases (mail reaches this server) need an alias domain; the list, "own" aliases
-  // (the user's own mail, free on every plan) and enable/disable work everywhere.
+  // (the user's own mail; a paid plan where plans are sold) and enable/disable work everywhere.
   app.get("/api/aliases/settings", requireAliases, requireSession, async (c) => {
     const row = await c.env.DB.prepare(
       "SELECT alias_destination, alias_destination_verified_at AS v, alias_dest_token_hash AS t, alias_dest_sent_at AS s FROM account WHERE id = ?",
@@ -129,8 +129,11 @@ export function aliasRoutes(app: Hono<App>) {
   app.post("/api/aliases/own", requireSession, async (c) => {
     const s = c.get("session");
     if (await overLimit(c, `alias:${s.accountId}`, POLICY.aliasCreateMaxPerWindow)) return c.json({ error: "too many requests" }, 429);
-    const b = await json(c);
     const cfg = c.get("cfg");
+    // Aliases of every kind belong to the paid plans where an edition sells plans (the open edition: no limit).
+    const over = await edition.overLimit(c.env.DB, cfg, s.accountId, "relayAliases", 0);
+    if (over) return c.json(over, 402);
+    const b = await json(c);
     const r = await insertOwnAlias(c.env.DB, s.accountId, b?.address, b?.commitment, async (d) =>
       isServerAliasDomain(cfg, d) || aliasBases(cfg).includes(d) || (await isActiveUserDomain(c.env.DB, d)),
     );

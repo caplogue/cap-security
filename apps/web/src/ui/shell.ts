@@ -34,7 +34,9 @@ export type ShellOptions = {
   /** whether to show the frame now (the vault is open) */
   open(): boolean;
   /** read when the frame is first shown (the edition is not loaded yet when the screens module is) */
-  footer?(): { copyright: string; links: { href: string; label: string }[]; siteTop?: string } | undefined;
+  footer?(): { copyright: string; links: { href: string; label: string; /** a proper name: never translated */ name?: boolean }[]; siteTop?: string } | undefined;
+  /** a band at the very top of every signed-in screen (none = no band) */
+  band?(): HTMLElement | null;
 };
 
 // line icons (24×24, currentColor)
@@ -209,6 +211,23 @@ function drawNav(o: ShellOptions) {
   (menu.querySelector(".avatar") as HTMLElement).textContent = ([...who][0] ?? "?").toUpperCase();
 }
 
+/** The band for the top of the screen just shown (null = none, or the frame is not shown). */
+export function shellBand(): HTMLElement | null {
+  if (!opts?.band || !document.body.classList.contains("hs")) return null;
+  const b = opts.band();
+  if (b) translateTree(b);
+  return b;
+}
+/** Puts the band of the current screen in place again (what it depends on changed). */
+export function refreshBand(app: HTMLElement) {
+  app.querySelector(":scope>[data-band]")?.remove();
+  const b = shellBand();
+  if (b) {
+    b.setAttribute("data-band", "");
+    app.prepend(b);
+  }
+}
+
 /** Called by show() before each screen: puts the frame in place or takes it away. */
 export function syncShell(app: HTMLElement) {
   if (!opts) return;
@@ -228,7 +247,7 @@ export function syncShell(app: HTMLElement) {
   if (!foot.isConnected) {
     const f = opts.footer?.();
     if (f && !foot.firstElementChild!.childElementCount)
-      foot.firstElementChild!.append(h("span", { translate: "no" }, f.copyright), ...f.links.map((l) => h("a", { href: l.href, target: "_blank", rel: "noopener" }, l.label)));
+      foot.firstElementChild!.append(h("span", { translate: "no" }, f.copyright), ...f.links.map((l) => h("a", { href: l.href, target: "_blank", rel: "noopener", translate: l.name ? "no" : false }, l.label)));
     app.after(foot);
   }
   if (lang && lang.parentElement !== foot.firstElementChild) foot.firstElementChild!.append(lang);

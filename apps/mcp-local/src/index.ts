@@ -6,10 +6,13 @@
 // Flags:
 //   --no-open        do not open the confirmation page in the browser (the URL is still returned)
 //   --wait SECONDS   how long unlock/reveal wait for the user before returning the URL (default 45)
+//   --tor            reach the server only through the local Tor (also CAP_TOR=1, CAP_TOR_SOCKS=host:port;
+//                    a session saved by `cap login --tor` and a .onion server use Tor without it)
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { torFetch, torSettings } from "@cap/core/tor";
 import { createCapMcp } from "./server.ts";
 import type { Session } from "./vault.ts";
 
@@ -29,18 +32,20 @@ const deviceKeys = {
   remove() {},
 };
 
+const argv = process.argv.slice(2);
+
 function loadSession(): Session | null {
+  let s: Partial<Session> & { tor?: unknown };
   try {
-    const s = JSON.parse(readFileSync(SESSION_FILE, "utf8")) as Partial<Session>;
-    return typeof s.server === "string" && typeof s.email === "string" && typeof s.token === "string"
-      ? { server: s.server, email: s.email, token: s.token, deviceKeys }
-      : null;
+    s = JSON.parse(readFileSync(SESSION_FILE, "utf8")) as Partial<Session> & { tor?: unknown };
   } catch {
     return null;
   }
+  if (typeof s.server !== "string" || typeof s.email !== "string" || typeof s.token !== "string") return null;
+  // Throws on a bad CAP_TOR_SOCKS: better no vault than a request outside Tor.
+  const tor = torSettings(argv.includes("--tor") || s.tor === true, s.server);
+  return { server: s.server, email: s.email, token: s.token, deviceKeys, ...(tor ? { fetch: torFetch(tor) } : {}) };
 }
-
-const argv = process.argv.slice(2);
 const waitIdx = argv.indexOf("--wait");
 const waitSec = waitIdx >= 0 ? Number(argv[waitIdx + 1]) : 45;
 const open = !argv.includes("--no-open");
