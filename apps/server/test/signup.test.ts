@@ -8,10 +8,10 @@ const gateUrl = inject("gateUrl");
 const fakeCfUrl = inject("fakeCfUrl");
 const PW = "a long enough master password for tests";
 
-function sql<T>(query: string): T[] {
+function sql<T>(query: string, persist = inject("gatePersist")): T[] {
   const out = execFileSync(
     process.execPath,
-    [inject("wrangler"), "d1", "execute", "DB", "--local", "--persist-to", inject("gatePersist"), "--json", "--command", query],
+    [inject("wrangler"), "d1", "execute", "DB", "--local", "--persist-to", persist, "--json", "--command", query],
     { cwd: inject("serverDir"), env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false", NO_COLOR: "1" }, encoding: "utf8" },
   );
   return (JSON.parse(out) as { results: T[] }[])[0]!.results;
@@ -142,6 +142,56 @@ describe("open sign-up, guarded", () => {
     expect(left).toEqual([kept]);
     // a fresh sign-up with the freed address works again
     expect((await new CapClient(gateUrl).register(gone, PW, undefined, undefined, undefined, "good")).emailCheck).toBe("sent");
+  });
+
+  it("監査 T-08: a taken address gets the same answer as a new one; its owner gets one notice an hour", async () => {
+    // the raw answer of POST /api/register, as the client got it
+    const raw = async (email: string) => {
+      const c = new CapClient(gateUrl);
+      let got: { status: number; body: Record<string, unknown> } | null = null;
+      c.fetch = async (input, init) => {
+        const r = await globalThis.fetch(input, init);
+        if (String(input).endsWith("/api/register")) got = { status: r.status, body: (await r.clone().json()) as Record<string, unknown> };
+        return r;
+      };
+      await c.register(email, PW, undefined, undefined, undefined, "good");
+      return got!;
+    };
+    const notices = async (to: string) =>
+      ((await (await fetch(`${fakeCfUrl}/__calls`)).json()) as Call[]).filter(
+        (x) => x.path === "/relay/plain" && x.body?.to === to && /tried to create an account/.test(x.body?.text ?? ""),
+      ).length;
+    const taken = newEmail();
+    const fresh = newEmail();
+    const first = await raw(taken);
+    expect(first.status).toBe(201);
+    const again = await raw(taken);
+    const other = await raw(fresh);
+    expect(again.status).toBe(other.status);
+    expect(Object.keys(again.body).sort()).toEqual(Object.keys(other.body).sort());
+    expect(again.body.email_check).toBe("sent");
+    expect(other.body.email_check).toBe("sent");
+    // the owner's account is untouched, and nothing new was made for the address
+    expect(sql<{ n: number }>(`SELECT COUNT(*) AS n FROM account WHERE email = '${taken}'`)[0]!.n).toBe(1);
+    expect(sql<{ id: string }>(`SELECT id FROM account WHERE email = '${taken}'`)[0]!.id).toBe(first.body.account_id);
+    // the owner got one notice; a second try within the hour sends none; a new address got none
+    expect(await notices(taken)).toBe(1);
+    expect((await raw(taken)).status).toBe(201);
+    expect(await notices(taken)).toBe(1);
+    expect(await notices(fresh)).toBe(0);
+    // after the hour, the next try mails again
+    sql(`UPDATE login_limit SET window_start = window_start - 3600000 WHERE key LIKE 'regtaken:%'`);
+    await raw(taken);
+    expect(await notices(taken)).toBe(2);
+    sql(`DELETE FROM login_limit WHERE key LIKE 'reg:%'`);
+  });
+
+  it("without the email check (self-hosted) a taken address is still a plain 409", async () => {
+    const email = newEmail();
+    // the plain server is shared with the other test files: start from a fresh per-IP sign-up count
+    sql(`DELETE FROM login_limit WHERE key LIKE 'reg:%'`, inject("persist"));
+    await new CapClient(inject("baseUrl")).register(email, PW);
+    expect(await statusOf(new CapClient(inject("baseUrl")).register(email, PW))).toBe(409);
   });
 
   it("junk tokens on the confirm page", async () => {

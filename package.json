@@ -12,12 +12,12 @@
     "typecheck": "npm run typecheck --workspaces --if-present"
   },
   "devDependencies": {
-    "typescript": "^7.0.2",
-    "vitest": "^5.1.2",
-    "@types/node": "^26.6.11",
-    "tar": "^8.0.5",
-    "minimatch": "^11.0.10",
-    "ws": "^8.23.1"
+    "typescript": "7.0.2",
+    "vitest": "5.1.2",
+    "@types/node": "26.6.11",
+    "tar": "8.0.5",
+    "minimatch": "11.0.10",
+    "ws": "8.23.1"
   },
   "overrides": {
     "tar": "$tar",

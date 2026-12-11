@@ -115,14 +115,25 @@ export function renderAuth(mode: "signin" | "register", notice = "") {
         const done = busy(submit, mode === "register" ? "Creating…" : "Unlocking…");
         try {
           let recovery = "";
+          let mailed = false;
           if (mode === "register")
             try {
-              recovery = (await client.register(em, pw, undefined, needInvite ? inviteIn.value.trim() : undefined, ticket || undefined, check?.token())).recoveryCode;
+              const reg = await client.register(em, pw, undefined, needInvite ? inviteIn.value.trim() : undefined, ticket || undefined, check?.token());
+              recovery = reg.recoveryCode;
+              mailed = reg.emailCheck === "sent";
             } finally {
               // a check is good once: a refused sign-up needs a new one
               check?.reset();
             }
           state.email = em;
+          // EMAIL_VERIFY servers answer a taken address like a new one (監査 T-08): the screens that follow
+          // must be the same too, so no sign-in here (it would fail only for a taken address).
+          if (mailed) {
+            pwIn.value = "";
+            pw2In.value = "";
+            renderRecovery(recovery, false, true);
+            return;
+          }
           if (!dkField.hidden && dkIn.value.trim()) await client.rememberDeviceKey(em, dkIn.value);
           try {
             await client.login(em, pw, { secondFactor: webSecondFactor, ssoTicket: ticket || undefined });
@@ -222,11 +233,12 @@ function passkeyLabel(kind: "signin" | "unlock"): string {
   return kind === "signin" ? "Sign in with a passkey" : "Unlock with a passkey";
 }
 
-function renderRecovery(code: string, replaced = false) {
+function renderRecovery(code: string, replaced = false, mailed = false) {
   plainNext();
   // Shown once: the idle timer must not replace this screen before the code is stored.
   disarmAutoLock();
   const next = () => {
+    if (mailed) return renderAuth("signin", "We sent you a confirmation email. Sign in with your new master password.");
     if (!client.accountId) return renderAuth("signin", "Sign in with your new master password.");
     armAutoLock();
     resume();
@@ -253,6 +265,7 @@ function renderRecovery(code: string, replaced = false) {
       { class: "card" },
       h("h1", {}, replaced ? "Your new recovery code" : "Your recovery code"),
       replaced ? h("p", { class: "notice" }, "Your master password was changed and the old recovery code no longer works.") : null,
+      mailed ? h("p", { class: "notice", "data-testid": "signup-mailed" }, "We sent a confirmation email. Open the link in it to confirm your address.") : null,
       h("p", {}, "This is shown once. It is the only way back in if you forget your master password. Download it as a text file and keep it offline."),
       h("code", { class: "recovery", "data-testid": "recovery-code" }, code),
       h("div", { class: "actions start" }, save, go),

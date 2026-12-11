@@ -144,6 +144,45 @@ export async function sendEmailLink(c: C, accountId: string, force = false): Pro
   return "sent";
 }
 
+/** One notice per address per this long, however often sign-up is tried with it. */
+export const TAKEN_NOTICE_MS = 3600_000;
+
+/**
+ * Sign-up with an address that already has an account (EMAIL_VERIFY=1, 監査 T-08): the caller gets the
+ * same answer as a new sign-up; the owner gets this mail, at most once an hour. The throttle row lives in
+ * login_limit under a hash of the address (the daily cron clears rows older than a day).
+ */
+export async function noticeTakenSignup(c: C, email: string): Promise<boolean> {
+  const cfg = c.get("cfg");
+  const now = Date.now();
+  const key = `regtaken:${await sha256Hex(utf8(email))}`;
+  const claimed = await c.env.DB.prepare(
+    `INSERT INTO login_limit (key, window_start, failures) VALUES (?1, ?2, 1)
+     ON CONFLICT(key) DO UPDATE SET window_start = ?2, failures = 1 WHERE ?2 - login_limit.window_start >= ?3
+     RETURNING failures`,
+  )
+    .bind(key, now, TAKEN_NOTICE_MS)
+    .first<{ failures: number }>();
+  if (!claimed) return false;
+  const app = cfg.appName;
+  return sendNotice(
+    c.env,
+    cfg,
+    email,
+    `${app}: someone tried to sign up with your address / 登録の操作がありました`,
+    [
+      `Someone tried to create an account on ${app} with this address. You already have one, so nothing was changed.`,
+      "If it was not you, ignore this mail.",
+      "If it was you and you forgot your master password, use your recovery code on the sign-in screen (\"Forgot your master password?\").",
+      "",
+      `${app} で、このメールアドレスで登録の操作がありました。すでにアカウントがあるため、何も変わっていません。`,
+      "心当たりが無ければ、このメールは無視してください。",
+      "マスターパスワードを忘れた場合は、サインインの画面の「Forgot your master password?」から回復コードでお入りください。",
+      "",
+    ].join("\n"),
+  );
+}
+
 async function findByToken(env: Env, token: string | undefined) {
   if (!token || token.length > 64 || !/^[A-Za-z0-9_-]+$/.test(token)) return null;
   const r = await env.DB.prepare("SELECT id, email_sent_at AS s FROM account WHERE email_token_hash = ? AND email_verified_at IS NULL")

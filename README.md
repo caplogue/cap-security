@@ -147,8 +147,15 @@ only.
 
 Requirements: Node 22.18+ (the CLI runs TypeScript directly), a Cloudflare account.
 
+The repository's `.npmrc` hardens installs: no install scripts
+(`ignore-scripts`; esbuild and workerd run from their per-OS optional
+packages), exact versions only, and `min-release-age=7` (npm 11.21+ installs
+nothing published less than 7 days ago). On an older npm, which ignores that
+setting, use `npm ci`, or `npm install --before=<date 7 days ago>` when adding
+a dependency.
+
 ```sh
-npm install
+npm ci
 cd apps/server
 
 npx wrangler login
@@ -548,6 +555,7 @@ macOS and Linux.
 
 ```sh
 npm run build -w @cap/web
+npm rebuild electron-winstaller    # only for the Windows installer: .npmrc has ignore-scripts=true
 cd apps/desktop
 CAP_VAULT_ORIGIN=https://vault.example.com npm run dist -- --win   # or --mac / --linux
 # release/  installer and portable build

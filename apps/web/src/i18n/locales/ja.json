@@ -236,6 +236,8 @@
     "Sign in with Windows Hello": "Windows Hello でサインイン",
     "Sign in with Touch ID": "Touch ID でサインイン",
     "Sign in with your new master password.": "新しいマスターパスワードでサインインしてください。",
+    "We sent you a confirmation email. Sign in with your new master password.": "確認のメールを送りました。新しいマスターパスワードでサインインしてください。",
+    "We sent a confirmation email. Open the link in it to confirm your address.": "確認のメールを送りました。メールのリンクを開いて、アドレスを確認してください。",
     "Sign in": "サインイン",
     "Sign out all other devices": "ほかの端末をすべてサインアウト",
     "Sign out every other device? They will need the master password or a passkey again.": "ほかの端末をすべてサインアウトしますか？もう一度マスターパスワードかパスキーが要ります。",

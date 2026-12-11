@@ -16,9 +16,9 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "hash-wasm": "^4.13.0"
+    "hash-wasm": "4.13.0"
   },
   "devDependencies": {
-    "@simplewebauthn/server": "^14.1.0"
+    "@simplewebauthn/server": "14.1.0"
   }
 }

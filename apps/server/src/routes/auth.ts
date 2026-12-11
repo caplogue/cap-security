@@ -10,7 +10,7 @@ import { fakePrelogin, preloginAnswer } from "../prelogin.ts";
 import { authHash, b64Bytes, isBlob, normEmail, sha256Hex } from "../util.ts";
 import { claimTicketForSignup, ssoTicketOf } from "./sso.ts";
 import { scimAllows } from "./scim.ts";
-import { sendEmailLink, turnstileOk } from "../emailcheck.ts";
+import { noticeTakenSignup, sendEmailLink, turnstileOk } from "../emailcheck.ts";
 import { type App, audit, type C, inviteCodeOf, ipOf, json, kdfOf, ONION_IP, overLimit, parseKdf, perIpKey } from "../http.ts";
 
 /**
@@ -133,11 +133,25 @@ export function authRoutes(app: Hono<App>) {
     }
 
     if (!invite && !ticket) {
+      // EMAIL_VERIFY=1 (監査 T-08): a taken address gets the same 201 as a new one, so sign-up does not tell
+      // who has an account; its owner gets a mail instead. authHash above already ran on both paths.
+      // Without the email check (self-hosted) there is no mail to point to, so it stays a plain 409.
+      const taken = async () => {
+        if (!cfg.verifyEmail) return c.json({ error: "account already exists" }, 409);
+        await noticeTakenSignup(c, email);
+        await audit(c, null, "register_taken");
+        return c.json({ account_id: accountId, email_check: "sent" }, 201);
+      };
+      if (cfg.verifyEmail && (await c.env.DB.prepare("SELECT 1 AS x FROM account WHERE email = ?").bind(email).first())) return taken();
       const [res] = await c.env.DB.batch([
         c.env.DB.prepare(`INSERT INTO account ${cols} VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`).bind(...values),
         ...personalVault(c, accountId, now),
       ]);
-      if (!res!.meta.changes) return c.json({ error: "account already exists" }, 409);
+      if (!res!.meta.changes) {
+        // lost a race for the address (or, astronomically unlikely, the random id): same answer as above
+        const sameEmail = await c.env.DB.prepare("SELECT 1 AS x FROM account WHERE email = ? AND id <> ?").bind(email, accountId).first();
+        return sameEmail ? taken() : c.json({ error: "account already exists" }, 409);
+      }
       await edition.afterRegister?.(c.env.DB, cfg, accountId, now);
       await audit(c, accountId, "register");
       if (proven === null) {
