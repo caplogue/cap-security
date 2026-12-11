@@ -12,8 +12,9 @@
 import {
   ApiError, CapClient, type ItemBody, type StoredPasskey, type SyncCursors, type VaultItem, allowedRpId, checkServerUrl, createPasskey,
   applySync, cardBrand, generatePassword, getAssertion, hasTotp, itemKind, itemKey, newId, registrableDomain, siteOf, totpCode,
-  type SecondFactorHandler, DeviceKeyRequired, type DeviceKeyStore,
+  type SecondFactorHandler, DeviceKeyRequired, type DeviceKeyStore, RollbackDetected,
 } from "@cap/core";
+import { ROLLBACK_TEXT, manifestSeqsIn } from "./rollback.ts";
 import { AUTO_LOCK_MS, CLIPBOARD_CLEAR_MS, IDLE_DETECTION_SECONDS, KEEPALIVE_MS } from "./config.ts";
 import { type Port, type Tab, ext, uiPages } from "./ext.ts";
 import {
@@ -42,6 +43,8 @@ let keepalive: ReturnType<typeof setInterval> | null = null;
  * memory or reopen the vault: it checks the epoch after each await.
  */
 let epoch = 0;
+/** 監査 T-10: the last unlock or sync met an older copy of a vault (shown by the popup until an unlock goes through). */
+let rollbackSeen = false;
 
 /** Throws when the vault was locked since `since` was read. */
 function stillOpen(since: number) {
@@ -109,7 +112,17 @@ const isFormItem = (it: VaultItem) => !!it.body && (itemKind(it.body) === "card"
 async function sync(full = false) {
   if (!client) return;
   const since = epoch;
-  const r = await client.sync(full ? {} : cursors);
+  let r: Awaited<ReturnType<CapClient["sync"]>>;
+  try {
+    r = await client.sync(full ? {} : cursors);
+  } catch (e) {
+    // an older or incomplete copy: lock at once, so nothing from it is shown, filled or written over
+    if (e instanceof RollbackDetected && since === epoch) {
+      rollbackSeen = true;
+      lock();
+    }
+    throw e;
+  }
   stillOpen(since);
   if (full) items.clear();
   applySync(items, r.items);
@@ -155,6 +168,7 @@ async function openVault(server: string, email: string, password: string, since:
     clientFor = `${server} ${email}`;
   }
   client.deviceKeys = extDeviceKeys;
+  client.manifestSeqs = manifestSeqsIn(ext.storage.local, server);
   if (deviceKey?.trim()) await client.rememberDeviceKey(email, deviceKey);
   try {
     if (client.token) await client.unlock(email, password);
@@ -170,6 +184,7 @@ async function openVault(server: string, email: string, password: string, since:
   await sync(true);
   stillOpen(since);
   unlocked = true;
+  rollbackSeen = false;
   touch();
   if (keepalive) clearInterval(keepalive);
   keepalive = setInterval(() => void ext.runtime.getPlatformInfo(), KEEPALIVE_MS);
@@ -520,7 +535,7 @@ async function handle(req: Request): Promise<unknown> {
   switch (req.op) {
     case "state": {
       const s = await settings();
-      const st: StateInfo = { configured: !!(s.server && s.email), server: s.server, email: s.email, unlocked };
+      const st: StateInfo = { configured: !!(s.server && s.email), server: s.server, email: s.email, unlocked, ...(rollbackSeen ? { rollback: ROLLBACK_TEXT } : {}) };
       return st;
     }
     case "unlock":
@@ -532,7 +547,10 @@ async function handle(req: Request): Promise<unknown> {
     case "page": {
       need();
       const since = epoch;
-      if (Date.now() - lastSync > 30_000) await sync().catch(() => {});
+      if (Date.now() - lastSync > 30_000)
+        await sync().catch((e) => {
+          if (e instanceof RollbackDetected) throw e; // the vault was locked: say why
+        });
       const tab = await activeTab();
       stillOpen(since);
       const url = tab?.url ?? null;
@@ -637,6 +655,7 @@ function explain(e: unknown): string {
     if (e.status === 429) return "too many attempts; wait a moment";
     return `the instance answered ${e.status}`;
   }
+  if (e instanceof RollbackDetected) return ROLLBACK_TEXT;
   if (e instanceof DeviceKeyRequired) return "this account uses a device key: enter it below";
   if (e instanceof TypeError) return "cannot reach the instance";
   return e instanceof Error ? e.message : String(e);

@@ -1,0 +1,101 @@
+# Signed releases of the web vault (監査 T-13).
+#
+# A tag v* builds apps/web from that tag, signs dist/build.json (the SHA-256 of
+# every file the web vault serves) with Sigstore keyless signing — the
+# certificate names this workflow, this repository and the tag, issued against
+# GitHub's OIDC token; there is no key to keep or leak — and puts on the
+# release:
+#
+#   build.json                 the hashes of the open-source build of this tag
+#   build.json.sigstore.json   the Sigstore bundle (signature + certificate + transparency log entry)
+#   build.json.sig             the signature alone (base64)
+#   build.json.pem             the signing certificate alone (PEM)
+#   build-hosted.json (+ the same three)
+#                              what the hosted instance (the repository variable
+#                              HOSTED_INSTANCE, https://host) served when the release was
+#                              made: it runs the hosted edition, which adds billing pages,
+#                              so its hashes differ from the open build
+#
+# Anyone can check a release with cosign verify-blob and compare an instance with
+# apps/web/scripts/verify-release.mjs (README → "Check a running instance against
+# a signed release"). workflow_dispatch makes a draft release for a trial run.
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release name for a trial run (a draft release is made; e.g. v0.0.0-trial.1)"
+        required: true
+      hosted:
+        description: "Instance whose build.json is signed as build-hosted.json (empty: the HOSTED_INSTANCE variable, or none)"
+        required: false
+        default: ""
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write # create the release and upload its files
+      id-token: write # the OIDC token Sigstore's keyless signing is issued against
+    env:
+      # inputs reach the shell only through the environment (never pasted into a script)
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      HOSTED: ${{ github.event_name == 'workflow_dispatch' && inputs.hosted || vars.HOSTED_INSTANCE }}
+      DRAFT: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
+    steps:
+      - name: Check the release name
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "not a version tag: $TAG"; exit 1; }
+          [[ -z "$HOSTED" || "$HOSTED" =~ ^https://[a-z0-9.-]+$ ]] || { echo "hosted must be https://host: $HOSTED"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build -w @cap/web
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6
+
+      - name: Sign build.json (keyless)
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/release"
+          mkdir -p "$out"
+          cp apps/web/dist/build.json "$out/build.json"
+          if [ -n "$HOSTED" ]; then
+            curl -fsS --proto '=https' --max-time 30 "$HOSTED/build.json" -o "$out/build-hosted.json"
+            node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); for (const [k,v] of Object.entries(j)) if (!/^[0-9a-f]{64}$/.test(v)) throw new Error("not a build.json: "+k)' "$out/build-hosted.json"
+          fi
+          for f in "$out"/build*.json; do
+            cosign sign-blob --yes --bundle "$f.sigstore.json" "$f"
+            # the signature and the certificate on their own as well, for tools that do not read bundles
+            jq -r '.messageSignature.signature' "$f.sigstore.json" > "$f.sig"
+            jq -r '.verificationMaterial.certificate.rawBytes // .verificationMaterial.x509CertificateChain.certificates[0].rawBytes' "$f.sigstore.json" \
+              | base64 -d | openssl x509 -inform DER -outform PEM > "$f.pem"
+            # the same check a user runs (README): this workflow of this repository signed it
+            cosign verify-blob "$f" --bundle "$f.sigstore.json" \
+              --certificate-identity-regexp "^https://github\.com/${GITHUB_REPOSITORY}/\.github/workflows/release\.yml@" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com
+          done
+          (cd "$out" && sha256sum build*.json* | tee SHA256SUMS)
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          notes="Signed hashes of the web vault built from $TAG. Check them as described in README → \"Check a running instance against a signed release\"."
+          # a tag push publishes the release of that tag; a trial run makes a draft on this commit
+          if [ -n "$DRAFT" ]; then extra=(--draft --target "$GITHUB_SHA"); else extra=(--verify-tag); fi
+          gh release create "$TAG" "$RUNNER_TEMP"/release/* --repo "$GITHUB_REPOSITORY" --title "$TAG" --notes "$notes" "${extra[@]}"

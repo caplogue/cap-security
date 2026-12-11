@@ -386,6 +386,56 @@ build is deterministic: `apps/web/dist/build.json` lists the SHA-256 of each
 file so you can compare a running instance with your own build.
 `npm run deploy` (in `apps/server`) builds it first.
 
+### Check a running instance against a signed release
+
+Every release tag `vX.Y.Z` is built by `.github/workflows/release.yml` on
+GitHub Actions, and its `build.json` is signed with Sigstore keyless signing:
+the certificate names that workflow in this repository and the tag, and the
+signature is recorded in the public transparency log (Rekor). There is no
+signing key anyone could steal. The release carries `build.json`,
+`build.json.sigstore.json` (signature, certificate and log entry),
+`build.json.sig`, `build.json.pem`, and the same four for `build-hosted.json`:
+what the hosted instance (vault.caplogue.com) served when the release was made.
+The hosted instance adds its billing pages, so its hashes differ from the open
+build; `build-hosted.json` lets you hold it to what it served then.
+
+1. Download the files of a release and check the signature
+   ([cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 2.4 or later):
+
+   ```sh
+   TAG=v1.2.3
+   for f in build.json build.json.sigstore.json build-hosted.json build-hosted.json.sigstore.json; do
+     curl -fsSLO "https://github.com/caplogue/cap-security/releases/download/$TAG/$f"
+   done
+   for f in build.json build-hosted.json; do
+     cosign verify-blob "$f" --bundle "$f.sigstore.json" \
+       --certificate-identity "https://github.com/caplogue/cap-security/.github/workflows/release.yml@refs/tags/$TAG" \
+       --certificate-oidc-issuer https://token.actions.githubusercontent.com
+   done
+   ```
+
+   `Verified OK` means GitHub's runner built and signed exactly this file from
+   that tag of this repository.
+
+2. Compare an instance with it. The script downloads the instance's
+   `/build.json` and every file it lists, hashes them, and exits 0 only when all
+   of them match:
+
+   ```sh
+   # your own instance, running the open build of that tag
+   node apps/web/scripts/verify-release.mjs --release build.json --site https://vault.example.com
+   # the hosted instance, against what it served at the release
+   node apps/web/scripts/verify-release.mjs --release build-hosted.json --site https://vault.caplogue.com
+   ```
+
+   Exit 1 lists each file that differs; exit 2 means it could not check (a
+   download failed). `--release v1.2.3` downloads the release file itself
+   (`--hosted` for `build-hosted.json`), but check its signature first as in step 1.
+
+You can also rebuild the tag yourself (`git checkout v1.2.3 && npm ci && npm run
+build -w @cap/web`): the build is deterministic, so `apps/web/dist/build.json`
+must equal the signed one.
+
 All encryption happens in the browser through `packages/core`. Keys and
 decrypted items live in memory and are dropped after 15 minutes without
 activity (settings in `apps/web/src/config.ts`). Reloading a browser tab within

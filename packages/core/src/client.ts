@@ -25,7 +25,7 @@ import { type SenderStat, siteOf } from "./leak.ts";
 import type { ExportItem } from "./export.ts";
 import { type DuplicateMode, type ImportPlan, planImport } from "./importers.ts";
 import { type AttachmentRef, decryptFile, encryptFile } from "./attach.ts";
-import { type ManifestSeqStore, RollbackDetected, isManifest, itemsHash, memoryManifestSeqs, signManifest, verifyManifest } from "./manifest.ts";
+import { type ManifestSeqStore, RollbackDetected, type RollbackReason, type VaultManifest, isManifest, itemsHash, memoryManifestSeqs, signManifest, verifyManifest } from "./manifest.ts";
 import {
   contactCode,
   generateAccountKeyPair,
@@ -333,6 +333,18 @@ export interface OfflineSnapshot {
   cursors: SyncCursors;
   /** changes made offline and not sent yet (v0.23) */
   pending?: PendingChange[];
+  /**
+   * 監査 T-10: per vault, the last manifest this device verified and the live (id, revision)
+   * list it saw at `cursors[vault]`. unlockOffline checks them again (OfflineManifest).
+   */
+  manifests?: Record<string, OfflineManifest>;
+}
+
+/** A vault's manifest as kept in an offline copy, with the live rows it was checked against. */
+export interface OfflineManifest {
+  manifest: VaultManifest;
+  /** [id, revision] of every live row (trash included) at the copy's cursor */
+  live: [string, number][];
 }
 
 const OFFLINE_READ_ONLY = "offline copy: this needs a connection";
@@ -374,6 +386,14 @@ export class CapClient {
   manifestSeqs: ManifestSeqStore = memoryManifestSeqs();
   /** Live rows (id → revision) of each vault as of `cursor`, to check and sign its manifest (監査 T-10). */
   private heads = new Map<string, Head>();
+  /** The last manifest verified per vault, with the cursor it was checked at (kept in the offline copy). */
+  private verified = new Map<string, { manifest: VaultManifest; cursor: number }>();
+  /**
+   * Set when this session saw a server serve an older or incomplete copy of a vault (監査 T-10).
+   * From then on every item write is refused with it, until lock(): what the screen shows may be
+   * old, and nothing is written (or signed) on top of it.
+   */
+  rollback: RollbackDetected | null = null;
 
   /**
    * How requests reach the server (v0.40). The global fetch by default; the
@@ -413,6 +433,8 @@ export class CapClient {
     this.rows.clear();
     this.rowsComplete.clear();
     this.heads.clear();
+    this.verified.clear();
+    this.rollback = null;
     this.offline = null;
     this.pending = [];
     this.dkInUse = null;
@@ -509,14 +531,19 @@ export class CapClient {
       sk.fill(0);
       if (!same) throw new Error("the server's key pair for this account does not match this device");
     }
+    if (this.rollback) throw this.rollback;
     const rows: Record<string, OfflineRow[]> = {};
     const cursors: SyncCursors = {};
+    const manifests: Record<string, OfflineManifest> = {};
     for (const v of k.vaults.values()) {
       if (v.kind === "emergency") continue;
       const c = this.rowsComplete.get(v.id);
       if (c === undefined) throw new Error("sync the vault before taking an offline copy");
       rows[v.id] = [...(this.rows.get(v.id)?.values() ?? [])];
       cursors[v.id] = c;
+      const m = this.verified.get(v.id);
+      const head = this.heads.get(v.id);
+      if (m && m.cursor === c && head && head.cursor === c) manifests[v.id] = { manifest: { ...m.manifest }, live: [...head.revs] };
     }
     const shared = (vr?.vaults ?? []).filter(
       (v): v is VaultsResponse["vaults"][number] & { wrapped_vault_key: string } => v.kind === "shared" && !!v.wrapped_vault_key && k.vaults.has(v.id),
@@ -538,6 +565,7 @@ export class CapClient {
       cursors,
       // what could not be sent yet stays in the copy
       ...(this.pending.length ? { pending: this.pending.map((p) => ({ ...p })) } : {}),
+      ...(Object.keys(manifests).length ? { manifests } : {}),
     };
   }
 
@@ -577,6 +605,13 @@ export class CapClient {
           vaults,
         );
       }
+    } catch (e) {
+      sk?.fill(0);
+      for (const v of vaults.values()) v.key.fill(0);
+      throw e;
+    }
+    try {
+      await checkOfflineManifests(snap, vaults);
     } catch (e) {
       sk?.fill(0);
       for (const v of vaults.values()) v.key.fill(0);
@@ -649,6 +684,7 @@ export class CapClient {
   /** An offline change: encrypted here and kept with the copy until sendPending. */
   private async changeOffline(op: "put" | "delete", id: string, currentRevision: number, body: unknown, vaultId: string | undefined): Promise<number> {
     const k = this.need();
+    if (this.rollback) throw this.rollback;
     const vid = vaultId ?? k.accountId;
     const v = k.vaults.get(vid);
     if (!v) throw new Error("unknown vault");
@@ -1371,6 +1407,7 @@ export class CapClient {
    * ciphertext is bound to currentRevision + 1.
    */
   async putItem(id: string, currentRevision: number, body: unknown, vaultId?: string): Promise<number> {
+    if (this.rollback) throw this.rollback;
     if (this.offline) return this.changeOffline("put", id, currentRevision, body, vaultId);
     for (let attempt = 0; ; attempt++) {
       const v = this.vaultKey(vaultId);
@@ -1483,6 +1520,7 @@ export class CapClient {
   }
 
   private async moveTrash(to: "trash" | "restore", id: string, currentRevision: number, body: unknown, vaultId?: string): Promise<number> {
+    if (this.rollback) throw this.rollback;
     for (let attempt = 0; ; attempt++) {
       const v = this.vaultKey(vaultId);
       const enc = await encryptItem(v.key, id, currentRevision + 1, body);
@@ -1521,6 +1559,7 @@ export class CapClient {
   }
 
   private async deleteFromTrash(id: string, currentRevision: number, vaultId?: string): Promise<number> {
+    if (this.rollback) throw this.rollback;
     const v = this.vaultKey(vaultId);
     const r = await this.call<{ revision: number; seq?: number }>("DELETE", `/api/items/${encodeURIComponent(id)}?vault=${encodeURIComponent(v.id)}`, undefined, {
       "if-match": String(currentRevision),
@@ -1539,27 +1578,35 @@ export class CapClient {
   private async checkManifest(v: VaultEntry, cursor: number, m: unknown, revs: Map<string, number> | null): Promise<void> {
     const known = this.heads.get(v.id);
     // this client already had rows up to a later seq
-    if (known && known.cursor > cursor) throw new RollbackDetected(v.id, "seq");
+    if (known && known.cursor > cursor) throw this.rolledBack(v.id, "seq");
     const seen = (await this.manifestSeqs.get(v.id)) ?? 0;
     if (m == null) {
       // no manifest yet (a vault no new client wrote to, or an older server): fine until one was seen
-      if (seen > 0) throw new RollbackDetected(v.id, "missing");
+      if (seen > 0) throw this.rolledBack(v.id, "missing");
       return;
     }
-    if (!isManifest(m)) throw new RollbackDetected(v.id, "mac");
+    if (!isManifest(m)) throw this.rolledBack(v.id, "mac");
     if (m.key_gen !== (v.keyGen ?? 0)) {
       // A personal vault's key never rotates. A shared vault's key was rotated and the member who did
       // it has not signed under the new key yet (or this device has not reloaded it): nothing to check.
-      if (v.kind !== "shared") throw new RollbackDetected(v.id, "mac");
+      if (v.kind !== "shared") throw this.rolledBack(v.id, "mac");
       return;
     }
-    if (!(await verifyManifest(v.key, v.id, m))) throw new RollbackDetected(v.id, "mac");
-    if (m.seq < seen) throw new RollbackDetected(v.id, "seq");
+    if (!(await verifyManifest(v.key, v.id, m))) throw this.rolledBack(v.id, "mac");
+    if (m.seq < seen) throw this.rolledBack(v.id, "seq");
     // it signs changes the server did not send, or rows that are not the ones it signed
-    if (m.seq > cursor) throw new RollbackDetected(v.id, "items");
-    if (m.seq === cursor && revs && (await itemsHash(revs)) !== m.hash) throw new RollbackDetected(v.id, "items");
+    if (m.seq > cursor) throw this.rolledBack(v.id, "items");
+    if (m.seq === cursor && revs && (await itemsHash(revs)) !== m.hash) throw this.rolledBack(v.id, "items");
     // m.seq < cursor: written after the manifest (another device mid-write, an older client, the trash purge)
+    this.verified.set(v.id, { manifest: { ...m }, cursor });
     if (m.seq > seen) await this.manifestSeqs.set(v.id, m.seq);
+  }
+
+  /** Remembers a rollback for this session (writes stop until lock) and returns it to throw. */
+  private rolledBack(vaultId: string, reason: RollbackReason): RollbackDetected {
+    const e = new RollbackDetected(vaultId, reason);
+    if (this.keys) this.rollback ??= e;
+    return e;
   }
 
   /** Brings a vault's (id → revision) list up to the server's latest seq, checking the manifest on the way. */
@@ -2120,6 +2167,39 @@ export interface PasskeyChallenge {
 const isRole = (r: unknown): r is VaultRole => r === "owner" || r === "write" || r === "read";
 
 /** The pending changes of an offline copy that are well formed and for a vault this device can open. */
+/**
+ * 監査 T-10 for an offline copy: each kept manifest must verify under its vault's key, sign no
+ * change past the copy's cursor, and (when it signs the cursor itself) hash to the live list kept
+ * with it; every kept row must be in that list at its revision. A copy taken before manifests
+ * existed carries none and opens as before.
+ */
+async function checkOfflineManifests(snap: OfflineSnapshot, vaults: Map<string, VaultEntry>): Promise<void> {
+  const all = snap.manifests;
+  if (all === undefined) return;
+  if (!all || typeof all !== "object") throw new RollbackDetected(snap.account_id, "mac");
+  for (const [vaultId, om] of Object.entries(all)) {
+    const v = vaults.get(vaultId);
+    if (!v) continue; // a shared vault this copy no longer opens
+    const m = (om as Partial<OfflineManifest> | null)?.manifest;
+    const live = (om as Partial<OfflineManifest> | null)?.live;
+    if (!isManifest(m) || !Array.isArray(live)) throw new RollbackDetected(vaultId, "mac");
+    if (m.key_gen !== (v.keyGen ?? 0)) {
+      if (v.kind !== "shared") throw new RollbackDetected(vaultId, "mac");
+      continue;
+    }
+    if (!(await verifyManifest(v.key, vaultId, m))) throw new RollbackDetected(vaultId, "mac");
+    const cursor = snap.cursors?.[vaultId] ?? 0;
+    if (m.seq > cursor) throw new RollbackDetected(vaultId, "items");
+    const revs = new Map<string, number>();
+    for (const e of live) {
+      if (!Array.isArray(e) || typeof e[0] !== "string" || !Number.isSafeInteger(e[1])) throw new RollbackDetected(vaultId, "items");
+      revs.set(e[0], e[1]);
+    }
+    if (m.seq === cursor && (await itemsHash(revs)) !== m.hash) throw new RollbackDetected(vaultId, "items");
+    for (const r of snap.rows[vaultId] ?? []) if (revs.get(r.id) !== r.revision) throw new RollbackDetected(vaultId, "items");
+  }
+}
+
 function readPending(list: unknown, vaults: Map<string, VaultEntry>): PendingChange[] {
   if (!Array.isArray(list)) return [];
   const ok = (p: PendingChange) =>

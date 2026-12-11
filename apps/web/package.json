@@ -7,7 +7,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "i18n": "node scripts/i18n-check.mjs",
-    "e2e": "node scripts/i18n-check.mjs --strict && node scripts/build.mjs && node test/e2e.mjs && node test/e2e-hosted.mjs && node test/a11y.mjs && node test/offline.mjs && node test/i18n.mjs",
+    "e2e": "node scripts/i18n-check.mjs --strict && node scripts/build.mjs && node test/e2e.mjs && node test/e2e-hosted.mjs && node test/a11y.mjs && node test/offline.mjs && node test/rollback.mjs && node test/verify-release.mjs && node test/i18n.mjs",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {

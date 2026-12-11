@@ -3,6 +3,7 @@
   "exact": [
     "no key",
     "tag leak",
+    "pwhist-box versions-box",
     "tag ok",
     "muted pk",
     "card wide",

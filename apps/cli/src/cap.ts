@@ -10,6 +10,7 @@ import { CapClient, DeviceKeyRequired, type DeviceKeyStore, auditLabel, auditPas
 import { type TorSettings, torFetch, torSettings } from "@cap/core/tor";
 import { type AgentKey, defaultAgentPath, serveAgent } from "./sshagent.ts";
 import { describeError } from "./errors.ts";
+import { fileManifestSeqs } from "./manifests.ts";
 import { envCommand, injectCommand, readCommand, runCommand } from "./envcmd.ts";
 
 const DIR = join(homedir(), ".cap");
@@ -55,6 +56,8 @@ function torFor(server: string, saved: Saved | null = null): TorSettings | null 
 function newClient(server: string, token?: string, saved: Saved | null = null): CapClient {
   const c = new CapClient(server, token);
   c.deviceKeys = fileDeviceKeys;
+  // 監査 T-10: what this computer verified survives from one command to the next
+  c.manifestSeqs = fileManifestSeqs(DIR, c.baseUrl);
   const tor = torFor(server, saved);
   if (tor) c.fetch = torFetch(tor);
   return c;

@@ -304,3 +304,16 @@ a.button { display: inline-block; border-radius: 8px; padding: 10px 14px; backgr
 .world-pay h1 { font-size: 1.3rem; }
 .world-pay .big { font-size: 1.8rem; font-weight: 700; margin: 8px 0; }
 .world-pay button { width: 100%; background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; font-size: 1.1rem; margin-top: 8px; }
+
+/* 監査 T-10: the server returned an older copy of a vault (ui/rollback.ts). Fixed at the top;
+   the page and its sticky bars move down by the band's height (--rbh, set by rollback.ts). */
+.rollback-band {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 60;
+  background: #b00012; color: #ffffff; padding: 10px 16px; line-height: 1.4;
+  border-bottom: 2px solid #ff5a5a;
+}
+.rollback-band strong { font-weight: 700; }
+html.has-rollback body { padding-top: var(--rbh, 0px); }
+html.has-rollback .top, html.has-rollback .site, html.has-rollback.desktop .bar { top: var(--rbh, 0px); }
+html.has-rollback .side, html.has-rollback .backdrop { top: calc(var(--hh) + var(--rbh, 0px)); }
+html.has-rollback .asbar { top: calc(var(--hh) + var(--rbh, 0px)); }

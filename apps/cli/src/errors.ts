@@ -1,7 +1,7 @@
 // The one line `cap` prints when a command fails. Anything can be thrown
 // (a library may throw a string, a number, null or a plain object), so this
 // never assumes an Error and never prints "undefined" or "[object Object]".
-import { ApiError } from "@cap/core";
+import { ApiError, RollbackDetected } from "@cap/core";
 
 function rawMessage(e: unknown): string {
   try {
@@ -21,7 +21,12 @@ function rawMessage(e: unknown): string {
   }
 }
 
+/** 監査 T-10: the server returned an older or incomplete copy of a vault (core RollbackDetected). */
+export const ROLLBACK_TEXT =
+  "WARNING: the server returned an older state of the vault. Writing is stopped. Do not trust what it shows, and tell the server's operator.";
+
 export function describeError(e: unknown): string {
+  if (e instanceof RollbackDetected) return `${ROLLBACK_TEXT} (vault ${e.vaultId}, check: ${e.reason})`;
   const raw = rawMessage(e);
   if (e instanceof ApiError && e.status === 401) return `${raw} (session expired or wrong password? try \`cap login\`)`;
   if (raw === "decryption failed") return "wrong master password";

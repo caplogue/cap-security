@@ -1,6 +1,7 @@
 // ---------- state ----------
 
 import { CapClient, type DeviceKeyStore, itemKey, type PlanInfo, type SyncCursors, type VaultItem } from "@cap/core";
+import { browserManifestSeqs } from "../manifests.ts";
 
 /** An invite code handed over in the link (#invite=… keeps it out of server logs; ?invite= also accepted). */
 export const linkInvite = (() => {
@@ -109,6 +110,8 @@ export const browserDeviceKeys: DeviceKeyStore = {
   remove: (email) => localStorage.removeItem(dkSlot(email)),
 };
 client.deviceKeys = browserDeviceKeys;
+// 監査 T-10: the manifest seqs this browser verified survive a reload
+client.manifestSeqs = browserManifestSeqs;
 /** Decrypted items, keyed by itemKey() = "<vault id>/<item id>". */
 export const items = new Map<string, VaultItem>();
 /** v0.29: items in the trash (body kept for restoring), keyed like items. */

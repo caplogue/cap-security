@@ -7,6 +7,7 @@
 // The screens are in src/ui/, one file per part; this file starts the app.
 
 import { startI18n } from "./i18n/index.ts";
+import { syncRollbackBand } from "./ui/rollback.ts";
 import { edition } from "./edition.ts";
 import { loadSnapshot } from "./offline.ts";
 import { client, linkInvite, ssoReturn, state } from "./ui/state.ts";
@@ -38,6 +39,8 @@ if (bar) document.body.prepend(bar);
 startI18n();
 
 addEventListener("pagehide", () => client.lock());
+// 監査 T-10: an action failed on a rollback (dom.ts explain): the band at the top
+document.addEventListener("cap-rollback", () => syncRollbackBand(true));
 // A page restored from the back/forward cache still has decrypted text in its DOM: load the page
 // again (it reopens from the session kept in this tab while within the 15 minutes), or lock it.
 addEventListener("pageshow", (e) => {

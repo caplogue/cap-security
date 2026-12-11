@@ -1,6 +1,6 @@
 // ---------- tiny DOM helpers (no innerHTML anywhere: item data is untrusted) ----------
 
-import { ApiError, DeviceKeyRequired } from "@cap/core";
+import { ApiError, DeviceKeyRequired, RollbackDetected } from "@cap/core";
 import { state } from "./state.ts";
 import { translateTree } from "../i18n/index.ts";
 import { refreshBand, syncShell } from "./shell.ts";
@@ -120,6 +120,11 @@ export function explain(e: unknown): string {
     if (e.status === 403) return "Creating accounts is turned off on this server.";
     if (e.status === 409) return "An account with this email already exists.";
     return `Server error (${e.status}).`;
+  }
+  if (e instanceof RollbackDetected) {
+    // the band at the top says it too (rollback.ts); shown here as well where the action failed
+    document.dispatchEvent(new CustomEvent("cap-rollback"));
+    return "The server returned an older state. Writing is stopped.";
   }
   if (e instanceof DeviceKeyRequired) return "This account uses a device key. Enter it from where you wrote it down.";
   if (e instanceof Error && e.message === "decryption failed") return "Wrong master password or device key.";

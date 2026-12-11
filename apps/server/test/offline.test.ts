@@ -4,7 +4,7 @@
 // (ciphertext only) and are sent at the next online unlock.
 import { afterEach, describe, expect, inject, it, vi } from "vitest";
 import { spreadIps } from "./ip.ts";
-import { ApiError, CapClient, type ItemBody, type OfflineSnapshot, newId } from "@cap/core";
+import { ApiError, CapClient, type ItemBody, type OfflineSnapshot, RollbackDetected, newId } from "@cap/core";
 
 const baseUrl = inject("baseUrl");
 spreadIps();
@@ -109,6 +109,68 @@ describe("offline copy", () => {
     const { c, email } = await account("d");
     c.lock();
     await expect(c.offlineSnapshot(email)).rejects.toThrow(/locked/);
+  });
+});
+
+describe("offline copy and the vault manifest (監査 T-10)", () => {
+  it("keeps the verified manifests, opens with them, and refuses a copy whose manifest or rows were changed", async () => {
+    const { c, email } = await account("t10");
+    const a = newId();
+    await c.putItem(a, 0, { title: "kept", password: "one" });
+    await c.putItem(newId(), 0, { title: "in the trash" });
+    const t = (await c.sync({})).items.find((i) => i.body?.title === "in the trash")!;
+    await c.trashItem(t.id, t.revision, t.body);
+    await c.putItem(a, 1, { title: "kept", password: "two" });
+    await c.sync({});
+    const snap = await c.offlineSnapshot(email);
+    const own = snap.manifests?.[c.accountId!];
+    expect(own?.manifest.seq).toBe(snap.cursors[c.accountId!]);
+    expect(own?.live).toHaveLength(2); // the trash counts
+    const text = JSON.stringify(snap);
+
+    noNetwork();
+    const open = async (f: (s: OfflineSnapshot) => void) => {
+      const s = JSON.parse(text) as OfflineSnapshot;
+      f(s);
+      const off = new CapClient(baseUrl);
+      try {
+        await off.unlockOffline(s, pw);
+        return off.isOffline ? "open" : "closed";
+      } catch (e) {
+        expect(off.isOffline).toBe(false);
+        return e instanceof RollbackDetected ? e.reason : String(e);
+      }
+    };
+    expect(await open(() => {})).toBe("open");
+    // a copy from before manifests existed opens as before
+    expect(await open((s) => delete s.manifests)).toBe("open");
+    // a changed MAC, a manifest of a later state than the rows, an older row, a row taken out of the list
+    expect(await open((s) => (s.manifests![c.accountId!]!.manifest.mac = "A".repeat(43)))).toBe("mac");
+    expect(await open((s) => (s.cursors[c.accountId!] = s.cursors[c.accountId!]! - 1))).toBe("items");
+    expect(await open((s) => (s.rows[c.accountId!]![0]!.revision = 1))).toBe("items");
+    expect(await open((s) => s.manifests![c.accountId!]!.live.pop())).toBe("items");
+  });
+
+  it("after a rollback the session refuses writes and offline copies until it is locked", async () => {
+    const { c, email } = await account("t10b");
+    await c.putItem(newId(), 0, { title: "x" });
+    await c.sync({});
+    // the server (here: a stand-in in front of it) returns the vault without its manifest
+    const real = c.fetch;
+    c.fetch = async (input, init) => {
+      const r = await real(input, init);
+      if (!String(input).includes("/api/sync")) return r;
+      const j = (await r.json()) as Record<string, unknown>;
+      delete j.manifest;
+      return new Response(JSON.stringify(j), { status: r.status, headers: { "content-type": "application/json" } });
+    };
+    await expect(c.sync({})).rejects.toBeInstanceOf(RollbackDetected);
+    expect(c.rollback?.reason).toBe("missing");
+    c.fetch = real;
+    await expect(c.putItem(newId(), 0, { title: "on top" })).rejects.toBe(c.rollback);
+    await expect(c.offlineSnapshot(email)).rejects.toBe(c.rollback);
+    c.lock();
+    expect(c.rollback).toBeNull();
   });
 });
 

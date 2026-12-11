@@ -238,7 +238,6 @@
     "Sign in with your new master password.": "新しいマスターパスワードでサインインしてください。",
     "Previous versions": "以前の版",
     "Restore this version": "この版に戻す",
-    "Restoring…": "戻しています…",
     "No earlier versions. Versions are kept for 30 days (up to 10).": "以前の版はありません。版は 30 日（10 版まで）残ります。",
     "We sent you a confirmation email. Sign in with your new master password.": "確認のメールを送りました。新しいマスターパスワードでサインインしてください。",
     "We sent a confirmation email. Open the link in it to confirm your address.": "確認のメールを送りました。メールのリンクを開いて、アドレスを確認してください。",
@@ -773,7 +772,9 @@
     "Changing the master password or using the recovery code removes every token: make them again afterwards.": "マスターパスワードを変える・回復コードを使うと、トークンはすべて消えます。そのあと作り直してください。",
     "Turning it on or off changes the master password wrapping: your MCP tokens are removed, make them again afterwards.": "オン・オフを切り替えると、マスターパスワードによる鍵の包み方が変わるため、MCP トークンはすべて消えます。そのあと作り直してください。",
     "aliases": "別名",
-    "expired": "期限切れ"
+    "expired": "期限切れ",
+    "The server returned an older state. Writing is stopped.": "サーバーが古い状態を返しました。書き込みを止めています。",
+    "What is shown may be out of date. Do not change anything; lock the vault and tell the server's operator.": "表示されている内容は古い可能性があります。何も変更せず、金庫をロックしてサーバーの運営者に知らせてください。"
   },
   "patterns": [
     [

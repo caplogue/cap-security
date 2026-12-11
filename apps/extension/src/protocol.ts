@@ -221,6 +221,8 @@ export interface StateInfo {
   server: string | null;
   email: string | null;
   unlocked: boolean;
+  /** 監査 T-10: the server returned an older copy of a vault; the vault was locked (the text to show) */
+  rollback?: string;
 }
 
 export interface PageInfo {

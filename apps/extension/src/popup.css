@@ -32,3 +32,5 @@ body.passkey .items li { border: 0; padding: 0; }
 body.passkey form { display: flex; gap: 6px; }
 body.passkey form input { flex: 1; min-width: 0; }
 body.passkey p.muted { word-break: normal; overflow-wrap: anywhere; }
+/* 監査 T-10: the server returned an older copy (rollback.ts) */
+.rollback { margin: 0 0 8px; padding: 8px 10px; border-radius: 6px; background: #b00012; color: #fff; font-weight: 600; font-size: 12px; line-height: 1.4; }

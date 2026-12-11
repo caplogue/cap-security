@@ -4,6 +4,7 @@ import { CLIPBOARD_CLEAR_MS, GENERATE_LENGTH } from "./config.ts";
 import { ext } from "./ext.ts";
 import type { ItemMeta, PageInfo, Request, Response, StateInfo } from "./protocol.ts";
 import { UI_PORT } from "./protocol.ts";
+import { ROLLBACK_TEXT } from "./rollback.ts";
 
 const port = ext.runtime.connect({ name: UI_PORT });
 let seq = 0;
@@ -49,7 +50,16 @@ async function run(fn: () => Promise<void>) {
   try {
     await fn();
   } catch (e) {
-    say(e instanceof Error ? e.message : String(e), true);
+    const msg = e instanceof Error ? e.message : String(e);
+    // 監査 T-10: the background locked the vault; show the locked screen with the warning on top
+    if (msg === ROLLBACK_TEXT) {
+      try {
+        return renderLocked(await call<StateInfo>({ op: "state" }));
+      } catch {
+        /* fall through to the status line */
+      }
+    }
+    say(msg, true);
   }
 }
 
@@ -252,7 +262,9 @@ function renderLocked(state?: StateInfo) {
       }
     });
   });
-  root.replaceChildren(h("header", {}, h("div", { class: "site" }, "CAP SECURITY")), form, status);
+  // 監査 T-10: why the vault was locked
+  const warn = state?.rollback ? h("p", { class: "rollback", role: "alert" }, state.rollback) : "";
+  root.replaceChildren(h("header", {}, h("div", { class: "site" }, "CAP SECURITY")), warn, form, status);
   pw.focus();
 }
 

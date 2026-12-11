@@ -1,6 +1,7 @@
 // ---------- auto-lock ----------
 
-import { applySync, itemKey } from "@cap/core";
+import { type ItemBody, RollbackDetected, applySync, itemKey } from "@cap/core";
+import { syncRollbackBand } from "./rollback.ts";
 import { AUTO_LOCK_MS } from "../config.ts";
 import { client, items, state, trash } from "./state.ts";
 import { keepOfflineCopy, renderOffline } from "./offline.ts";
@@ -38,6 +39,7 @@ export function lockVault(reason = "") {
   void forgetKept();
   const wasOffline = client.isOffline;
   client.lock();
+  syncRollbackBand();
   items.clear();
   trash.clear();
   unreadable.clear();
@@ -58,6 +60,7 @@ export async function signOut() {
     client.token = null;
     client.lock();
   }
+  syncRollbackBand();
   items.clear();
   trash.clear();
   emergencyVaults.clear();
@@ -82,7 +85,17 @@ export const emergencyVaults = new Set<string>();
 export const unreadable = new Set<string>();
 
 export async function load(full: boolean) {
-  const r = await client.sync(full ? {} : state.cursors);
+  let r: Awaited<ReturnType<typeof client.sync<ItemBody>>>;
+  try {
+    r = await client.sync(full ? {} : state.cursors);
+  } catch (e) {
+    // 監査 T-10: an older or incomplete copy. Nothing from it is shown or kept offline, the
+    // vault stays open (so the band can be read) and every write is refused by the client.
+    if (!(e instanceof RollbackDetected)) throw e;
+    syncRollbackBand(e);
+    return;
+  }
+  syncRollbackBand();
   // keyed by (vault, id): an item id alone could be reused by a co-member of a shared vault.
   // Emergency vaults are shown only in Security → Emergency access.
   applySync(items, r.items, (v) => emergencyVaults.has(v));

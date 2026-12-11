@@ -194,6 +194,32 @@ describe("vault manifest (監査 T-10)", () => {
     expect(await rollbackOf(clientFor(server, vk, seqs).putItem(newId(), 0, { title: "on top" }))).toBe("seq");
   });
 
+  it("after a rollback the session refuses every item write until it is locked", async () => {
+    const server = new FakeServer();
+    const vk = newVaultKey();
+    const seqs = memoryManifestSeqs();
+    const a = clientFor(server, vk, seqs);
+    await a.sync();
+    const id = newId();
+    await a.putItem(id, 0, { title: "v1" });
+    const old = clone(server.state);
+    await a.putItem(id, 1, { title: "v2" });
+    await a.sync();
+    server.state = old;
+    expect(a.rollback).toBeNull();
+    expect(await rollbackOf(a.sync())).toBe("seq");
+    const halted = a.rollback;
+    expect(halted).toBeInstanceOf(RollbackDetected);
+    const puts = server.manifestPuts;
+    await expect(a.putItem(newId(), 0, { title: "on top" })).rejects.toBe(halted);
+    await expect(a.trashItem(id, 1, { title: "v1" })).rejects.toBe(halted);
+    await expect(a.deleteItem(id, 1)).rejects.toBe(halted);
+    expect(server.manifestPuts).toBe(puts);
+    expect(server.state.rows.size).toBe(1);
+    a.lock();
+    expect(a.rollback).toBeNull();
+  });
+
   it("a changed MAC is caught", async () => {
     const server = new FakeServer();
     const vk = newVaultKey();

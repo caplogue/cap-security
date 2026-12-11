@@ -125,7 +125,7 @@ Runs in the browser, the CLI and the local MCP. Uses only WebCrypto and
 | I | unattended unlocked tab | auto-lock after 15 min without activity | `apps/web/src/config.ts` → `AUTO_LOCK_MS`; `apps/web/src/main.ts` → `armAutoLock` |
 | I | clickjacking of the vault | `frame-ancestors 'none'`, `X-Frame-Options: DENY` | `apps/server/src/index.ts` → `CSP_WEB` |
 | D | — | same as C2 | — |
-| E | a malicious server serves different JavaScript | not preventable from inside the page (see A5); users who need this use the CLI, or compare `build.json`; or the browser extension, which ships its own code (C10) | `apps/extension/scripts/build.mjs` |
+| E | a malicious server serves different JavaScript | not preventable from inside the page (see A5); users who need this use the CLI, or compare `build.json` with the Sigstore-signed one of a release (`apps/web/scripts/verify-release.mjs`, `.github/workflows/release.yml`, 監査 T-13); or the browser extension, which ships its own code (C10) | `apps/extension/scripts/build.mjs` |
 
 Gap: the web register form has no invite field yet, so on a `SIGNUP=invite`
 instance invitees register with the CLI. Planned (v0.2).
@@ -518,15 +518,23 @@ who keeps using the instance.
   master password helps. OPAQUE-style login planned (v1.0).
 - **Rollback and withholding (監査 T-10, partly closed).** The vault manifest
   (above) catches an older copy or missing rows once a device has verified a
-  manifest. Left open: (1) a device that has never seen a manifest for a vault
-  (first sign-in on a new device, or the default in-memory `ManifestSeqStore`
-  after a restart) can be shown any correctly signed older state; apps should
-  keep the store on disk; (2) rows written after the latest manifest (an older
+  manifest. The web vault (IndexedDB `cap-manifests`), the extension
+  (`storage.local`) and the CLI (`~/.cap/manifests.json`) keep the store on
+  disk. When `RollbackDetected` is thrown the client refuses every item write
+  and offline copy until it is locked (`CapClient.rollback`); the web vault
+  shows a red band at the top and shows nothing from that copy, the extension
+  locks and says why, the CLI prints a warning. Left open: (1) a device that
+  has never seen a manifest for a vault (first sign-in on a new device) can be
+  shown any correctly signed older state; (2) rows written after the latest manifest (an older
   client, a manifest write that failed, the daily trash purge) are not covered
   until the next write signs again; (3) right after a shared vault's key is
   rotated, a manifest under the old key_gen is not checked until the member who
   rotated signs again (done in the same `removeVaultMember` call); (4) the
-  offline copy is not covered (C13).
+  offline copy keeps the last verified manifest and its live list per vault
+  (`OfflineSnapshot.manifests`) and `unlockOffline` checks the MAC, the seq
+  and every kept row against it, but a copy taken before manifests existed
+  opens unchecked, and the seq is not compared with the device's store (a
+  copy can lawfully lag behind it).
 - **Web app trust.** A hostile server can serve JavaScript that exfiltrates
   the password; SRI only helps if the HTML is trusted. The browser extension
   (C10) and the CLI ship their own code and do not load JavaScript from the
@@ -866,7 +874,7 @@ cannot help either). The shipped
 | distributed guessing per email | A4 | soft per-email slow-down — planned (v0.2) |
 | web register form has no invite field | A10 | invite field — planned (v0.2) |
 | AK is an offline oracle | A5, A8 | OPAQUE — planned (v1.0) |
-| rollback / withholding | A5 | VK-keyed manifest MAC in core and server (監査 T-10); warnings in the web vault, extension and CLI and a store kept on disk — next task. Residual gaps listed under A5 |
+| rollback / withholding | A5 | VK-keyed manifest MAC in core and server (監査 T-10); writes refused after a detection; red band in the web vault, lock and warning in the extension, warning in the CLI; seq store on disk in all three; offline copy checked. Residual gaps listed under A5 |
 | no session / audit retention | A1 | sessions: daily purge. Audit: `AUDIT_RETENTION_DAYS` / `AUDIT_IP_DAYS` (daily cron, `apps/server/src/auditchain.ts`) |
 | passkey removal / recovery reset do not rotate VK | C9 | VK rotation — planned (later version) |
 | admin token has no rotation or scope | A10 | scoped admin sessions — planned (v0.6) |
