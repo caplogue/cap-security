@@ -62,3 +62,5 @@ describe("TOTP", () => {
     expect(base32Decode(base32Encode(b))).toEqual(b);
   });
 });
+
+it("1433 わざと落ちる試し", () => { expect(1).toBe(2); });
