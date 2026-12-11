@@ -295,7 +295,7 @@ try {
   await sleep(800);
   ok(new URL(page.url()).origin === base && (await page.getByTestId("items").getByText("Android Bank").isVisible()), "window.open does not replace the vault");
 
-  // ---------- going to the background locks the vault ----------
+  // ---------- locking (the screen turning off, going to the background) ----------
   // On the emulator the RegionSampling abort (see above) can still take the whole system down right after
   // the screen goes off or a screenshot is taken; the app is killed with it. Then: wait for the system,
   // start the app again, take its page again and unlock there (the vault must come back all the same).
@@ -334,16 +334,6 @@ try {
     await page.getByRole("button", { name: /^(Sign in|Unlock)$/ }).click();
     await page.getByTestId("items").getByText("Android Bank").waitFor({ timeout: 120_000 });
   };
-  adb("logcat", "-c");
-  adb("shell", "input", "keyevent", "KEYCODE_HOME");
-  await sleep(2000);
-  adb("shell", "am", "start", "-n", `${PKG}/.MainActivity`);
-  await page.getByLabel("Master password", { exact: true }).waitFor({ timeout: 30_000 });
-  ok(!(await page.getByText("Android Bank").count()), "home and back again: the vault is locked (the unlock screen, no items)");
-  ok(/lock background/.test(appLog()), "the background lock was logged");
-  shot("android-locked-background.png");
-  await unlock();
-  ok(true, "unlock after the background lock: the item comes back");
 
   // ---------- the screen turning off locks the vault ----------
   adb("logcat", "-c");
@@ -361,6 +351,18 @@ try {
 
   await unlock();
   ok(true, "sign in again after the lock: the item comes back");
+
+  // ---------- going to the background locks the vault ----------
+  adb("logcat", "-c");
+  adb("shell", "input", "keyevent", "KEYCODE_HOME");
+  await sleep(2000);
+  adb("shell", "am", "start", "-n", `${PKG}/.MainActivity`);
+  await page.getByLabel("Master password", { exact: true }).waitFor({ timeout: 30_000 });
+  ok(!(await page.getByText("Android Bank").count()), "home and back again: the vault is locked (the unlock screen, no items)");
+  ok(/lock background/.test(appLog()), "the background lock was logged");
+  shot("android-locked-background.png");
+  await unlock();
+  ok(true, "unlock after the background lock: the item comes back");
   ok(!problems.length, `no errors on the page${problems.length ? ": " + problems.join(" | ") : ""}`);
   void logMark;
 } catch (e) {

@@ -92,6 +92,50 @@ describe("trash", () => {
     expect(items.find((i) => i.id === y)!.trashed).toBeUndefined();
   });
 
+  it("監査 T-09: only an item in the trash can be deleted for good; the client moves it there first", async () => {
+    const { c } = await account("t09");
+    const vault = c.accountId!;
+    const id = newId();
+    await c.putItem(id, 0, { title: "live" });
+    // the raw DELETE of a live item is refused and nothing changes
+    const raw = await fetch(`${baseUrl}/api/items/${id}?vault=${vault}`, { method: "DELETE", headers: { authorization: `Bearer ${c.token}`, "if-match": "1" } });
+    expect(raw.status).toBe(409);
+    expect(await raw.json()).toMatchObject({ error: "trash first", revision: 1 });
+    expect(sql<{ d: number | null; b: string | null }>(`SELECT deleted_at AS d, body AS b FROM item WHERE id = '${id}'`)[0]).toMatchObject({ d: null });
+    expect((await c.sync()).items.find((i) => i.id === id)).toMatchObject({ deleted: false, revision: 1 });
+    // core's deleteItem goes through the trash: revision 1 → 2 (trash) → 3 (deleted)
+    expect(await c.deleteItem(id, 1)).toBe(3);
+    expect((await c.sync()).items.find((i) => i.id === id)).toMatchObject({ deleted: true, body: null });
+    expect(sql<{ k: string }>(`SELECT kind AS k FROM audit WHERE account_id = '${vault}' AND kind LIKE 'item_%' ORDER BY id`).map((r) => r.k)).toEqual([
+      "item_put",
+      "item_trash",
+      "item_delete",
+    ]);
+    // a stale revision is still a conflict, not a silent trash
+    const other = newId();
+    await c.putItem(other, 0, { title: "a" });
+    await c.putItem(other, 1, { title: "b" });
+    expect(await statusOf(c.deleteItem(other, 1))).toBe(409);
+    expect((await c.sync()).items.find((i) => i.id === other)).toMatchObject({ deleted: false, revision: 2 });
+  });
+
+  it("監査 T-09: more than 60 moves to the trash or deletes a minute are refused (429)", async () => {
+    const { c } = await account("rate");
+    const vault = c.accountId!;
+    // 59 counted already: the 60th passes, the 61st does not
+    sql(`INSERT INTO login_limit (key, window_start, failures) VALUES ('del:${vault}', ${Date.now()}, 59)`);
+    const [a, b] = [newId(), newId()];
+    await c.putItem(a, 0, { title: "a" });
+    await c.putItem(b, 0, { title: "b" });
+    expect(await c.trashItem(a, 1, { title: "a" })).toBe(2);
+    expect(await statusOf(c.trashItem(b, 1, { title: "b" }))).toBe(429);
+    expect(await statusOf(c.deleteItem(a, 2))).toBe(429);
+    expect((await c.sync()).items.find((i) => i.id === a)).toMatchObject({ trashed: true });
+    // after the minute, deleting works again
+    sql(`UPDATE login_limit SET window_start = window_start - 60000 WHERE key = 'del:${vault}'`);
+    expect(await c.deleteItem(a, 2)).toBe(3);
+  });
+
   it("the daily cron wipes items trashed more than 30 days ago", async () => {
     const { c } = await account("c");
     const [old, fresh] = [newId(), newId()];

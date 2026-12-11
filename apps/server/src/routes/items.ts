@@ -2,7 +2,7 @@ import { type Hono } from "hono";
 import { removeForItem as removeItemAttachments } from "../attachments.ts";
 import { POLICY } from "../config.ts";
 import { isBlob } from "../util.ts";
-import { type App, audit, type C, idParam, json, parseIfMatch, requireSession } from "../http.ts";
+import { type App, audit, type C, idParam, json, overLimit, parseIfMatch, requireSession } from "../http.ts";
 import { vaultAccess } from "./vaults.ts";
 
 const SYNC_PAGE = 500;
@@ -25,6 +25,9 @@ async function conflict(c: C, vaultId: string, id: string, gen?: number) {
   if (gen !== undefined && keyGen !== gen) return c.json({ error: "vault key changed", key_gen: keyGen }, 409);
   return c.json({ error: "revision mismatch", revision: cur!.results[0]?.revision ?? 0 }, 409);
 }
+
+/** 監査 T-09: trash and delete-for-good share one per-account budget a minute. */
+const deleteLimited = (c: C, accountId: string) => overLimit(c, `del:${accountId}`, POLICY.deleteMaxPerMinute, 60_000);
 
 export function itemRoutes(app: Hono<App>) {
   app.get("/api/sync", requireSession, async (c) => {
@@ -126,6 +129,7 @@ export function itemRoutes(app: Hono<App>) {
   ] as const) {
     app.post(path, requireSession, async (c) => {
       const accountId = c.get("session").accountId;
+      if (toTrash && (await deleteLimited(c, accountId))) return c.json({ error: "too many requests" }, 429);
       const id = idParam(c);
       if (!id) return c.json({ error: "invalid item id" }, 400);
       const expected = parseIfMatch(c);
@@ -150,8 +154,11 @@ export function itemRoutes(app: Hono<App>) {
     });
   }
 
+  // 監査 T-09: only an item in the trash can be deleted for good; anything else is moved there first
+  // (POST …/trash, which the client must encrypt again: the server cannot do it for an old client).
   app.delete("/api/items/:id", requireSession, async (c) => {
     const accountId = c.get("session").accountId;
+    if (await deleteLimited(c, accountId)) return c.json({ error: "too many requests" }, 429);
     const id = idParam(c);
     if (!id) return c.json({ error: "invalid item id" }, 400);
     const expected = parseIfMatch(c);
@@ -161,11 +168,17 @@ export function itemRoutes(app: Hono<App>) {
     const res = await c.env.DB.prepare(
       `UPDATE item SET revision = revision + 1, seq = (SELECT COALESCE(MAX(seq), 0) + 1 FROM item WHERE vault_id = ?2),
          account_id = ?5, wrapped_ik = NULL, body = NULL, updated_at = ?1, deleted_at = ?1
-       WHERE vault_id = ?2 AND id = ?3 AND revision = ?4 AND deleted_at IS NULL`,
+       WHERE vault_id = ?2 AND id = ?3 AND revision = ?4 AND deleted_at IS NULL AND trashed_at IS NOT NULL`,
     )
       .bind(Date.now(), v.vaultId, id, expected, accountId)
       .run();
-    if (!res.meta.changes) return conflict(c, v.vaultId, id);
+    if (!res.meta.changes) {
+      const live = await c.env.DB.prepare("SELECT revision FROM item WHERE vault_id = ? AND id = ? AND deleted_at IS NULL AND trashed_at IS NULL")
+        .bind(v.vaultId, id)
+        .first<{ revision: number }>();
+      if (live) return c.json({ error: "trash first", revision: live.revision }, 409);
+      return conflict(c, v.vaultId, id);
+    }
     // The item's files go with it (R2 object, then row; the daily sweep retries a failure).
     if (c.env.FILES) await removeItemAttachments(c.env.DB, c.env.FILES, v.vaultId, id);
     await audit(c, accountId, "item_delete");

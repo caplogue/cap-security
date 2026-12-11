@@ -17,6 +17,7 @@
 // Signing in with a passkey skips the second step (it is already two factors);
 // the recovery-code reset removes the keys (it is the way back when a key is lost).
 
+import { notifyAccount } from "../notify.ts";
 import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse } from "@simplewebauthn/server";
 import { type Hono } from "hono";
 import { fromB64url, toB64url, utf8 } from "@cap/core/encoding";
@@ -285,6 +286,7 @@ export function securityKeyRoutes(app: Hono<App>) {
       .run();
     if (!res.meta.changes) return c.json({ error: "security key already registered" }, 409);
     await audit(c, s.accountId, "security_key_add");
+    await notifyAccount(c, s.accountId, "security_key_add");
     return c.json({ id: cred.id }, 201);
   });
 
@@ -296,6 +298,7 @@ export function securityKeyRoutes(app: Hono<App>) {
     if (!res.meta.changes) return c.json({ error: "not found" }, 404);
     await dropBackupIfAlone(c, s.accountId);
     await audit(c, s.accountId, "security_key_remove");
+    await notifyAccount(c, s.accountId, "security_key_remove");
     return c.json({ ok: true });
   });
 }

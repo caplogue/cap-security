@@ -407,6 +407,16 @@ options?, approve_url } }`, finished with `POST /api/login/2fa` (`credential`, o
 `approve_url`, which takes the key or a code. Signing in with a passkey does not ask (it is
 already two factors); the recovery-code reset removes every second step.
 
+### Notices of a new way in
+
+With mail set up (`ALIAS_SENDER` relay or `MAIL_API_KEY`), the owner gets one short mail (English
+and Japanese) when a passkey or security key is added or removed, a remote MCP token is made, the
+authenticator app is turned on or off, new backup codes are made, or someone signs in from a new
+device (no session and no sign-in in the last 90 days from the same IP and User-Agent; the first
+device of an account is not reported). It names the time, IP and device and links the vault. A
+failed send never stops the operation; it is written to the audit log as `notice_fail`. Without
+mail nothing is sent.
+
 ### Trash (v0.29)
 
 Deleting an item moves it to the trash (`POST /api/items/:id/trash`). It stays

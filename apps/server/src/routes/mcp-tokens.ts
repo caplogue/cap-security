@@ -7,6 +7,7 @@
 // scope: "alias" (every tool) or "read" (no create_alias). Tokens made before
 // this have expires_at NULL (no end) and scope "alias", and keep working.
 
+import { notifyAccount } from "../notify.ts";
 import { type Hono } from "hono";
 import { newId, toB64url, utf8 } from "@cap/core/encoding";
 import { POLICY } from "../config.ts";
@@ -49,6 +50,7 @@ export function mcpTokenRoutes(app: Hono<App>) {
       .bind(id, await sha256Hex(utf8(token)), s.accountId, name, now, expiresAt, scope)
       .run();
     await audit(c, s.accountId, "mcp_token_create");
+    await notifyAccount(c, s.accountId, "mcp_token_create");
     return c.json({ id, token, name, expires_at: expiresAt, scope });
   });
 

@@ -1449,9 +1449,27 @@ export class CapClient {
     }
   }
 
-  /** Deletes for good (also an item in the trash). */
+  /**
+   * Deletes for good. Since 監査 T-09 the server deletes only an item in the trash; an item that is not
+   * there yet is moved to the trash first (its body is read back to encrypt it for the next revision),
+   * then deleted.
+   */
   async deleteItem(id: string, currentRevision: number, vaultId?: string): Promise<number> {
     if (this.offline) return this.changeOffline("delete", id, currentRevision, null, vaultId);
+    try {
+      return await this.deleteFromTrash(id, currentRevision, vaultId);
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 409 && e.body.error === "trash first")) throw e;
+      const v = this.vaultKey(vaultId);
+      const it = (await this.sync()).items.find((i) => i.id === id && i.vault_id === v.id);
+      // changed meanwhile (or unreadable): the caller sees the conflict, as before
+      if (!it || it.deleted || it.revision !== currentRevision || it.body == null) throw new ApiError(409, "revision mismatch", { revision: it?.revision ?? 0 });
+      const rev = await this.moveTrash("trash", id, currentRevision, it.body, vaultId);
+      return this.deleteFromTrash(id, rev, vaultId);
+    }
+  }
+
+  private async deleteFromTrash(id: string, currentRevision: number, vaultId?: string): Promise<number> {
     const v = this.vaultKey(vaultId);
     const r = await this.call<{ revision: number }>("DELETE", `/api/items/${encodeURIComponent(id)}?vault=${encodeURIComponent(v.id)}`, undefined, {
       "if-match": String(currentRevision),

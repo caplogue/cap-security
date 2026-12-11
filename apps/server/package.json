@@ -6,13 +6,10 @@
   "license": "AGPL-3.0-only",
   "scripts": {
     "build:web": "npm run build -w @cap/web",
-    "predev": "npm run build:web",
-    "dev": "wrangler dev",
-    "predeploy": "npm run build:web",
+    "dev": "npm run build:web && wrangler dev",
     "migrate:local": "wrangler d1 migrations apply DB --local",
-    "deploy": "wrangler deploy",
-    "pretest": "npm run build:web",
-    "test": "vitest run",
+    "deploy": "npm run build:web && wrangler deploy",
+    "test": "npm run build:web && vitest run",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {

@@ -5,6 +5,7 @@ import { isKdfOnLadder, type KdfParams } from "@cap/core/params";
 import { type Config, type Env, POLICY } from "./config.ts";
 import { constantTimeEqual, randomToken, sha256Hex } from "./util.ts";
 import { auditKey, sealAudit } from "./auditchain.ts";
+import { noteSignIn } from "./notify.ts";
 
 export interface Session {
   tokenHash: string;
@@ -224,6 +225,7 @@ export const requireAdmin: MiddlewareHandler<App> = async (c, next) => {
 };
 
 export async function newSession(c: C, accountId: string, now: number) {
+  await noteSignIn(c, accountId, now); // audit T-06: a new device mails the owner (before this session counts as known)
   const token = toB64url(randomToken());
   await c.env.DB.prepare("INSERT INTO session (token_hash, account_id, created_at, last_seen_at, ip, ua) VALUES (?, ?, ?, ?, ?, ?)")
     .bind(await sha256Hex(utf8(token)), accountId, now, now, ipOf(c), (c.req.header("user-agent") ?? "").slice(0, 200))
@@ -238,10 +240,10 @@ export async function isDisabled(c: C, accountId: string): Promise<boolean> {
 }
 
 /** Counts every request under `key` (per window) and says whether it is over `max`. */
-export async function overLimit(c: C, key: string, max: number): Promise<boolean> {
+export async function overLimit(c: C, key: string, max: number, windowMs: number = POLICY.loginWindowMs): Promise<boolean> {
   const now = Date.now();
   // One round trip: count this request and read the count back.
-  const w = POLICY.loginWindowMs;
+  const w = windowMs;
   const r = await c.env.DB.prepare(
     `INSERT INTO login_limit (key, window_start, failures) VALUES (?1, ?2, 1)
      ON CONFLICT(key) DO UPDATE SET

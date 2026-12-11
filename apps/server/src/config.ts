@@ -295,6 +295,8 @@ export const POLICY = {
   preloginMaxPerIp: 100,
   /** registration attempts allowed per ip per window */
   registerMaxPerIp: 10,
+  /** 監査 T-09: moves to the trash and deletes for good, per account per minute (a stolen session cannot wipe a vault at once). */
+  deleteMaxPerMinute: 60,
   /** WebAuthn challenges are valid this long */
   challengeMs: 5 * 60 * 1000,
   maxPasskeysPerAccount: 20,

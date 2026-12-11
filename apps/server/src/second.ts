@@ -11,6 +11,7 @@
 // used by the operator's other sites), copied here because this open-source server must build on its
 // own. apps/server/test/cloud/second-kit.test.ts checks they still give the same answers.
 
+import { notifyAccount } from "./notify.ts";
 import { type Hono } from "hono";
 import { fromB64url, toB64url, utf8 } from "@cap/core/encoding";
 import { b64Bytes, hmacSha256, sha256 } from "./util.ts";
@@ -213,6 +214,7 @@ export function secondFactorRoutes(app: Hono<App>) {
       .run();
     if (!res.meta.changes) return c.json({ error: "setup expired" }, 400);
     await audit(c, id, "totp_enable");
+    await notifyAccount(c, id, "totp_enable");
     return c.json({ backup_codes: codes });
   });
 
@@ -224,6 +226,7 @@ export function secondFactorRoutes(app: Hono<App>) {
     if (!res.meta.changes) return unauthorized(c);
     await dropBackupIfAlone(c, id);
     await audit(c, id, "totp_remove");
+    await notifyAccount(c, id, "totp_remove");
     return c.json({ ok: true });
   });
 
@@ -240,6 +243,7 @@ export function secondFactorRoutes(app: Hono<App>) {
       .run();
     if (!res.meta.changes) return c.json({ error: "no second step" }, 400);
     await audit(c, id, "backup_codes_new");
+    await notifyAccount(c, id, "backup_codes_new");
     return c.json({ backup_codes: codes });
   });
 }

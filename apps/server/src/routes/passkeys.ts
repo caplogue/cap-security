@@ -2,6 +2,7 @@
 // The server verifies WebAuthn signatures and stores the PRF-wrapped VK. It
 // never sees the PRF output, so a passkey row alone cannot decrypt anything.
 
+import { notifyAccount } from "../notify.ts";
 import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse } from "@simplewebauthn/server";
 import { type Hono } from "hono";
 import { fromB64url, toB64url, utf8 } from "@cap/core/encoding";
@@ -104,6 +105,7 @@ export function passkeyRoutes(app: Hono<App>) {
       .run();
     if (!res.meta.changes) return c.json({ error: "passkey already registered" }, 409);
     await audit(c, s.accountId, "passkey_add");
+    await notifyAccount(c, s.accountId, "passkey_add");
     return c.json({ id: cred.id }, 201);
   });
 
@@ -121,6 +123,7 @@ export function passkeyRoutes(app: Hono<App>) {
     const res = await c.env.DB.prepare("DELETE FROM passkey WHERE account_id = ? AND credential_id = ?").bind(s.accountId, c.req.param("id")).run();
     if (!res.meta.changes) return c.json({ error: "not found" }, 404);
     await audit(c, s.accountId, "passkey_remove");
+    await notifyAccount(c, s.accountId, "passkey_remove");
     return c.json({ ok: true });
   });
 
