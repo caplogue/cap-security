@@ -6,8 +6,9 @@ import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthe
 import { type Hono } from "hono";
 import { fromB64url, toB64url, utf8 } from "@cap/core/encoding";
 import { POLICY, relyingParty } from "../config.ts";
-import { hmacSha256, isBlob, normEmail, randomToken } from "../util.ts";
+import { b64Bytes, hmacSha256, isBlob, normEmail, randomToken } from "../util.ts";
 import { type App, audit, type C, ipOf, isDisabled, isLimited, json, kdfOf, loginKeys, newSession, overLimit, perIpKey, recordFailure, requireSession, unauthorized } from "../http.ts";
+import { needPassword } from "./seckeys.ts";
 
 const PRF_SALT_BYTES = 32;
 
@@ -40,8 +41,13 @@ const randomB64 = (n: number) => {
 };
 
 export function passkeyRoutes(app: Hono<App>) {
+  // Adding or removing a passkey changes what can unlock the vault, so the session alone is not
+  // enough: each step asks for the master password again (ak, as for security keys). A stolen
+  // session token cannot plant its own passkey or drop the owner's (audit T-04).
   app.post("/api/passkeys/register/options", requireSession, async (c) => {
     const s = c.get("session");
+    const bad = await needPassword(c, s.accountId, b64Bytes((await json(c))?.ak, 32), "passkey_add");
+    if (bad) return bad;
     const rp = relyingParty(c.get("cfg"), c.req.url);
     const acct = await c.env.DB.prepare("SELECT email FROM account WHERE id = ?").bind(s.accountId).first<{ email: string }>();
     if (!acct) return unauthorized(c);
@@ -68,6 +74,8 @@ export function passkeyRoutes(app: Hono<App>) {
     const s = c.get("session");
     const rp = relyingParty(c.get("cfg"), c.req.url);
     const b = await json(c);
+    const bad = await needPassword(c, s.accountId, b64Bytes(b?.ak, 32), "passkey_add");
+    if (bad) return bad;
     const ch = await takeChallenge(c, b?.challenge_id, "register");
     if (!ch || ch.account_id !== s.accountId) return c.json({ error: "challenge expired" }, 400);
     if (!isBlob(b?.wrapped_vk, 128) || !b?.credential || typeof b.credential !== "object") return c.json({ error: "invalid request" }, 400);
@@ -108,6 +116,8 @@ export function passkeyRoutes(app: Hono<App>) {
 
   app.delete("/api/passkeys/:id", requireSession, async (c) => {
     const s = c.get("session");
+    const bad = await needPassword(c, s.accountId, b64Bytes((await json(c))?.ak, 32), "passkey_remove");
+    if (bad) return bad;
     const res = await c.env.DB.prepare("DELETE FROM passkey WHERE account_id = ? AND credential_id = ?").bind(s.accountId, c.req.param("id")).run();
     if (!res.meta.changes) return c.json({ error: "not found" }, 404);
     await audit(c, s.accountId, "passkey_remove");

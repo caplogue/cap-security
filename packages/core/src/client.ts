@@ -355,6 +355,8 @@ export class CapClient {
   private rowsComplete = new Map<string, number>();
   /** Set while an offline copy is open (unlockOffline): no network at all. */
   private offline: OfflineSnapshot | null = null;
+  /** The re-entered master password's auth key, per passkey registration challenge (until addPasskey). */
+  private passkeyAk = new Map<string, Uint8Array>();
   /** Changes made offline and not sent yet (v0.23): kept in the offline copy. */
   private pending: PendingChange[] = [];
   /** Where this app keeps device keys (v0.22). null: device keys cannot be used here. */
@@ -1663,28 +1665,44 @@ export class CapClient {
   // carry the server round trips and the key wrapping. The PRF output never
   // leaves this object.
 
-  /** Options for navigator.credentials.create, plus the PRF salt to evaluate. */
-  passkeyRegistrationOptions(): Promise<PasskeyChallenge> {
+  /**
+   * Options for navigator.credentials.create, plus the PRF salt to evaluate.
+   * Asks for the master password again (the server checks it at each step);
+   * the derived key is kept only until addPasskey for this challenge.
+   */
+  async passkeyRegistrationOptions(email: string, password: string): Promise<PasskeyChallenge> {
     this.need();
-    return this.call("POST", "/api/passkeys/register/options", {});
+    const ak = await this.authKeyOf(email, password);
+    const ch = await this.call<PasskeyChallenge>("POST", "/api/passkeys/register/options", { ak: toB64url(ak) });
+    this.passkeyAk.set(ch.challenge_id, ak);
+    return ch;
   }
 
   /** Stores a new passkey whose PRF output wraps VK. `credential` must not contain PRF results. */
   async addPasskey(challengeId: string, credential: unknown, prf: Uint8Array): Promise<void> {
     const k = this.need();
-    await this.call("POST", "/api/passkeys/register/verify", {
-      challenge_id: challengeId,
-      credential,
-      wrapped_vk: await wrapVaultKeyForPasskey(prf, k.vk, k.accountId),
-    });
+    const ak = this.passkeyAk.get(challengeId);
+    this.passkeyAk.delete(challengeId);
+    try {
+      await this.call("POST", "/api/passkeys/register/verify", {
+        challenge_id: challengeId,
+        credential,
+        wrapped_vk: await wrapVaultKeyForPasskey(prf, k.vk, k.accountId),
+        ...(ak ? { ak: toB64url(ak) } : {}),
+      });
+    } finally {
+      ak?.fill(0);
+    }
   }
 
   listPasskeys(): Promise<{ passkeys: { id: string; created_at: number }[] }> {
     return this.call("GET", "/api/passkeys");
   }
 
-  async deletePasskey(id: string): Promise<void> {
-    await this.call("DELETE", `/api/passkeys/${encodeURIComponent(id)}`);
+  /** Removes a passkey. Asks for the master password again. */
+  async deletePasskey(id: string, email: string, password: string): Promise<void> {
+    const ak = await this.authKeyOf(email, password);
+    await this.call("DELETE", `/api/passkeys/${encodeURIComponent(id)}`, { ak: toB64url(ak) });
   }
 
   /** Options for navigator.credentials.get, plus a PRF salt per allowed credential. */
