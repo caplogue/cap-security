@@ -7,7 +7,8 @@
 //   ANDROID_HOME=... node apps/android/test/android.mjs [--shots DIR]
 //
 // Checks: the vault's code comes from inside the app; register, add an item, it is saved on the
-// server; the screen turning off locks the vault; the app never leaves the vault's origin; the
+// server; the store bridge answers the top frame only; the plan page opens; going to the background
+// and the screen turning off lock the vault; the app never leaves the vault's origin; the
 // screen cannot be captured outside the test.
 // The emulator must already be running (or set CAP_AVD to start one); nothing is installed on a real phone
 // unless ANDROID_SERIAL points at it.
@@ -228,25 +229,59 @@ try {
       (msg) =>
         new Promise((resolve) => {
           const id = "t" + Math.random().toString(36).slice(2);
-          const prev = window.__capStoreDone;
           const timer = setTimeout(() => resolve({ timeout: true }), 20_000);
-          window.__capStoreDone = (got, json) => {
-            if (got !== id) return prev?.(got, json);
+          const on = (e) => {
+            const r = JSON.parse(String(e.data));
+            if (r.id !== id) return;
             clearTimeout(timer);
-            window.__capStoreDone = prev;
-            resolve(JSON.parse(json));
+            window.CAPStore.removeEventListener("message", on);
+            resolve(r);
           };
-          window.CAPStore.call(JSON.stringify({ ...msg, id }));
+          window.CAPStore.addEventListener("message", on);
+          window.CAPStore.postMessage(JSON.stringify({ ...msg, id }));
         }),
       m,
     );
-  ok(await page.evaluate(() => typeof window.CAPStore?.call === "function"), "the app gives the vault page its store bridge");
+  const storeLog = () => adb("logcat", "-d", "-s", "cap-store");
+  ok(await page.evaluate(() => typeof window.CAPStore?.postMessage === "function" && typeof window.CAPStore?.call !== "function"), "the app gives the vault page its store bridge (a message listener, no JavascriptInterface)");
   const listed = await storeCall({ op: "products", ids: ["cap.premium.month", "cap.family.year"] });
   ok(!listed.timeout && (listed.ok === true ? Array.isArray(listed.products) : typeof listed.error === "string"), `the store bridge answers a product request (${JSON.stringify(listed)})`);
   const odd = await storeCall({ op: "nothing" });
   ok(odd.ok === false && !odd.timeout, `an unknown request is refused (${JSON.stringify(odd)})`);
   const blind = await storeCall({ op: "buy", product: "cap.unknown", token: "x" });
   ok(blind.ok === false, `buying a plan the store did not list is refused (${JSON.stringify(blind)})`);
+  // a frame inside the vault page (same origin) is not the top frame: its message is dropped, unanswered
+  const framed = await page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const f = document.createElement("iframe");
+        f.srcdoc = "<!doctype html><p>frame</p>";
+        f.onload = () => {
+          const w = f.contentWindow;
+          const bridge = w.CAPStore;
+          if (!bridge || typeof bridge.postMessage !== "function") return resolve({ bridge: false }), f.remove();
+          const timer = setTimeout(() => (resolve({ bridge: true, answered: false }), f.remove()), 4000);
+          bridge.addEventListener("message", () => (clearTimeout(timer), resolve({ bridge: true, answered: true }), f.remove()));
+          bridge.postMessage(JSON.stringify({ op: "products", ids: ["cap.premium.month"], id: "frame" }));
+        };
+        document.body.append(f);
+      }),
+  );
+  ok(!framed.answered && (!framed.bridge || /not the top frame/.test(storeLog())), `a frame below the top does not get the store (${JSON.stringify(framed)})`);
+
+  // ---------- the plan page (where plans are bought) opens in the app ----------
+  await page.evaluate(() => {
+    history.pushState(null, "", "/account/plan");
+    dispatchEvent(new PopStateEvent("popstate"));
+  });
+  await page.getByTestId("plan").waitFor({ timeout: 30_000 });
+  ok((await page.getByTestId("store-offers").count()) === 1, "the plan page opens in the app, with its place for the store's offers");
+  shot("android-plan.png");
+  await page.evaluate(() => {
+    history.pushState(null, "", "/");
+    dispatchEvent(new PopStateEvent("popstate"));
+  });
+  await page.getByTestId("items").getByText("Android Bank").waitFor({ timeout: 30_000 });
 
   // ---------- the app stays on the vault ----------
   await page.evaluate(() => {
@@ -261,7 +296,27 @@ try {
   await sleep(800);
   ok(new URL(page.url()).origin === base && (await page.getByTestId("items").getByText("Android Bank").isVisible()), "window.open does not replace the vault");
 
+  // ---------- going to the background locks the vault ----------
+  const unlock = async () => {
+    const emailBox = page.getByLabel("Email");
+    if (await emailBox.isVisible()) await emailBox.fill(email);
+    await page.getByLabel("Master password", { exact: true }).fill(master);
+    await page.getByRole("button", { name: /^(Sign in|Unlock)$/ }).click();
+    await page.getByTestId("items").getByText("Android Bank").waitFor({ timeout: 120_000 });
+  };
+  adb("logcat", "-c");
+  adb("shell", "input", "keyevent", "KEYCODE_HOME");
+  await sleep(2000);
+  adb("shell", "am", "start", "-n", `${PKG}/.MainActivity`);
+  await page.getByLabel("Master password", { exact: true }).waitFor({ timeout: 30_000 });
+  ok(!(await page.getByText("Android Bank").count()), "home and back again: the vault is locked (the unlock screen, no items)");
+  ok(/lock background/.test(appLog()), "the background lock was logged");
+  shot("android-locked-background.png");
+  await unlock();
+  ok(true, "unlock after the background lock: the item comes back");
+
   // ---------- the screen turning off locks the vault ----------
+  adb("logcat", "-c");
   adb("shell", "input", "keyevent", "KEYCODE_SLEEP");
   await sleep(1500);
   adb("shell", "input", "keyevent", "KEYCODE_WAKEUP");
@@ -269,15 +324,12 @@ try {
   // the reload makes a new page in the same WebView
   await page.getByLabel("Master password", { exact: true }).waitFor({ timeout: 30_000 });
   ok(!(await page.getByText("Android Bank").count()), "turning the screen off reloads the vault: the items are gone from the screen");
-  ok(/lock screen off/.test(appLog()), "the lock was logged");
+  ok(/lock (screen off|background)/.test(appLog()), "the lock was logged");
+  ok((appLog().match(/lock (screen off|background)(?! \(already)/g) ?? []).length === 1, "screen off and background lock once, not twice");
   ok((await page.getByLabel("Email").inputValue().catch(() => email.toLowerCase())) === email.toLowerCase(), "the app remembers the email after the lock");
   shot("android-locked.png");
 
-  const emailBox = page.getByLabel("Email");
-  if (await emailBox.isVisible()) await emailBox.fill(email);
-  await page.getByLabel("Master password", { exact: true }).fill(master);
-  await page.getByRole("button", { name: /^(Sign in|Unlock)$/ }).click();
-  await page.getByTestId("items").getByText("Android Bank").waitFor({ timeout: 120_000 });
+  await unlock();
   ok(true, "sign in again after the lock: the item comes back");
   ok(!problems.length, `no errors on the page${problems.length ? ": " + problems.join(" | ") : ""}`);
   void logMark;

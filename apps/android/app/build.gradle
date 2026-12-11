@@ -1,4 +1,5 @@
-// CAP SECURITY for Android. One library beyond the Android SDK: Google Play Billing (plans bought in the app).
+// CAP SECURITY for Android. Two libraries beyond the Android SDK: Google Play Billing (plans bought in the app)
+// and androidx.webkit (the store bridge as a WebMessageListener: the vault's origin, top frame only).
 plugins {
     id "com.android.application"
 }
@@ -35,8 +36,19 @@ android {
 
     buildTypes {
         release {
-            minifyEnabled false
+            // R8: shrink and obfuscate the release build (audit T-37). What must stay is in proguard-rules.pro.
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
             if (signing) signingConfig signingConfigs.upload
+        }
+        // gradle assembleDebug -PcapR8: the test build through the same R8 rules, so test/android.mjs
+        // can drive what R8 leaves (the release build cannot be driven over DevTools)
+        debug {
+            if (project.hasProperty("capR8")) {
+                minifyEnabled true
+                proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
+            }
         }
     }
     compileOptions {
@@ -54,4 +66,5 @@ android {
 
 dependencies {
     implementation "com.android.billingclient:billing:8.0.0"
+    implementation "androidx.webkit:webkit:1.12.1"
 }
