@@ -250,21 +250,20 @@ try {
   ok(odd.ok === false && !odd.timeout, `an unknown request is refused (${JSON.stringify(odd)})`);
   const blind = await storeCall({ op: "buy", product: "cap.unknown", token: "x" });
   ok(blind.ok === false, `buying a plan the store did not list is refused (${JSON.stringify(blind)})`);
-  // a frame inside the vault page (same origin) is not the top frame: its message is dropped, unanswered
+  // a frame inside the vault page (about:blank, same origin; srcdoc is refused by Trusted Types) is not the
+  // top frame: if the bridge is there at all, its message is dropped, unanswered
   const framed = await page.evaluate(
     () =>
       new Promise((resolve) => {
         const f = document.createElement("iframe");
-        f.srcdoc = "<!doctype html><p>frame</p>";
-        f.onload = () => {
-          const w = f.contentWindow;
-          const bridge = w.CAPStore;
+        document.body.append(f);
+        setTimeout(() => {
+          const bridge = f.contentWindow?.CAPStore;
           if (!bridge || typeof bridge.postMessage !== "function") return resolve({ bridge: false }), f.remove();
           const timer = setTimeout(() => (resolve({ bridge: true, answered: false }), f.remove()), 4000);
           bridge.addEventListener("message", () => (clearTimeout(timer), resolve({ bridge: true, answered: true }), f.remove()));
           bridge.postMessage(JSON.stringify({ op: "products", ids: ["cap.premium.month"], id: "frame" }));
-        };
-        document.body.append(f);
+        }, 500);
       }),
   );
   ok(!framed.answered && (!framed.bridge || /not the top frame/.test(storeLog())), `a frame below the top does not get the store (${JSON.stringify(framed)})`);
