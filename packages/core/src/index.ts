@@ -17,5 +17,6 @@ export * from "./kinds.ts";
 export * from "./envvars.ts";
 export * from "./ssh.ts";
 export * from "./devicekey.ts";
+export * from "./manifest.ts";
 export * from "./pwhistory.ts";
 export * from "./folders.ts";

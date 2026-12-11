@@ -346,6 +346,30 @@ try {
   await page.getByLabel("Username").fill("alice.renamed");
   await page.getByRole("button", { name: "Save" }).click();
   await page.getByTestId("items").getByText("alice.renamed").waitFor();
+
+  // ---------- earlier versions (監査 T-09) ----------
+  await page.getByTestId("items").getByText(item.title).click();
+  await page.getByTestId("versions").locator("summary").click();
+  await page.getByTestId("version-row").first().waitFor({ timeout: 30_000 });
+  const versionText = await page.getByTestId("versions-list").innerText();
+  ok(versionText.includes(item.username) && !versionText.includes("alice.renamed"), "Previous versions lists the version before the rename, not the current one");
+  await page.getByTestId("version-row").filter({ hasText: item.username }).first().getByTestId("version-restore").click();
+  await page.getByTestId("items").getByText(item.username).waitFor({ timeout: 30_000 });
+  ok((await page.getByTestId("items").getByText("alice.renamed").count()) === 0, "Restore this version makes it the current one");
+  await page.getByTestId("items").getByText(item.title).click();
+  await page.getByTestId("versions").locator("summary").click();
+  await page.getByTestId("versions-list").getByText(/alice\.renamed/).waitFor({ timeout: 30_000 });
+  ok(true, "the replaced version is kept in the history");
+  if (shots) {
+    await page.getByTestId("versions").scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(shots, "pc-versions.png") });
+    const vp = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByTestId("versions").scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(shots, "phone-versions.png") });
+    if (vp) await page.setViewportSize(vp);
+  }
+  await page.getByRole("button", { name: "Cancel" }).click();
   await page.getByTestId("items").getByText("Mail account").click();
   await page.getByRole("button", { name: "Delete" }).click();
   await page.getByText("1 of 1 items").waitFor();

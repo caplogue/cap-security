@@ -85,6 +85,7 @@ export function deviceKeySection(): { el: HTMLElement; load: () => void } {
         "Adds a second secret, kept only on your devices, to the master password. Even someone with a copy of the server's data cannot try passwords without it. Your recovery code still works without it, and turns it off.",
       ),
       h("p", { "data-testid": "device-key-state" }, on ? "On: this device has the device key." : "Off."),
+      h("p", { class: "muted" }, "Turning it on or off changes the master password wrapping: your MCP tokens are removed, make them again afterwards."),
       showKey,
       shown,
       form,

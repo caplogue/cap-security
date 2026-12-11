@@ -214,7 +214,8 @@ describe("writing offline (v0.23)", () => {
     const real = globalThis.fetch;
     let puts = 0;
     vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
-      if (init?.method === "PUT" && ++puts === 2) return Promise.reject(new TypeError("network down"));
+      // item writes only: the vault manifest PUT after each one (監査 T-10) is best effort
+      if (init?.method === "PUT" && String(url).includes("/api/items/") && ++puts === 2) return Promise.reject(new TypeError("network down"));
       return real(url, init);
     });
     await expect(on.sendPending(copy)).rejects.toMatchObject({ pendingResult: { sent: 1, left: 2 } });

@@ -12,6 +12,10 @@ export const TRASH_MS = 30 * 24 * 3600_000;
 
 const NEXT_SEQ = "(SELECT COALESCE(MAX(seq), 0) + 1 FROM item WHERE vault_id = ?)";
 
+/** 監査 T-09: earlier versions kept per item, and for how long (migrations/0039_item_history.sql). */
+export const ITEM_HISTORY_MAX = 10;
+export const ITEM_HISTORY_MS = 30 * 24 * 3600_000;
+
 /** The vault's key generation equals ?, as an SQL condition (binds: vault id, key_gen). */
 const KEY_GEN_IS = "(SELECT key_gen FROM vault WHERE id = ?) = ?";
 
@@ -38,26 +42,31 @@ export function itemRoutes(app: Hono<App>) {
     const withTrash = c.req.query("trash") === "1";
     const v = await vaultAccess(c, false);
     if ("res" in v) return v.res;
-    const { results } = await c.env.DB.prepare(
-      `SELECT id, revision, seq, wrapped_ik, body, updated_at, deleted_at, trashed_at FROM item
-       WHERE vault_id = ? AND seq > ? ORDER BY seq LIMIT ?`,
-    )
-      .bind(v.vaultId, Number(sinceRaw), SYNC_PAGE + 1)
-      .all<{
-        id: string;
-        revision: number;
-        seq: number;
-        wrapped_ik: string | null;
-        body: string | null;
-        updated_at: number;
-        deleted_at: number | null;
-        trashed_at: number | null;
-      }>();
+    // 監査 T-10: the manifest is read in the same batch as the rows, so it never signs a seq
+    // beyond the last row of the last page (the client treats that as withholding).
+    const [rows, man] = await c.env.DB.batch<Record<string, unknown>>([
+      c.env.DB.prepare(
+        `SELECT id, revision, seq, wrapped_ik, body, updated_at, deleted_at, trashed_at FROM item
+         WHERE vault_id = ? AND seq > ? ORDER BY seq LIMIT ?`,
+      ).bind(v.vaultId, Number(sinceRaw), SYNC_PAGE + 1),
+      c.env.DB.prepare("SELECT seq, key_gen, hash, mac FROM vault_manifest WHERE vault_id = ?").bind(v.vaultId),
+    ]);
+    const results = rows!.results as {
+      id: string;
+      revision: number;
+      seq: number;
+      wrapped_ik: string | null;
+      body: string | null;
+      updated_at: number;
+      deleted_at: number | null;
+      trashed_at: number | null;
+    }[];
     const page = results.slice(0, SYNC_PAGE);
     return c.json({
       vault_id: v.vaultId,
       cursor: page.length ? page[page.length - 1]!.seq : Number(sinceRaw),
       has_more: results.length > SYNC_PAGE,
+      manifest: (man!.results[0] as { seq: number; key_gen: number; hash: string; mac: string } | undefined) ?? null,
       items: page.map((r) => {
         const hidden = r.trashed_at !== null && !withTrash;
         return {
@@ -105,19 +114,52 @@ export function itemRoutes(app: Hono<App>) {
         ? await c.env.DB.prepare(
             `INSERT INTO item (vault_id, id, account_id, revision, seq, wrapped_ik, body, updated_at, deleted_at)
              SELECT ?, ?, ?, 1, ${NEXT_SEQ}, ?, ?, ?, NULL WHERE ${KEY_GEN_IS}
-             ON CONFLICT(vault_id, id) DO NOTHING`,
+             ON CONFLICT(vault_id, id) DO NOTHING RETURNING seq`,
           )
             .bind(v.vaultId, id, accountId, v.vaultId, b!.wrapped_ik as string, b!.body as string, now, v.vaultId, gen)
-            .run()
-        : await c.env.DB.prepare(
-            `UPDATE item SET revision = revision + 1, seq = ${NEXT_SEQ}, account_id = ?, wrapped_ik = ?, body = ?, updated_at = ?, deleted_at = NULL, trashed_at = NULL
-             WHERE vault_id = ? AND id = ? AND revision = ? AND ${KEY_GEN_IS}`,
-          )
-            .bind(v.vaultId, accountId, b!.wrapped_ik as string, b!.body as string, now, v.vaultId, id, expected, v.vaultId, gen)
-            .run();
+            .run<{ seq: number }>()
+        : (
+            await c.env.DB.batch<{ seq: number }>([
+              // 監査 T-09: the version about to be overwritten goes to item_history first, under the same
+              // conditions as the UPDATE below (same transaction), so a refused write copies nothing.
+              c.env.DB.prepare(
+                `INSERT OR IGNORE INTO item_history (vault_id, id, revision, key_gen, wrapped_ik, body, saved_at)
+                 SELECT vault_id, id, revision, ?4, wrapped_ik, body, ?5 FROM item
+                 WHERE vault_id = ?1 AND id = ?2 AND revision = ?3 AND wrapped_ik IS NOT NULL AND body IS NOT NULL
+                   AND (SELECT key_gen FROM vault WHERE id = ?1) = ?4`,
+              ).bind(v.vaultId, id, expected, gen, now),
+              c.env.DB.prepare(
+                `UPDATE item SET revision = revision + 1, seq = ${NEXT_SEQ}, account_id = ?, wrapped_ik = ?, body = ?, updated_at = ?, deleted_at = NULL, trashed_at = NULL
+                 WHERE vault_id = ? AND id = ? AND revision = ? AND ${KEY_GEN_IS} RETURNING seq`,
+              ).bind(v.vaultId, accountId, b!.wrapped_ik as string, b!.body as string, now, v.vaultId, id, expected, v.vaultId, gen),
+              // keep the newest ITEM_HISTORY_MAX
+              c.env.DB.prepare(
+                `DELETE FROM item_history WHERE vault_id = ?1 AND id = ?2 AND revision NOT IN
+                   (SELECT revision FROM item_history WHERE vault_id = ?1 AND id = ?2 ORDER BY revision DESC LIMIT ?3)`,
+              ).bind(v.vaultId, id, ITEM_HISTORY_MAX),
+            ])
+          )[1]!;
     if (!res.meta.changes) return conflict(c, v.vaultId, id, gen);
     await audit(c, accountId, "item_put"); // no item id: the audit log must not say which items change
-    return c.json({ id, revision });
+    // seq: the client signs the vault manifest for it (監査 T-10)
+    return c.json({ id, revision, seq: res.results[0]?.seq });
+  });
+
+  // 監査 T-09: the earlier versions of one item, newest first, as ciphertext (each bound to its revision).
+  // Only those under the vault's current key: older ones are dropped at a rotation anyway.
+  app.get("/api/items/:id/history", requireSession, async (c) => {
+    const id = idParam(c);
+    if (!id) return c.json({ error: "invalid item id" }, 400);
+    const v = await vaultAccess(c, false);
+    if ("res" in v) return v.res;
+    const { results } = await c.env.DB.prepare(
+      `SELECT revision, wrapped_ik, body, saved_at FROM item_history
+       WHERE vault_id = ?1 AND id = ?2 AND key_gen = (SELECT key_gen FROM vault WHERE id = ?1) AND saved_at >= ?3
+       ORDER BY revision DESC LIMIT ?4`,
+    )
+      .bind(v.vaultId, id, Date.now() - ITEM_HISTORY_MS, ITEM_HISTORY_MAX)
+      .all<{ revision: number; wrapped_ik: string; body: string; saved_at: number }>();
+    return c.json({ id, versions: results });
   });
 
   // v0.29: to the trash and back. Like a write: the client sends the body encrypted
@@ -144,13 +186,13 @@ export function itemRoutes(app: Hono<App>) {
       const now = Date.now();
       const res = await c.env.DB.prepare(
         `UPDATE item SET revision = revision + 1, seq = ${NEXT_SEQ}, account_id = ?, wrapped_ik = ?, body = ?, updated_at = ?, trashed_at = ?
-         WHERE vault_id = ? AND id = ? AND revision = ? AND deleted_at IS NULL AND trashed_at IS ${toTrash ? "NULL" : "NOT NULL"} AND ${KEY_GEN_IS}`,
+         WHERE vault_id = ? AND id = ? AND revision = ? AND deleted_at IS NULL AND trashed_at IS ${toTrash ? "NULL" : "NOT NULL"} AND ${KEY_GEN_IS} RETURNING seq`,
       )
         .bind(v.vaultId, accountId, b!.wrapped_ik as string, b!.body as string, now, toTrash ? now : null, v.vaultId, id, expected, v.vaultId, gen)
-        .run();
+        .run<{ seq: number }>();
       if (!res.meta.changes) return conflict(c, v.vaultId, id, gen);
       await audit(c, accountId, toTrash ? "item_trash" : "item_restore");
-      return c.json({ id, revision: expected + 1, trashed: toTrash });
+      return c.json({ id, revision: expected + 1, trashed: toTrash, seq: res.results[0]?.seq });
     });
   }
 
@@ -168,10 +210,10 @@ export function itemRoutes(app: Hono<App>) {
     const res = await c.env.DB.prepare(
       `UPDATE item SET revision = revision + 1, seq = (SELECT COALESCE(MAX(seq), 0) + 1 FROM item WHERE vault_id = ?2),
          account_id = ?5, wrapped_ik = NULL, body = NULL, updated_at = ?1, deleted_at = ?1
-       WHERE vault_id = ?2 AND id = ?3 AND revision = ?4 AND deleted_at IS NULL AND trashed_at IS NOT NULL`,
+       WHERE vault_id = ?2 AND id = ?3 AND revision = ?4 AND deleted_at IS NULL AND trashed_at IS NOT NULL RETURNING seq`,
     )
       .bind(Date.now(), v.vaultId, id, expected, accountId)
-      .run();
+      .run<{ seq: number }>();
     if (!res.meta.changes) {
       const live = await c.env.DB.prepare("SELECT revision FROM item WHERE vault_id = ? AND id = ? AND deleted_at IS NULL AND trashed_at IS NULL")
         .bind(v.vaultId, id)
@@ -179,10 +221,55 @@ export function itemRoutes(app: Hono<App>) {
       if (live) return c.json({ error: "trash first", revision: live.revision }, 409);
       return conflict(c, v.vaultId, id);
     }
+    // deleted for good: its earlier versions go too
+    await c.env.DB.prepare("DELETE FROM item_history WHERE vault_id = ? AND id = ?").bind(v.vaultId, id).run();
     // The item's files go with it (R2 object, then row; the daily sweep retries a failure).
     if (c.env.FILES) await removeItemAttachments(c.env.DB, c.env.FILES, v.vaultId, id);
     await audit(c, accountId, "item_delete");
-    return c.json({ id, revision: expected + 1, deleted: true });
+    return c.json({ id, revision: expected + 1, deleted: true, seq: res.results[0]?.seq });
+  });
+
+  /**
+   * 監査 T-10: a writer stores the vault manifest it signed (packages/core/src/manifest.ts). The
+   * server cannot check the MAC; it keeps the manifest only for the vault's current max seq and
+   * key_gen and never lowers the seq, so a manifest always names one exact state. 409: another
+   * write came first (the client catches up and signs again).
+   */
+  app.put("/api/manifest", requireSession, async (c) => {
+    const b = await json(c);
+    const seq = b?.seq;
+    const keyGen = b?.key_gen;
+    if (
+      !Number.isSafeInteger(seq) ||
+      (seq as number) < 0 ||
+      !Number.isSafeInteger(keyGen) ||
+      (keyGen as number) < 0 ||
+      typeof b?.hash !== "string" ||
+      !/^[0-9a-f]{64}$/.test(b.hash) ||
+      typeof b?.mac !== "string" ||
+      !/^[A-Za-z0-9_-]{43}$/.test(b.mac)
+    ) {
+      return c.json({ error: "invalid request" }, 400);
+    }
+    const v = await vaultAccess(c, true);
+    if ("res" in v) return v.res;
+    const res = await c.env.DB.prepare(
+      `INSERT INTO vault_manifest (vault_id, seq, key_gen, hash, mac, updated_at)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6
+       WHERE ?2 = (SELECT COALESCE(MAX(seq), 0) FROM item WHERE vault_id = ?1) AND ?3 = (SELECT key_gen FROM vault WHERE id = ?1)
+       ON CONFLICT(vault_id) DO UPDATE SET seq = excluded.seq, key_gen = excluded.key_gen, hash = excluded.hash, mac = excluded.mac,
+         updated_at = excluded.updated_at
+       WHERE excluded.seq >= vault_manifest.seq`,
+    )
+      .bind(v.vaultId, seq, keyGen, b.hash, b.mac, Date.now())
+      .run();
+    if (!res.meta.changes) {
+      const cur = await c.env.DB.prepare("SELECT COALESCE(MAX(seq), 0) AS seq, (SELECT key_gen FROM vault WHERE id = ?1) AS key_gen FROM item WHERE vault_id = ?1")
+        .bind(v.vaultId)
+        .first<{ seq: number; key_gen: number }>();
+      return c.json({ error: "vault moved on", seq: cur?.seq ?? 0, key_gen: cur?.key_gen ?? 0 }, 409);
+    }
+    return c.json({ vault_id: v.vaultId, seq });
   });
 }
 
@@ -205,7 +292,14 @@ export async function purgeTrash(db: D1Database, now = Date.now(), limit = 500):
       )
       .bind(now, r.vault_id, r.id, now - TRASH_MS)
       .run();
+    if (res.meta.changes) await db.prepare("DELETE FROM item_history WHERE vault_id = ? AND id = ?").bind(r.vault_id, r.id).run();
     n += res.meta.changes;
   }
   return n;
+}
+
+/** 監査 T-09, daily cron: earlier versions older than ITEM_HISTORY_MS go. Returns how many. */
+export async function purgeHistory(db: D1Database, now = Date.now()): Promise<number> {
+  const r = await db.prepare("DELETE FROM item_history WHERE saved_at < ?").bind(now - ITEM_HISTORY_MS).run();
+  return r.meta.changes;
 }

@@ -59,7 +59,18 @@ const watch = (page, tag) => {
   });
   page.on("pageerror", (e) => problems.push(`${tag}: ${String(e)}`));
   page.on("dialog", (d) => d.accept());
+  // 監査 T-10: keep the last full sync (since=0) so the vault manifest can be checked
+  page.on("response", async (r) => {
+    const u = new URL(r.url());
+    if (u.pathname !== "/api/sync" || u.searchParams.get("since") !== "0" || r.status() !== 200) return;
+    try {
+      lastSync = await r.json();
+    } catch {}
+  });
 };
+let lastSync = null;
+const manifestOk = (s) =>
+  !!s && !!s.manifest && s.manifest.seq === s.cursor && s.manifest.key_gen === 0 && typeof s.manifest.mac === "string";
 const signIn = async (page) => {
   await page.goto(base + "/");
   await page.getByLabel("Email").fill(email);
@@ -118,8 +129,10 @@ try {
   await pc.getByTestId("items").getByText(item.title).waitFor({ timeout: 30_000 });
   await pc.getByTestId("account-menu").click();
   await pc.getByRole("button", { name: "Sign out", exact: true }).click();
+  lastSync = null;
   await signIn(pc);
   ok(true, "pc: sign in → the list shows the item");
+  ok(manifestOk(lastSync), `pc: /api/sync carries the vault manifest (seq = cursor, key_gen 0) ${JSON.stringify(lastSync && { cursor: lastSync.cursor, seq: lastSync.manifest?.seq, key_gen: lastSync.manifest?.key_gen })}`);
   if (shots) await pc.screenshot({ path: join(shots, "pc-list.png") });
   await pc.getByTestId("items").getByText(item.title).click();
   ok((await pc.locator('input[name="item-password"]').inputValue()) === generated, "pc: the item opens and decrypts");
@@ -147,8 +160,10 @@ try {
   const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: "en-US" });
   const phone = await phoneCtx.newPage();
   watch(phone, "phone");
+  lastSync = null;
   await signIn(phone);
   ok(true, "phone: sign in → the list shows the item");
+  ok(manifestOk(lastSync), "phone: reopening reads the same vault manifest (seq = cursor, key_gen 0)");
   ok(await noSideScroll(phone), "phone: list has no horizontal scroll");
   // the plan is read after the list is shown, so the band can arrive a moment later
   ok(await phone.getByTestId("premium-band").waitFor({ timeout: 15_000 }).then(() => true, () => false), "phone: the free plan shows the Premium band");

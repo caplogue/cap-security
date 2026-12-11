@@ -67,8 +67,8 @@ describe("vault flow", () => {
     const s2 = await a.sync(s1.cursor);
     expect(s2.items.map((x) => [x.id, x.revision, x.body?.password])).toEqual([[target, 2, "rotated"]]);
 
-    // tombstone
-    expect(await a.deleteItem(ids[2]!, 1)).toBe(2);
+    // tombstone (監査 T-09: through the trash, so two revisions on)
+    expect(await a.deleteItem(ids[2]!, 1)).toBe(3);
     const s3 = await a.sync(s2.cursor);
     expect(s3.items).toMatchObject([{ id: ids[2], deleted: true, body: null }]);
 
@@ -174,7 +174,7 @@ describe("audit and sessions", () => {
     const rows = sql<{ kind: string; account_id: string }>(
       `SELECT kind, account_id FROM audit WHERE account_id = '${a.accountId}' AND kind LIKE 'item_%' ORDER BY id`,
     );
-    expect(rows.map((r) => r.kind)).toEqual(["item_put", "item_put", "item_delete"]);
+    expect(rows.map((r) => r.kind)).toEqual(["item_put", "item_put", "item_trash", "item_delete"]);
     const cols = sql<{ name: string }>("SELECT name FROM pragma_table_info('audit')").map((r) => r.name);
     expect(cols.sort()).toEqual(["a_mac", "account_id", "at", "i_mac", "id", "ip", "kind", "mac", "prev_mac"]);
     const all = JSON.stringify(sql("SELECT * FROM audit"));

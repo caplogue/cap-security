@@ -212,3 +212,28 @@ describe("account notices (audit T-06)", () => {
     expect(kinds.at(-1)).toBe("notice_fail");
   });
 });
+
+describe("account notices without mail", () => {
+  it("a server with no mail set up sends nothing and the operations work as before", async () => {
+    const baseUrl = inject("baseUrl"); // no ALIAS_SENDER relay, no MAIL_API_KEY
+    device.ip = freshIp();
+    const email = `nomail-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@example.test`;
+    const c = new CapClient(baseUrl);
+    await c.register(email, pw);
+    await c.login(email, pw);
+    await c.createMcpToken("agent", email, pw);
+    device.ip = freshIp();
+    await new CapClient(baseUrl).login(email, pw); // a new device
+    expect((await c.listMcpTokens()).tokens).toHaveLength(1);
+    expect(await mailsTo(email)).toEqual([]);
+    const out = execFileSync(
+      process.execPath,
+      [inject("wrangler"), "d1", "execute", "DB", "--local", "--persist-to", inject("persist"), "--json", "--command",
+        `SELECT kind FROM audit WHERE account_id = (SELECT id FROM account WHERE email = '${email}')`],
+      { cwd: inject("serverDir"), env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false", NO_COLOR: "1" }, encoding: "utf8" },
+    );
+    const kinds = (JSON.parse(out) as { results: { kind: string }[] }[])[0]!.results.map((r) => r.kind);
+    expect(kinds).toContain("mcp_token_create");
+    expect(kinds).not.toContain("notice_fail");
+  });
+});

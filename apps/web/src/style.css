@@ -143,6 +143,7 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; }
 /* v0.30 password history */
 .pwhist-box { margin: -4px 0 12px; }
 .pwhist-box summary { cursor: pointer; color: var(--muted, #666); font-size: .9em; }
+.versions-box { margin: 12px 0; }
 .pwhist { list-style: none; padding: 0; margin: 8px 0; }
 .pwhist-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
 .pwhist-row .pw-old { flex: 1 1 140px; overflow-wrap: anywhere; }

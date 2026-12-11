@@ -236,6 +236,10 @@
     "Sign in with Windows Hello": "Windows Hello でサインイン",
     "Sign in with Touch ID": "Touch ID でサインイン",
     "Sign in with your new master password.": "新しいマスターパスワードでサインインしてください。",
+    "Previous versions": "以前の版",
+    "Restore this version": "この版に戻す",
+    "Restoring…": "戻しています…",
+    "No earlier versions. Versions are kept for 30 days (up to 10).": "以前の版はありません。版は 30 日（10 版まで）残ります。",
     "We sent you a confirmation email. Sign in with your new master password.": "確認のメールを送りました。新しいマスターパスワードでサインインしてください。",
     "We sent a confirmation email. Open the link in it to confirm your address.": "確認のメールを送りました。メールのリンクを開いて、アドレスを確認してください。",
     "Sign in": "サインイン",
@@ -766,6 +770,8 @@
     "Read only": "読むだけ",
     "Enter your master password to create a token.": "トークンを作るには、マスターパスワードを入れてください。",
     "A token stops working when its time is up. A read-only token cannot create aliases.": "トークンは期間が過ぎると使えなくなります。「読むだけ」のトークンは別名を作れません。",
+    "Changing the master password or using the recovery code removes every token: make them again afterwards.": "マスターパスワードを変える・回復コードを使うと、トークンはすべて消えます。そのあと作り直してください。",
+    "Turning it on or off changes the master password wrapping: your MCP tokens are removed, make them again afterwards.": "オン・オフを切り替えると、マスターパスワードによる鍵の包み方が変わるため、MCP トークンはすべて消えます。そのあと作り直してください。",
     "aliases": "別名",
     "expired": "期限切れ"
   },
@@ -1433,6 +1439,10 @@
     [
       "^joined (.+)$",
       "$1 に参加"
+    ],
+    [
+      "^Restore the version from (.+)\\? The current one is kept in the history\\.$",
+      "$1 の版に戻しますか？ 今の版は履歴に残ります。"
     ],
     [
       "^Move “(.+)” to the trash\\? You can restore it for 30 days\\.$",

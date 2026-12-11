@@ -509,15 +509,24 @@ who keeps using the instance.
 | swap ciphertext between items, accounts or revisions | AAD | `packages/core/src/crypto.ts` → `wrap`, `encryptItem` |
 | read the vault | server never receives MK, KEK or VK | `packages/core/src/client.ts` → `CapClient.register`, `CapClient.login` |
 | serve a malicious client | CLI and local MCP run from the user's own checkout; web app has SRI and a reproducible `build.json` | `apps/web/scripts/build.mjs` |
+| roll a vault back to an older consistent copy, or leave rows out of `/api/sync` (監査 T-10) | after each write the client signs the vault state — max seq, key_gen and SHA-256 over the live `(id, revision)` list — with HMAC under `HKDF(vault key, "cap/v1/manifest")` and stores it; the server keeps it only for the current max seq and key_gen and never lowers it. `sync()` throws `RollbackDetected` when the MAC fails, the seq is below the highest this device verified (`ManifestSeqStore`), the manifest signs rows the server did not send or the rows hash differently, or the manifest is gone after this device saw one | `packages/core/src/manifest.ts`; `packages/core/src/client.ts` → `checkManifest`, `updateManifest`; `apps/server/src/routes/items.ts` → `PUT /api/manifest`, `GET /api/sync` |
 
 **Residual risk:**
 
 - **AK is an offline oracle.** A hostile server sees AK at every login and
   can test password guesses offline at Argon2id cost each. Only a strong
   master password helps. OPAQUE-style login planned (v1.0).
-- **Rollback and withholding.** The server can return an older but internally
-  consistent item, or omit items from `/api/sync`. VK-keyed manifest MAC over
-  `(item id, revision)` planned (v0.4).
+- **Rollback and withholding (監査 T-10, partly closed).** The vault manifest
+  (above) catches an older copy or missing rows once a device has verified a
+  manifest. Left open: (1) a device that has never seen a manifest for a vault
+  (first sign-in on a new device, or the default in-memory `ManifestSeqStore`
+  after a restart) can be shown any correctly signed older state; apps should
+  keep the store on disk; (2) rows written after the latest manifest (an older
+  client, a manifest write that failed, the daily trash purge) are not covered
+  until the next write signs again; (3) right after a shared vault's key is
+  rotated, a manifest under the old key_gen is not checked until the member who
+  rotated signs again (done in the same `removeVaultMember` call); (4) the
+  offline copy is not covered (C13).
 - **Web app trust.** A hostile server can serve JavaScript that exfiltrates
   the password; SRI only helps if the HTML is trusted. The browser extension
   (C10) and the CLI ship their own code and do not load JavaScript from the
@@ -857,7 +866,7 @@ cannot help either). The shipped
 | distributed guessing per email | A4 | soft per-email slow-down — planned (v0.2) |
 | web register form has no invite field | A10 | invite field — planned (v0.2) |
 | AK is an offline oracle | A5, A8 | OPAQUE — planned (v1.0) |
-| rollback / withholding | A5 | VK-keyed manifest MAC — planned (v0.4) |
+| rollback / withholding | A5 | VK-keyed manifest MAC in core and server (監査 T-10); warnings in the web vault, extension and CLI and a store kept on disk — next task. Residual gaps listed under A5 |
 | no session / audit retention | A1 | sessions: daily purge. Audit: `AUDIT_RETENTION_DAYS` / `AUDIT_IP_DAYS` (daily cron, `apps/server/src/auditchain.ts`) |
 | passkey removal / recovery reset do not rotate VK | C9 | VK rotation — planned (later version) |
 | admin token has no rotation or scope | A10 | scoped admin sessions — planned (v0.6) |

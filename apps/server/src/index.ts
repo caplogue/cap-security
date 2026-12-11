@@ -13,7 +13,7 @@ import { accountRoutes } from "./routes/account.ts";
 import { vaultRoutes } from "./routes/vaults.ts";
 import { memberRoutes } from "./routes/members.ts";
 import { emergencyRoutes } from "./routes/emergency.ts";
-import { itemRoutes, purgeTrash } from "./routes/items.ts";
+import { itemRoutes, purgeHistory, purgeTrash } from "./routes/items.ts";
 import { fillStock } from "./aliasstock.ts";
 import { attachmentRoutes } from "./routes/attachments.ts";
 import { sessionRoutes } from "./routes/sessions.ts";
@@ -75,6 +75,9 @@ app.use("*", async (c, next) => {
   h.set("Referrer-Policy", "no-referrer");
   h.set("Cross-Origin-Opener-Policy", "same-origin");
   h.set("Cross-Origin-Resource-Policy", "same-origin");
+  // cross-origin isolation (audit T-26): nothing cross-origin loads without opting in. The Turnstile
+  // frame (same-origin, carrying this header too) and its challenges.cloudflare.com widget work under it.
+  h.set("Cross-Origin-Embedder-Policy", "require-corp");
   // no-transform: a proxy in front (Cloudflare's analytics, for one) must not add scripts to these pages
   h.set("Cache-Control", "no-store, no-transform");
   // Tor Browser offers the onion entrance (docs/onion.md) on the pages people open, not on the API.
@@ -163,6 +166,7 @@ export default {
     );
     // Items in the trash longer than 30 days (v0.29).
     ctx.waitUntil(purgeTrash(env.DB).then((n) => console.log("trash purged", n)));
+    ctx.waitUntil(purgeHistory(env.DB).then((n) => console.log("item history purged", n)));
     // Open sign-up with EMAIL_VERIFY=1: accounts that never proved their address.
     if (cfg.verifyEmail) ctx.waitUntil(purgeUnverified(env.DB).then((n) => console.log("unverified removed", n)));
     // The audit log: seal what is left into the chain, erase old addresses, delete old rows (src/auditchain.ts).

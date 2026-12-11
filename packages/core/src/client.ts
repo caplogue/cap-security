@@ -25,6 +25,7 @@ import { type SenderStat, siteOf } from "./leak.ts";
 import type { ExportItem } from "./export.ts";
 import { type DuplicateMode, type ImportPlan, planImport } from "./importers.ts";
 import { type AttachmentRef, decryptFile, encryptFile } from "./attach.ts";
+import { type ManifestSeqStore, RollbackDetected, isManifest, itemsHash, memoryManifestSeqs, signManifest, verifyManifest } from "./manifest.ts";
 import {
   contactCode,
   generateAccountKeyPair,
@@ -197,6 +198,9 @@ export type SyncCursors = Record<string, number>;
 
 type VaultEntry = VaultInfo & { key: Bytes; keyGen?: number };
 
+/** A vault's live rows (id → revision) as of seq `cursor`. */
+type Head = { cursor: number; revs: Map<string, number> };
+
 /** An unlocked session written out by CapClient.exportSession() (key bytes as base64url). */
 export interface KeptSession {
   v: 1;
@@ -363,6 +367,13 @@ export class CapClient {
   deviceKeys: DeviceKeyStore | null = null;
   /** The device key the vault was last unlocked with by password (kept to re-wrap on a password change). */
   private dkInUse: string | null = null;
+  /**
+   * Highest vault-manifest seq this device has verified, per vault (監査 T-10). In memory by
+   * default; an app that keeps it on disk also catches a rollback across restarts.
+   */
+  manifestSeqs: ManifestSeqStore = memoryManifestSeqs();
+  /** Live rows (id → revision) of each vault as of `cursor`, to check and sign its manifest (監査 T-10). */
+  private heads = new Map<string, Head>();
 
   /**
    * How requests reach the server (v0.40). The global fetch by default; the
@@ -401,6 +412,7 @@ export class CapClient {
     this.keys = null;
     this.rows.clear();
     this.rowsComplete.clear();
+    this.heads.clear();
     this.offline = null;
     this.pending = [];
     this.dkInUse = null;
@@ -854,6 +866,8 @@ export class CapClient {
         );
         v.key.fill(0);
         k.vaults.set(vaultId, { ...v, key: next, keyGen: r.key_gen });
+        // the manifest is signed again under the new key (old members keep only the old one)
+        await this.updateManifest(vaultId);
         return;
       } catch (e) {
         next.fill(0);
@@ -1255,10 +1269,17 @@ export class CapClient {
       let cursor = start[v.id] ?? 0;
       // ciphertext rows kept for an offline copy (emergency vaults are never kept)
       const keep = v.kind === "emergency" ? null : cursor === 0 ? new Map<string, OfflineRow>() : this.rowsComplete.has(v.id) ? this.rows.get(v.id)! : null;
+      // live (id → revision) of the whole vault, when it can be known: from the start, or on top of
+      // what this client already had at or after `cursor` (rows come back as they are now, so applying
+      // one that was already counted changes nothing)
+      const known = this.heads.get(v.id);
+      const revs = cursor === 0 ? new Map<string, number>() : known && known.cursor >= cursor ? new Map(known.revs) : null;
+      let manifest: unknown = null;
       for (;;) {
         const r = await this.call<{
           cursor: number;
           has_more: boolean;
+          manifest?: unknown;
           items: {
             id: string;
             revision: number;
@@ -1270,7 +1291,10 @@ export class CapClient {
             trashed_at?: number;
           }[];
         }>("GET", `/api/sync?since=${cursor}&vault=${encodeURIComponent(v.id)}&trash=1`);
+        manifest = r.manifest ?? null;
         for (const it of r.items) {
+          if (it.deleted) revs?.delete(it.id);
+          else revs?.set(it.id, it.revision);
           let body: T | null = null;
           if (it.trashed && !it.deleted && it.wrapped_ik && it.body) {
             // in the trash: decrypted for the trash list, never kept in the offline copy
@@ -1301,6 +1325,8 @@ export class CapClient {
         if (!r.has_more) break;
       }
       cursors[v.id] = cursor;
+      await this.checkManifest(v, cursor, manifest, revs);
+      if (revs && this.keys === k) this.heads.set(v.id, { cursor, revs });
       // stored only after the whole vault went through: a half-read vault is never kept
       if (keep && this.keys === k) {
         this.rows.set(v.id, keep);
@@ -1352,9 +1378,10 @@ export class CapClient {
       // The key generation the IK is wrapped under: after a rotation the server refuses the old one.
       const gen = v.keyGen ? `&key_gen=${v.keyGen}` : "";
       try {
-        const r = await this.call<{ revision: number }>("PUT", `/api/items/${encodeURIComponent(id)}?vault=${encodeURIComponent(v.id)}${gen}`, enc, {
+        const r = await this.call<{ revision: number; seq?: number }>("PUT", `/api/items/${encodeURIComponent(id)}?vault=${encodeURIComponent(v.id)}${gen}`, enc, {
           "if-match": String(currentRevision),
         });
+        await this.updateManifest(v.id, { id, revision: r.revision, seq: r.seq });
         return r.revision;
       } catch (e) {
         if (!isKeyChanged(e) || attempt >= 2) throw e;
@@ -1416,6 +1443,29 @@ export class CapClient {
   }
 
   /**
+   * 監査 T-09: the item's earlier versions (newest first, up to 10, kept 30 days), decrypted here.
+   * A version that does not open is left out. To go back to one, write its body with putItem
+   * (it becomes the newest version; the one it replaces is kept in the history too).
+   */
+  async itemHistory<T = ItemBody>(id: string, vaultId?: string): Promise<{ revision: number; savedAt: number; body: T }[]> {
+    if (this.offline) throw new Error("the history needs a connection");
+    const v = this.vaultKey(vaultId);
+    const r = await this.call<{ versions: { revision: number; wrapped_ik: string; body: string; saved_at: number }[] }>(
+      "GET",
+      `/api/items/${encodeURIComponent(id)}/history?vault=${encodeURIComponent(v.id)}`,
+    );
+    const out: { revision: number; savedAt: number; body: T }[] = [];
+    for (const x of r.versions) {
+      try {
+        out.push({ revision: x.revision, savedAt: x.saved_at, body: await decryptItem<T>(v.key, id, x.revision, { wrapped_ik: x.wrapped_ik, body: x.body }) });
+      } catch {
+        /* not ours to read (or tampered with): skip */
+      }
+    }
+    return out;
+  }
+
+  /**
    * v0.29: moves an item to the trash (restorable for 30 days). The body is
    * encrypted again for the next revision (each body is bound to its revision),
    * so pass the item's current body. In an offline copy there is no trash: the
@@ -1438,9 +1488,10 @@ export class CapClient {
       const enc = await encryptItem(v.key, id, currentRevision + 1, body);
       const gen = v.keyGen ? `&key_gen=${v.keyGen}` : "";
       try {
-        const r = await this.call<{ revision: number }>("POST", `/api/items/${encodeURIComponent(id)}/${to}?vault=${encodeURIComponent(v.id)}${gen}`, enc, {
+        const r = await this.call<{ revision: number; seq?: number }>("POST", `/api/items/${encodeURIComponent(id)}/${to}?vault=${encodeURIComponent(v.id)}${gen}`, enc, {
           "if-match": String(currentRevision),
         });
+        await this.updateManifest(v.id, { id, revision: r.revision, seq: r.seq });
         return r.revision;
       } catch (e) {
         if (!isKeyChanged(e) || attempt >= 2) throw e;
@@ -1471,10 +1522,108 @@ export class CapClient {
 
   private async deleteFromTrash(id: string, currentRevision: number, vaultId?: string): Promise<number> {
     const v = this.vaultKey(vaultId);
-    const r = await this.call<{ revision: number }>("DELETE", `/api/items/${encodeURIComponent(id)}?vault=${encodeURIComponent(v.id)}`, undefined, {
+    const r = await this.call<{ revision: number; seq?: number }>("DELETE", `/api/items/${encodeURIComponent(id)}?vault=${encodeURIComponent(v.id)}`, undefined, {
       "if-match": String(currentRevision),
     });
+    await this.updateManifest(v.id, { id, revision: null, seq: r.seq });
     return r.revision;
+  }
+
+  // ---------- vault manifest (監査 T-10, see manifest.ts) ----------
+
+  /**
+   * Checks the manifest the server sent with a vault's last sync page against
+   * what this device saw: throws RollbackDetected when the server serves an
+   * older or incomplete copy than one its members signed.
+   */
+  private async checkManifest(v: VaultEntry, cursor: number, m: unknown, revs: Map<string, number> | null): Promise<void> {
+    const known = this.heads.get(v.id);
+    // this client already had rows up to a later seq
+    if (known && known.cursor > cursor) throw new RollbackDetected(v.id, "seq");
+    const seen = (await this.manifestSeqs.get(v.id)) ?? 0;
+    if (m == null) {
+      // no manifest yet (a vault no new client wrote to, or an older server): fine until one was seen
+      if (seen > 0) throw new RollbackDetected(v.id, "missing");
+      return;
+    }
+    if (!isManifest(m)) throw new RollbackDetected(v.id, "mac");
+    if (m.key_gen !== (v.keyGen ?? 0)) {
+      // A personal vault's key never rotates. A shared vault's key was rotated and the member who did
+      // it has not signed under the new key yet (or this device has not reloaded it): nothing to check.
+      if (v.kind !== "shared") throw new RollbackDetected(v.id, "mac");
+      return;
+    }
+    if (!(await verifyManifest(v.key, v.id, m))) throw new RollbackDetected(v.id, "mac");
+    if (m.seq < seen) throw new RollbackDetected(v.id, "seq");
+    // it signs changes the server did not send, or rows that are not the ones it signed
+    if (m.seq > cursor) throw new RollbackDetected(v.id, "items");
+    if (m.seq === cursor && revs && (await itemsHash(revs)) !== m.hash) throw new RollbackDetected(v.id, "items");
+    // m.seq < cursor: written after the manifest (another device mid-write, an older client, the trash purge)
+    if (m.seq > seen) await this.manifestSeqs.set(v.id, m.seq);
+  }
+
+  /** Brings a vault's (id → revision) list up to the server's latest seq, checking the manifest on the way. */
+  private async pullHeads(v: VaultEntry): Promise<Head> {
+    const k = this.keys;
+    const known = this.heads.get(v.id);
+    let cursor = known?.cursor ?? 0;
+    const revs = new Map(known?.revs ?? []);
+    let manifest: unknown = null;
+    for (;;) {
+      const r = await this.call<{ cursor: number; has_more: boolean; manifest?: unknown; items: { id: string; revision: number; deleted: boolean }[] }>(
+        "GET",
+        `/api/sync?since=${cursor}&vault=${encodeURIComponent(v.id)}&trash=1`,
+      );
+      manifest = r.manifest ?? null;
+      for (const it of r.items) {
+        if (it.deleted) revs.delete(it.id);
+        else revs.set(it.id, it.revision);
+      }
+      if (r.has_more && r.cursor <= cursor) throw new Error("sync did not advance");
+      cursor = r.cursor;
+      if (!r.has_more) break;
+    }
+    await this.checkManifest(v, cursor, manifest, revs);
+    const head = { cursor, revs };
+    if (this.keys === k) this.heads.set(v.id, head);
+    return head;
+  }
+
+  /**
+   * After a write: signs the vault as it now is and stores the manifest. Best effort — the write
+   * already went through: a race with another device's write is retried, an older server (404) is
+   * left alone, and the next write catches up. A rollback found while catching up is thrown, so a
+   * client never signs over an older copy.
+   */
+  private async updateManifest(vaultId: string, change?: { id: string; revision: number | null; seq?: number }): Promise<void> {
+    const k = this.keys;
+    const v = k?.vaults.get(vaultId);
+    if (!k || !v || v.role === "read" || v.kind === "emergency") return;
+    try {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const known = this.heads.get(vaultId);
+        let head: Head;
+        if (attempt === 0 && known && change?.seq !== undefined && change.seq === known.cursor + 1) {
+          // nobody else wrote in between: the list is the known one plus this change
+          const revs = new Map(known.revs);
+          if (change.revision === null) revs.delete(change.id);
+          else revs.set(change.id, change.revision);
+          head = { cursor: change.seq, revs };
+          if (this.keys === k) this.heads.set(vaultId, head);
+        } else head = await this.pullHeads(v);
+        const m = await signManifest(v.key, vaultId, v.keyGen ?? 0, head.cursor, await itemsHash(head.revs));
+        try {
+          await this.call("PUT", `/api/manifest?vault=${encodeURIComponent(vaultId)}`, m);
+        } catch (e) {
+          if (e instanceof ApiError && e.status === 409) continue; // another write came first: catch up and sign again
+          throw e;
+        }
+        if (head.cursor > ((await this.manifestSeqs.get(vaultId)) ?? 0)) await this.manifestSeqs.set(vaultId, head.cursor);
+        return;
+      }
+    } catch (e) {
+      if (e instanceof RollbackDetected) throw e;
+    }
   }
 
   /**

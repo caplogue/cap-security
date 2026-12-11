@@ -440,6 +440,7 @@ export function renderEdit(it: VaultItem | null, newKind: ItemKind = "login", ke
       : [sshTools, ...kindFields]),
     field(kind === "note" ? "Note" : "Notes", notes),
     files.el,
+    it && !client.isOffline ? versionsBox(it, readOnly, err) : null,
     h("label", { class: "check" }, aiNever, h("span", {}, "Never show this item to AI assistants")),
     err,
     h(
@@ -551,6 +552,68 @@ async function sshCheck(body: ItemBody): Promise<string | null> {
  * password back in the field (saving then moves the current one to the history);
  * "Clear history" takes effect when the item is saved.
  */
+/**
+ * 監査 T-09: the item's earlier versions (the server keeps 10 for 30 days, as ciphertext). Loaded when
+ * opened; "Restore this version" writes that body as the newest version, so nothing is lost by it.
+ */
+function versionsBox(it: VaultItem, readOnly: boolean, err: { set: (m: string) => void }) {
+  const list = h("ul", { class: "pwhist", "data-testid": "versions-list" });
+  const note = h("p", { class: "muted", role: "status" });
+  let loaded = false;
+  const box = h(
+    "details",
+    { class: "pwhist-box versions-box", "data-testid": "versions" },
+    h("summary", {}, "Previous versions"),
+    list,
+    note,
+  ) as HTMLDetailsElement;
+  box.addEventListener("toggle", async () => {
+    if (!box.open || loaded) return;
+    loaded = true;
+    note.textContent = "Loading…";
+    try {
+      const vs = await client.itemHistory(it.id, it.vault_id);
+      note.textContent = vs.length ? "" : "No earlier versions. Versions are kept for 30 days (up to 10).";
+      for (const v of vs) {
+        const restore = readOnly ? null : h("button", { type: "button", class: "ghost", "data-testid": "version-restore" }, "Restore this version");
+        restore?.addEventListener("click", async () => {
+          if (!confirm(`Restore the version from ${new Date(v.savedAt).toLocaleString()}? The current one is kept in the history.`)) return;
+          const done = busy(restore, "Restoring…");
+          try {
+            const rev = await guarded(() => client.putItem(it.id, it.revision, v.body, it.vault_id));
+            if (rev === undefined) return done();
+            const saved: VaultItem = { vault_id: it.vault_id, id: it.id, revision: rev, deleted: false, updated_at: Date.now(), body: v.body };
+            items.set(itemKey(saved), saved);
+            await guarded(refresh);
+            renderList();
+          } catch (e) {
+            done();
+            if (e instanceof ApiError && e.status === 409) {
+              await guarded(refresh);
+              return err.set("This item was changed on another device. Reopen it and try again.");
+            }
+            err.set(explain(e));
+          }
+        });
+        const who = [v.body.title, typeof v.body.username === "string" ? v.body.username : ""].filter(Boolean).join(" · ");
+        list.append(
+          h(
+            "li",
+            { class: "pwhist-row", "data-testid": "version-row" },
+            h("span", { class: "muted" }, new Date(v.savedAt).toLocaleString()),
+            h("span", { translate: "no" }, who),
+            h("span", { class: "btns" }, restore),
+          ),
+        );
+      }
+    } catch (e) {
+      loaded = false;
+      note.textContent = explain(e);
+    }
+  });
+  return box;
+}
+
 function historyBox(b: ItemBody, pw: HTMLInputElement) {
   const list = passwordHistory(b);
   let cleared = false;

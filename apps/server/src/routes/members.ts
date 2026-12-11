@@ -205,6 +205,8 @@ export function memberRoutes(app: Hono<App>) {
            WHERE vault_id = ?1 AND deleted_at IS NULL`,
         ).bind(v.vaultId, items),
         c.env.DB.prepare("UPDATE vault SET key_gen = key_gen + 1 WHERE id = ?").bind(v.vaultId),
+        // 監査 T-09: earlier versions are wrapped under the old key, which the removed member holds: drop them
+        c.env.DB.prepare("DELETE FROM item_history WHERE vault_id = ?").bind(v.vaultId),
       ]);
     } catch {
       const g = await c.env.DB.prepare("SELECT key_gen FROM vault WHERE id = ?").bind(v.vaultId).first<{ key_gen: number }>();
