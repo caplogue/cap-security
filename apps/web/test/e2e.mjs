@@ -655,9 +655,32 @@ try {
   // ---------- remote MCP token ----------
   await go(page, "Security/AI agent access");
   await page.locator('input[name="mcp-token-name"]').fill("e2e agent");
+  // audit T-05: lifetime and scope are chosen, and the master password is asked again
+  await page.locator('select[name="mcp-token-days"]').selectOption("30");
+  await page.locator('select[name="mcp-token-scope"]').selectOption("read");
   await page.getByRole("button", { name: "Create token" }).click();
-  const mcpToken = (await page.getByTestId("mcp-token").textContent({ timeout: 30_000 })) ?? "";
+  await page.getByText("Enter your master password to create a token.").waitFor({ timeout: 30_000 });
+  ok(true, "MCP token: the master password is asked for");
+  await page.locator('input[name="mcp-master"]').fill("not the master password");
+  expect403 = true;
+  await page.getByRole("button", { name: "Create token" }).click();
+  await page.getByText("Wrong master password.").waitFor({ timeout: 60_000 });
+  expect403 = false;
+  ok(true, "MCP token: a wrong master password is refused");
+  await page.locator('input[name="mcp-master"]').fill(master);
+  await page.getByRole("button", { name: "Create token" }).click();
+  const mcpToken = (await page.getByTestId("mcp-token").textContent({ timeout: 60_000 })) ?? "";
   ok(/^capmcp_[A-Za-z0-9_-]{43}$/.test(mcpToken), "MCP token shown once");
+  const tokenRow = page.getByTestId("mcp-tokens").locator("li").first();
+  await tokenRow.locator(".tag", { hasText: "read only" }).waitFor({ timeout: 30_000 });
+  const expiresText = (await tokenRow.locator(".sub").textContent()) ?? "";
+  ok(/· expires \S/.test(expiresText), `the list shows the scope and the end (${expiresText})`);
+  const listedTools = await (await fetch(`${base}/mcp`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${mcpToken}` },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+  })).json();
+  ok(!listedTools.result.tools.some((t) => t.name === "create_alias"), "a read-only token does not get create_alias");
   const health = await (await fetch(`${base}/mcp`, {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${mcpToken}` },
@@ -975,8 +998,9 @@ try {
     await d.getByLabel("Email").fill(dEmail);
     await d.getByLabel("Master password").fill(dMaster);
     await d.getByRole("button", { name: "Sign in", exact: true }).click();
-    await d.getByText("Wrong email or master password.").waitFor({ timeout: 60_000 });
-    ok(true, "delete account: the deleted account cannot sign in");
+    // refused: by now this run has made many sign-ins from 127.0.0.1, so the per-ip limit may answer first
+    await d.getByText(/^(Wrong email or master password\.|Too many attempts\. Wait 15 minutes and try again\.)$/).waitFor({ timeout: 60_000 });
+    ok((await d.getByTestId("items").count()) === 0, "delete account: the deleted account cannot sign in");
     ok(dProblems.length === 0, `delete account: no console errors${dProblems.length ? `: ${dProblems.join(" | ")}` : ""}`);
     await dctx.close();
   }

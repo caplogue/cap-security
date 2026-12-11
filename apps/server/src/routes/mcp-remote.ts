@@ -5,6 +5,7 @@ import { utf8 } from "@cap/core/encoding";
 import { POLICY } from "../config.ts";
 import { handleRpc, MCP_PROTOCOL_VERSIONS, MCP_TOKEN_RE } from "../mcp.ts";
 import { sha256Hex } from "../util.ts";
+import type { McpScope } from "./mcp-tokens.ts";
 import { pickAliasDomain } from "../aliaspool.ts";
 import { relayCount } from "../aliases.ts";
 import { edition } from "../edition.ts";
@@ -25,14 +26,19 @@ export function mcpRemoteRoutes(app: Hono<App>) {
     if (await isLimited(c.env.DB, failKeys, now)) return c.json({ error: "too many attempts" }, 429);
     const tokenHash = MCP_TOKEN_RE.test(token) ? await sha256Hex(utf8(token)) : null;
     const row = tokenHash
-      ? await c.env.DB.prepare("SELECT t.id, t.account_id, t.last_used_at FROM mcp_token t JOIN account a ON a.id = t.account_id WHERE t.token_hash = ? AND a.disabled_at IS NULL")
+      ? await c.env.DB.prepare(
+          "SELECT t.id, t.account_id, t.last_used_at, t.expires_at, t.scope FROM mcp_token t JOIN account a ON a.id = t.account_id WHERE t.token_hash = ? AND a.disabled_at IS NULL",
+        )
           .bind(tokenHash)
-          .first<{ id: string; account_id: string; last_used_at: number | null }>()
+          .first<{ id: string; account_id: string; last_used_at: number | null; expires_at: number | null; scope: McpScope }>()
       : null;
     if (!row) {
       await recordFailure(c.env.DB, failKeys, now);
       return unauthorized(c, { "WWW-Authenticate": 'Bearer realm="mcp"' });
     }
+    // audit T-05: a token past its end is refused like an unknown one (RFC 6750 invalid_token)
+    if (row.expires_at !== null && row.expires_at <= now)
+      return unauthorized(c, { "WWW-Authenticate": 'Bearer realm="mcp", error="invalid_token", error_description="token expired"' });
     if (await overLimit(c, `mcp:${row.id}`, POLICY.mcpMaxPerToken)) return c.json({ error: "too many requests" }, 429);
     const pv = c.req.header("mcp-protocol-version");
     if (pv && !(MCP_PROTOCOL_VERSIONS as readonly string[]).includes(pv)) return c.json({ error: "unsupported MCP-Protocol-Version" }, 400);
@@ -49,6 +55,7 @@ export function mcpRemoteRoutes(app: Hono<App>) {
       {
         db: c.env.DB,
         accountId: row.account_id,
+        scope: row.scope,
         appName: cfg.appName,
         aliasDomain: cfg.aliasDomain,
         aliasRouting: cfg.aliasRouting,

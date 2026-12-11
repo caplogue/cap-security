@@ -81,7 +81,7 @@ describe("account deletion", { timeout: 900_000 }, () => {
     await a.c.putItem(item, 0, { title: "Bank", password: "x", attachments: [ref] });
     await a.c.setAliasDestination("me@example.org");
     const alias = await a.c.createAlias("https://shop.example");
-    await a.c.createMcpToken("agent");
+    await a.c.createMcpToken("agent", a.email, pw);
     sql(`INSERT INTO passkey (credential_id, account_id, public_key, prf_salt, wrapped_vk, created_at) VALUES ('del-${a.c.accountId}', '${a.c.accountId}', 'pk', 'salt', 'wvk', 0)`);
     await a.c.addTrustedContact(await b.c.myContactCode(), "view", 1);
     await b.c.addTrustedContact(await a.c.myContactCode(), "view", 1);

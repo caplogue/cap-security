@@ -753,7 +753,19 @@
     "Backup codes": "2 段階目の回復用コード",
     "Turn on a security key or the authenticator app first.": "先にセキュリティキーか認証アプリをオンにしてください。",
     "Asked again to turn a second step on or off and for new backup codes.": "2 段階目のオン・オフと回復用コードの作り直しのときに、もう一度入力を求めます。",
-    "Use one when your phone or security key is out of reach. Each code works once.": "スマホやセキュリティキーが手元に無いときに使います。どのコードも 1 回だけ使えます。"
+    "Use one when your phone or security key is out of reach. Each code works once.": "スマホやセキュリティキーが手元に無いときに使います。どのコードも 1 回だけ使えます。",
+    "no expiry": "期限なし",
+    "How long the token works": "トークンが使える期間",
+    "7 days": "7 日",
+    "30 days": "30 日",
+    "90 days": "90 日",
+    "What the token may do": "トークンでできること",
+    "Read and create aliases": "読む・別名を作る",
+    "Read only": "読むだけ",
+    "Enter your master password to create a token.": "トークンを作るには、マスターパスワードを入れてください。",
+    "A token stops working when its time is up. A read-only token cannot create aliases.": "トークンは期間が過ぎると使えなくなります。「読むだけ」のトークンは別名を作れません。",
+    "aliases": "別名",
+    "expired": "期限切れ"
   },
   "patterns": [
     [
@@ -1547,6 +1559,14 @@
     [
       "^On since (.+)$",
       "$1 から使用中"
+    ],
+    [
+      "^expires (.+)$",
+      "$1 まで"
+    ],
+    [
+      "^Received (\\S+) (\\S+) — not enough\\. Send (\\S+) (\\S+) more to the same address \\(exactly this amount: its last digits tell us it is yours\\)\\.$",
+      "$1 $2 を受け取りましたが足りません。同じアドレスにあと $3 $4 を送ってください（ちょうどこの金額で。下の桁でお客さまの入金と分かります）。"
     ]
   ]
 }

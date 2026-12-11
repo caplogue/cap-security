@@ -160,7 +160,7 @@ try {
   [browser] = await _android.devices();
   if (!browser) throw new Error("Playwright sees no Android device");
   const webview = await browser.webView({ pkg: PKG }, { timeout: 60_000 });
-  const page = await webview.page();
+  let page = await webview.page();
   for (let i = 0; i < 100 && !page.url().startsWith(base); i++) await sleep(200);
   if (!page.url().startsWith(base)) throw new Error(`no vault page: ${page.url()}`);
   const problems = [];
@@ -296,7 +296,38 @@ try {
   ok(new URL(page.url()).origin === base && (await page.getByTestId("items").getByText("Android Bank").isVisible()), "window.open does not replace the vault");
 
   // ---------- going to the background locks the vault ----------
+  // On the emulator the RegionSampling abort (see above) can still take the whole system down right after
+  // the screen goes off or a screenshot is taken; the app is killed with it. Then: wait for the system,
+  // start the app again, take its page again and unlock there (the vault must come back all the same).
+  const recover = async () => {
+    console.log("note  the emulator's system restarted under the test (RegionSampling): starting the app again");
+    for (const deadline = Date.now() + 180_000; ; ) {
+      await sleep(5000);
+      try {
+        if (adb("shell", "getprop", "sys.boot_completed") === "1") break;
+      } catch {}
+      if (Date.now() > deadline) throw new Error("the emulator did not come back");
+    }
+    await sleep(10_000);
+    adb("shell", "input", "keyevent", "KEYCODE_WAKEUP");
+    adb("shell", "wm", "dismiss-keyguard");
+    adb("reverse", `tcp:${TEST_PORT}`, `tcp:${TEST_PORT}`);
+    adb("shell", "am", "start", "-n", `${PKG}/.MainActivity`);
+    page = await (await browser.webView({ pkg: PKG }, { timeout: 120_000 })).page();
+    page.on("pageerror", (e) => problems.push(String(e)));
+    page.on("dialog", (d) => d.accept());
+    await page.getByLabel("Master password", { exact: true }).waitFor({ timeout: 60_000 });
+  };
   const unlock = async () => {
+    try {
+      await unlockOnce();
+    } catch (e) {
+      if (!/has been closed/.test(String(e))) throw e;
+      await recover();
+      await unlockOnce();
+    }
+  };
+  const unlockOnce = async () => {
     const emailBox = page.getByLabel("Email");
     if (await emailBox.isVisible()) await emailBox.fill(email);
     await page.getByLabel("Master password", { exact: true }).fill(master);

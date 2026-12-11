@@ -1,8 +1,8 @@
 // ---------- remote MCP tokens (Security screen) ----------
 
-import { ApiError, type EmergencyContact, type ItemBody } from "@cap/core";
+import { ApiError, type EmergencyContact, type ItemBody, type McpScope, type McpTokenInfo } from "@cap/core";
 import { busy, type Child, errorBox, explain, field, h } from "./dom.ts";
-import { client, items } from "./state.ts";
+import { client, items, state } from "./state.ts";
 import { emergencyVaults, load } from "./autolock.ts";
 import { guarded } from "./install.ts";
 import { hostOf, matches } from "./screens.ts";
@@ -200,10 +200,35 @@ export function emergencySection(): { el: HTMLElement; load: () => Promise<void>
   return { el, load };
 }
 
+const scopeLabel = (s: McpScope) => (s === "read" ? "read only" : "aliases");
+
+/** "expires …" / "expired" / "no expiry" (tokens made before lifetimes existed). */
+function expiryText(t: McpTokenInfo): string {
+  if (t.expires_at === null) return "no expiry";
+  if (t.expires_at <= Date.now()) return "expired";
+  return `expires ${new Date(t.expires_at).toLocaleDateString()}`;
+}
+
 export function mcpSection(): { el: HTMLElement; load: () => Promise<void> } {
   const err = errorBox();
   const list = h("ul", { class: "items", "data-testid": "mcp-tokens" });
   const name = h("input", { type: "text", name: "mcp-token-name", "aria-label": "Token name", placeholder: "Name, e.g. laptop agent", maxlength: "64" });
+  // audit T-05: a lifetime (default 90 days) and a scope, and the master password again
+  const days = h(
+    "select",
+    { name: "mcp-token-days", "aria-label": "How long the token works" },
+    h("option", { value: "7" }, "7 days"),
+    h("option", { value: "30" }, "30 days"),
+    h("option", { value: "90", selected: true }, "90 days"),
+    h("option", { value: "365" }, "1 year"),
+  );
+  const scope = h(
+    "select",
+    { name: "mcp-token-scope", "aria-label": "What the token may do" },
+    h("option", { value: "alias" }, "Read and create aliases"),
+    h("option", { value: "read" }, "Read only"),
+  );
+  const master = h("input", { type: "password", name: "mcp-master", autocomplete: "current-password" });
   const create = h("button", { type: "button", class: "ghost" }, "Create token");
   const shown = h("div", { hidden: true });
   const load = async () => {
@@ -218,10 +243,15 @@ export function mcpSection(): { el: HTMLElement; load: () => Promise<void> } {
             "span",
             { class: "dev" },
             h("strong", {}, t.name),
+            h("span", { class: "tag" }, scopeLabel(t.scope)),
             h(
               "span",
               { class: "sub" },
-              `created ${new Date(t.created_at).toLocaleString()} · ${t.last_used_at ? `last used ${new Date(t.last_used_at).toLocaleString()}` : "never used"}`,
+              [
+                `created ${new Date(t.created_at).toLocaleString()}`,
+                t.last_used_at ? `last used ${new Date(t.last_used_at).toLocaleString()}` : "never used",
+                expiryText(t),
+              ].join(" · "),
             ),
           ),
           h(
@@ -249,12 +279,14 @@ export function mcpSection(): { el: HTMLElement; load: () => Promise<void> } {
   create.addEventListener("click", async () => {
     err.set("");
     if (!name.value.trim()) return err.set("Give the token a name.");
+    if (!master.value) return err.set("Enter your master password to create a token.");
     const done = busy(create, "Creating…");
     try {
-      const r = await guarded(() => client.createMcpToken(name.value.trim()));
+      const r = await guarded(() => client.createMcpToken(name.value.trim(), state.email, master.value, { days: Number(days.value), scope: scope.value as McpScope }));
       done();
       if (!r) return;
       name.value = "";
+      master.value = "";
       const cp = h("button", { type: "button", class: "ghost" }, "Copy");
       cp.addEventListener("click", () => void copy(r.token, cp));
       shown.replaceChildren(
@@ -266,7 +298,13 @@ export function mcpSection(): { el: HTMLElement; load: () => Promise<void> } {
       await load();
     } catch (e) {
       done();
-      err.set(e instanceof ApiError && e.status === 429 ? "Too many tokens. Revoke one first." : explain(e));
+      err.set(
+        e instanceof ApiError && e.status === 429
+          ? "Too many tokens. Revoke one first."
+          : e instanceof ApiError && e.status === 403
+            ? "Wrong master password."
+            : explain(e),
+      );
     }
   });
   const el = h(
@@ -278,8 +316,12 @@ export function mcpSection(): { el: HTMLElement; load: () => Promise<void> } {
       { class: "muted" },
       `An agent with a token can call ${location.origin}/mcp to list and create email aliases and read leak reports and vault counts. It can never read passwords, notes, titles or URLs: the server cannot decrypt them either.`,
     ),
+    h("p", { class: "muted" }, "A token stops working when its time is up. A read-only token cannot create aliases."),
     list,
-    h("div", { class: "row" }, name, create),
+    field("Token name", name),
+    h("div", { class: "row" }, days, scope),
+    field("Master password", master),
+    h("div", { class: "row end" }, create),
     shown,
     err,
   );

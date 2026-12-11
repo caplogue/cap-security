@@ -23,6 +23,8 @@ export const MCP_TOKEN_RE = /^capmcp_[A-Za-z0-9_-]{43}$/;
 export interface McpContext {
   db: D1Database;
   accountId: string;
+  /** what the token may do (audit T-05): "read" has no create_alias; default "alias" = every tool */
+  scope?: "read" | "alias";
   appName: string;
   /** "" = aliases are off on this server */
   aliasDomain: string;
@@ -99,6 +101,10 @@ export const TOOLS = [
   },
 ] as const;
 
+/** Tools that change something: a "read" token neither sees nor calls them. */
+const WRITE_TOOLS: ReadonlySet<string> = new Set(["create_alias"]);
+const toolsFor = (ctx: McpContext) => (ctx.scope === "read" ? TOOLS.filter((t) => !WRITE_TOOLS.has(t.name)) : TOOLS);
+
 async function callTool(ctx: McpContext, name: string, args: Record<string, unknown>) {
   switch (name) {
     case "vault_health":
@@ -173,12 +179,13 @@ export async function handleRpc(ctx: McpContext, msg: unknown): Promise<object |
     case "ping":
       return ok(id, {});
     case "tools/list":
-      return ok(id, { tools: TOOLS });
+      return ok(id, { tools: toolsFor(ctx) });
     case "tools/call": {
       const name = params.name;
       const args = params.arguments ?? {};
       if (typeof name !== "string" || typeof args !== "object" || args === null || Array.isArray(args))
         return err(id, -32602, "invalid params");
+      if (ctx.scope === "read" && WRITE_TOOLS.has(name)) return err(id, -32602, `${name} needs a token with the alias scope; this token is read-only`);
       const result = await callTool(ctx, name, args as Record<string, unknown>);
       return result ? ok(id, result) : err(id, -32602, `unknown tool: ${name}`);
     }

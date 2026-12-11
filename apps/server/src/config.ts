@@ -310,6 +310,9 @@ export const POLICY = {
   aliasCreateMaxPerWindow: 50,
   /** remote MCP tokens per account */
   maxMcpTokensPerAccount: 10,
+  /** remote MCP token lifetime in days: the default and the longest one may ask for (audit T-05) */
+  mcpTokenDefaultDays: 90,
+  mcpTokenMaxDays: 365,
   /** /mcp requests allowed per token per window */
   mcpMaxPerToken: 600,
   /** failed /mcp authentications allowed per ip per window */

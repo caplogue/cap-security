@@ -1852,9 +1852,19 @@ export class CapClient {
     return this.call("GET", "/api/mcp-tokens");
   }
 
-  /** The token is shown once; the server keeps only its SHA-256. */
-  createMcpToken(name: string): Promise<{ id: string; token: string }> {
-    return this.call("POST", "/api/mcp-tokens", { name });
+  /**
+   * The token is shown once; the server keeps only its SHA-256. Asks for the master password
+   * again (audit T-05). days: 1–365 (server default 90). scope: "alias" (every tool, the default)
+   * or "read" (no create_alias).
+   */
+  async createMcpToken(
+    name: string,
+    email: string,
+    password: string,
+    opts: { days?: number; scope?: McpScope } = {},
+  ): Promise<{ id: string; token: string; expires_at: number; scope: McpScope }> {
+    const ak = await this.authKeyOf(email, password);
+    return this.call("POST", "/api/mcp-tokens", { name, ak: toB64url(ak), ...opts });
   }
 
   async revokeMcpToken(id: string): Promise<void> {
@@ -1918,11 +1928,17 @@ export interface AliasInfo {
   senders: SenderStat[];
 }
 
+/** What a remote MCP token may do: "read" = no create_alias; "alias" = every tool. */
+export type McpScope = "read" | "alias";
+
 export interface McpTokenInfo {
   id: string;
   name: string;
   created_at: number;
   last_used_at: number | null;
+  /** null = no end (tokens made before audit T-05) */
+  expires_at: number | null;
+  scope: McpScope;
 }
 
 

@@ -29,14 +29,20 @@ async function status(p: Promise<unknown>): Promise<number> {
   }
 }
 
+const pw = "a long enough master password for tests";
+const emails = new WeakMap<CapClient, string>();
+
 async function signedIn(prefix: string): Promise<CapClient> {
   const email = `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@example.test`;
-  const pw = "a long enough master password for tests";
   const c = new CapClient(baseUrl);
   await c.register(email, pw);
   await c.login(email, pw);
+  emails.set(c, email);
   return c;
 }
+
+/** A remote MCP token (the master password is asked again: audit T-05). */
+const mcpToken = (c: CapClient, name: string) => c.createMcpToken(name, emails.get(c)!, pw);
 
 const auth = (c: CapClient) => ({ authorization: `Bearer ${c.token}` });
 
@@ -208,11 +214,11 @@ describe("remote MCP", () => {
 
   it("tokens: create (shown once, only the hash stored) → list → revoke", async () => {
     const c = await signedIn("mcp");
-    expect(await status(c.createMcpToken(""))).toBe(400);
-    const { id, token } = await c.createMcpToken("laptop\u0007 agent");
+    expect(await status(mcpToken(c, ""))).toBe(400);
+    const { id, token } = await mcpToken(c, "laptop\u0007 agent");
     expect(token).toMatch(/^capmcp_[A-Za-z0-9_-]{43}$/);
     const listed = (await c.listMcpTokens()).tokens;
-    expect(listed).toEqual([expect.objectContaining({ id, name: "laptop agent", last_used_at: null })]);
+    expect(listed).toEqual([expect.objectContaining({ id, name: "laptop agent", last_used_at: null, scope: "alias" })]);
     expect(JSON.stringify(listed)).not.toContain(token);
     const [row] = sql<{ token_hash: string }>(`SELECT token_hash FROM mcp_token WHERE id = '${id}'`);
     expect(row!.token_hash).toMatch(/^[0-9a-f]{64}$/);
@@ -228,7 +234,7 @@ describe("remote MCP", () => {
     const c = await signedIn("mcpcall");
     await c.setAliasDestination("me@example.org");
     await c.putItem("01" + "A".repeat(24), 0, { title: "Bank", username: "me", password: "hunter2-very-secret", url: "https://bank.example.com/" });
-    const { token } = await c.createMcpToken("agent");
+    const { token } = await mcpToken(c, "agent");
 
     expect((await rpc(null, { jsonrpc: "2.0", id: 1, method: "ping" })).status).toBe(401);
     expect((await rpc("capmcp_" + "x".repeat(43), { jsonrpc: "2.0", id: 1, method: "ping" })).status).toBe(401);
