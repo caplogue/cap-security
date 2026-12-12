@@ -10,3 +10,22 @@ condition = "AND"
 paths = ['''^packages/core/src/ssh\.ts$''']
 regexTarget = "secret"
 regexes = ['''^-----BEGIN OPENSSH PRIVATE KEY-----[()"]''']
+
+[[allowlists]]
+description = "The same OpenSSH key header inside the translated error message of the SSH key parser"
+condition = "AND"
+paths = ['''^apps/web/src/i18n/locales/[a-z]{2}\.json$''']
+regexTarget = "secret"
+regexes = ['''^-----BEGIN OPENSSH PRIVATE KEY-----[()"]''']
+
+[[allowlists]]
+description = "Names of the wrapped v2 private key (a database column, its field and helper names), not key material"
+regexTarget = "secret"
+regexes = ['''^(?:vr\.)?wrapped_private_key(?:_v2)?$''', '''^(?:un)?wrapPrivateKeyV2$''']
+
+[[allowlists]]
+description = "Fixed public test values: a WebAuthn challenge of bytes 0..31, a credential id, and the Ed25519 key of the CXF sample vector"
+condition = "AND"
+paths = ['''^apps/android/test/[A-Za-z]+Test\.java$''', '''^packages/core/test/vectors/cxf-sample\.json$''']
+regexTarget = "secret"
+regexes = ['''^AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8$''', '''^q83vEjRWeJA_q83vEjRWeA$''', '''^MC4CAQAwBQYDK2VwBCIEIHiEZawPOUQfyzD0iUHXpqb4IsrOOAWCsPSzJacqsbXz$''']
