@@ -10,19 +10,25 @@
 // that. While unlocked, a light API call every KEEPALIVE_MS keeps the worker
 // alive so the 15-minute auto-lock, not the browser, decides when to lock.
 import {
-  ApiError, CapClient, type ItemBody, type StoredPasskey, type SyncCursors, type VaultItem, allowedRpId, checkServerUrl, createPasskey,
-  applySync, cardBrand, generatePassword, getAssertion, hasTotp, itemKind, itemKey, newId, registrableDomain, siteOf, totpCode,
+  ApiError, CapClient, KeyOnlyRequired, type ItemBody, type StoredPasskey, type SyncCursors, type VaultItem, allowedRpId, checkServerUrl, createPasskey, getAssertionWith,
+  applySync, cardBrand, generatePassword, hasTotp, itemKind, itemKey, newId, registrableDomain, siteOf, totpCode,
   type SecondFactorHandler, DeviceKeyRequired, type DeviceKeyStore, RollbackDetected,
 } from "@cap/core";
 import { ROLLBACK_TEXT, manifestSeqsIn } from "./rollback.ts";
+import { CODE_WARNING, RELEASE_ORIGINS, type HashList, type Verdict, bundledLists, checkVaultCode, knownFrom, releaseLists } from "./integrity.ts";
 import { AUTO_LOCK_MS, CLIPBOARD_CLEAR_MS, IDLE_DETECTION_SECONDS, KEEPALIVE_MS } from "./config.ts";
 import { type Port, type Tab, ext, uiPages } from "./ext.ts";
 import {
   type ItemMeta, PASSKEY_PORT, type PageInfo, type PasskeyPending, type PasskeyRequest, type Request, type StateInfo, UI_PORT, isTrustedPasskeyWindow, isTrustedUiSender,
-  parseEnvelope, parsePasskeyMessage, passkeySenderOrigin,
+  parseEnvelope, parsePasskeyControl, parsePasskeyMessage, parsePasskeySignal, passkeySenderOrigin,
 } from "./protocol.ts";
-import { syncPasskeyScripts } from "./passkey-setup.ts";
-import { type FrameReport, chooseFillFrame, hostPattern, isFillableOrigin, itemsForPage, originOf, searchItems, siteKey, siteMatches } from "./site.ts";
+import { idbWrapKey, sealedDeviceKeys } from "./device-keys.ts";
+import { passkeySiteAllowed, syncPasskeyScripts } from "./passkey-setup.ts";
+import { type ConditionalOffer, conditionalOffer, matchPasskeys } from "./passkey-offer.ts";
+import { applySignal } from "./passkey-signal.ts";
+import { canWrite, saveTarget, vaultLabel, writableVaults } from "./passkey-vaults.ts";
+import { recordPasskeyUse } from "./passkey-use.ts";
+import { type FrameReport, chooseFillFrame, hostKey, hostPattern, isFillableOrigin, itemsForPage, matchModeOf, originOf, searchItems, siteKey, siteMatches } from "./site.ts";
 
 interface Settings {
   server: string | null;
@@ -45,6 +51,8 @@ let keepalive: ReturnType<typeof setInterval> | null = null;
 let epoch = 0;
 /** 監査 T-10: the last unlock or sync met an older copy of a vault (shown by the popup until an unlock goes through). */
 let rollbackSeen = false;
+/** 監査 T-29: the number to pick on the approve page while a sign-in waits for it (also on the toolbar button) */
+let approveMatch: number | null = null;
 
 /** Throws when the vault was locked since `since` was read. */
 function stillOpen(since: number) {
@@ -87,7 +95,9 @@ function meta(it: VaultItem, pageUrl: string | null): ItemMeta {
     title: String(b.title ?? ""),
     username: typeof b.username === "string" ? b.username : "",
     site: siteKey(b.url),
-    matches: siteMatches(b.url, pageUrl),
+    matches: siteMatches(b.url, pageUrl, matchModeOf(b)),
+    match: matchModeOf(b),
+    host: hostKey(b.url),
     hasAlias: typeof b.alias === "string" && b.alias.length > 0,
     hasTotp: hasTotp(b),
     ...formMeta(b),
@@ -130,16 +140,8 @@ async function sync(full = false) {
   lastSync = Date.now();
 }
 
-/** Device keys (v0.22) in the extension's local storage, per account email. */
-const extDeviceKeys: DeviceKeyStore = {
-  get: async (email) => {
-    const k = `dk:${email.trim().toLowerCase()}`;
-    const v = (await ext.storage.local.get([k]))[k];
-    return typeof v === "string" ? v : null;
-  },
-  set: async (email, key) => void (await ext.storage.local.set({ [`dk:${email.trim().toLowerCase()}`]: key })),
-  remove: async (email) => void (await ext.storage.local.remove(`dk:${email.trim().toLowerCase()}`)),
-};
+/** Device keys (v0.22), per account email: sealed under a non-extractable key in IndexedDB (監査 T-35). */
+const extDeviceKeys: DeviceKeyStore = sealedDeviceKeys(ext.storage.local, idbWrapKey);
 
 async function unlock(password: string, deviceKey?: string) {
   const s = await settings();
@@ -156,15 +158,33 @@ async function unlock(password: string, deviceKey?: string) {
   }
 }
 
-/** The security key belongs to the vault's web page: open the approve page in a tab and wait. */
-const approveInTab: SecondFactorHandler = async (step) => {
-  await ext.tabs.create({ url: step.approveUrl });
-  return step.poll();
+/**
+ * The security key belongs to the vault's web page: open the approve page in a tab and wait.
+ * 監査 T-29: that page asks for the number this sign-in got. The popup closes when the tab
+ * opens, so the number goes on the toolbar button (and in the popup when it is opened again).
+ */
+export const approveInTab: SecondFactorHandler = async (step) => {
+  approveMatch = step.match;
+  if (step.match !== null) {
+    await ext.action?.setBadgeText({ text: String(step.match) }).catch(() => {});
+    await ext.action?.setBadgeBackgroundColor?.({ color: "#1d4ed8" }).catch(() => {});
+    await ext.action?.setTitle?.({ title: `CAP SECURITY — on the approve page, pick ${step.match}` }).catch(() => {});
+  }
+  try {
+    await ext.tabs.create({ url: step.approveUrl });
+    return await step.poll();
+  } finally {
+    approveMatch = null;
+    await showCodeVerdict();
+  }
 };
 
 async function openVault(server: string, email: string, password: string, since: number, deviceKey?: string) {
   if (!client || clientFor !== `${server} ${email}`) {
     client = new CapClient(server);
+    // 監査 T-59: the session is bound to a key made here that cannot be read out; like the token it lives
+    // only in this background's memory, so a copied token is useless anywhere else
+    client.bindSessions = true;
     clientFor = `${server} ${email}`;
   }
   client.deviceKeys = extDeviceKeys;
@@ -185,6 +205,7 @@ async function openVault(server: string, email: string, password: string, since:
   stillOpen(since);
   unlocked = true;
   rollbackSeen = false;
+  void checkCode().catch(() => {}); // 監査 T-13
   touch();
   if (keepalive) clearInterval(keepalive);
   keepalive = setInterval(() => void ext.runtime.getPlatformInfo(), KEEPALIVE_MS);
@@ -235,7 +256,7 @@ async function fill(id: string, tab: Tab | null, kind: "login" | "code" = "login
   const b = it.body as ItemBody;
   if (!tab || tab.id === undefined || !tab.url) return { ok: false, reason: "no active page" };
   if (!isFillableOrigin(tab.url)) return { ok: false, reason: "this page is not served over https" };
-  if (!siteMatches(b.url, tab.url)) return { ok: false, reason: "this item belongs to a different site" };
+  if (!siteMatches(b.url, tab.url, matchModeOf(b))) return { ok: false, reason: "this item belongs to a different site" };
   const tabId = tab.id;
   try {
     await ext.scripting.executeScript({ target: { tabId, allFrames: true }, files: ["content.js"] });
@@ -249,7 +270,7 @@ async function fill(id: string, tab: Tab | null, kind: "login" | "code" = "login
   const frames: FrameReport[] = [];
   for (const p of probes) if (p.result) frames.push({ frameId: p.frameId, ...p.result });
   const current = await ext.tabs.get(tabId);
-  const choice = chooseFillFrame(b.url, current.url, frames, kind);
+  const choice = chooseFillFrame(b.url, current.url, frames, kind, matchModeOf(b));
   if (!choice.ok) return { ok: false, reason: choice.reason };
   const origin = originOf(choice.url);
   if (!origin) return { ok: false, reason: "the page changed; try again" };
@@ -375,6 +396,8 @@ interface Pending {
   timer: ReturnType<typeof setTimeout>;
   /** an approval is being carried out: a second click must not run it again */
   deciding?: boolean;
+  /** #1666: a conditional (autofill) request: no window until the person picks the suggestion */
+  conditional?: boolean;
   answer(a: { ok: boolean; fallback?: boolean; error?: string; result?: unknown }): void;
 }
 const pending = new Map<string, Pending>();
@@ -387,19 +410,24 @@ const passkeyOf = (it: VaultItem): StoredPasskey | null => {
   return p && typeof p === "object" && typeof p.credentialId === "string" && typeof p.privateKey === "string" ? p : null;
 };
 
-function candidates(p: Pending) {
+/** #1669: the vaults open now (personal and shared); [] while locked. */
+const openVaults = () => (unlocked && client ? client.vaults() : []);
+const vaultInfo = (id: string) => openVaults().find((v) => v.id === id);
+
+function candidates(p: Pending): { it: VaultItem; pk: StoredPasskey }[] {
   if (p.req.kind !== "get") return [];
-  const allow = p.req.allow;
-  return [...items.values()]
-    .map((it) => ({ it, pk: passkeyOf(it) }))
-    .filter((x): x is { it: VaultItem; pk: StoredPasskey } => !!x.pk && x.pk.rpId === p.rpId && (!allow.length || allow.includes(x.pk.credentialId)));
+  return matchPasskeys([...items.values()].map((it) => ({ it, pk: passkeyOf(it) })), p.rpId, p.req.allow);
 }
+
+/** approval windows open now (a conditional request without a window does not count) */
+const openWindows = () => [...pending.values()].filter((p) => !p.conditional || p.windowId !== undefined).length;
 
 function finish(id: string, a: Parameters<Pending["answer"]>[0]) {
   const p = pending.get(id);
   if (!p) return;
   pending.delete(id);
   clearTimeout(p.timer);
+  if (p.windowId === -1) p.windowId = undefined;
   if (a.fallback && p.windowId !== undefined) {
     // The browser's own WebAuthn refuses an unfocused page (Firefox: NotAllowedError),
     // so close the approval window and refocus the requesting tab before handing back.
@@ -417,18 +445,54 @@ async function handBack(p: Pending, a: Parameters<Pending["answer"]>[0]) {
   p.answer(a);
 }
 
-async function startPasskey(req: PasskeyRequest, origin: string, answer: Pending["answer"], track: (id: string) => void, tab?: Pending["tab"]) {
+/** A conditional request waits (without a window) at most this long; the page asks again if it still wants it. */
+const CONDITIONAL_TIMEOUT_MS = 30 * 60_000;
+
+async function startPasskey(
+  req: PasskeyRequest, origin: string, answer: Pending["answer"], track: (id: string) => void, tab?: Pending["tab"], offer?: (o: ConditionalOffer) => void,
+) {
   const host = new URL(origin).hostname;
   const rpId = allowedRpId(origin, req.rpId, registrableDomain(host));
   if (!rpId) return answer({ ok: false, error: "SecurityError" });
   if (req.kind === "create" && !req.algs.includes(-7)) return answer({ ok: false, fallback: true });
-  if (pending.size >= MAX_PENDING_PASSKEYS) return answer({ ok: false, fallback: true });
+  if (req.kind === "get" && req.conditional) {
+    // #1666: opening the page must not pop a window. Tell the page whether to show the
+    // suggestion under its username field; the window opens only when the person picks it.
+    const count = unlocked ? matchPasskeys([...items.values()].map((it) => ({ it, pk: passkeyOf(it) })), rpId, req.allow).length : 0;
+    const o = conditionalOffer(unlocked, count);
+    if (!o || !offer) return answer({ ok: false, fallback: true });
+    const id = newId();
+    const timer = setTimeout(() => finish(id, { ok: false, fallback: true }), CONDITIONAL_TIMEOUT_MS);
+    pending.set(id, { req, origin, rpId, answer, tab, conditional: true, timer });
+    track(id);
+    offer(o);
+    return;
+  }
+  if (openWindows() >= MAX_PENDING_PASSKEYS) return answer({ ok: false, fallback: true });
   const id = newId();
   const p: Pending = { req, origin, rpId, answer, tab, timer: setTimeout(() => finish(id, { ok: false, error: "NotAllowedError" }), PASSKEY_TIMEOUT_MS) };
   pending.set(id, p);
   track(id);
   const w = await ext.windows.create({ url: ext.runtime.getURL(`passkey.html#${id}`), type: "popup", width: 420, height: 560, focused: true });
   p.windowId = w.id;
+}
+
+/** The person picked the suggestion under the username field: now the approval window opens (#1666). */
+async function pickConditional(id: string) {
+  const p = pending.get(id);
+  if (!p?.conditional || p.windowId !== undefined) return;
+  if (openWindows() >= MAX_PENDING_PASSKEYS) return finish(id, { ok: false, fallback: true });
+  p.windowId = -1; // opening: a second pick must not open another window
+  clearTimeout(p.timer);
+  p.timer = setTimeout(() => finish(id, { ok: false, error: "NotAllowedError" }), PASSKEY_TIMEOUT_MS);
+  try {
+    const w = await ext.windows.create({ url: ext.runtime.getURL(`passkey.html#${id}`), type: "popup", width: 420, height: 560, focused: true });
+    if (pending.get(id) === p) p.windowId = w.id;
+    else if (w.id !== undefined) void ext.windows.remove(w.id).catch(() => {});
+  } catch {
+    p.windowId = undefined;
+    finish(id, { ok: false, fallback: true });
+  }
 }
 
 ext.windows.onRemoved.addListener((windowId) => {
@@ -445,11 +509,14 @@ function pendingInfo(id: string): PasskeyPending {
     rpName: p.req.kind === "create" ? p.req.rpName : "",
     userName: p.req.kind === "create" ? p.req.userName : "",
     unlocked,
-    candidates: unlocked ? candidates(p).map(({ it, pk }) => ({ id: itemKey(it), title: String((it.body as ItemBody).title ?? ""), userName: pk.userName })) : [],
+    candidates: unlocked
+      ? candidates(p).map(({ it, pk }) => ({ id: itemKey(it), title: String((it.body as ItemBody).title ?? ""), userName: pk.userName, vault: vaultLabel(vaultInfo(it.vault_id), it.vault_id) }))
+      : [],
+    vaults: unlocked && p.req.kind === "create" ? writableVaults(openVaults()).map((v) => ({ id: v.id, label: vaultLabel(v) })) : [],
   };
 }
 
-async function decide(id: string, decision: "approve" | "deny" | "browser", itemId?: string) {
+async function decide(id: string, decision: "approve" | "deny" | "browser", itemId?: string, vaultId?: string) {
   const p = pending.get(id);
   if (!p) throw new Error("this request is no longer waiting");
   if (decision === "deny") return finish(id, { ok: false, error: "NotAllowedError" });
@@ -457,13 +524,13 @@ async function decide(id: string, decision: "approve" | "deny" | "browser", item
   if (p.deciding) return;
   p.deciding = true;
   try {
-    return await approve(id, p, itemId);
+    return await approve(id, p, itemId, vaultId);
   } finally {
     p.deciding = false;
   }
 }
 
-async function approve(id: string, p: Pending, itemId?: string) {
+async function approve(id: string, p: Pending, itemId?: string, vaultId?: string) {
   const c = need();
   const since = epoch;
   if (p.req.kind === "create") {
@@ -473,21 +540,43 @@ async function approve(id: string, p: Pending, itemId?: string) {
       return !!pk && pk.rpId === p.rpId && r.exclude.includes(pk.credentialId);
     });
     if (known) return finish(id, { ok: false, error: "InvalidStateError" });
+    // #1669: the vault chosen in the window, only when this account may write to it (personal by default)
+    const target = saveTarget(openVaults(), vaultId);
+    if (!target) throw new Error("you cannot save a passkey to that vault");
     const made = await createPasskey({
       origin: p.origin, rpId: p.rpId, challenge: r.challenge, userHandle: r.userId, userName: r.userName, userDisplayName: r.userDisplayName, algs: r.algs,
-    });
+    }, r.ext);
     const body: ItemBody = { title: r.rpName || p.rpId, url: `https://${p.rpId}`, username: r.userName, passkey: made.stored };
     const itemId2 = newId();
-    const rev = await c.putItem(itemId2, 0, body);
-    const made2: VaultItem = { vault_id: c.personalVaultId!, id: itemId2, revision: rev, deleted: false, updated_at: Date.now(), body };
+    const rev = await c.putItem(itemId2, 0, body, target);
+    const made2: VaultItem = { vault_id: target, id: itemId2, revision: rev, deleted: false, updated_at: Date.now(), body };
     // Saved on the server; keep it in memory only while the vault is still open.
     if (since === epoch) items.set(itemKey(made2), made2);
     return finish(id, { ok: true, result: made.response });
   }
   const hit = candidates(p).find((x) => itemKey(x.it) === itemId);
   if (!hit) throw new Error("choose one of the passkeys for this site");
-  const a = await getAssertion(hit.pk, { origin: p.origin, rpId: p.rpId, challenge: p.req.challenge });
-  return finish(id, { ok: true, result: a });
+  const { assertion: a, passkey, changed } = await getAssertionWith(hit.pk, { origin: p.origin, rpId: p.rpId, challenge: p.req.challenge }, p.req.ext);
+  if (changed) {
+    // A read-only vault cannot keep the new PRF secret / largeBlob: refuse rather than give a value it cannot give again (#1669).
+    if (!canWrite(vaultInfo(hit.it.vault_id))) return finish(id, { ok: false, error: "NotAllowedError" });
+    // #1667: a PRF secret made for an older passkey, or a largeBlob written: saved before the site
+    // gets the answer (a PRF value the vault could not give again would lock the site's data away).
+    const body: ItemBody = { ...(hit.it.body as ItemBody), passkey: { ...passkey, last_used_at: Date.now() } };
+    let rev: number;
+    try {
+      rev = await c.putItem(hit.it.id, hit.it.revision, body, hit.it.vault_id);
+    } catch {
+      return finish(id, { ok: false, error: "NotAllowedError" });
+    }
+    if (since === epoch) items.set(itemKey(hit.it), { ...hit.it, revision: rev, updated_at: Date.now(), body });
+    return finish(id, { ok: true, result: a });
+  }
+  finish(id, { ok: true, result: a });
+  // the signature is already on its way: now record the use (a failure does not matter), only where this account may write (#1669)
+  if (!canWrite(vaultInfo(hit.it.vault_id))) return;
+  const used = await recordPasskeyUse(c, hit.it);
+  if (used && since === epoch && items.get(itemKey(hit.it))?.revision === hit.it.revision) items.set(itemKey(used), used);
 }
 
 ext.runtime.onConnect.addListener((port: Port) => {
@@ -497,10 +586,45 @@ ext.runtime.onConnect.addListener((port: Port) => {
     port.disconnect();
     return;
   }
+  // 監査 T-35: only sites the person added in the options page (the scripts are registered there only; checked again here)
+  const siteOk = passkeySiteAllowed(origin).catch(() => false);
   const mine = new Set<string>();
   const st = port.sender?.tab as { id?: number; windowId?: number } | undefined;
   const tab = st ? { id: st.id, windowId: st.windowId } : undefined;
+  /** port seq → pending id, for the control messages of a conditional request */
+  const bySeq = new Map<number, string>();
   port.onMessage.addListener((msg) => {
+    const ctl = parsePasskeyControl(msg);
+    if (ctl) {
+      const id = bySeq.get(ctl.seq);
+      if (!id || !pending.has(id)) return;
+      if (ctl.op === "cancel") return finish(id, { ok: false, error: "AbortError" });
+      void pickConditional(id);
+      return;
+    }
+    const sig = parsePasskeySignal(msg);
+    if (sig) {
+      // #1668: the site's Signal API call. Applied only on an added site, with the vault open; the page
+      // gets no answer about what (or whether anything) was in the vault.
+      const reply = () => {
+        try {
+          port.postMessage({ seq: sig.seq, ok: true });
+        } catch {
+          /* the page went away */
+        }
+      };
+      void siteOk
+        .then((ok) => {
+          if (!ok || !unlocked || !client) return;
+          const host = new URL(origin).hostname;
+          const rpId = allowedRpId(origin, sig.signal.rpId, registrableDomain(host));
+          if (!rpId || rpId !== sig.signal.rpId.toLowerCase()) return; // another site's rpId: dropped
+          return applySignal(client, items, { ...sig.signal, rpId }, epoch, () => epoch, Date.now(), (vid) => canWrite(vaultInfo(vid)));
+        })
+        .catch(() => {})
+        .finally(reply);
+      return;
+    }
     const m = parsePasskeyMessage(msg);
     if (!m) {
       // A request this extension does not understand goes back to the browser's own passkey prompt
@@ -515,13 +639,37 @@ ext.runtime.onConnect.addListener((port: Port) => {
       }
       return;
     }
-    void startPasskey(m.req, origin, (a) => {
+    const fallback = () => {
       try {
-        port.postMessage({ seq: m.seq, ...a });
+        port.postMessage({ seq: m.seq, ok: false, fallback: true });
       } catch {
         /* the page went away */
       }
-    }, (id) => mine.add(id), tab).catch(() => port.postMessage({ seq: m.seq, ok: false, fallback: true }));
+    };
+    void siteOk.then((ok) => {
+      if (!ok) return fallback();
+      if (m.req.kind === "get" && m.req.conditional) {
+        // one conditional request per page: a new one replaces the old (as WebAuthn does)
+        for (const id of mine) if (pending.get(id)?.conditional && pending.get(id)?.windowId === undefined) finish(id, { ok: false, error: "AbortError" });
+      }
+      return startPasskey(m.req, origin, (a) => {
+        bySeq.delete(m.seq);
+        try {
+          port.postMessage({ seq: m.seq, ...a });
+        } catch {
+          /* the page went away */
+        }
+      }, (id) => {
+        mine.add(id);
+        bySeq.set(m.seq, id);
+      }, tab, (o) => {
+        try {
+          port.postMessage({ seq: m.seq, offer: o });
+        } catch {
+          /* the page went away */
+        }
+      });
+    }).catch(fallback);
   });
   // the page navigated or closed: its pending requests end
   port.onDisconnect.addListener(() => {
@@ -535,7 +683,11 @@ async function handle(req: Request): Promise<unknown> {
   switch (req.op) {
     case "state": {
       const s = await settings();
-      const st: StateInfo = { configured: !!(s.server && s.email), server: s.server, email: s.email, unlocked, ...(rollbackSeen ? { rollback: ROLLBACK_TEXT } : {}) };
+      const st: StateInfo = {
+        configured: !!(s.server && s.email), server: s.server, email: s.email, unlocked,
+        ...(rollbackSeen ? { rollback: ROLLBACK_TEXT } : {}), ...(codeVerdict?.state === "differs" ? { code: CODE_WARNING } : {}),
+        ...(approveMatch !== null ? { approveMatch } : {}),
+      };
       return st;
     }
     case "unlock":
@@ -603,7 +755,7 @@ async function handle(req: Request): Promise<unknown> {
     case "pkPending":
       return pendingInfo(req.id);
     case "pkDecide":
-      await decide(req.id, req.decision, req.item);
+      await decide(req.id, req.decision, req.item, req.vault);
       return true;
     case "create": {
       const c = need();
@@ -644,10 +796,26 @@ async function handle(req: Request): Promise<unknown> {
       items.set(itemKey(it), { ...it, revision: rev, updated_at: Date.now(), body });
       return a.address;
     }
+    case "setMatch": {
+      // 監査 T-35: an item is used on its exact host unless the person widens it to the whole domain
+      const c = need();
+      const since = epoch;
+      const it = item(req.id);
+      const b = it.body as ItemBody;
+      if (!siteKey(b.url)) throw new Error("the item has no website");
+      const body: ItemBody = { ...b };
+      if (req.match === "domain") body.match = "domain";
+      else delete body.match;
+      const rev = await c.putItem(it.id, it.revision, body, it.vault_id);
+      if (since !== epoch) throw new Error("saved, but the vault locked meanwhile; unlock to use it");
+      items.set(itemKey(it), { ...it, revision: rev, updated_at: Date.now(), body });
+      return matchModeOf(body);
+    }
   }
 }
 
 function explain(e: unknown): string {
+  if (e instanceof KeyOnlyRequired) return "this account opens only with a security key: open it with your security key in the web vault";
   if (e instanceof ApiError) {
     if (e.status === 401) return "wrong email or master password";
     if (e.status === 404 && /alias/.test(e.message)) return "email aliases are not enabled on this instance";
@@ -691,23 +859,65 @@ ext.runtime.onConnect.addListener((port: Port) => {
 
 // ---------- keyboard shortcut ----------
 
-ext.commands?.onCommand.addListener(async (command, tab) => {
+// 監査 T-35: the shortcut never fills by itself, even with one match. It opens the popup, where a single
+// matching login is already selected and Enter fills it (popup.ts): a page cannot get a fill from a keypress it faked.
+ext.commands?.onCommand.addListener(async (command) => {
   if (command !== "fill-login") return;
-  const t = tab ?? (await activeTab());
-  if (unlocked && t?.url) {
-    touch();
-    const matches = itemsForPage(items.values(), t.url);
-    if (matches.length === 1) {
-      const r = await fill(itemKey(matches[0]!), t).catch(() => ({ ok: false }));
-      if (r.ok) return;
-    }
-  }
-  // Locked, no match, several matches or nothing to fill: let the person pick.
+  if (unlocked) touch();
   try {
     await ext.action?.openPopup?.();
   } catch {
     /* not supported here */
   }
+});
+
+// ---------- 監査 T-13: the vault page's code against signed releases (integrity.ts) ----------
+
+let codeVerdict: Verdict | null = null;
+let codeCheckedAt = 0;
+let remoteLists: { at: number; lists: HashList[] } | null = null;
+
+/** Shipped lists, and the latest releases' when the user allowed GitHub in the options (kept an hour). */
+async function knownLists() {
+  const lists = bundledLists();
+  if (await ext.permissions.contains({ origins: RELEASE_ORIGINS }).catch(() => false)) {
+    if (!remoteLists || Date.now() - remoteLists.at > 3_600_000) {
+      const got = await releaseLists((u, i) => fetch(u, i)).catch(() => null);
+      if (got) remoteLists = { at: Date.now(), lists: got };
+    }
+    lists.push(...(remoteLists?.lists ?? []));
+  }
+  return knownFrom(lists);
+}
+
+/** Checks the instance's index.html and app.js (at most once a minute) and shows the result on the toolbar button. */
+export async function checkCode(): Promise<Verdict | null> {
+  const s = await settings();
+  const instance = s.server ? originOf(s.server) : null;
+  if (!instance) return null;
+  if (Date.now() - codeCheckedAt < 60_000 && codeVerdict) return codeVerdict;
+  codeCheckedAt = Date.now();
+  const v = await checkVaultCode((u, i) => fetch(u, i), instance, await knownLists());
+  // an unknown result (offline, no release known yet) keeps the last answer
+  if (v.state !== "unknown" || !codeVerdict) codeVerdict = v;
+  await showCodeVerdict();
+  return codeVerdict;
+}
+
+/** The toolbar button: the number to pick while a sign-in waits for approval, else "!" when the code differs. */
+async function showCodeVerdict() {
+  if (approveMatch !== null) return;
+  const bad = codeVerdict?.state === "differs";
+  await ext.action?.setBadgeText({ text: bad ? "!" : "" }).catch(() => {});
+  if (bad) await ext.action?.setBadgeBackgroundColor?.({ color: "#b00012" }).catch(() => {});
+  await ext.action?.setTitle?.({ title: bad ? `CAP SECURITY — ${CODE_WARNING}` : "CAP SECURITY" }).catch(() => {});
+}
+
+ext.tabs.onUpdated?.addListener((_id, info, tab) => {
+  if (info.status !== "complete" || !tab.url) return;
+  void settings().then((s) => {
+    if (s.server && originOf(tab.url!) === originOf(s.server)) void checkCode().catch(() => {});
+  });
 });
 
 // ---------- passkey scripts: keep them in line with the setting ----------

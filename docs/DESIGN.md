@@ -88,7 +88,14 @@ apps/extension    Browser extension, Manifest V3, one codebase built for
      content scripts for **top frames only** (`passkey-setup.ts`): a MAIN-world
      shim (`passkey-page.ts`) that wraps `navigator.credentials.create/get`
      for `publicKey` requests, and an isolated bridge (`passkey-bridge.ts`).
-     Conditional (autofill) requests stay with the browser.
+     Conditional (autofill) requests: the browser's own conditional request
+     keeps running; side by side the background answers only an *offer*
+     (passkeys for this rpId exist, or the vault is locked) and the bridge
+     shows one suggestion under the field whose `autocomplete` has `webauthn`
+     (closed shadow root; only a trusted click counts). No window opens on page
+     load; picking the suggestion opens the usual approval window. Whichever
+     answers first wins and the other is aborted / cancelled (`{seq, pick}` /
+     `{seq, cancel}` on the port, `passkey-offer.ts`).
   2. *Fixed shapes only.* The shim hands the bridge a serialisable request
      (challenge, rp id, user, algorithms, exclude / allow lists) through
      `window.postMessage` on the same window; the bridge forwards it over a
@@ -114,10 +121,41 @@ apps/extension    Browser extension, Manifest V3, one codebase built for
      (`packages/core/src/passkey.ts`, checked against
      `@simplewebauthn/server` in `packages/core/test/passkey.test.ts`). The
      item body holds `passkey: {credentialId, rpId, userHandle, userName,
-     userDisplayName, privateKey (PKCS#8), alg, created_at}`, encrypted like
+     userDisplayName, privateKey (PKCS#8), alg, created_at, last_used_at?,
+     prfSecret?, largeBlob?}`, encrypted like
      every item; the server sees ciphertext. The popup's `secret` request
      cannot return it. Encrypted export carries it; plaintext JSON export
      carries it in clear (behind the same warning); CSV leaves it out.
+  7. *WebAuthn extensions (#1667).* `credProps` answers `rk: true` (the vault
+     keeps the credential). `prf`: each passkey gets a 32-byte `prfSecret`
+     when it is made (an older one gets it the first time a site asks, and the
+     item is saved **before** the site gets the value); the result is
+     HMAC-SHA256(prfSecret, SHA-256("WebAuthn PRF" ∥ 0x00 ∥ salt)) for `first`
+     and `second`, `evalByCredential` picks this credential's salts.
+     `largeBlob`: `support` answers `supported: true`; `read` / `write` use the
+     item's `largeBlob` (at most 2 KB; read and write together are refused).
+     On the sites the person turned vault passkeys on for, the shim answers
+     `isUserVerifyingPlatformAuthenticatorAvailable()` with true and adds
+     `passkeyPlatformAuthenticator`, `userVerifyingPlatformAuthenticator`,
+     `conditionalGet` and `extension:{prf,credProps,largeBlob}` to the
+     browser's `getClientCapabilities()`. `conditionalCreate` stays the
+     browser's own answer, and a conditional create goes to the browser: the
+     vault's create always asks in its window.
+  8. *Signal API (#1668).* `signalUnknownCredential`,
+     `signalAllAcceptedCredentials` and `signalCurrentUserDetails` still call
+     the browser's own; the vault hears them too. The background checks the
+     rpId against the tab, then marks a passkey the site no longer accepts
+     (`unknown_at`, cleared again when "all accepted" lists it) or renames its
+     user. Never deletes: the vault screen shows the mark and suggests
+     "Remove passkey only".
+  9. *Which vault (#1669).* The approval window asks where a new passkey
+     goes: the personal vault (default) or a shared vault this account may
+     write to (owner / write); read-only shared vaults and emergency access
+     are never listed, and the background checks the choice again. At sign-in
+     passkeys from every open vault are offered with the vault's name; a
+     passkey in a read-only vault signs in, but nothing is written there
+     (no last-used mark, no Signal API mark, and a PRF secret it would have
+     to create is refused).
 - **Not in the extension.** Passkey unlock: WebAuthn binds a credential to the
   instance's RP ID, and an extension page's origin
   (`chrome-extension://<id>`) is not that domain, so the browser refuses to
@@ -139,6 +177,11 @@ Alternative unlocks (each a separate wrap of the same VK):
   passkey   WebAuthn PRF output ──HKDF("cap/v1/prf")──► PK  → AES-GCM(PK, VK)
   recovery  256-bit random code shown once         ──► RK  → AES-GCM(RK, VK)
 
+Key-only mode (#1656, opt-in) — the KEK wrap above is DELETED (account.wrapped_vk = "", key_only = 1):
+  only the passkey wraps (two or more security keys, passkey.kind = 'security_key') and the recovery wrap
+  remain, so the master password alone opens nothing, even for a D1 thief holding PEPPER. The password
+  (AK) still proves who is asking: adding or removing a key, and turning the mode on or off.
+
 Vault layer (v0.6) — items belong to a vault, not to an account:
   personal vault   id = account id, key = VK (nothing new to wrap or unlock)
   account key pair X25519, made on the device at the first unlock after v0.6
@@ -154,7 +197,54 @@ Emergency access (v0.7) — a trusted contact may later open the personal vault:
   sealed VK        the grantor's device seals VK to the public key IN THE CODE:
                    base64url(epk) "." AES-GCM(SK, VK, aad="cap/v1/emergency-vk|<grantor>|<grantee>")
                    (SK from the same X25519 → HKDF("cap/v1/seal") as a shared vault key)
+
+Post-quantum keys (v2, audit T-60, docs/PQ_SHARING.md) — next to the X25519 pair, not instead of it:
+  v2 key pair      X-Wing (X25519 + ML-KEM-768), made on the device at unlock; seed stored as
+                   AES-GCM(VK, seed, aad="cap/v2/sk|<acct>"); public key in account.public_key_v2 (set once)
+  v2 seal          "x2." base64url(X-Wing ct) "." AES-GCM(SK, key, aad as v1), SK = HKDF(ss ∥ SHA-256(pk), "cap/v2/seal")
+                   used for SVK (vault members) and VK (emergency access) alike
+  contact code v2  "c2.<account id>.<SHA-256("cap/v2/contact|" ∥ pk2)>": the device fetches pk2 by its hash
+                   (?key_hash=) and refuses it unless it hashes to the code; fingerprint v2 covers pk2
+  roster pin       {pk1, pk2, checked_by, how} per member under SVK; a member's own device writes its pk2
+                   ("upgrade"); rotations seal to roster pins only, never to keys the server lists
+  phase 2          owner rotates SVK once (nobody removed) so that each pinned pk2 gets a v2 seal; roster
+                   records sealed2 (who holds a v2 seal of the current key)
+  phase 3 (#1765)  v1 off: once a vault has at least two people (V1_OFF_MIN_PEOPLE) and every one holds a v2
+                   seal of the current key, no device writes a v1 seal for a person in it — an old contact code
+                   is refused (OldKeyMembers) before anything is sealed — and the server marks it
+                   (vault.v1_off, sticky, migration 0059) and answers 409 {code: "v1_off"} to a v1 seal for a
+                   person in an add, removal or rotation. The device decides from the roster (under SVK), so
+                   a server that clears the flag does not bring v1 seals back. There is one seal per member,
+                   so the phase-2 rotation is what replaced the v1 seals; key_gen is not changed by phase 3.
+                   Service accounts have no X-Wing key yet and keep v1 seals (THREAT_MODEL C12).
+                   v1 opening stays in the code for old exports and offline copies.
 ```
+
+Recovery reset (audit T-11) — the recovery code takes the account back and moves it to a NEW VK:
+`/api/recovery/start` (checked by the RAK) returns the recovery-wrapped VK, the
+personal vault's `key_gen`, every live item's `wrapped_ik` (trash included),
+the latest `seq` and the wrapped private key. The device makes VK′, re-wraps each
+IK and the private key under it, signs the manifest under VK′ with `key_gen + 1`
+and sends it all with the new password wraps to `/api/recovery/reset` (a vault
+with more than 4,000 items sends the rest ahead to `/api/recovery/stage` in
+parts; nothing changes until the reset). The server applies everything in one
+batch only when every live item is covered at its current revision and
+`key_gen` is unchanged (else 409, and the client starts over). Then `key_gen`
+goes up — a write under the old VK is refused like a write after a shared-vault
+rotation — `item_history` is dropped, every passkey / security key / MCP token /
+session is removed and trusted contacts are marked `stale`. A master-password
+change keeps VK (see THREAT_MODEL C9).
+
+Second step on recovery (ASVS V6.4.3) — an account with an authenticator app or a
+security key cannot be reset with the recovery code alone. `/api/recovery/start`
+also wants `totp` (a code from the app) or `backup_code`; a right one gives the
+device a `grant` (30 minutes) that `/stage` and `/reset` ask for (a TOTP code is
+good once). Without either, `hold: true` starts a 72-hour hold
+(`recovery_hold`, migration `0050_recovery_hold.sql`): the account's address is
+mailed a link to `/cancel-recovery` (a button, so a mail scanner cancels nothing),
+and only after the hold — for 7 days — does the recovery code work alone. Until
+then every attempt is 403 `second factor required` with `totp`, `backup` and
+`hold_ready_at`.
 
 Emergency access, step by step (`apps/server/src/index.ts` → `/api/emergency*`,
 `packages/core/src/client.ts` → `addTrustedContact`, `openEmergencyVault`):
@@ -224,7 +314,9 @@ key_gen       vault.key_gen counts rotations; item writes send ?key_gen=; a writ
 Not in v0.8: leaving a vault yourself (an owner removes you, which rotates
 the key), vault names (vaults show the first characters of their id), and
 pinning member keys between devices (rotation seals to the keys the server
-lists, which were checked by fingerprint when each member was added).
+lists, which were checked by fingerprint when each member was added). Pinning
+came with audit T-60 (the roster item), together with the v2 (X-Wing) keys
+above.
 
 Why the item AAD does not name the vault: the vault key already binds an item
 to its vault. Every vault has its own random key, so an IK moved into another
@@ -271,6 +363,23 @@ Rules:
 Passkey unlock uses the same session flow with a WebAuthn assertion instead of
 AK, and returns the PRF-wrapped VK.
 
+### Key-only mode (#1656)
+
+`POST /api/account/key-only` turns it on from a signed-in device: it needs the AK (master password),
+the RAK (the recovery code, as proof it is written down) and at least two passkeys of kind
+`security_key`; then `account.wrapped_vk` is emptied and `key_only = 1` in one guarded UPDATE.
+While it is on, `/api/login`, the end of a second step and `/api/session/renew` answer 403
+`{ error, key_only: true }` after a right password (a wrong one is still 401), so no session comes from the
+password; a passkey sign-in (PRF) is the way in. A password change replaces `auth_hash` only (the
+`new_wrapped_vk` sent is dropped), the device key cannot be turned on (409), the offline copy is not made
+and is deleted from the device (core `offlineSnapshot` throws `KeyOnlyRequired`), and removing a security
+key that would leave fewer than two is 409 (add the new key first, then remove the old one).
+`POST /api/account/key-only/off` turns it off: the device, unlocked with a key, wraps its VK under the
+password's KEK again and sends it with the AK. A recovery-code reset makes a new password-wrapped VK and
+sets `key_only = 0`; the owner is mailed (`key_only_on`, `key_only_off`, `key_only_reset`).
+Code: `apps/server/src/routes/keyonly.ts`, migration `0055_key_only.sql`; core `enableKeyOnly`,
+`disableKeyOnly`, `KeyOnlyRequired`; test `apps/server/test/keyonly.test.ts`.
+
 ## 4. Data model (D1)
 
 | table | holds |
@@ -278,14 +387,16 @@ AK, and returns the PRF-wrapped VK.
 | `account` | id, email, kdf params, salt, auth_hash, wrapped_vk, recovery_wrapped_vk, public_key, wrapped_private_key, created_at |
 | `session` | token_hash, account_id, created_at, last_seen_at, ip, ua |
 | `item` | vault_id, id (key: vault_id + id), account_id (last writer), revision, seq (per vault), wrapped_ik, body, updated_at, deleted_at (tombstone for sync) (v0.6) |
-| `vault` | id (personal: = account id), kind `personal` \| `shared`, created_at (v0.6), key_gen (rotations of the shared key, v0.8) |
+| `vault` | id (personal: = account id), kind `personal` \| `shared`, created_at (v0.6), key_gen (rotations of the shared key, v0.8; of the personal VK by a recovery reset, audit T-11) |
 | `vault_member` | vault_id, account_id, role `owner` \| `write` \| `read`, wrapped_vault_key (shared: sealed to the member; personal: NULL = the VK), created_at (v0.6) |
-| `passkey` | credential_id, account_id, public_key, sign_count, prf_salt, wrapped_vk |
+| `passkey` | credential_id, account_id, public_key, sign_count, prf_salt, wrapped_vk, kind ('platform' / 'security_key', #1655), transports |
 | `alias` | id, account_id, address, commitment, bound, created_at, disabled_at (v0.3) |
 | `alias_sender` | alias_id, From domain, count, verified, esp, via, first/last seen (v0.4). No local parts, subjects or bodies |
 | `alias_message` | alias_id, at, From domain, auth, spf, dkim, dmarc, action; last 200 per alias (v0.4) |
 | `mcp_token` | id, token_hash (SHA-256), account_id, name, created_at, last_used_at (v0.2) |
-| `emergency_access` | id, grantor_id, grantee_id, access `view` \| `takeover`, wait_days (1–90), wrapped_vk (VK sealed to the grantee), status `idle` \| `requested` \| `approved`, requested_at (server time), created_at (v0.7, migration `0007_emergency_access.sql`) |
+| `emergency_access` | id, grantor_id, grantee_id, access `view` \| `takeover`, wait_days (1–90), wrapped_vk (VK sealed to the grantee), status `idle` \| `requested` \| `approved`, requested_at (server time), created_at (v0.7, migration `0007_emergency_access.sql`), stale (1 = the grantor recovered the account since; the sealed VK is the old one, migration `0041_recovery_rekey.sql`) |
+| `recovery_stage` | account_id, id, key_gen, revision, wrapped_ik (under the new VK): item keys a large vault sends ahead of `/api/recovery/reset`, applied by it in one batch (audit T-11) |
+| `recovery_hold` | account_id, requested_at, ready_at, cancel_hash, grant_hash, grant_expires: the 72-hour hold of a recovery without the second step and the grant a passed second step gives (ASVS V6.4.3, migration `0050_recovery_hold.sql`) |
 
 `account.alias_destination` holds the forwarding address. Migration
 `0004_aliases.sql` adds the last three tables, `alias.bound` and
@@ -356,13 +467,29 @@ set as the TOTP but kept in the notes. Rows not imported are listed in
 1Password, links to other items, such codes) in `partial` (v0.15). The web
 screen and `cap import` show both counts and each reason.
 
+**Credential Exchange (CXF 1.0, #1670).** `packages/core/src/cxf.ts` reads and
+writes the FIDO Alliance Credential Exchange Format (1.0 Proposed Standard with
+the 2026-03-09 errata): `basic-auth` → username / password, `passkey` →
+`body.passkey` (the PKCS#8 `key` must be ES256 / P-256, checked by importing it;
+`fido2Extensions.hmacCredentials.credWithUV` → the PRF secret, `largeBlob` is
+inflated (raw DEFLATE) into `largeBlob` up to 2 KB), `totp` → an otpauth URI
+(unknown algorithms ignored), `note` → notes, `scope.urls` → url + "Other
+URLs". A second passkey in one item becomes its own item. Anything else (cards,
+addresses, SSH keys…, credBlob, a non-ES256 key) is listed in `partial`; a file
+of another major version is refused. Export `cxf` writes login and note items
+(cards and addresses are left out) with the passkeys' private keys in clear:
+it is a plaintext export (warning, confirmation, master password asked again).
+An unencrypted Bitwarden JSON whose `fido2Credentials` carry `keyValue` brings
+the passkey along too (the GUID `credentialId` becomes its 16 bytes, `b64.` ids
+the rest); without `keyValue` it stays behind with the reason.
+
 ## 6. AI / MCP — two layers
 
 | | local MCP (`apps/mcp-local`) | remote MCP (Worker) |
 |---|---|---|
 | runs on | the user's machine | the user's Worker |
 | can decrypt | yes, while unlocked (auto-lock 15 min) | never |
-| tools | `search`, `get_meta`, `generate_password`, `fill` (types into the focused app, returns nothing), `reveal` (needs approval) | `create_alias`, `list_aliases`, `leak_report`, `vault_health` (counts only) |
+| tools | `search`, `get_meta`, `generate_password`, `fill` (clipboard, needs approval like `reveal` — audit T-30, returns only "copied"), `reveal` (needs approval) | `create_alias`, `list_aliases`, `leak_report`, `vault_health` (counts only) |
 | auth | the unlocked vault | per-account bearer token `capmcp_...` (256 bits), created in the web Security screen, shown once, stored as SHA-256 only, revocable |
 
 Remote MCP (v0.2) is Streamable HTTP at `POST /mcp` with JSON responses only
@@ -469,6 +596,34 @@ All deployment-specific values live in `apps/server/wrangler.jsonc` `vars` and
 | secret `PEPPER` | random 32 B, set once at deploy |
 | secret `ADMIN_TOKEN` | optional, ≥ 32 chars; enables `/api/admin/invites` (needed for `SIGNUP=invite`) |
 
+## 8b. Machine keys (#1628)
+
+A machine key is how one computer, or one cloud job, reads one shared vault with
+no person present (1Password: a service account for one machine). It reuses the
+service account (v1.1) end to end — the token's secret derives the login key and
+the X25519 pair; the owner's device seals the vault key to that public key — and
+narrows it:
+
+- `account.service_kind = 'machine'` (migration 0054). `POST /api/service-accounts`
+  with `kind: "machine"` takes exactly one grant with role `read`.
+- Its session passes `MACHINE_PATHS` only: list its vault, sync, download an
+  attachment, sign out. Every other path — every write included — is 403 before
+  any route runs, whatever its membership says. `POST /api/vaults/:id/members`
+  refuses a machine (409) and `PATCH …/members/:account` will not give it
+  `write` or `owner`.
+- Sign-in records `service_last_used_at` and `service_last_ip`; the owner's list
+  (`GET /api/service-accounts`, web Security → Service accounts, `cap machine ls`)
+  shows `kind`, when and from where it last signed in.
+- Revoking = deleting the service account: the owner's device rotates the vault
+  key first, then the row, its sessions and its membership go, so its next request
+  is 401.
+- CLI: `cap machine add <vault> <name>` makes it (owner, password asked again),
+  keeps the token in the OS credential store under `machine-token|<id>` and writes
+  `~/.cap/machine.json` = `{vault, machine, name}`. With that file, `cap read`,
+  `cap run`, `cap inject` sign in with the machine key; `CAP_MACHINE_TOKEN`
+  (`cap machine export <id>`) does the same for every command where there is no
+  credential store. `cap machine ls|rm` manage them. Default lifetime 365 days.
+
 ## 9. Threat model (summary — full version in [THREAT_MODEL.md](THREAT_MODEL.md))
 
 STRIDE per component, and every attacker with code pointers and residual risk,
@@ -556,6 +711,37 @@ password: the key hierarchy, the wire format and the server are unchanged.
   (`attachments.ts` `reserve`), so uploads sent at once cannot go past an
   edition's ceiling.
 
+### File policy (ASVS V5.1.1, V5.2.2, V5.4.3)
+
+1. **Types and extensions accepted: all.** An attachment is any file the user
+   keeps next to a password (scans of ID cards, recovery-key PDFs, key files,
+   certificates, archives). The device encrypts it before upload, so the server
+   cannot tell the type and every upload is stored as `application/octet-stream`.
+   Nothing is unpacked: an archive stays one opaque file, so there is no
+   "unpacked size" to bound.
+2. **Size and count.** Open edition: no count and no size limit beyond the
+   platform's request size. The hosted edition (vault.caplogue.com): Premium and
+   Family only, **25 MB per file and 200 files per account**
+   (`apps/server/src/cloud/plan.ts` → `ATTACH`; 413 `file too large`, 402 over
+   the count). The server also checks that the stored object has exactly the
+   announced size and rate-limits uploads (120 per window per account).
+3. **No content checks on the server, by design.** Matching the extension to
+   the content (magic bytes), image re-writing and virus scanning all need the
+   plaintext, which only the members' devices hold (zero knowledge). The server
+   therefore never inspects, converts or serves a file for display: it returns
+   ciphertext, the device decrypts it and **saves it as a download** (the
+   original name and type, through an `<a download>` link on a `blob:` URL). A
+   file is never rendered inside the vault's origin, so a hostile HTML or SVG
+   attachment cannot run script in the vault; the strict CSP and Trusted Types
+   apply on top. This is an accepted risk, recorded in
+   `docs/THREAT_MODEL.md` (C15).
+4. **Files from others (shared vaults, emergency access).** A member with write
+   access can attach a file that another member downloads. Opening it is the
+   same as opening an email attachment: the user's own operating system and
+   antivirus check it when it is saved or opened. The web vault says so above
+   the list of a shared item's files ("Files shared with you are not scanned…
+   open them only if you trust who added them").
+
 ## Password audit (leaked, reused, weak)
 
 `packages/core/src/audit.ts` (`auditPasswords`, `auditLabel`), used by `cap audit`
@@ -566,3 +752,223 @@ distinct prefix. The query runs on the client and the server never relays it. A
 lookup that fails is reported as "leak check: unknown", never as safe. Reuse is
 an exact match across all vaults the user can open; weakness is a rough length /
 character-kind rule.
+
+**Can switch to a passkey (#1671).** The server's daily cron (18:00 UTC) fetches
+2factorauth/passkeys (`passkeys-api.2fa.directory`, CC BY 4.0) through `outFetch("passkeys")`,
+keeps only the sites that accept passkeys (`normalizePasskeySites`: domain, passkey
+sign-in / second step, an https help link) and stores it in `passkey_sites` only when
+its SHA-256 changed; a failed fetch keeps the stored list. `GET /api/passkey-sites` is
+public and hands out the whole list (ETag). The web check matches items on the device
+(`passkeyOffers`: an item with a password and no passkey whose registrable domain is
+in the list) and shows the data's credit and licence; no item URL is sent.
+
+## Authorization rules (ASVS V8.1.2, V8.1.3, V8.1.4)
+
+The written form of who may read and write what, down to single fields, and of
+which context (time, place, address, device) is used in a security decision.
+`apps/server/test/authz-doc.unit.test.ts` fails when a route in
+`apps/server/src/routes/*.ts` is missing from table A below, so a new route
+cannot be added without its rule.
+
+### Principals
+
+| Principal | How it is proven | Where |
+|---|---|---|
+| Anonymous | nothing; only sign-in, sign-up, recovery and public pages | — |
+| Person (session) | `Authorization: Bearer <session token>`, bound to the device key when `bound = 1` (x-cap-proof, 監査 T-59) | `http.ts` `requireSession` |
+| Enroll-only session | password-only sign-in under `REQUIRE_SECOND_FACTOR`: only the `ENROLL_PATHS` (add a second step, read own account, sign out) | `http.ts` `ENROLL_PATHS` |
+| Unverified person | session of an account whose address is not proven: no change (non-GET) under `NEEDS_VERIFIED` | `http.ts` `NEEDS_VERIFIED` |
+| Service account (v1.1) | its own session; only `SERVICE_PATHS` (its vaults' items, attachments, manifest, sign out); ends with its owner, its lifetime or its owner turned off | `http.ts` `SERVICE_PATHS` |
+| Machine key (#1628) | a service account with `service_kind = 'machine'`: one shared vault, role `read`; its session only `MACHINE_PATHS` (`GET /api/vaults`, `GET /api/sync`, `GET /api/attachments/:id`, sign out) — every write is 403; it cannot be added to another vault or given `write` (409) | `http.ts` `MACHINE_PATHS`; `routes/members.ts` |
+| Vault member | row in `vault_member` with role `owner` / `write` / `read` | `routes/vaults.ts` `vaultAccess`, `routes/members.ts` `sharedVaultOwned` |
+| Operator (admin API) | `ADMIN_TOKEN` (every scope) or an unexpired `ADMIN_TOKENS` entry with the scope `invites` / `accounts` / `support` / `pro`; Cloudflare Access first when `ADMIN_ACCESS_AUD` is set | `http.ts` `requireAdmin` |
+| Directory (SCIM) | `SCIM_TOKEN` | `routes/scim.ts` `requireScim` |
+| Remote MCP client | MCP token, scope `read` or `alias`, optional expiry | `routes/mcp-remote.ts`, `routes/mcp-tokens.ts` |
+
+The server never sees item contents, names, URLs or vault keys in clear
+(section 2): every "read" below hands out ciphertext, and the field-level rule
+for item contents is enforced by the keys, not by the server. The server-side
+rules decide who gets which ciphertext and who may replace it.
+
+### A. Route table (function and data level)
+
+"Own" means the row's `account_id` is the caller's; any other id answers 404 as
+if it did not exist (no hint that it exists).
+
+| Route | Who | Data and rule |
+|---|---|---|
+| `GET /api/health` | anonymous | version and switches only |
+| `POST /api/prelogin` | anonymous | KDF parameters; a made-up answer for an unknown email |
+| `POST /api/register` | anonymous (invite / SCIM-listed / open sign-up) | creates own account and personal vault |
+| `POST /api/login` | anonymous | password proof; rate-limited per email+IP, IP, email |
+| `POST /api/login/2fa` | anonymous with the first step passed | second step of that sign-in only |
+| `GET /api/login/2fa/:id` | anyone holding the challenge id | shows coarse place, browser, OS of the pending sign-in |
+| `POST /api/login/2fa/:id/approve` | holder of a registered security key of that account | approves that one challenge |
+| `POST /api/passkey/login/options` | anonymous | challenge |
+| `POST /api/passkey/login` | anonymous with a registered passkey | own session |
+| `POST /api/recovery/start` | anonymous with the recovery code | own account only |
+| `POST /api/recovery/stage` | same | own account only |
+| `POST /api/recovery/reset` | same | replaces own password wrap; ends other sessions |
+| `GET /api/sso/start` | anonymous | redirect to the configured IdP |
+| `GET /api/sso/callback` | IdP response | ticket for the matching account |
+| `POST /api/sso/ticket` | ticket holder | own session |
+| `POST /api/service-accounts/login` | service-account token | that service account's session |
+| `POST /api/logout` | person, service account | own session |
+| `POST /api/session/renew` | person + password | own session |
+| `GET /api/account` | person | own row: see table B |
+| `POST /api/account/password` | person + current password | own password wrap |
+| `POST /api/account/key-only` | person + password + recovery code (two security keys) | own key-only mode on: password wrap removed (#1656) |
+| `POST /api/account/key-only/off` | person + password | own key-only mode off: password wrap stored again (#1656) |
+| `POST /api/account/delete` | person + password | own account; refused while the caller is the only owner of a shared vault with other people |
+| `PUT /api/account/keys` | person | own key pair, set once |
+| `PUT /api/account/keys/v2` | person | own X-Wing key pair (PQ_SHARING.md §2.1), set once, only after the v1 pair (#1759) |
+| `GET /api/vaults` | person, service account | own memberships only |
+| `POST /api/vaults` | person (verified) | new shared vault; caller becomes its only owner |
+| `GET /api/vaults/:id/members` | any member of that vault | see table B |
+| `POST /api/vaults/:id/members` | owner of that shared vault | adds a member; service accounts only by their own owner and never as owner |
+| `PATCH /api/vaults/:id/members/:account` | owner | role change; the last owner cannot step down; a service account cannot become owner |
+| `DELETE /api/vaults/:id/members/:account` | owner (not themself) | removal only together with a full key rotation |
+| `POST /api/vaults/:id/rotate` | owner | key rotation with nobody removed (post-quantum re-seal, PQ_SHARING.md §3.5 phase 2, #1762); must cover every member and every live item at the current `key_gen`, or 409 |
+| `GET /api/contacts/:id` | person | email of the account only when the given public key matches (v1 contact code), or with `?key_hash=` its X-Wing key only when it hashes to that value (v2 contact code, #1759) |
+| `GET /api/sync` | member (read, write, owner), service account with a grant | that vault's ciphertext rows and signed manifest |
+| `PUT /api/items/:id` | member with `write` or `owner` | that vault's item; `If-Match` revision and `key_gen` must match |
+| `GET /api/items/:id/history` | any member | that item's earlier ciphertexts |
+| `POST /api/items/:id/trash` | `write` / `owner` | that vault's item |
+| `POST /api/items/:id/restore` | `write` / `owner` | that vault's item |
+| `DELETE /api/items/:id` | `write` / `owner` | that vault's item |
+| `PUT /api/manifest` | `write` / `owner` | that vault's signed manifest |
+| `PUT /api/attachments/:id` | `write` / `owner` of `?vault=` | new attachment id only (no overwrite) |
+| `GET /api/attachments/:id` | any member of `?vault=` | that attachment's ciphertext |
+| `DELETE /api/attachments/:id` | `write` / `owner` | that vault's attachment |
+| `GET /api/aliases/settings` | person | own forwarding settings |
+| `PUT /api/aliases/settings` | person (verified) | own destination; never an alias domain of this server |
+| `POST /api/aliases/settings/resend` | person | own destination check mail |
+| `GET /api/aliases` | person | own aliases |
+| `POST /api/aliases` | person (verified) | new own alias, within the plan's limit |
+| `POST /api/aliases/own` | person (verified) | own alias on the user's own domain |
+| `PUT /api/aliases/:id/commitment` | person | own alias, once (unbound to bound) |
+| `POST /api/aliases/:id/disable` | person | own alias |
+| `POST /api/aliases/:id/enable` | person | own alias |
+| `GET /api/emergency` | person | rows where the caller is grantor or grantee |
+| `POST /api/emergency` | person (verified) | new row with the caller as grantor; grantee must be a person |
+| `POST /api/emergency/:id/request` | grantee of that row | starts the wait |
+| `POST /api/emergency/:id/reject` | grantor of that row | ends a request |
+| `POST /api/emergency/:id/approve` | grantor of that row | opens access now |
+| `POST /api/emergency/:id/upgrade` | grantee of that row | offers the account's own X-Wing key and the upgrade tag (PQ_SHARING.md §3.4, #1762); refused unless it is the account's `public_key_v2` and the seal is still v1 |
+| `PUT /api/emergency/:id/seal` | grantor of that row | replaces the v1 seal with a v2 seal, only to the key the grantee offered, after the grantor's device checked the tag (#1762) |
+| `DELETE /api/emergency/:id` | grantor or grantee of that row | removes the row |
+| `GET /api/passkeys` | person | own passkeys |
+| `POST /api/passkeys/register/options` | person + password | own new passkey |
+| `POST /api/passkeys/register/verify` | person + password | own new passkey |
+| `DELETE /api/passkeys/:id` | person + password | own passkey |
+| `GET /api/security-keys` | person (also enroll-only) | own keys |
+| `POST /api/security-keys/options` | person + password | own new key |
+| `POST /api/security-keys` | person + password | own new key |
+| `POST /api/security-keys/:id/remove` | person + password | own key |
+| `GET /api/mcp-tokens` | person | own tokens (hash never returned) |
+| `POST /api/mcp-tokens` | person + password | new own token, scope `read` or `alias` |
+| `DELETE /api/mcp-tokens/:id` | person | own token |
+| `POST /mcp` | MCP token | tools of the token's scope on its account |
+| `GET /api/service-accounts` | person | service accounts the caller made |
+| `POST /api/service-accounts` | person + password (not a service account) | grants only to vaults the caller owns; `kind: "machine"` = exactly one grant, role `read` (else 400) |
+| `PATCH /api/service-accounts/:id` | its owner | name, lifetime |
+| `DELETE /api/service-accounts/:id` | its owner | it and its memberships |
+| `GET /api/sessions` | person | own sessions |
+| `POST /api/sessions/revoke` | person + master password (AK) | own other sessions, or one by `id` (ASVS V7.5.2) |
+| `DELETE /api/sessions` | person | none: 400 (replaced by `POST /api/sessions/revoke`) |
+| `DELETE /api/sessions/:id` | person | none: 400 (replaced by `POST /api/sessions/revoke`) |
+| `GET /api/support` | person | own tickets |
+| `POST /api/support` | person | new own ticket |
+| `GET /api/support/:id` | person | own ticket |
+| `POST /api/support/:id` | person | reply on own ticket |
+| `POST /api/support/:id/close` | person | own ticket |
+| `POST /api/admin/invites` | operator `invites` | new invite |
+| `GET /api/admin/invites` | operator `invites` | invites (code hash only) |
+| `DELETE /api/admin/invites/:id` | operator `invites` | that invite |
+| `POST /api/admin/aliases/routes` | operator `accounts` | alias routing table |
+| `POST /api/admin/aliases/stock` | operator `accounts` | alias stock |
+| `DELETE /api/admin/accounts/:id` | operator `accounts` | that account |
+| `DELETE /api/admin/accounts/:id/sessions` | operator `accounts` | that account's sessions |
+| `DELETE /api/admin/sessions` | operator `accounts` | every session |
+| `GET /api/admin/support` | operator `support` | tickets (subject, status) |
+| `GET /api/admin/support/:id` | operator `support` | that ticket |
+| `POST /api/admin/support/:id` | operator `support` | reply on that ticket |
+| `GET /api/scim/v2/ServiceProviderConfig` | directory | static |
+| `GET /api/scim/v2/ResourceTypes` | directory | static |
+| `GET /api/scim/v2/Schemas` | directory | static |
+| `GET /api/scim/v2/Users` | directory | see table B |
+| `POST /api/scim/v2/Users` | directory | see table B |
+| `GET /api/scim/v2/Users/:id` | directory | see table B |
+| `PUT /api/scim/v2/Users/:id` | directory | see table B |
+| `PATCH /api/scim/v2/Users/:id` | directory | see table B |
+| `DELETE /api/scim/v2/Users/:id` | directory | see table B |
+
+Pages and files from `routes/web.ts` (`/.well-known/*`, `/legal`, the web
+vault) are public and read-only. Other modules follow the same rules:
+`second.ts` (own second step, person + password), `emailcheck.ts` /
+`destcheck.ts` (link holder, one-time), `self.ts` (own plan),
+`auditchain.ts` (operator `accounts`), and the cloud edition
+(`src/cloud/routes/*`: billing, family, domains, store, crypto = own rows of
+the session; `/api/admin/*` = operator `pro`; store and payment webhooks =
+the provider's signature).
+
+### B. Field-level rules (read and write)
+
+| Data | Field | Read | Write | Depends on state |
+|---|---|---|---|---|
+| account (`GET /api/account`) | email, KDF, wrapped VK, public key, wrapped private key, verified | self only | email: SCIM or recovery only; KDF and wrapped VK: self + current password; public key and wrapped private key: self, **once** (`vaults.ts` `PUT /api/account/keys`, `WHERE public_key IS NULL`) | `email_verify_by` shown only while unproven |
+| account | auth hash, pepper version, recovery hash | never returned | self through password change / recovery | — |
+| vault member list (`GET /api/vaults/:id/members`) | account id, role, joined at, public key | every member of that vault | owner (role, add, remove) | — |
+| vault member list | email | every member, people only (service accounts show `''`) | — | `service_owner` set: hidden |
+| vault member list | service name | every member | the service account's owner | — |
+| vault member | role | the member and the vault's members | owner; never the last owner down; a service account never `owner` | last-owner rule |
+| vault member | wrapped vault key | that member only (`GET /api/vaults`) | owner when adding; every row replaced on removal (rotation) | `key_gen` must match |
+| contact (`GET /api/contacts/:id`) | email (+ public keys with `key_hash=`) | any person, only with the matching public key or key hash | — | service accounts never |
+| item | id, revision, seq, updated, trashed, deleted | members | write / owner | revision (`If-Match`) and `key_gen` must match |
+| item | body, wrapped item key (ciphertext) | members (keys decide who can open) | write / owner | — |
+| item history | earlier ciphertexts | members | — (kept on write) | — |
+| manifest | seq, key_gen, hash, MAC | members | write / owner | seq never behind the rows |
+| attachment | ciphertext, size | members | write / owner, new id only | plan's count and size limits |
+| alias | address, destination, commitment, disabled | owner of the alias | owner; commitment once (`bound = 0` to `1`) | destination must be proven |
+| emergency access | grantee email, status, wait | grantor and grantee | grantor (create, approve, reject); grantee (request); both (delete) | sealed VK handed to the grantee only when `granted`, or `requested` and the wait has passed |
+| MCP token | name, created, last used, expiry, scope | owner | owner (create with password, delete) | expired: refused |
+| service account | name, expiry, grants | its owner | its owner; grants only to vaults the owner owns, role `read` / `write` | owner disabled or deleted: refused |
+| session | created, last seen, IP, user agent | self | self (end) and operator `accounts` (end) | idle 12 h, absolute 7 d, 20 at most |
+| support ticket | subject, messages, status | the person who opened it; operator `support` | the same two | closed: no reply from the person |
+| SCIM user | userName (email), externalId, displayName, active | directory | directory; other attributes are accepted and ignored | `active = false` turns the account off and ends its sessions |
+| audit row | kind, time, account, IP | operator `accounts` (verify) | server only | IP removed after 90 days, row after 13 months |
+
+### C. Context (environment) attributes
+
+ASVS V8.1.3 / V8.1.4: what is used, the threshold, and the action.
+
+| Attribute | Used for | Threshold | Action |
+|---|---|---|---|
+| Country (cf-ipcountry; `onion` through the relay) and User-Agent | sensitive calls: `POST` / `PATCH` / `DELETE /api/vaults/:id/members…`, `POST /api/emergency`, `POST /api/emergency/:id/approve`, `PUT /api/emergency/:id/seal`, `POST /api/vaults/:id/rotate`, `PUT /api/aliases/settings`, `PATCH /api/service-accounts/:id` (`http.ts` `stepUp`, ASVS V8.2.4) | a country other than the session's (both known), or another User-Agent | step-up: 403 `reauth required` until the master password's auth key comes in `x-cap-reauth`; a wrong one 403 and counted (`reauth:<account>`, `loginMaxPerEmailIp` per window); a right one moves the session to the new country and User-Agent |
+| Time (server clock) | session lifetime | idle 12 h (`sessionIdleMs`), absolute 7 d (`sessionAbsoluteMs`) | deny (401), session deleted |
+| Time | service account lifetime, MCP token expiry, admin token expiry | `service_expires_at`, `expires_at`, `ADMIN_TOKENS` expiry | deny (401) |
+| Time | emergency access wait | `wait_days` from the request | allow after the wait unless the grantor rejected |
+| Time | proof freshness of a bound session | x-cap-proof time window | deny (401 with `server_time`); the client corrects its clock and signs again |
+| Device key | bound session (監査 T-59) | the request signed by the device that signed in | deny (401) without a good proof |
+| Device (IP + user agent) | new-device notice (audit T-06) | no session and no sign-in in 90 days from the same IP + UA | allow, and mail the owner |
+| IP address | sign-in and admin failure limits | `POLICY.loginMaxPerEmailIp`, `loginMaxPerIp`, `loginMaxPerEmail` steps, `adminMaxPerIp`, `scimMaxPerIp` | deny (429 with `Retry-After`) |
+| IP address | missing client address | no `cf-connecting-ip` and not the onion relay | deny (400) |
+| Onion relay | all Tor users share one address | per-address limits ×10, per-email limits unchanged | as above |
+| Place (city, country from Cloudflare) | shown on the 2FA approve page only | — | shown to the person; not used to decide |
+| Account state | unverified address, enroll-only, disabled by SCIM, service account | flags on the account and session | deny (403) outside the allowed paths |
+
+**Not used to decide, and why.** Time of day and IP reputation do not change
+the allow / deny answer, and a changed country or browser only asks for the
+password again on the sensitive calls above (it never blocks). The vault is end-to-end
+encrypted: a sign-in needs the master password (or a passkey) and the second
+step, and the server cannot open anything on its own, so a context rule would
+add friction without protecting the contents. People travel and use Tor (the
+onion relay), and a country block would lock them out of their own passwords.
+What context does instead: a new device mails the owner (detect), failure
+counts slow guessing (limit), and a bound session cannot be replayed from
+another device (bind). Re-entering the password before changing a sign-in
+method (passkeys, security keys, MCP tokens, service accounts, password,
+account delete) is required on every call, independent of context; the
+calls in the step-up row ask for it only when the country or browser changed
+(ASVS V8.2.4, #1483). The web vault asks in a dialog and sends the call again
+(`packages/core` `CapClient.reauthPrompt`, `apps/web/src/ui/reauth.ts`).

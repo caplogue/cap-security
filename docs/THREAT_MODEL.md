@@ -29,7 +29,7 @@ implemented and, where noted, tested.
 | `PEPPER` | Worker secret | D1, code, logs |
 | `ADMIN_TOKEN` | Worker secret; the admin's own shell | D1, code, logs, end users |
 | invite codes | shown once to the admin, passed to one invitee | D1 (only SHA-256 is stored), logs |
-| session token | client memory; CLI `~/.cap/session.json` | logs; the server keeps only SHA-256 |
+| session token | client memory; CLI and local MCP: the OS credential store (audit T-32; `~/.cap/session.json` holds only server, email, tor) | logs; the server keeps only SHA-256 |
 | metadata (email, item count/sizes/timestamps, IPs, user agents) | D1 | anyone but the instance owner |
 
 Trust boundaries:
@@ -73,6 +73,8 @@ Runs in the browser, the CLI and the local MCP. Uses only WebCrypto and
 | I | export file read by someone else | encrypted by default (Argon2id + AES-GCM, `cap/v1/export`); plaintext JSON/CSV only after a warning and a confirmation; CLI writes the file 0600 and never overwrites | `packages/core/src/export.ts`; `apps/cli/src/cap.ts` → `export`; `apps/web/src/main.ts` → `exportSection` |
 | S | someone at an unlocked screen exports everything | the master password is asked again and checked on the device for every export | `packages/core/src/client.ts` → `verifyMasterPassword`, `exportItems`; e2e "export refuses a wrong master password" |
 | D | crafted export file with huge or tiny KDF parameters | the same floor and ceiling as login | `readExport` → `deriveMasterKey` |
+| I | a Credential Exchange (CXF) export holds passkeys' private keys, not just passwords (#1670) | `cxf` is in `PLAINTEXT_EXPORTS`: the same warning and confirmation as json/csv, worded for the passkeys (web `export-warn-cxf`, CLI `plaintextWarning`), and the master password again; CLI writes 0600 and never overwrites | `packages/core/src/cxf.ts` → `exportCxf`; `packages/core/src/export.ts`; `apps/cli/src/transfer.ts`; tests `packages/core/test/cxf.test.ts`, `apps/cli/test/transfer.test.ts`, web e2e "CXF export" |
+| T | a crafted CXF / Bitwarden file plants a passkey for another site or a key the vault cannot use | an imported passkey is only data in the person's own vault: the extension still signs only for the rpId the tab's origin allows (`allowedRpId`); the key must import as ECDSA P-256 or the passkey is left out with the reason; base64url fields are checked; a largeBlob over 2 KB is left out | `packages/core/src/cxf.ts` → `toStoredPasskey`, `readCxf`; `packages/core/src/importers.ts` → `bitwardenPasskey` |
 | I | low-order X25519 point makes the shared secret predictable | all-zero shared secret refused | `packages/core/src/keys.ts` → `sharedKey` |
 | E | — | core has no privileges of its own | — |
 
@@ -81,7 +83,7 @@ Runs in the browser, the CLI and the local MCP. Uses only WebCrypto and
 | STRIDE | threat | mitigation | code |
 |---|---|---|---|
 | S | password guessing via `/api/login` | server takes AK, not the password (each guess costs the attacker one Argon2id); failures limited per (email, IP) and per IP | `apps/server/src/index.ts` → `loginKeys`, `isLimited`, `recordFailure`, `POST /api/login`; `apps/server/src/config.ts` → `POLICY` |
-| S | forged admin requests | `ADMIN_TOKEN` (≥ 32 chars) compared as SHA-256 digests in constant time; failures rate-limited per IP and audited; admin API answers 404 when the secret is unset | `apps/server/src/index.ts` → `requireAdmin`; `apps/server/src/util.ts` → `constantTimeEqual`; `apps/server/src/config.ts` → `loadConfig` |
+| S | forged admin requests | `ADMIN_TOKEN` (≥ 32 chars) compared as SHA-256 digests in constant time; failures rate-limited per IP and audited; admin API answers 404 when the secret is unset. Audit T-14: scoped tokens `ADMIN_TOKENS` (only their SHA-256 stored, a scope per route — `invites`, `support`, `accounts`, `pro` — 403 outside it, 401 past `expires`) and, with `ADMIN_ACCESS_AUD`, a Cloudflare Access assertion (RS256, aud/iss/exp checked against the team's certs) before the token (403 without) | `apps/server/src/http.ts` → `requireAdmin(scope)`; `apps/server/src/access.ts` → `checkAccessJwt`; `apps/server/src/util.ts` → `constantTimeEqual`; `apps/server/src/config.ts` → `loadConfig` |
 | S | registering without permission | `SIGNUP=closed` → 403; `SIGNUP=invite` needs a one-time 256-bit code, consumed atomically with account creation | `apps/server/src/index.ts` → `POST /api/register`, `inviteCodeOf`; `apps/server/migrations/0002_invites.sql` |
 | T | accepting KDF parameters off the public ladder (would let a real account be told apart from a fake prelogin answer) or a downgrade | `parseKdf` accepts only ladder values; password change rejects downgrades | `apps/server/src/index.ts` → `parseKdf`, `POST /api/account/password`; `packages/core/src/params.ts` → `isKdfOnLadder`, `isKdfDowngrade` |
 | T | lost update on concurrent edits | `If-Match` revision required; mismatch returns 409 with the current row | `apps/server/src/index.ts` → `parseIfMatch`, `conflict`, `PUT /api/items/:id` |
@@ -125,7 +127,7 @@ Runs in the browser, the CLI and the local MCP. Uses only WebCrypto and
 | I | unattended unlocked tab | auto-lock after 15 min without activity | `apps/web/src/config.ts` → `AUTO_LOCK_MS`; `apps/web/src/main.ts` → `armAutoLock` |
 | I | clickjacking of the vault | `frame-ancestors 'none'`, `X-Frame-Options: DENY` | `apps/server/src/index.ts` → `CSP_WEB` |
 | D | — | same as C2 | — |
-| E | a malicious server serves different JavaScript | not preventable from inside the page (see A5); users who need this use the CLI, or compare `build.json` with the Sigstore-signed one of a release (`apps/web/scripts/verify-release.mjs`, `.github/workflows/release.yml`, 監査 T-13); or the browser extension, which ships its own code (C10) | `apps/extension/scripts/build.mjs` |
+| E | a malicious server serves different JavaScript | not preventable from inside the page (see A5); users who need this use the CLI, or compare `build.json` with the Sigstore-signed one of a release (`apps/web/scripts/verify-release.mjs`, `.github/workflows/release.yml`, 監査 T-13; the browser extension hashes the instance's `index.html` and `app.js` when its tab opens and shows a red badge when no signed release matches, `apps/extension/src/integrity.ts`; the desktop app refuses to start when its `build.json` signature does not verify, `apps/desktop/src/sigstore.mjs`); or the browser extension, which ships its own code (C10) | `apps/extension/scripts/build.mjs` |
 
 Gap: the web register form has no invite field yet, so on a `SIGNUP=invite`
 instance invitees register with the CLI. Planned (v0.2).
@@ -137,9 +139,12 @@ instance invitees register with the CLI. Planned (v0.2).
 | S | talking to the wrong server | server URL is explicit (`--server` / `CAP_SERVER` / saved session); `http://` refused except loopback | `apps/cli/src/cap.ts` → `serverFrom`; `packages/core/src/client.ts` → `checkServerUrl` |
 | T | code delivered by the server | none is: the CLI runs from the user's own checkout | `apps/cli/src/cap.ts` |
 | R | — | server audit | — |
-| I | keys on disk | only `{server, email, token}` saved, mode 0600 in a 0700 directory; master password asked on every decrypting command | `apps/cli/src/cap.ts` → `save`, `load`, `askHidden` |
+| I | keys on disk | the session token and device keys are kept in the OS credential store (Credential Manager / Keychain / Secret Service, pinned — no kernel-keyring or file fallback; saving is refused without one); `session.json` holds only `{server, email, tor}`, mode 0600 in a 0700 directory; old plaintext tokens and `devicekeys.json` are moved to the store and removed after a read-back (audit T-32); master password asked on every decrypting command | `packages/core/src/securestore.ts`; `apps/cli/src/cap.ts` → `save`, `load`, `migrateLegacy`, `askHidden`; `apps/cli/test/securestore.test.ts` |
 | I | shoulder-surfing | masked prompt; `get` hides the password unless `--show` | `apps/cli/src/cap.ts` → `get` command |
-| I | `CAP_PASSWORD` / `CAP_INVITE` in the environment | documented as scripting-only | `README.md` → CLI |
+| I | `CAP_PASSWORD` / `CAP_INVITE` in the environment | documented as scripting-only; `cap run` passes no `CAP_…` variable on to the program (audit T-33) | `README.md` → CLI; `apps/cli/src/envcmd.ts` → `runEnvironment` |
+| I | secrets typed as command-line values (shell history, process list) | `cap add --password`, `cap totp set`, `cap env set NAME` take no value: typed without echo or read from standard input (`-`); a value is refused (audit T-33) | `apps/cli/src/secretarg.ts`; `apps/cli/src/envcmd.ts` → `envCommand` |
+| S | a process that reaches the SSH agent's socket signs as the user | every signature is confirmed on the agent's terminal ("Sign with <key>? [y/N/a]", 30 s then refused, "a" = that key for 5 minutes, no terminal = refused, one at a time); RSA signs only rsa-sha2-256/512, a SHA-1 (ssh-rsa) request is refused (audit T-34) | `apps/cli/src/sshagent.ts` → `answer`, `terminalConfirm`, `signFor`; `apps/cli/test/sshagent.test.ts` |
+| E | `cap run` arguments read by cmd.exe (Windows) | no `shell: true`; a `.cmd`/`.bat` found through PATH × PATHEXT runs as `cmd.exe /d /s /c` with every part quoted, refused when an argument holds `& \| < > ^ % "` (audit T-33) | `apps/cli/src/envcmd.ts` → `windowsLaunch` |
 | D | — | — | — |
 | E | — | runs with the user's privileges only | — |
 
@@ -150,10 +155,11 @@ machine over stdio.
 
 | STRIDE | threat | mitigation | code |
 |---|---|---|---|
-| S | the AI approves its own unlock / reveal | the master password is typed by the user on a one-time page on `127.0.0.1` with a random 256-bit path and a `Host` check; tools never accept the master password; the test hook has no env var or tool argument | `apps/mcp-local/src/confirm.ts` → `ConfirmBroker`; `apps/mcp-local/src/server.ts` → `unlock`, `reveal` tools |
-| T | AI writes misleading items | `add_item` only creates new items; existing items are not changed through MCP | `apps/mcp-local/src/server.ts` → `add_item` tool |
-| R | silent disclosure | every reveal and fill appended to `~/.cap/audit.log` (item id and field, no value) | `apps/mcp-local/src/server.ts` → audit append |
-| I | AI asks for secrets | default output is metadata only (`search`, `get_meta`; for a payment card only the brand, last four digits and expiry, never the number or CVC — v0.16); `fill` puts the value on the clipboard (cleared after 30 s) and returns nothing; `reveal` needs the master password again for that exact item and field | `apps/mcp-local/src/vault.ts` → `metaOf`; `apps/mcp-local/src/server.ts` → `fill`, `reveal` |
+| S | the AI approves its own unlock / reveal / fill | the master password is typed by the user on a one-time page on `127.0.0.1` with a random 256-bit path and a `Host` check; tools never accept the master password; the test hook has no env var or tool argument | `apps/mcp-local/src/confirm.ts` → `ConfirmBroker`; `apps/mcp-local/src/server.ts` → `unlock`, `reveal`, `fill` tools |
+| T | AI writes misleading items | `add_item` creates an item only after the user approves its title, username and URL on the local page with the master password (audit T-31; approvals and denials audited as `add` / `add_denied`); `update_item` and `delete_item` (v1.1) likewise need the master password on a page that names the item and the fields that change; a changed password is kept in the item's password history | `apps/mcp-local/src/server.ts` → `add_item`, `update_item`, `delete_item` tools |
+| T | prompt injection through item titles, usernames or URLs (written by people or saved from web pages) | `search` and `get_meta` wrap their results as `{ untrusted_data: true, note, … }` and cut those strings at 200 characters; `reveal` returns `{ value }` only (audit T-31) | `apps/mcp-local/src/server.ts` → `untrusted`, `cut` |
+| R | silent disclosure | every approved reveal and fill, and every denied one (`reveal_denied`, `fill_denied`), appended to `~/.cap/audit.log` (item id and field, no value); each line carries the SHA-256 of the line before (`prev`, `hash`), so changing, removing or reordering a line in the middle is found by `cap-mcp --verify-audit` (audit T-31; cutting lines off the end is not) | `apps/mcp-local/src/auditlog.ts` → `append`, `verify` |
+| I | AI asks for secrets | default output is metadata only (`search`, `get_meta`; for a payment card only the brand, last four digits and expiry, never the number or CVC — v0.16); `fill` needs the master password on the local page for that exact item and field (audit T-30), puts the value on the clipboard (cleared after 30 s, and at once on `lock` and when the server closes) and returns only "copied"; `reveal` needs the master password again for that exact item and field | `apps/mcp-local/src/vault.ts` → `metaOf`; `apps/mcp-local/src/server.ts` → `fill`, `reveal` |
 | I | AI enumerates sensitive items | items tagged `ai: never` are invisible to every tool | `apps/mcp-local/src/vault.ts` → `isAiNever` |
 | I | vault left unlocked | auto-lock after 15 min without vault use, and on `lock`; a sync or a confirmation-page unlock still in flight when the vault locks brings nothing back and does not reopen it (v0.16) | `apps/mcp-local/src/server.ts` → `idleMs`; `apps/mcp-local/src/vault.ts` → `epoch`; test `apps/mcp-local/test/lock-race.test.ts` |
 | D | AI spams confirmation pages | confirmations expire; one pending entry per request key | `apps/mcp-local/src/confirm.ts` → `ConfirmBroker` |
@@ -210,16 +216,29 @@ reset the master password through `/api/recovery/reset`.
 | S: guess the recovery code online | 256-bit code; attempts share the login rate limit | `apps/server/src/index.ts` (`checkRecovery`) |
 | I: D1 thief uses `recovery_auth_hash` | RAK is HKDF(code, "cap/v1/recovery-auth"), a different label from the key that wraps VK; it cannot decrypt | `packages/core/src/generate.ts` (`deriveRecoveryAuthKey`) |
 | S: an old recovery code is reused | reset stores a new wrapped VK and a new RAK hash, and signs out every session | `apps/server/src/index.ts` (`/api/recovery/reset`) |
+| I: whoever took the account over read the VK and keeps reading after the owner recovers it (audit T-11) | the reset makes a **new VK** on the device: every live item's IK (trash included) and the private key are re-wrapped under it and the manifest is signed under it; the server applies it in one batch only if every live item is covered at its current revision (in the request or staged ahead of it with `/api/recovery/stage` for large vaults) and the personal vault's `key_gen` is the one the device started from, otherwise 409 and nothing changes. `key_gen` then goes up, so writes made under the old VK are refused; earlier versions (`item_history`, old VK) are dropped; passkeys, security keys, MCP tokens and every session are removed; trusted contacts are marked `stale` and no longer get the old sealed VK | `apps/server/src/routes/recovery.ts`, `apps/server/migrations/0041_recovery_rekey.sql`; `packages/core/src/client.ts` (`recover`, `rewrapItemKeys`); tests `apps/server/test/recovery-rekey.test.ts`, `recovery-revoke.test.ts` |
+| I: a D1 thief (with PEPPER too) guesses the master password offline against `wrapped_vk` (#1656) | key-only mode, opt-in: `account.wrapped_vk` is emptied, so no guess of the password opens the VK; only a passkey PRF wrap (two or more security keys) or the 256-bit recovery wrap remain. Turning it on needs the AK, the recovery code and two security keys; while on, a right password gets 403 `key_only` (no session), the device key cannot be turned on, no offline copy is kept, and the last-but-one security key cannot be removed (409). A recovery reset ends it and mails the owner | `apps/server/src/routes/keyonly.ts`, `routes/account.ts`, `routes/seckeys.ts` (`finish`), `routes/passkeys.ts` (DELETE), `routes/recovery.ts`; `packages/core/src/client.ts` (`enableKeyOnly`, `disableKeyOnly`, `KeyOnlyRequired`); test `apps/server/test/keyonly.test.ts` |
 | S / E: a stolen session token adds its own passkey or removes the owner's | adding (`register/options` and `register/verify`) and removing a passkey need the AK (master password again, also after a passkey unlock); no AK answers 400, a wrong AK 403 and is audited as `passkey_add_fail` / `passkey_remove_fail` | `apps/server/src/routes/passkeys.ts` (`needPassword`); `packages/core/src/client.ts` (`passkeyRegistrationOptions`, `deletePasskey`); test `apps/server/test/passkeys-reauth.test.ts` |
 | R: a new way in appears unnoticed (passkey, MCP token, second step changed, sign-in from a new device) | the owner gets one mail per event (English and Japanese: what, when, IP, short device name, what to do, the vault URL). A new device = no session and no sign-in in the last 90 days from the same IP and User-Agent (`device_seen` keeps only SHA-256 of the pair); the first device of an account is only recorded. A failed send never stops the operation and is audited as `notice_fail`; without mail configured nothing is sent | `apps/server/src/notify.ts` (`notifyAccount`, `noteSignIn`), `apps/server/migrations/0038_device_seen.sql`; test `apps/server/test/notify.test.ts` (audit T-06) |
+| S: the owner is talked into approving a sign-in someone else started (approve link of the CLI / extension, audit T-29) | number matching: the device that started the sign-in shows a 2-digit number (`second_factor.match`); the approve page shows three numbers and the approval must carry the right one, else it is refused and counts as a wrong answer (5 drop the pending sign-in). The page first asks "Did you start this sign-in yourself?" and warns not to approve on request; it shows only a coarse place (Cloudflare city, country), the network (/24 or /48) and the browser and OS. The CLI prints the number with the link; the extension puts it on its toolbar button and in the popup | `apps/server/src/routes/seckeys.ts`, `apps/server/migrations/0045_login_match.sql`, `apps/web/src/ui/seckeys.ts` (`renderApprove`, `matchBox`), `apps/cli/src/approve.ts`, `apps/extension/src/background.ts` (`approveInTab`); tests `apps/server/test/seckeys.test.ts`, `apps/extension/test/approve.test.ts`, `apps/cli/test/approve.test.ts`, web e2e "approve:" |
 
 **Residual risk:**
 
 - A passkey sign-in without PRF still creates a session (so the user can type
   the master password); A3 applies to that session.
-- Removing a passkey or resetting with the recovery code does not rotate VK;
-  someone who once held VK (e.g. a lost device while unlocked) still can
-  decrypt old ciphertext. VK rotation is a later version.
+- Removing a passkey does not rotate VK; someone who once held VK (e.g. a lost
+  device while unlocked) still can decrypt old ciphertext.
+- A recovery reset rotates VK (audit T-11), but ciphertext the other party
+  copied before the reset still opens with the old VK: the reset protects what
+  is written afterwards and stops further reads through the server, it cannot
+  take back what was already downloaded. Changing what the items say (the
+  passwords themselves) is the user's step after a recovery.
+- **A master-password change keeps the VK (decided, audit T-11).** Changing VK
+  there would remove every passkey (they wrap the VK) and the trusted contacts'
+  sealed keys, for a step users take routinely; a password change is not the
+  answer to "someone else had my vault open" — the recovery reset is, and it
+  rotates. The password change re-wraps the same VK under the new KEK, ends
+  every other session and removes the MCP tokens.
 - `GET /api/passkeys` needs only a session (A3); adding and removing a passkey ask for the master password again (2026-12, audit T-04).
 
 ## C10. Browser extension (`apps/extension`) (v0.5)
@@ -241,6 +260,10 @@ reset the master password through `/api/recovery/reset`.
 | S | a page asks for a passkey of another site (rpId spoofing) | origin from the browser's sender URL (frame 0, same origin as the tab, https); rpId only the host or a parent no wider than the registrable domain; both are signed | `apps/extension/src/protocol.ts` → `passkeySenderOrigin`, `parsePasskeyMessage`; `packages/core/src/passkey.ts` → `allowedRpId`, `getAssertion`; tests `apps/extension/test/passkey.test.ts`, `packages/core/test/passkey.test.ts` |
 | E | a page creates or uses a passkey silently | every create / get waits for a click in the extension's own window; the page cannot reach that window's port | `apps/extension/src/background.ts` → `startPasskey`, `decide`; `apps/extension/src/passkey.ts` |
 | I | the passkey private key leaves the vault | stored only inside the encrypted item body; signed in the background; the popup `secret` request has no passkey field; the page gets only the public WebAuthn response | `packages/core/src/passkey.ts`; `apps/extension/src/protocol.ts` → `parseEnvelope` |
+| I | the PRF secret or a largeBlob leaves the vault (#1667) | `prfSecret` and `largeBlob` live inside the encrypted item body next to the private key (the server sees ciphertext); the background computes PRF there and the page gets only the HMAC results for the salts it sent, for the passkey the person chose in the window; the vault screens (`passkeyView`) never show them. A PRF secret made for an older passkey is saved before the answer leaves, so the same salt always gives the same value (data a site encrypted with it stays readable) | `packages/core/src/passkey.ts` → `getAssertionWith`, `prfEval`; `apps/extension/src/background.ts` → `approve`; tests `packages/core/test/passkey-ext.test.ts`, `apps/extension/test/passkey-conditional.test.ts`, `apps/extension/test/passkey-ext-browser.mjs` |
+| T | a page uses the Signal API to delete or rename another site's passkeys, or to make the person lose a passkey (#1668) | only on the sites the person added; the background checks the signal's rpId against the tab's origin (`allowedRpId`, same rule as get/create) and drops another site's; a passkey the site no longer accepts is only **marked** (`unknown_at`) and the vault screen suggests removing it, nothing is deleted; "current user details" renames only the passkey's user; the page gets the same `ok` whatever happened (it learns nothing about the vault) | `apps/extension/src/protocol.ts` → `parsePasskeySignal`; `apps/extension/src/passkey-signal.ts`; `packages/core/src/passkeyitem.ts` → `applyPasskeySignal`; tests `packages/core/test/passkey-signal.test.ts`, `apps/extension/test/passkey-conditional.test.ts` |
+| E | a passkey is saved to, or its marks written into, a shared vault the person may only read (or another account's vault opened through emergency access) (#1669) | the approval window lists only vaults with role owner/write (`writableVaults`); `pkDecide`'s vault id is checked again in the background (`saveTarget`) and a read-only or unknown vault is refused; last-used, Signal API marks and a new PRF secret are written only where `canWrite` (a passkey in a read-only vault still signs in) | `apps/extension/src/passkey-vaults.ts`; `apps/extension/src/background.ts` → `approve`; test `apps/extension/test/passkey-vaults.test.ts` |
+| S | a site sees "platform authenticator available" and offers passkeys the vault cannot serve | the shim says so only on the sites the person turned vault passkeys on for (the script is registered nowhere else); conditional create stays with the browser | `apps/extension/src/passkey-page.ts`; `apps/extension/src/passkey-setup.ts` |
 | E | the passkey opt-in widens host access | host access to https pages is requested only when the person turns passkeys on; scripts run in top frames only and the MAIN-world shim holds no secrets | `apps/extension/src/passkey-setup.ts` |
 
 **Residual risk:**
@@ -277,6 +300,7 @@ clock without a rejection.
 | E | access survives a rejection or removal | reject sets `idle` and clears `requested_at`; removal deletes the row and the sealed VK; both gates read the row on every request | `/api/emergency/:id/reject`, `DELETE /api/emergency/:id`; tested |
 | E | a third account acts on someone else's row | every action checks the caller is the grantor (approve, reject) or grantee (request), else 404 | `emergencyRow` and its callers; tested |
 | E | a view-only contact writes | view maps to role `read`; writes answer 403 | `roleIn`, `vaultAccess`; tested |
+| I | a sealed VK copied today is opened by a future quantum computer (harvest now, audit T-60) | a v2 contact code names the grantee's X-Wing key by its hash and the VK is sealed with X-Wing (`x2.`); a grant made with a v1 code is re-sealed once the grantee's app offers its v2 key with an upgrade tag that verifies against the v1 key the grantor pinned under its VK (`grantee_pin`); a forged key or tag is refused and nothing is sealed | `addTrustedContact`, `offerEmergencyUpgrades`, `resealEmergencyContacts`; `POST /api/emergency/:id/upgrade`, `PUT /api/emergency/:id/seal`; `apps/server/test/upgrade-v2.test.ts` |
 | R | the grantor never notices a request | `emergency_requested` in the grantor's audit log; the Security screen shows the request and the days left. Email to the grantor is planned | `apps/web/src/main.ts` → `emergencySection` |
 
 **Residual risk:**
@@ -284,13 +308,21 @@ clock without a rejection.
 - Once the contact has opened the vault, rejecting or removing them stops
   further reads, but what they already decrypted (and VK itself) stays known.
   VK rotation is a later version (same as C9).
-- Changing the master password or a recovery reset does not change VK, so the
-  sealed VK stays valid; this is intended (it is what makes emergency access
-  work when the grantor cannot act) and is ended only by removing the contact.
+- Changing the master password does not change VK, so the sealed VK stays
+  valid; this is intended (it is what makes emergency access work when the
+  grantor cannot act) and is ended only by removing the contact. A recovery
+  reset does change VK (audit T-11): the contact is marked `stale`, is no longer
+  handed the old sealed VK, and the grantor names them again to seal the new one.
 - A grantor who does not look at the screen or audit log for the whole wait
   will not notice a request until email notices exist.
 - `takeover` gives read/write to the personal vault only; it does not yet
   reset the grantor's master password.
+- A grant whose VK is still sealed with X25519 (a v1 code, a grantee who has not
+  opened an updated app, or a row from before `grantee_pin` that needs a new code)
+  can be opened by whoever copied that seal and later has a quantum computer. The
+  Emergency access screen tags such rows "Old key". Re-sealing does not change VK,
+  so a v1 seal copied before the re-seal stays as good as VK itself: only a recovery
+  reset (new VK) ends that.
 
 ## C12. Shared vault members (v0.8)
 
@@ -307,18 +339,35 @@ a member rotates SVK and re-wraps every item key in one transaction.
 | E | a non-owner adds or removes members, or a non-member lists them | owner check on every change (403), membership check on listing (404, audited `vault_denied`) | `sharedVaultOwned`; tested |
 | E | a read-only member writes | role `read` → 403 | `vaultAccess`; tested |
 | D | the last owner steps down and nobody can manage the vault | the role change refuses it (409) | `PATCH /api/vaults/:id/members/:account`; tested |
+| I | a sealed SVK copied today is opened by a future quantum computer (harvest now, audit T-60) | X-Wing (X25519 + ML-KEM-768) seals to the v2 key pinned in the roster; the owner rotates SVK once when members upgrade (phase 2), so items written afterwards are under a key never sealed with X25519 alone; once a vault has two or more people and all hold v2 seals, devices write no v1 seal for a person and the server refuses one (`vault.v1_off`, 409 `v1_off`), and the device decides from the roster, so clearing the flag does not bring v1 back (phase 3, #1765) | `sealToMembers`, `upgradeVault`, `allV2`, `OldKeyMembers`; `V1_OFF_SQL`, `v1SealRefused`; `apps/server/test/upgrade-v2.test.ts`, `apps/server/test/v1-off.test.ts` |
+| S | the server swaps a member's public key after it was checked, then waits for a rotation (audit T-60) | the key checked at addition (or confirmed later by fingerprint) is pinned in the vault's roster item under SVK, covered by the manifest; the member list shows ⚠ when the listed key differs; a rotation seals SVK′ only to pinned keys and refuses, before sending anything, when a listed key differs from its pin; members without a pin need an explicit "continue without checking" | `packages/core/src/roster.ts`, `vaultMembers`, `confirmVaultMember`, `removeVaultMember` (`MemberKeyChanged`, `UncheckedMembers`); web `vaults.ts`; `apps/server/test/roster.test.ts`, `apps/web/test/e2e.mjs` |
 
 **Residual risk:**
 
 - A removed member keeps whatever they already decrypted (and the IKs of the
   bodies they could read). Rotation protects what is written afterwards;
   passwords they saw should be changed.
-- Rotation seals SVK' to the member keys the server lists now. Those keys were
-  checked by fingerprint when each member was added, but a device does not pin
-  them; a server that swapped a member's key between the addition and a
-  rotation would be caught only if someone re-checks the fingerprints in the
-  member list.
+- Members of vaults made before the roster (v1.x, audit T-60) are "not checked"
+  until an owner compares their fingerprint again and confirms it; a rotation
+  that goes on with "continue without checking" seals to the listed key for
+  them, as before.
+- Any member with write rights holds SVK and can rewrite another member's pin
+  (PQ_SHARING.md §3.3 H): such a member already reads the vault. Pins of the
+  pinning owner's own key are taken from its private key, so other members can
+  rotate to it without having compared it themselves.
 - A member cannot leave on their own yet; an owner removes them (with rotation).
+- **Post-quantum (audit T-60, phase 3).** Item bodies written before a vault's
+  phase-2 rotation stay under an SVK that was once sealed with X25519: whoever
+  copied that seal and later has a quantum computer reads them (re-encrypting old
+  bodies is a separate, explicit action). A vault with only its owner, or with
+  any person not yet on v2, still takes v1 seals (so people on older apps can be
+  added); only vaults that are all-v2 are closed to them. Service accounts made
+  since #1818 have an X-Wing key (derived from the token, `cap/v2/sa-xwing`; the
+  owner keeps both public keys under its VK and seals only to those) and are
+  sealed with v2; a v1-off vault refuses a v1 seal for them too. A service
+  account made before #1818 still holds a v1 seal (harvest-exposed) and keeps any
+  vault it is in open to v1 until it is made again — `cap service ls` and the
+  list (`pq: false`) say so.
 
 ## C13. Offline copy and the installable web vault (v0.17)
 
@@ -372,7 +421,7 @@ request to the Worker over HTTPS, adding the secret header `X-Cap-Relay`.
 | STRIDE | threat | mitigation | code |
 |---|---|---|---|
 | T | the relay (or whoever takes it over) rewrites `app.js` to steal master passwords | the relay is a plain pass-through with no body rewriting; `scripts/onion-check.py` compares every page and script over Tor with the clearnet copy; the relay has no inbound port but SSH | `deploy/onion/Caddyfile`; `scripts/onion-check.py` |
-| S | anyone sends `X-Cap-Relay` to get the onion client's raised limits | the header counts only when it equals the secret `ONION_RELAY_KEY` (32+ characters, constant-time compare); otherwise the caller's own address is used | `apps/server/src/http.ts` → `viaRelay`, `ipOf` |
+| S | anyone sends `X-Cap-Relay` to get the onion client's raised limits | the header counts only when it equals the secret `ONION_RELAY_KEY` (32+ characters, constant-time compare) and, with `ONION_RELAY_CERT` set, only on a TLS connection made with the relay's pinned client certificate (mTLS, docs/onion.md); otherwise the caller's own address is used | `apps/server/src/http.ts` → `viaRelay`, `relayCertOk`, `ipOf` |
 | D | one Tor user uses up the limits every Tor user shares | the onion client's per-address limits are 10× (`ONION_LIMIT_FACTOR`); per-email sign-in limits are not raised; Tor's proof-of-work and introduction-point defences are on | `apps/server/src/http.ts` → `limitFor`; `deploy/onion/torrc` |
 | I | the relay's or the visitor's address ends up in sessions and the audit log | relayed requests are stored as `onion`; the relay strips forwarding headers, Origin and Referer and keeps no access log | `ipOf`; `deploy/onion/Caddyfile` |
 | S | a fake onion address is passed around | the published address is announced only by the clearnet vault itself (`Onion-Location`, set from `ONION_ORIGIN`) | `apps/server/src/index.ts` |
@@ -383,7 +432,146 @@ relayed traffic flows, not who sent it.
 
 ---
 
+## C15. File attachments: content checks (v0.13, ASVS V5.2.2・V5.4.3)
+
+| STRIDE | threat | mitigation | code |
+|---|---|---|---|
+| E | a malicious attachment (HTML, SVG, script) runs code in the vault's origin | files are only ever saved as downloads from a `blob:` URL, never rendered in the page; strict CSP and Trusted Types | `apps/web/src/ui/attachments.ts` → Download; `apps/web/src/ui/dom.ts` → `download` |
+| D | huge or many uploads fill storage | hosted edition: 25 MB per file, 200 files per account; exact-size check; rate limit | `apps/server/src/cloud/plan.ts` → `ATTACH`; `apps/server/src/routes/attachments.ts` |
+
+**Accepted risk:**
+
+- The server cannot check that a file's content matches its extension, re-write
+  images, or scan for malware, because it holds only ciphertext (zero
+  knowledge). A member of a shared vault (or an emergency contact with write
+  access) can therefore hand another member a malicious file. Accepted: the
+  alternative would give the server the plaintext. The web vault warns on
+  shared items, and the receiving device's own antivirus checks the file when
+  it is saved.
+
+## C17. Service accounts (v1.1)
+
+A token (`capsa_…`) that opens chosen shared vaults without a person, for
+`cap`, the local MCP and CI. Made in Security → Service accounts.
+
+| STRIDE | threat | mitigation | code |
+|---|---|---|---|
+| I | the server reads what a service account opens | the token carries a 256-bit secret the server never receives: it derives the login key (`cap/v1/sa-auth`) and an X25519 key pair (`cap/v1/sa-x25519`); vault keys are sealed to that public key like any member's, and opened on the machine holding the token | `packages/core/src/service.ts` → `serviceKeys`; `packages/core/src/client.ts` → `CapClient.loginService` |
+| S | the server swaps the service account's public key to receive vault keys | the owner's VK wraps the public key when the account is made (`key_seal`); every later grant checks it before sealing a vault key | `packages/core/src/client.ts` → `CapClient.grantServiceAccount` |
+| E | the token opens more than it was given | it has no personal vault; it is a member only of the shared vaults its owner chose, with `read` or `write`; the server allows a service session only the sync, item and vault paths it needs (no account, member, emergency, alias or billing routes) | `apps/server/src/http.ts` → `SERVICE_PATHS`, `serviceAllowed`; `apps/server/src/routes/members.ts` |
+| E | a copy of the token keeps working after it is taken away | removing a vault from it, or deleting it, gives the vault a new key (sealed to the remaining members only); its sessions end with its lifetime (30 / 90 / 365 days), its deletion, and its owner being deleted or turned off | `packages/core/src/client.ts` → `revokeServiceVault`, `deleteServiceAccount`, `removeVaultMember`; `apps/server/src/http.ts` → `requireSession` |
+| R | silent use | sign-ins (`service_login`, `service_login_fail`) and the owner's changes are in the server's audit log; the local MCP appends every reveal, fill, change and delete to `~/.cap/audit.log` as for a person; the list shows when each token was last used | `apps/server/src/routes/service-accounts.ts`; `apps/mcp-local/src/auditlog.ts` |
+| D | guessing a token online | the same per-account and per-IP limits as a password sign-in; a 256-bit secret | `apps/server/src/routes/service-accounts.ts` → `/api/service-accounts/login` |
+
+**Accepted risk:** the token is a bearer secret: anyone holding it opens the
+vaults it was given, with no page to approve (the local MCP shows none for a
+service account — the owner's grant is the approval). Keep it like a password,
+give it only the vaults a job needs, and read-only where it can be.
+
+## C17b. Machine keys (#1628)
+
+A service account (C17) of kind `machine`: one shared vault, read only, for one
+computer (`cap machine add`) or one cloud job (`CAP_MACHINE_TOKEN`). Everything
+in C17 holds; these rows are what it adds.
+
+| STRIDE | threat | mitigation | code |
+|---|---|---|---|
+| E | a stolen machine key changes or deletes secrets | its session passes `MACHINE_PATHS` only (read its vault, sign out): every write is 403 at `requireSession`, whatever its membership role; it cannot be given `write` or a second vault | `apps/server/src/http.ts` → `MACHINE_PATHS`, `machineAllowed`; `apps/server/src/routes/members.ts` |
+| I | a machine key sees other vaults | it is a member of one shared vault only; it has no personal vault; `GET /api/vaults` and `/api/sync` answer by membership | `apps/server/test/machine.test.ts` |
+| I | the token lies on disk in plain text | `cap machine add` keeps it in the OS credential store; `~/.cap/machine.json` holds only the vault and machine ids; `cap run` never passes `CAP_*` variables to the program | `apps/cli/src/machine.ts`; `packages/core/src/securestore.ts` → `machineTokens`; `apps/cli/src/envcmd.ts` → `isOwnVar` |
+| E | a lost or retired computer keeps reading | `cap machine rm` / the web list revokes it: the vault key is rotated, its sessions end, the next request is 401; lifetime 365 days by default | `apps/cli/src/cap.ts` → `machineCommand`; `apps/server/src/routes/service-accounts.ts` |
+| R | use from an unexpected place goes unnoticed | each sign-in stores when and from which IP; the owner sees both in `cap machine ls` and the web list | `apps/server/src/routes/service-accounts.ts` → `/api/service-accounts/login` |
+
+**Accepted risk:** whoever can run programs as the computer's user can read the
+vault through the machine key (as with any credential-store secret). Give a machine
+key only the vault that machine needs.
+
+## C18. Authentication pathways (ASVS V6.1.3)
+
+Every way in, side by side, so a control added to one pathway can be checked
+against the others. "Window" is `POLICY.loginWindowMs` (15 minutes); limits
+are failures (or requests where noted) per window. "New-device mail" is
+`noteSignIn` (audit T-06), sent by `newSession` for people, never for service
+accounts. All rows are refused without a client address (`requireClientIp`,
+audit T-27) and their outcome is in the audit log.
+
+### A. Pathways that create a session or act for an account
+
+| pathway | route(s) | factors and strength | attempt limits | lifetime | owner notified |
+|---|---|---|---|---|---|
+| Master password | `POST /api/prelogin`, `POST /api/login` | 1: Argon2id-derived auth key (256 bit) peppered on the server; the password itself never leaves the device (C16 policy at sign-up) | per (email, IP) 10, per IP 50, per email 30 with 1 / 5 / 15 min waits (`loginKeys`, `loginEmailSteps`); prelogin 100 per IP | session: `POLICY` idle / absolute limits (A3) | new-device mail |
+| Password + second step | `POST /api/login` → `GET /api/login/2fa/:id`, `POST /api/login/2fa/:id/approve`, `POST /api/login/2fa` (poll / finish) | 2: password plus a security key (WebAuthn), an authenticator code (TOTP) or a backup code; the approve page also needs the 2-digit match number. `REQUIRE_SECOND_FACTOR=hardware` drops TOTP (A4) | the login limits above for the approval; the pending sign-in is dropped after 5 wrong answers (`MAX_FAILS`); poll 400 per IP | pending sign-in `POLICY.challengeMs` (5 min) | new-device mail; adding / removing a key or TOTP and new backup codes mail the owner |
+| Passkey | `POST /api/passkey/login/options`, `POST /api/passkey/login` | 2 in one: a WebAuthn credential with user verification; its PRF output unwraps the vault key (C9). Skips the second step | the login limits for the email; options 100 per IP | challenge 5 min | new-device mail; adding / removing a passkey mails the owner |
+| Company sign-in (SSO, OIDC) | `GET /api/sso/start`, `GET /api/sso/callback`, `POST /api/sso/ticket` | the identity provider's sign-in **and** the master password: the ticket is not a session, it is spent by `/api/login` or `/api/register` for the same email. With `sso.required`, passkey sign-in is refused | 30 starts per IP | flow 10 min (`ssoFlowMs`), ticket 10 min single use (`ssoTicketMs`), state bound to the browser by cookie | through the password sign-in it completes |
+| Recovery code | `POST /api/recovery/start`, `/stage`, `/reset`; `GET`/`POST /cancel-recovery` | the recovery code's auth key (256 bit). With a second step on the account, that step too; without one, a 72 h hold first (ASVS V6.4.3, C9) | the login limits (`checkRecovery`) | grant 30 min; hold 72 h, then open 7 days | hold: mail with a cancel link. The reset mails the owner at once (`recovery_reset`, #1694) and ends every session; the next sign-in sends the new-device mail |
+| Service account token | `POST /api/service-accounts/login` | 1: a 256-bit token secret (C17); no second step by design | the login limits | 30 / 90 / 365 days; ends with the owner | none (made by the owner while signed in) |
+| Remote MCP token | `POST /mcp` | 1: a random bearer token, stored as a hash; scope `read` or `write` (C7, A16) | 20 failures per IP; 600 requests per token | default 90, at most 365 days | the owner is mailed when a token is made |
+| Sign-up | `POST /api/register` | creates the account; open sign-up or a one-use invite, optionally Turnstile and an SSO ticket. With `EMAIL_VERIFY=1`, a taken address gets the same 201, and an account whose address is not confirmed yet is refused by every pathway above (password, recovery code, passkey) with the wrong password's 401, so nothing tells a taken address from a new one (audit T-08, #1547) | 10 per IP | invite 7 days (at most 30) | address check mail (below) |
+
+### B. Operator and machine pathways (no person's session)
+
+| pathway | route(s) | credential | attempt limits | lifetime | notified |
+|---|---|---|---|---|---|
+| Admin API | `/api/admin/*` | `ADMIN_TOKEN` or a scoped `ADMIN_TOKENS` entry, compared in constant time; with `ADMIN_ACCESS_AUD`, a Cloudflare Access assertion first (A13) | 10 failures per IP | scoped tokens expire | audit log (`admin_auth_fail`, `admin_scope_denied`) |
+| SCIM provisioning | `/api/scim/v2/*` | `SCIM_TOKEN` bearer, constant-time | 10 failures per IP | until replaced | audit log (`scim_auth_fail`) |
+| Monitoring hooks | `POST /api/ops/web-alert`, `GET /api/ops/backup-health` | HMAC-SHA256 with `BACKUP_WATCH_KEY` over method, path, time and body (`x-watch-ts`, `x-watch-sig`; the key itself is never sent), ±5 min, each signature once (`push_seen`); 401 otherwise, 404 without the key (`src/cloud/watchsig.ts`) | — | per call (5 min) | the alert itself |
+| Pro baseline | `POST /api/pro/baseline` | Ed25519 signature by CI over the bundle (T-41) | — | per bundle | — |
+| Payment push | `POST /api/internal/xmr`, `POST /api/internal/zec` | HMAC-SHA256 over timestamp and body | timestamp window | — | — |
+| Store notices | `POST /api/store/apple/notify`, `POST /api/store/google/notify` | Apple: signed JWS chained to Apple's root (and re-read from Apple); Google: Pub/Sub push OIDC token in `Authorization` (RS256 from Google's keys, `aud`, `email` = `STORE_NOTIFY_SA`; no key in the URL, ASVS V14.2.1) | 300 per IP | — | — |
+| World App payment | `GET`/`POST /api/crypto/wld/pay/:id` | the invoice id (random UUID); the payment is believed only from the World Developer Portal | — | the invoice's | — |
+| Pro status page | `GET /pro/status` | site + token from the owner's mail; 404 when wrong | — | — | — |
+| Onion relay | header `x-cap-relay` on any path | TLS client certificate pinned by `ONION_RELAY_CERT` (Cloudflare mTLS) plus `ONION_RELAY_KEY` (≥ 32 chars), constant-time; only changes the counted address to "onion" (C14). Not a sign-in | — | certificate 397 days | — |
+
+### C. Links and public pages (no sign-in)
+
+| route(s) | what it proves | limits |
+|---|---|---|
+| `GET`/`POST /verify-email` | the single-use emailed token (24 h); a GET only shows the button | 5 mails per window, 60 s between |
+| `POST /api/email/resend` | nothing: asks for a new address-check link for an email, before any sign-in (an unconfirmed account cannot sign in, audit T-08 #1547). Always 202 `{ok:true}`, whatever the address; a link goes only to an unconfirmed account's own address | 10 per IP, and the account's 5 mails per window, 60 s between |
+| `GET`/`POST /verify-destination` | the same for an alias destination (24 h) | 5 mails per window, 60 s between |
+| `POST /api/email/resend` | nothing: a new address-check link from the sign-in screen (audit T-08). Always 202 whether the address has an account, is proven or not; the link goes only to that address. 404 without `EMAIL_VERIFY` | 10 requests per IP per window; the per-account mail limits above, 60 s between |
+| `GET /turnstile` | nothing: the Turnstile frame for sign-up | — |
+| `GET /api/health`, `GET /api/passkey-sites` (the public list of sites that accept passkeys, #1671), `GET /launch.json`, `GET /robots.txt`, `GET /sitemap.xml`, `/.well-known/*`, legal pages, the web vault files | nothing: public | — |
+
+Every other route goes through `requireSession` (bound sessions also need the
+device's signature, audit T-59). `apps/server/test/authn-doc.unit.test.ts`
+fails when a route without `requireSession` is missing from this section.
+
 # Part II — Attackers
+
+## C16. Master password policy at sign-up and recovery (ASVS V6.1.2・V6.2.4・V6.2.11・V6.2.12)
+
+The master password never reaches the server, so the server cannot check it: the client does, before
+`register()` / `recover()` / `changePassword()` (web `apps/web/src/ui/screens.ts` sign-up and "Recover
+your vault", the Security → Master password page `apps/web/src/ui/masterpw.ts`, CLI `cap register` and
+`cap passwd`). Changing it (ASVS V6.2.2) needs a password unlock and the current password typed again
+(checked on the device by unwrapping the vault key); the server then signs out every other session and
+removes the remote MCP tokens. The rules live in one place, `packages/core/src/pwpolicy.ts`:
+
+1. **Length** – at least 12 characters (`MIN_MASTER_LENGTH`).
+2. **Common passwords** – refused when the password, or its core (leading/trailing digits and symbols
+   cut, leetspeak such as `@`→a `0`→o `3`→e undone), is one of the 5,000 most common passwords bundled in
+   `packages/core/src/common-passwords.ts` (SecLists 10k-most-common, first 5,000 distinct). So
+   `password123456` and `P@ssw0rd2024!` are refused.
+3. **Context-specific words** – refused when, after removing the words below (as typed and with
+   leetspeak undone), fewer than 4 letters are left besides digits, spaces and symbols, or what is left
+   is a common password.
+   So `capsecurity2026`, `CapLogue!2026!` and `my-vault-password-1` are refused, while a passphrase that
+   merely contains one of them (`my security cap is blue tonight`) is not.
+4. **Breached passwords** – HIBP Pwned Passwords by k-anonymity (`checkPwned` in `audit.ts`: only the first
+   5 hex characters of the SHA-1 leave the device, with `Add-Padding`). A hit is refused. **A failed lookup
+   does not block** (offline, Tor, HIBP down): sign-up and recovery must keep working, and rules 1–3 still
+   apply. The CLI prints a warning; over `--tor` it skips the lookup rather than send it outside Tor.
+
+### Context-specific words (V6.1.2)
+
+The list is `CONTEXT_WORDS` in `pwpolicy.ts`; a test checks every entry appears here. Add to both.
+
+- Product and organisation: `capsecurity`, `cap`, `security`, `caplogue`, `caplog`, `capvault`
+- System and role words: `vault`, `master`, `masterpassword`, `password`, `passwd`, `recovery`, `login`,
+  `signin`, `account`, `admin`
+- Per account: the part of the email before `@` (and each piece split at `.` `_` `+` `-`) and each label
+  of the email's domain except the last, 3 letters or more.
 
 ## Summary
 
@@ -408,6 +596,7 @@ relayed traffic flows, not who sent it.
 | A14 | spoofed sender faking a leak | a false "unverified" entry | only Cloudflare-authenticated senders flag | a compromised third-party mail domain |
 | A15 | alias enumerator | whether an address exists | identical rejects, about 2^36 addresses per domain | timing; brute force at mail volume |
 | A16 | remote MCP token thief | alias list, sender domains, counts; can create aliases | no decrypt path; SHA-256 at rest; revocable | access until revoked |
+| A23 | service account token thief (v1.1) | the shared vaults that token was given (read or write) | only chosen vaults, read-only roles, lifetime, rotation on removal | access until deleted or expired |
 | A21 | trusted contact / operator vs. emergency access | the grantor's personal vault, after the wait | wait by server time, reject/remove, VK sealed to the key in the contact code | colluding operator + contact skip the wait |
 | A12 | supply chain | code execution in client or server | few deps, lockfile, WebCrypto only | no signed releases |
 | A13 | operator mistake / lost secrets | lock-out or exposure | recovery code, config in one file | losing `PEPPER` |
@@ -427,13 +616,17 @@ timestamps, tombstones), `session` rows (token hashes, IP, UA), `audit` rows,
 | test password guesses against `auth_hash` | `auth_hash = SHA-256(AK ∥ pepper)`; AK is HKDF(Argon2id(password)), 256 bits; the pepper is a Worker secret, not in D1 | `apps/server/src/util.ts` → `authHash`; `packages/core/src/crypto.ts` → `deriveMasterKey`, `hkdf` |
 | guess the password from `wrapped_vk` | each guess costs one Argon2id (≥ 64 MiB, t=3, p=4) | `packages/core/src/params.ts` → `DEFAULT_KDF`, `MIN_KDF` |
 | guess the recovery code | 256 random bits | `packages/core/src/generate.ts` → `newRecoveryCode` |
+| guess the password at all (with the pepper too) | device key (audit T-12): MK' = HKDF(MK ∥ 128-bit DK), DK never leaves the user's devices, so without it every guess gives a wrong AK and KEK. **On by default for new web accounts** (sign-up checkbox, the key goes into the emergency kit and Continue waits for "I saved it"); off by default in the CLI (`cap register --device-key`); existing accounts turn it on in Security | `packages/core/src/devicekey.ts`; `packages/core/src/client.ts` → `register({ deviceKey })`; `apps/server/src/routes/auth.ts` (`device_key` on `POST /api/register`); `apps/web/src/ui/screens.ts` (`renderAuth`, `renderRecovery`); test `apps/server/test/devicekey.test.ts` |
+| test backup codes (second step) offline | stored as HMAC-SHA256 keyed with a key derived from the pepper (`h2:<ver>:…`, audit T-25); 50 bits each, used once; older unkeyed SHA-256 entries are accepted once and never written again | `apps/server/src/second.ts` → `codeHash`, `useBackup` |
 | replay sessions or invites | only SHA-256 of tokens and codes stored | `requireSession`, `POST /api/admin/invites` |
 | read titles / URLs | inside the encrypted body; search is client-side | `packages/core/src/client.ts` → `ItemBody` |
 
 **Residual risk:** metadata is in clear (emails, item counts and sizes,
 change times, IPs, user agents, invite notes). A thief who **also** has
 `PEPPER` (see A8) can run an offline dictionary attack at Argon2id cost per
-guess; a weak master password falls. Old sessions and audit rows are never
+guess against accounts without a device key; a weak master password falls.
+Accounts in **key-only mode** (#1656) have no `wrapped_vk` at all: the password guess has nothing to open
+(the thief still learns whether a guess matches `auth_hash` when holding the pepper, which only proves the password). Old sessions and audit rows are never
 purged — retention job planned (v0.2).
 
 ## A2. Network attacker
@@ -462,11 +655,12 @@ email, KDF params) and every write a session can do.
 | threat | mitigation | code |
 |---|---|---|
 | decrypt the vault | the token unlocks nothing; KEK still needs the master password (or recovery code) | `packages/core/src/client.ts` → `CapClient.unlock` |
-| use the token forever | 12 h idle, 7 d absolute; expired rows deleted on use | `apps/server/src/config.ts` → `POLICY`; `apps/server/src/index.ts` → `requireSession` |
+| use the token forever | 12 h idle, 7 d absolute; expired rows deleted on use; at most 20 sessions per account (see "Session lifetime and concurrent sessions" below) | `apps/server/src/config.ts` → `POLICY`; `apps/server/src/http.ts` → `requireSession`, `newSession` |
 | take over the account | password change needs the current AK; on success every other session is signed out | `POST /api/account/password` |
 | inject an item that decrypts | impossible without VK (or the shared vault's key) | `apps/server/src/util.ts` → `isBlob` (shape only) |
 | read or write a vault the account is not in | membership checked on every call | `vaultAccess` |
 | token at rest | 0600 file, no keys stored | `apps/cli/src/cap.ts` → `save` |
+| use a copied token on another device (audit T-59) | a client that signs in with `session_key` (an ECDSA P-256 public JWK; the private half made with `extractable: false`) gets a **bound** session: every request must carry `x-cap-proof` = time and a signature over method, path with query, time and SHA-256 of the body; a missing or wrong signature, or a time more than 60 s off the server's clock, answers 401. With a second step the key given with the password is kept in `login_pending` and the finished session is bound to it, whoever finishes. The web vault (and the desktop app, which runs it) binds every session and keeps the key pair in IndexedDB with the kept session (`keepopen.ts`); the extension binds every sign-in and keeps the key, like the token, only in the background's memory; the command line and the local MCP bind `cap login` and keep the private key in the OS credential store next to the token (`securestore.ts`, `proof.ts` `sessionKeyToStore` / `sessionKeyFromStore`: exportable only once at creation, loaded back as `extractable: false`), so a token copied to another home answers 401 (test `apps/server/test/bound-session-stored.test.ts`); clients that send no key get an unbound session while `SESSION_BINDING` is `optional` (default); `required` refuses a sign-in without a key and every unbound session | `packages/core/src/proof.ts`; `apps/server/src/http.ts` → `requireSession`, `sessionKeyOf`, `newSession`; `apps/server/migrations/0046_session_binding.sql`; test `apps/server/test/bound-session.test.ts` |
 
 **Residual risk:** with the token alone an attacker can **delete (tombstone)
 or overwrite every item** (`PUT` / `DELETE /api/items/:id` need only a session
@@ -475,24 +669,105 @@ disclosed. Encrypted client export planned (v0.2); keeping tombstoned
 ciphertext for N days planned (v0.2).
 
 Implemented in v0.1: item writes and deletes are audited as `item_put` /
-`item_delete` without item ids; `GET /api/sessions`, `DELETE /api/sessions`
-and `DELETE /api/sessions/:id` list and revoke signed-in devices, and the web
+`item_delete` without item ids; `GET /api/sessions` lists signed-in devices and
+`POST /api/sessions/revoke` (`{ ak, id? }`) revokes one or every other one, and the web
 vault's Security screen shows them with revoke buttons
-(`apps/server/src/index.ts`; `apps/web/src/main.ts` → sessions list).
+(`apps/server/src/routes/sessions.ts`; `apps/web/src/ui/security.ts`). Since ASVS V7.5.2
+(#1478) revoking asks for the master password (its AK, checked like turning a second
+step off; wrong is 403): a stolen session cannot sign the owner out everywhere. The old
+`DELETE /api/sessions[/:id]` answer 400.
+
+### Session lifetime and concurrent sessions (ASVS V7.1.1, V7.1.2)
+
+**Lifetime.** A server session ends after **12 hours without a request** or **7 days** after sign-in, whichever
+comes first (`POLICY.sessionIdleMs`, `POLICY.sessionAbsoluteMs`; checked on every request, the row is deleted).
+On top of that every client **locks the vault after 15 minutes without use** (web vault `AUTO_LOCK_MS`, the
+extension's idle alarm, the local MCP's `idleMs`): the decrypted keys are dropped and opening the vault again
+needs the **master password** (or a passkey with PRF), even though the session token is kept.
+
+*Difference from NIST SP 800-63B and why.* For AAL2, 800-63B asks for re-authentication after a fixed time
+(12 h in revision 3, 24 h in revision 4) and after inactivity (30 min in revision 3, 1 h in revision 4). The
+vault meets the inactivity part with the 15-minute lock (the master password is asked again). The token's limits
+are longer (12 h idle, 7 d absolute), because the token alone opens nothing: items, the vault key and
+every shared key are end-to-end encrypted, and the vault is opened only with the master password (memorized
+secret) on the device, which the 15-minute lock asks for again. What the token alone can do (read ciphertext,
+overwrite or delete items, see A3 residual risk) is bounded by the 12 h idle limit, device binding (audit T-59)
+and the sessions list. Changing the master password, the recovery reset and an administrator turning the account
+off end every other session at once.
+
+**Concurrent sessions.** One account may have **at most 20 sessions** at once (`POLICY.maxSessions`; every
+browser, extension, phone, CLI login and enroll-only session counts). A new sign-in past 20 **ends the sessions
+used least recently** (by `last_seen_at`) and is audited as `session_limit_end`; the new sign-in itself always
+succeeds, so the owner can never be locked out by sessions an attacker made. The Security › Sessions screen lists
+every session and ends one or all others (`GET` / `DELETE /api/sessions`). Remote MCP tokens are not sessions and
+are limited separately. Test `apps/server/test/session-limit.test.ts`.
 
 ## A4. Online password guesser
 
 | threat | mitigation | code |
 |---|---|---|
-| brute force a known email | each guess costs one Argon2id on the attacker's side; 10 failures per (email, IP) and 50 per IP per 15 min | `loginKeys`, `isLimited`, `recordFailure`; test `apps/server/test/flow.test.ts` ("rate limits failed logins") |
+| brute force a known email | each guess costs one Argon2id on the attacker's side; 10 failures per (email, IP) and 50 per IP per 15 min; per email across every address (also through the onion relay) the 10th failure makes the next try wait 1 min, the 20th 5 min, the 30th and later 15 min (429 with `retry_after`) | `loginKeys`, `limitWait`, `recordFailure`, `POLICY.loginEmailSteps`; tests `apps/server/test/flow.test.ts` ("rate limits failed logins"), `apps/server/test/login-email-limit.test.ts` |
 | timing on the hash | constant-time compare, also for unknown emails | `apps/server/src/util.ts` → `constantTimeEqual` |
 | brute force the admin token | ≥ 32 chars, 10 failures per IP per window, audited | `requireAdmin` |
 | brute force invite codes | 256-bit codes; guessing is infeasible | `POST /api/admin/invites` (`randomToken`) |
 
-**Residual risk:** an attacker with many IPs is limited only per (email, IP);
-a soft per-email slow-down is planned (v0.2). Outside Cloudflare (local dev)
+**Residual risk:** an attacker with many IPs gets about 30 guesses per email
+per 20 minutes (監査 T-07); the same waits also hold the owner back while the
+attack goes on (at most 15 minutes at a time, never a lock). Outside Cloudflare (local dev)
 a missing `cf-connecting-ip` puts all clients under the key `unknown`
 (`ipOf`).
+
+### Second step required (`REQUIRE_SECOND_FACTOR`, ASVS V6.3.3)
+
+A guessed or phished master password alone must not open the vault. The server can ask every
+master-password sign-in for a second step:
+
+| value | sign-in needs | for |
+|---|---|---|
+| unset / `0` (default of the open edition) | the second step only if the owner turned one on | a self-hosted server for one person |
+| `1` | a security key **or** the authenticator app | a company server |
+| `hardware` (ASVS L3) | a security key (FIDO / WebAuthn, touch to approve); the app's codes are not taken | the hosted service, high-assurance servers |
+
+- **Passkey sign-in** (user verification required) is already two factors, one of them hardware and
+  phishing-resistant (bound to the site), and is not affected.
+- **An account without the step it needs** gets, after the right master password, an **enroll-only
+  session** (`second_factor_setup` instead of `wrapped_vk`; `session.enroll_only = 1`). It can only see
+  and add a security key, set up the app, get backup codes, read its account row and sign out
+  (`ENROLL_PATHS` in `apps/server/src/http.ts`); everything else answers 403 `second factor setup required`.
+  It never becomes a vault session: the owner signs in again, and that sign-in asks for the new step.
+
+**Relaxations and why (V6.3.3 asks for the rationale):**
+
+1. *Enrolment at the next sign-in trusts the master password once (trust on first use).* Someone who
+   already knows the password could add their own key first. Mitigations: the enroll-only session
+   reaches no vault data (items are end-to-end encrypted anyway); adding a key or the app mails the
+   owner at once (`notifyAccount`, audit T-06) and is audited; a key or the app can be removed only
+   with the master password; the recovery-code reset removes every key. New accounts on a server with
+   the setting meet it on their first sign-in, before any item is stored.
+2. *Backup codes are still taken under `hardware`.* They are the way back when the key is lost (the
+   alternative is the recovery-code reset, which re-keys the vault). Each works once, is stored as a
+   keyed HMAC (audit T-25), is shown once, and using one is audited and counts toward the sign-in limits.
+3. *The CLI, the extension and the apps cannot touch a key for this site*; they finish the sign-in
+   through the approve page in a browser (number matching, audit T-29), which is the same key.
+4. *The open edition leaves it off by default:* a self-hosted server run by one person for themselves
+   would otherwise lock its owner out on an upgrade. The operator turns it on in `wrangler.jsonc`.
+
+Code: `apps/server/src/config.ts` (`REQUIRE_SECOND_FACTOR`), `apps/server/src/routes/account.ts`
+(`/api/login`), `apps/server/src/routes/seckeys.ts` (`kindsOf`), `apps/server/src/http.ts`
+(`requireSession`, `ENROLL_PATHS`), `apps/server/migrations/0048_session_enroll_only.sql`,
+`packages/core/src/client.ts` (`SecondFactorSetupRequired`), `apps/web/src/ui/second.ts` (`renderEnroll`);
+test `apps/server/test/require-second.test.ts`.
+
+### Authenticator app codes (ASVS V6.5.5)
+
+A 6-digit code is taken for its own 30-second step and the one before it, never for a future step, and each step
+only once per account (`totp_step`: a code that signed in, or a later one, is not taken again). So a code is good
+for at most 60 seconds from when the app first shows it. The step before is kept on purpose: a code typed in as
+the window turns would otherwise fail, and a code seen over a shoulder is still dead once used. Clocks running
+ahead are not helped (the app's phone sets its clock from the network). Out-of-band sign-in approvals (the
+approve page for the CLI and the extension) live 5 minutes (`POLICY.challengeMs`), set-up of the app 10 minutes.
+Code: `apps/server/src/second.ts` → `totpStep`; test `apps/server/test/second-totp.test.ts` (a code of the next
+window is refused).
 
 ## A5. Malicious or compromised server operator or code
 
@@ -513,6 +788,11 @@ who keeps using the instance.
 
 **Residual risk:**
 
+- **Key swaps (audit T-60).** The server lists members' public keys (v1 and v2);
+  devices seal only to the keys in contact codes and in the roster pins, so a
+  swapped key shows ⚠ and a rotation refuses. A member added without checking
+  ("continue without checking") is sealed to the key the server lists — in an
+  all-v2 vault its listed v2 key (#1765).
 - **AK is an offline oracle.** A hostile server sees AK at every login and
   can test password guesses offline at Argon2id cost each. Only a strong
   master password helps. OPAQUE-style login planned (v1.0).
@@ -594,6 +874,20 @@ Someone holding a phone or computer on which the offline copy was turned on
 | use the copy to change the vault | the offline client has no session and makes no network call | `CapClient.call` |
 
 **Residual risk:** a weak master password falls to offline guessing, as in A1.
+
+## A23. Service account token thief (v1.1)
+
+Someone who copied a `capsa_…` token (from a CI secret, an MCP settings file
+or a shell history).
+
+| threat | mitigation | code |
+|---|---|---|
+| open the personal vault | a service account has none; its key pair is not the owner's | `packages/core/src/service.ts` |
+| open other shared vaults | it is a member only of the vaults it was given | `apps/server/src/routes/members.ts` |
+| keep reading after the owner notices | delete it (or take the vault away): the vault gets a new key and the token's sessions end | `packages/core/src/client.ts` → `deleteServiceAccount` |
+
+**Residual risk:** until the owner deletes it or it expires, the thief reads
+(and, with `write`, changes) what the token was given, as C17 says.
 
 ## A8. Insider at the hosting provider
 
@@ -753,7 +1047,7 @@ credentials out of the extension.
 | lie in its probe answer (claim to be the top frame) | the background uses frame ids and URLs from the browser, and only frame 0 is treated as the top | `chooseFillFrame` |
 
 | (passkeys) forge or replay a request for another site | the origin and rpId come from the browser, not the page; requests carry only fixed fields | `passkeySenderOrigin`, `allowedRpId`, `parsePasskeyMessage` |
-| (passkeys) pop approval windows to annoy or trick | windows show the rpId from the tab URL; conditional requests do not open one; nothing happens without a click | `apps/extension/src/passkey-page.ts`, `apps/extension/src/passkey.ts` |
+| (passkeys) pop approval windows to annoy or trick | windows show the rpId from the tab URL; conditional requests do not open one (they only show a suggestion under the username field, in a closed shadow root, that a page script cannot click: isTrusted only); nothing happens without a click | `apps/extension/src/passkey-page.ts`, `apps/extension/src/passkey-bridge.ts`, `apps/extension/src/passkey.ts` |
 | (passkeys) read another tab's answer | answers go back over the port of the tab that asked, then `postMessage` to that same window only | `apps/extension/src/passkey-bridge.ts` |
 
 **Residual risk:** script on a page of the item's own site (XSS there) reads
@@ -843,9 +1137,12 @@ operator and contact can skip the wait.
 | config leaking into code | every deployment value read in one file | `apps/server/src/config.ts` → `loadConfig` |
 | modified web bundle | SRI + deterministic build hashes | `apps/web/scripts/build.mjs` |
 | modified extension package | deterministic zips with SHA-256 in `dist/build.json` | `apps/extension/scripts/build.mjs` (A19) |
+| a risky component or dangerous function without its guard | listed with its guard in `docs/DANGEROUS.md` (R1–R5, D1–D8); `npm run lint:danger` fails on an unlisted dangerous API or a lost guard | `scripts/danger-inventory.mjs`, `docs/danger-inventory.json` |
 
 **Residual risk:** no signed releases — planned (v0.6). `hono`, `wrangler`
-and the MCP SDK run with full privileges in their process.
+and the MCP SDK run with full privileges in their process; the isolation
+around each (Workers isolate, stdio only, loopback confirmation) is in
+`docs/DANGEROUS.md`.
 
 ## A13. Operator mistakes and lost secrets
 
@@ -853,8 +1150,80 @@ and the MCP SDK run with full privileges in their process.
 |---|---|---|
 | missing / short pepper or admin token | Worker refuses to serve | `apps/server/src/config.ts` → `loadConfig` |
 | signup left open | `SIGNUP` defaults to `closed`; README says to close or switch to `invite` | `loadConfig`; `README.md` |
-| forgotten master password | recovery code wraps the same VK; `/api/recovery/reset` sets a new master password and signs out every session | `packages/core/src/generate.ts` → `newRecoveryCode`; `apps/server/src/index.ts` → `/api/recovery/reset` |
+| forgotten master password | the recovery code unwraps VK; `/api/recovery/reset` sets a new master password, moves the vault to a new VK (audit T-11) and signs out every session | `packages/core/src/generate.ts` → `newRecoveryCode`; `apps/server/src/index.ts` → `/api/recovery/reset` |
 | internal errors leak details | generic error bodies | `app.onError` |
+| `PEPPER` leaked or must be replaced (audit T-15) | `PEPPER_NEXT`: every hash carries its pepper version and moves to the new one at the next sign-in; TOTP seals have their own key `TOTP_SEAL_KEY` and name the key they were made with | `apps/server/src/config.ts` → `parsePeppers`; `apps/server/src/util.ts` → `matchesAuth`; `apps/server/src/second.ts` → `seal` / `unseal` |
+
+### Admin tokens: scopes, expiry and rotation (operations, audit T-14)
+
+`ADMIN_TOKEN` keeps working as before (every scope, no expiry) — a self-hosted server with only that secret
+needs nothing new. For the hosted service, give each tool its own token in `ADMIN_TOKENS`:
+
+```json
+[{ "name": "helpdesk", "scope": ["support"], "hash": "<sha256 hex of the token>", "expires": "2027-03-31T00:00:00Z" },
+ { "name": "prod-check", "scope": ["invites", "accounts"], "hash": "…", "expires": "2027-03-31T00:00:00Z" }]
+```
+
+Scopes: `invites` (/api/admin/invites), `support` (/api/admin/support), `accounts` (/api/admin/accounts,
+/api/admin/aliases, /api/admin/audit/verify), `pro` (the hosted edition's backup, pro-sites, alert test,
+review-plan, crypto). The secret holds only `hash` — make a token with `openssl rand -base64 32`, hash it with
+`printf %s "$T" | sha256sum`, and keep the token itself only in the tool that uses it. With
+`ADMIN_ACCESS_AUD` (var) and `ADMIN_ACCESS_TEAM`, every admin call must also pass Cloudflare Access (an
+Access application over `/api/admin/*`; tools use an Access service token, `CF_ACCESS_CLIENT_ID` /
+`CF_ACCESS_CLIENT_SECRET` in `prod-check.mjs`).
+
+Rotating a token (no moment without a working one):
+
+1. **Add the new one.** Make a new token, add an entry with a new `name`, its `hash`, the same scope and a
+   new `expires` to `ADMIN_TOKENS` beside the old entry, and `npx wrangler secret put ADMIN_TOKENS`.
+2. **Switch the tool.** Put the new token where the tool reads it (the operator's token store, a CI
+   secret) and run it once (for prod-check: one run; `/api/admin/invites` answers 201).
+3. **Remove the old one.** Delete the old entry from `ADMIN_TOKENS` and put the secret again. Its calls are
+   now 401 (`admin_auth_fail` in the audit log shows anything still using it).
+
+An entry past `expires` is already refused (401, `admin_token_expired`); remove it at the next rotation.
+Rotate at least every 90 days and at once when a device or a person with a token goes. `ADMIN_TOKEN` itself
+is rotated the same way: add a scoped entry with every scope, move the tools to it, then
+`npx wrangler secret delete ADMIN_TOKEN`.
+
+### Replacing PEPPER (operations, audit T-15)
+
+`auth_hash = SHA-256(AK ∥ pepper)` and `recovery_auth_hash = SHA-256(RAK ∥ pepper)` are stored with the
+pepper version they were made with (`account.pepper_ver`, `account.recovery_pepper_ver`; every hash from
+before migration 0042 is version 1). The server only sees AK / RAK when someone signs in / uses the
+recovery code, so a hash can move to a new pepper only then. The steps:
+
+1. **TOTP seals first (once, any time).** Put a new random secret in `TOTP_SEAL_KEY`
+   (`openssl rand -hex 32 | npx wrangler secret put TOTP_SEAL_KEY`). New seals start `v2.`; old ones
+   (`v1-<n>.` or no head = made with the pepper of version n / 1) still open, and each moves to `v2.` the
+   next time its code is used. Without `TOTP_SEAL_KEY` (a self-hosted server that never set it) the seal key
+   stays derived from the newest pepper, as before.
+2. **Put the new pepper in `PEPPER_NEXT`** (`openssl rand -hex 32 | npx wrangler secret put PEPPER_NEXT`).
+   Leave `PEPPER` as it is. From now on new accounts, password changes and recovery resets use version
+   `PEPPER_VER + 1`; a right password at sign-in moves `auth_hash` there, a right recovery code moves
+   `recovery_auth_hash`.
+3. **Wait, and watch who is left:**
+   `SELECT COUNT(*) FROM account WHERE pepper_ver < <new> OR recovery_pepper_ver < <new>;`
+   and the seals: `SELECT COUNT(*) FROM account WHERE totp_enc IS NOT NULL AND totp_enc NOT LIKE 'v2.%';`.
+   Recovery hashes move only when the recovery code is used, so most will stay behind: they are the reason
+   to keep `PEPPER` until the end.
+4. **Finish** once the remaining accounts are acceptable (or after a deadline announced to users): move the
+   new value into `PEPPER`, set `PEPPER_VER` to the new version and delete `PEPPER_NEXT` — or simply delete
+   `PEPPER` and keep `PEPPER_NEXT` alone (the same thing). An account still on the old version can then no
+   longer sign in with its password (401) or use its recovery code; if the old pepper leaked, that is the point.
+   Give them a way back before removing it (they sign in once during step 3).
+
+What does not move: the made-up answers for unknown emails (`/api/prelogin`, passkey options) are keyed
+with the **oldest** pepper the server has (`PEPPER` while it is set). Changing them while real accounts keep
+their answers would tell the two apart, so they change only once, when `PEPPER` itself is removed in step 4.
+Do not do step 2 and step 4 at once; never put the same value in both (the Worker refuses to start).
+
+Backup codes (second step, audit T-25) are stored as `h2:<pepper version>:` + HMAC-SHA256(HMAC(pepper,
+"cap-security backup codes v1"), "rc:" + code), so a D1 copy alone cannot test the 31^10 codes offline.
+Codes kept in the older unkeyed SHA-256 form still work once each (the server never sees them in plain, so
+they cannot be rewritten); new codes and every "new backup codes" use the keyed form with the newest pepper.
+Codes made with a pepper stop working when that pepper is removed in step 4: ask users who still have them
+to make new codes during step 3 (`SELECT COUNT(*) FROM account WHERE backup_codes LIKE '%"h2:<old>:%' OR (backup_codes IS NOT NULL AND backup_codes NOT LIKE '%h2:%');`).
 
 **Residual risk:** **losing `PEPPER` locks every account out** (no data is
 lost; the recovery code still unwraps VK from a D1 export, and
@@ -870,17 +1239,18 @@ cannot help either). The shipped
 | item | attacker | plan |
 |---|---|---|
 | token alone can delete every item | A3, A5 | client export exists (v0.6, needs the master password); keeping tombstoned ciphertext N days — planned |
-| a plaintext CSV opened in a spreadsheet can run formulas from item fields | C1 | values are kept as they are so other managers import them unchanged; the warning says to delete the file — revisit if users ask |
-| distributed guessing per email | A4 | soft per-email slow-down — planned (v0.2) |
+| a plaintext CSV opened in a spreadsheet can run formulas from item fields | C1 | choosable (audit T-28): the CSV export has an "Open in a spreadsheet" option (web checkbox, `exportCsv(items, { spreadsheetSafe: true })`) that puts `'` before values starting with `= + - @`, tab or CR; it is off by default so other managers import the values unchanged |
 | web register form has no invite field | A10 | invite field — planned (v0.2) |
-| AK is an offline oracle | A5, A8 | OPAQUE — planned (v1.0) |
+| AK is an offline oracle | A5, A8 | OPAQUE — planned (v1.0); design and steps in [OPAQUE.md](OPAQUE.md) |
 | rollback / withholding | A5 | VK-keyed manifest MAC in core and server (監査 T-10); writes refused after a detection; red band in the web vault, lock and warning in the extension, warning in the CLI; seq store on disk in all three; offline copy checked. Residual gaps listed under A5 |
 | no session / audit retention | A1 | sessions: daily purge. Audit: `AUDIT_RETENTION_DAYS` / `AUDIT_IP_DAYS` (daily cron, `apps/server/src/auditchain.ts`) |
-| passkey removal / recovery reset do not rotate VK | C9 | VK rotation — planned (later version) |
+| passkey removal does not rotate VK | C9 | a "rotate VK now" step without the recovery code — planned (later version) |
 | admin token has no rotation or scope | A10 | scoped admin sessions — planned (v0.6) |
 | MCP tokens do not expire and have one scope | A16 | expiry + read-only tokens — planned (later version) |
 | ESP list and public-suffix list are static | A14, C8 | refresh from upstream lists — planned (later version) |
-| rotation seals the new shared key to member keys as the server lists them (not pinned per device) | A5, C12 | keep each member's key fingerprint from the time it was checked (in an item of the vault, under SVK) and refuse a change — later version |
+| ~~rotation seals the new shared key to member keys as the server lists them (not pinned per device)~~ — **closed (audit T-60)** | A5, C12 | the roster item pins each checked key under SVK ([PQ_SHARING.md](PQ_SHARING.md) §3); the member list shows ✔ / ⚠ changed / not checked; rotation seals only to the pins and refuses on a mismatch before sending anything; unpinned members need an explicit confirmation (residual risk under C12) |
+| ~~sealed vault keys use X25519 only: D1 copied today could be opened by a future quantum computer~~ — **closed for new data (audit T-60, 2026-12-12)** | A1, A5, A8 | X25519 + ML-KEM-768 (X-Wing) seals, hash-committed contact codes, roster pins, authenticated key upgrade, phase-2 rotation and phase-3 v1 off ([PQ_SHARING.md](PQ_SHARING.md)). Left open: bodies written before a vault's phase-2 rotation; vaults with a person still on v1; service accounts made before #1818 (v1 only, until made again); emergency grants not yet re-sealed (C11, C12) |
+| ~~service accounts have only an X25519 key, so their vault-key seals stay v1~~ — **closed for new service accounts (#1818, 2026-12-12)** | A1, A5, A8, C12 | the token derives an X-Wing key too (`packages/core/src/service.ts`; the seed is never stored — the token is the only thing that opens anything, so nobody else needs it); the owner seals vault keys with v2 at creation and on every grant, to the keys it kept under its VK (`key_seal` v2 = X25519 ∥ X-Wing); rotations seal to the roster's v2 pin; the server refuses v1 seals for service accounts in v1-off vaults. Left open: service accounts made before — make them again (C12) |
 | a member cannot leave a shared vault on their own | C12 | leave + rotation by the next owner action — later version |
 | shared vaults have no names | C12 | a name encrypted under SVK — later version |
 | emergency access: no email to the grantor on a request | A21, C11 | notice by email — planned (later version) |
@@ -895,7 +1265,8 @@ cannot help either). The shipped
 | offline copy can be rolled back to an older record by someone with the device | C13 | same VK-keyed manifest MAC as the server rollback item |
 | passkey sign count is always 0 | A17 | sites that require an increasing counter would refuse; keep 0 (as synced passkeys do) unless a site needs it |
 
-Resolved in this version: prelogin KDF parameters revealed raised-KDF
+Resolved in this version: distributed guessing per email (A4, 監査 T-07: a
+per-email key across every address with stepped waits, `limitWait`); prelogin KDF parameters revealed raised-KDF
 accounts (A9, fixed by the ladder + fake parameters); open registration
 without invites (A10, `SIGNUP=invite`); CLI / client accepted `http://`
 servers (A2, `checkServerUrl`); item writes not audited and no session list /
@@ -905,4 +1276,9 @@ recovery-code reset (A13, `/api/recovery/reset`); passkey unlock (C9);
 remote MCP (C7, A16, v0.2); email aliases and leak monitoring (C8, A11,
 A14, A15, v0.3-v0.4); v0.8 (C12): member keys are checked by fingerprint
 before a vault key is sealed to them, client item lists are keyed by
-(vault, id), and removing a member rotates the shared vault key.
+(vault, id), and removing a member rotates the shared vault key. Audit T-11
+(was "passkey removal / recovery reset do not rotate VK"): the recovery reset
+moves the personal vault to a new VK — every item key and the private key are
+re-wrapped, a reset that leaves anything under the old VK is refused (409),
+writes under the old key generation are refused, passkeys and trusted
+contacts' sealed keys are invalidated (C9, C11).

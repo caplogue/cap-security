@@ -2,4 +2,30 @@
 <resources>
     <string name="app_name">CAP SECURITY</string>
     <string name="broken">This copy of CAP SECURITY is damaged, so it will not open your vault. Install the app again from where you got it.</string>
+    <string name="gate_locked">The vault is locked. Confirm it is you with your fingerprint or this phone\'s PIN.</string>
+    <string name="gate_open">Open</string>
+    <string name="gate_prompt">Open CAP SECURITY</string>
+    <string name="gate_needs_lock">Set a screen lock (a PIN, pattern or password) on this phone first. CAP SECURITY uses it to keep your vault and its device key safe.</string>
+    <string name="gate_settings">Open settings</string>
+    <string name="fill_with">Fill with CAP SECURITY</string>
+    <string name="integrity_head">Warning: this phone or this copy of the app may not be safe. Someone could read your vault while it is open.</string>
+    <string name="integrity_root">The phone is rooted (su or a root manager was found).</string>
+    <string name="integrity_debugger">A debugger is attached to the app.</string>
+    <string name="integrity_hook">A tool that changes how apps behave (Frida, Xposed or similar) is running inside the app.</string>
+    <string name="integrity_resigned">This copy is not signed by CAP SECURITY. Install the app from Google Play.</string>
+    <string name="key_title">Security key</string>
+    <string name="key_prompt">Enter the security key\'s PIN, then hold the key to the back of the phone or plug it in.</string>
+    <string name="key_pin">Security key PIN</string>
+    <string name="key_use">Continue</string>
+    <string name="key_cancel">Cancel</string>
+    <string name="key_tap">Hold the security key to the back of the phone, or plug it in.</string>
+    <string name="key_pin_first">Enter the security key\'s PIN first.</string>
+    <string name="key_touch">Touch the security key.</string>
+    <string name="key_hold">Keep holding the security key to the phone.</string>
+    <string name="key_pin_wrong">Wrong PIN. %1$d tries left before the key locks itself.</string>
+    <string name="key_failed">The security key did not answer. Try again.</string>
+    <string name="passkey_entry">Passkey from CAP SECURITY</string>
+    <string name="passkey_entry_sub">Open the vault and choose one</string>
+    <string name="passkey_save_to">CAP SECURITY vault</string>
+    <string name="passkey_save_desc">The passkey is saved in your vault, encrypted.</string>
 </resources>

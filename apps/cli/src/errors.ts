@@ -1,7 +1,7 @@
 // The one line `cap` prints when a command fails. Anything can be thrown
 // (a library may throw a string, a number, null or a plain object), so this
 // never assumes an Error and never prints "undefined" or "[object Object]".
-import { ApiError, RollbackDetected } from "@cap/core";
+import { ApiError, KeyOnlyRequired, RollbackDetected } from "@cap/core";
 
 function rawMessage(e: unknown): string {
   try {
@@ -28,7 +28,13 @@ export const ROLLBACK_TEXT =
 export function describeError(e: unknown): string {
   if (e instanceof RollbackDetected) return `${ROLLBACK_TEXT} (vault ${e.vaultId}, check: ${e.reason})`;
   const raw = rawMessage(e);
-  if (e instanceof ApiError && e.status === 401) return `${raw} (session expired or wrong password? try \`cap login\`)`;
+  // #1656: the CLI cannot use a security key (no PRF here): say where to open the vault instead
+  if (e instanceof KeyOnlyRequired) return `${raw}. Open the vault with your security key in the web vault or the app; the CLI cannot`;
+  if (e instanceof ApiError && e.status === 401) {
+    // a service account cannot `cap login`: its token was deleted, revoked or ran out
+    if (process.env.CAP_SERVICE_TOKEN) return `${raw} (the service account token was refused: it may be deleted or expired. Make a new one in Security → Service accounts)`;
+    return `${raw} (session expired or wrong password? try \`cap login\`)`;
+  }
   if (raw === "decryption failed") return "wrong master password";
   return raw;
 }

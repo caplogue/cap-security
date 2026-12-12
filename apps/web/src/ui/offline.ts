@@ -1,6 +1,6 @@
 // ---------- offline copy (v0.17; docs/THREAT_MODEL.md C13) ----------
 
-import { type OfflineSnapshot, type PendingResult } from "@cap/core";
+import { KeyOnlyRequired, type OfflineSnapshot, type PendingResult } from "@cap/core";
 import { clearSnapshot, loadSnapshot, saveSnapshot } from "../offline.ts";
 import { busy, errorBox, explain, field, h, show } from "./dom.ts";
 import { client, state } from "./state.ts";
@@ -26,8 +26,10 @@ export async function keepOfflineCopy() {
     // another account's copy on this device is never read or replaced
     if (!kept || kept.account_id !== client.accountId) return;
     await saveSnapshot(await client.offlineSnapshot(state.email));
-  } catch {
-    // the next sync tries again; the old copy stays
+  } catch (e) {
+    // #1656: key-only mode keeps no copy that the master password opens: the one on this device goes
+    if (e instanceof KeyOnlyRequired) await clearSnapshot().catch(() => {});
+    // otherwise the next sync tries again; the old copy stays
   }
 }
 

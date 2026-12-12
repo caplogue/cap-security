@@ -10,11 +10,18 @@
 //
 // The server is given here, once, as CAP_VAULT_ORIGIN (e.g. https://vault.example.com) and
 // written into the app as origin.txt; the source names no server.
+// The server's CA keys are given as CAP_VAULT_PINS (scripts/vault-pins.mjs) and written into
+// Generated/App-Info.plist and Generated/AutoFill-Info.plist (App/Info.plist and AutoFill/Info.plist
+// with NSPinnedDomains), which project.yml uses for the app and the AutoFill extension (MASVS-NETWORK-2).
+// The Turnstile check's own origin (the server's TURNSTILE_ORIGIN) is given as CAP_TURNSTILE_ORIGIN and
+// written as turnstile.txt (in app.json): the pages' frame-src names it and nothing else, and the app lets
+// no other frame load (MASVS-PLATFORM-2: the server's pages never run in the vault's origin in the app).
 // --test: a server on this computer (http://localhost:<port>).
-import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { iosInfoPlist, vaultPins } from "../../../scripts/vault-pins.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const from = join(root, "..", "web", "dist");
@@ -29,6 +36,19 @@ try {
   throw new Error("set CAP_VAULT_ORIGIN to your server, e.g. CAP_VAULT_ORIGIN=https://vault.example.com");
 }
 if (!/^https:\/\//.test(origin) && !/^http:\/\/localhost(:\d+)?$/.test(origin)) throw new Error(`CAP_VAULT_ORIGIN must be https (or http on localhost): ${origin}`);
+
+const tsRaw = testIdx > 0 ? "" : process.env.CAP_TURNSTILE_ORIGIN || "";
+const turnstile = tsRaw ? new URL(tsRaw).origin : "";
+if (turnstile && (turnstile !== tsRaw.replace(/\/$/, "") || !turnstile.startsWith("https://") || turnstile === origin)) {
+  throw new Error(`CAP_TURNSTILE_ORIGIN must be https://<host> apart from the vault: ${tsRaw}`);
+}
+
+const pins = vaultPins(origin);
+const gen = join(root, "Generated");
+rmSync(gen, { recursive: true, force: true });
+mkdirSync(gen, { recursive: true });
+writeFileSync(join(gen, "App-Info.plist"), iosInfoPlist(readFileSync(join(root, "App", "Info.plist"), "utf8"), pins));
+writeFileSync(join(gen, "AutoFill-Info.plist"), iosInfoPlist(readFileSync(join(root, "AutoFill", "Info.plist"), "utf8"), pins));
 
 const sha256hex = (b) => createHash("sha256").update(b).digest("hex");
 const sha256b64 = (s) => createHash("sha256").update(s, "utf8").digest("base64");
@@ -59,7 +79,8 @@ const cspFor = (scriptHash, styleHash) =>
     "img-src 'self' data:",
     "connect-src 'self' https://api.pwnedpasswords.com",
     "manifest-src 'self'",
-    "frame-src 'self'",
+    // the Turnstile check on its own origin only; never the vault's own origin (MASVS-PLATFORM-2)
+    `frame-src ${turnstile || "'none'"}`,
     "frame-ancestors 'none'",
     "base-uri 'none'",
     "form-action 'none'",
@@ -94,7 +115,8 @@ writeFileSync(join(to, "compare.html"), compare.html);
 writeFileSync(join(to, "csp.txt"), vault.csp + "\n");
 writeFileSync(join(to, "csp-compare.txt"), compare.csp + "\n");
 writeFileSync(join(to, "origin.txt"), origin + "\n");
-const names = [...keep, "vault.html", "compare.html", "csp.txt", "csp-compare.txt"];
+if (turnstile) writeFileSync(join(to, "turnstile.txt"), turnstile + "\n");
+const names = [...keep, "vault.html", "compare.html", "csp.txt", "csp-compare.txt", ...(turnstile ? ["turnstile.txt"] : [])];
 const manifest = Object.fromEntries(names.map((n) => [n, sha256hex(readFileSync(join(to, n)))]));
 writeFileSync(join(to, "app.json"), JSON.stringify(manifest, null, 2) + "\n");
 
@@ -103,4 +125,4 @@ const again = JSON.parse(readFileSync(join(to, "app.json"), "utf8"));
 for (const [name, hash] of Object.entries(again)) {
   if (sha256hex(readFileSync(join(to, name))) !== hash) throw new Error(`${name} does not match app.json`);
 }
-console.log(`web vault copied into the iOS app: ${Object.keys(again).length} files, server ${origin}`);
+console.log(`web vault copied into the iOS app: ${Object.keys(again).length} files, server ${origin}, ${turnstile ? `check ${turnstile}` : "no Turnstile frame"}, ${pins ? `${pins.pins.length} pins` : "not pinned"}`);

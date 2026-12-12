@@ -4,15 +4,34 @@
 // the owner reads it here, the member reads it from their own Sharing screen.
 // A server that swapped the key would make the two numbers differ.
 
-import { ApiError, type ContactPreview, type VaultInfo, type VaultMember, type VaultRole } from "@cap/core";
+import { ApiError, type ContactPreview, MemberKeyChanged, PinNotSaved, UncheckedMembers, type VaultInfo, type VaultMember, type VaultRole } from "@cap/core";
 import { busy, errorBox, explain, field, h, show } from "./dom.ts";
 import { client, items } from "./state.ts";
 import { load } from "./autolock.ts";
-import { guarded, refresh } from "./install.ts";
+import { guarded, refresh, upgradeKeysQuietly } from "./install.ts";
 import { header, matches, renderList } from "./screens.ts";
 import { at, go } from "./router.ts";
 import { navOn } from "./shell.ts";
 import { copy } from "./pwcheck.ts";
+import { qrSvg } from "./qr.ts";
+
+import { OLD_KEY_NOTICE, contactError } from "./contact.ts";
+
+/**
+ * 監査 T-60: runs a key rotation (removing a member or a service account). When some remaining
+ * member's key was never checked, asks once whether to go on without checking it; a key that
+ * changed since it was checked is never sent past (the error says so).
+ */
+export async function rotateChecked(run: (opts: { allowUnchecked?: boolean }) => Promise<void>): Promise<void> {
+  try {
+    await run({});
+  } catch (e) {
+    if (!(e instanceof UncheckedMembers)) throw e;
+    const who = e.members.map((m) => m.email || m.accountId).join(", ");
+    if (!confirm(`Nobody has checked the key of ${who} yet. The new vault key would be encrypted to the key the server lists for them now. Continue without checking?`)) throw e;
+    await run({ allowUnchecked: true });
+  }
+}
 
 export function vaultOf(id: string): VaultInfo {
   return client.vaults().find((v) => v.id === id) ?? { id, kind: "shared", role: "read" };
@@ -39,9 +58,71 @@ export async function renderSharing(notice = "", page: "you" | "vaults" | string
   const myCode = h("code", { class: "recovery", "data-testid": "my-contact-code" });
   const copyCode = h("button", { type: "button", class: "ghost" }, "Copy code");
   copyCode.addEventListener("click", () => void copy(myCode.textContent ?? "", copyCode));
+  const myQr = h("div", { class: "qr-box", hidden: true, "data-testid": "my-contact-qr" });
+  const showQr = h("button", { type: "button", class: "ghost", "aria-expanded": "false" }, "Show QR code");
+  showQr.addEventListener("click", () => {
+    const open = myQr.hidden;
+    myQr.replaceChildren(open && myCode.textContent ? qrSvg(myCode.textContent, 200, "QR code of your contact code") : "");
+    myQr.hidden = !open;
+    showQr.setAttribute("aria-expanded", String(open));
+    showQr.textContent = open ? "Hide QR code" : "Show QR code";
+  });
   const create = h("button", { type: "button", class: "primary" }, "Create a shared vault");
 
-  const memberRow = (v: VaultInfo, m: VaultMember, reload: () => Promise<void>) => {
+  // 監査 T-60: the listed key against the key an owner checked (the vault's roster)
+  const checkTag = (m: VaultMember, all: VaultMember[]) => {
+    if (m.check === "self") return null;
+    if (m.check === "changed") return h("span", { class: "tag leak", "data-testid": "member-check-changed" }, "⚠ Key changed since it was checked");
+    if (m.check === "unchecked") return h("span", { class: "tag", "data-testid": "member-check-unchecked" }, "Key not checked");
+    const when = new Date((m.checked_at ?? 0) * 1000).toLocaleDateString();
+    const who = all.find((x) => x.account_id === m.checked_by)?.email;
+    const text = m.checked_by === client.accountId ? `✔ Checked by you on ${when}` : who ? `✔ Checked by ${who} on ${when}` : `✔ Checked by a former member on ${when}`;
+    return h("span", { class: "tag ok", "data-testid": "member-check-checked" }, text);
+  };
+
+  /** Owner: compare a member's fingerprint again and pin the key shown (members from before the roster, or a key that changed). */
+  const recheck = (v: VaultInfo, m: VaultMember, reload: () => Promise<void>) => {
+    const open = h("button", { type: "button", class: m.check === "changed" ? "danger" : "ghost" }, "Compare fingerprint");
+    const box = h("div", { hidden: true, class: "confirm-fp", "data-testid": "recheck" });
+    open.addEventListener("click", () => {
+      const ok = h("input", { type: "checkbox", name: "recheck-ok" });
+      const save = h("button", { type: "button", class: "primary", disabled: true }, "Confirm key");
+      ok.addEventListener("change", () => (save.disabled = !ok.checked));
+      save.addEventListener("click", async () => {
+        err.set("");
+        const done = busy(save, "Saving…");
+        try {
+          await guarded(() => client.confirmVaultMember(v.id, m.account_id, m.public_key, m.public_key_v2));
+        } catch (e) {
+          done();
+          return err.set(explain(e));
+        }
+        await reload();
+      });
+      box.replaceChildren(
+        h(
+          "p",
+          {},
+          m.check === "changed"
+            ? `The server now lists another key for ${m.email} than the one that was checked. If they did not reset their account, someone may be trying to read this vault. Its fingerprint is:`
+            : `Nobody has checked ${m.email}'s key in this vault yet. Its fingerprint is:`,
+        ),
+        h("code", { class: "recovery", "data-testid": "recheck-fingerprint" }, m.fingerprint),
+        h(
+          "p",
+          { class: "muted" },
+          `Ask ${m.email} to read the fingerprint on their own Sharing screen — in person, by phone or by video, not by a message sent through this server. Confirm only if every digit matches.`,
+        ),
+        h("label", { class: "check" }, ok, h("span", {}, `${m.email} read me the same fingerprint`)),
+        h("div", { class: "row end" }, save),
+      );
+      box.hidden = false;
+      open.hidden = true;
+    });
+    return { open, box };
+  };
+
+  const memberRow = (v: VaultInfo, m: VaultMember, reload: () => Promise<void>, all: VaultMember[] = []) => {
     const me = m.account_id === client.accountId;
     const owner = v.role === "owner";
     const roleSel = h(
@@ -65,24 +146,31 @@ export async function renderSharing(notice = "", page: "you" | "vaults" | string
       err.set("");
       const done = busy(remove, "Re-encrypting…");
       try {
-        await guarded(() => client.removeVaultMember(v.id, m.account_id));
+        await guarded(() => rotateChecked((o) => client.removeVaultMember(v.id, m.account_id, o)));
       } catch (e) {
         done();
         err.set(explain(e));
+        // refused before anything was sent: keep the reason on screen
+        if (e instanceof MemberKeyChanged || e instanceof UncheckedMembers) return;
       }
       await reload();
     });
+    const rc = owner && !me && m.check !== "checked" ? recheck(v, m, reload) : null;
     return h(
       "li",
-      { class: "pk" },
+      { class: rc ? "pk wrap" : "pk", "data-member": m.account_id },
       h(
         "span",
         { class: "dev" },
         h("strong", {}, h("span", { translate: "no" }, m.email), me ? " (you)" : ""),
         h("span", { class: "tag" }, ROLE_LABEL[m.role]),
         h("span", { class: "sub fp" }, `Fingerprint ${m.fingerprint}`),
+        checkTag(m, all),
+        // #1763: no post-quantum key listed yet (an app from before it)
+        m.fingerprint_version === 1 && !me ? h("span", { class: "tag", "data-testid": "member-old-key", title: OLD_KEY_NOTICE }, "Old key") : null,
       ),
-      owner && !me ? h("span", { class: "row end" }, roleSel, remove) : owner ? h("span", { class: "row end" }, roleSel) : null,
+      owner && !me ? h("span", { class: "row end" }, rc ? rc.open : null, roleSel, remove) : owner ? h("span", { class: "row end" }, roleSel) : null,
+      rc ? rc.box : null,
     );
   };
 
@@ -102,13 +190,7 @@ export async function renderSharing(notice = "", page: "you" | "vaults" | string
       try {
         preview = (await guarded(() => client.previewContact(checked))) ?? null;
       } catch (e) {
-        return err.set(
-          e instanceof ApiError && e.status === 404
-            ? "No account matches this contact code. Ask them to copy it again."
-            : e instanceof Error && /contact code/.test(e.message)
-              ? "That is not a valid contact code."
-              : explain(e),
-        );
+        return err.set(contactError(e, (x) => (x instanceof Error && /contact code/.test(x.message) ? "That is not a valid contact code." : explain(x))));
       }
       if (!preview) return;
       const p = preview;
@@ -119,16 +201,21 @@ export async function renderSharing(notice = "", page: "you" | "vaults" | string
         err.set("");
         const done = busy(add, "Adding…");
         try {
-          await guarded(() => client.addVaultMember(v.id, checked, role.value as VaultRole));
+          await guarded(() => client.addVaultMember(v.id, checked, role.value as VaultRole, { how: "code+voice" }));
           code.value = "";
           confirmBox.hidden = true;
         } catch (e) {
           done();
-          return err.set(e instanceof ApiError && e.status === 409 ? `${p.email} is already a member.` : explain(e));
+          if (e instanceof PinNotSaved) {
+            await reload();
+            return err.set(`${p.email} was added, but the checked key could not be saved. Use "Compare fingerprint" in the member list to try again.`);
+          }
+          return err.set(e instanceof ApiError && e.status === 409 && e.body.code !== "v1_off" ? `${p.email} is already a member.` : contactError(e, explain));
         }
         await reload();
       });
       confirmBox.replaceChildren(
+        p.version === 1 ? h("p", { class: "notice", "data-testid": "old-key-notice" }, OLD_KEY_NOTICE) : "",
         h("p", {}, "This code belongs to ", h("strong", {}, p.email), ". Its key fingerprint is:"),
         h("code", { class: "recovery", "data-testid": "member-fingerprint" }, p.fingerprint),
         h(
@@ -147,6 +234,9 @@ export async function renderSharing(notice = "", page: "you" | "vaults" | string
   const vaultCard = (v: VaultInfo): HTMLElement => {
     const box = h("div", { class: "section", "data-testid": `vault-${v.id}` });
     const list = h("ul", { class: "items", "data-testid": "members" });
+    const warn = h("div", { "data-testid": "roster-notice" });
+    // #1811 (PQ_SHARING.md §3.5 phase 2): members with a checked post-quantum key that still hold a v1 seal
+    const upgrade = h("div", { "data-testid": "vault-upgrade", hidden: true });
     const count = [...items.values()].filter((it) => it.vault_id === v.id).length;
     const reload = async () => {
       await guarded(refresh);
@@ -156,7 +246,48 @@ export async function renderSharing(notice = "", page: "you" | "vaults" | string
       try {
         const ms = await guarded(() => client.vaultMembers(v.id));
         if (!ms) return;
-        list.replaceChildren(...ms.map((m) => memberRow(v, m, reload)));
+        list.replaceChildren(...ms.map((m) => memberRow(v, m, reload, ms)));
+        const changed = ms.filter((m) => m.check === "changed");
+        const unchecked = ms.filter((m) => m.check === "unchecked");
+        warn.replaceChildren(
+          changed.length
+            ? h(
+                "p",
+                { class: "error", role: "alert" },
+                `⚠ The key of ${changed.map((m) => m.email).join(", ")} changed since it was checked. Do not remove members or add secrets until the fingerprint was compared again.`,
+              )
+            : "",
+          v.role === "owner" && unchecked.length
+            ? h("p", { class: "notice" }, "Compare each member's fingerprint once more and confirm it. From then on every member's device notices if the server ever changes their key.")
+            : "",
+        );
+        if (v.role === "owner" && !changed.length && (await guarded(() => client.vaultUpgradePending(v.id)))) {
+          const go2 = h("button", { type: "button", class: "primary" }, "Re-protect with the new keys");
+          go2.addEventListener("click", async () => {
+            err.set("");
+            const done = busy(go2, "Re-encrypting…");
+            try {
+              await guarded(() =>
+                rotateChecked(async (o) => {
+                  await client.upgradeVault(v.id, o);
+                }),
+              );
+            } catch (e) {
+              done();
+              return err.set(explain(e));
+            }
+            await reload();
+          });
+          upgrade.replaceChildren(
+            h(
+              "p",
+              { class: "notice" },
+              "Some members now have a post-quantum key. Re-protect this vault: a new vault key is made and sealed to those keys, so what is written from now on stays safe even from a future quantum computer. Items written before stay under the old key.",
+            ),
+            h("div", { class: "row end" }, go2),
+          );
+          upgrade.hidden = false;
+        }
       } catch (e) {
         err.set(explain(e));
       }
@@ -165,6 +296,8 @@ export async function renderSharing(notice = "", page: "you" | "vaults" | string
     box.append(
       h("p", { class: "muted" }, `You: ${ROLE_LABEL[v.role]} · ${count} item${count === 1 ? "" : "s"}`),
       h("h2", {}, "Members"),
+      warn,
+      upgrade,
       list,
       v.role === "owner" ? addForm(v, reload) : "",
     );
@@ -236,7 +369,8 @@ export async function renderSharing(notice = "", page: "you" | "vaults" | string
             myFp,
             h("h2", {}, "Your contact code"),
             myCode,
-            h("div", { class: "row end" }, copyCode),
+            h("div", { class: "row end" }, showQr, copyCode),
+            myQr,
             err,
           )
         : h("div", {},
@@ -256,6 +390,8 @@ export async function renderSharing(notice = "", page: "you" | "vaults" | string
   const loading = busy(create, "Loading…");
   try {
     await guarded(() => client.reloadVaults());
+    // #1811: this account's own post-quantum key into the rosters (also done after unlock)
+    await upgradeKeysQuietly();
     await guarded(refresh);
     myFp.textContent = (await client.myFingerprint()) ?? "";
     myCode.textContent = (await client.myContactCode()) ?? "";

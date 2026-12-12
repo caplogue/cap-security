@@ -15,18 +15,48 @@ export async function hmacSha256(key: Uint8Array, data: Uint8Array): Promise<Byt
 /** SHA-256(AK ∥ pepper) as hex. */
 export const authHash = (ak: Uint8Array, pepper: Uint8Array) => sha256Hex(concat(ak, pepper));
 
+/** The peppers of a server (src/config.ts): version → value, and the newest version. */
+export interface Peppers {
+  peppers: ReadonlyMap<number, Uint8Array>;
+  pepperVer: number;
+}
+
+/** auth_hash of a key (AK or RAK) with the newest pepper: what is stored, with pepper_ver = cfg.pepperVer. */
+export const currentAuthHash = (cfg: Peppers, key: Uint8Array) => authHash(key, cfg.peppers.get(cfg.pepperVer)!);
+
+/**
+ * Whether a key matches a stored hash made with pepper version `ver`. A hash is computed on every path
+ * (unknown email, a version this server no longer has) so the time taken does not tell them apart;
+ * a version the server does not have never matches.
+ */
+export async function matchesAuth(cfg: Peppers, key: Uint8Array, stored: string | null | undefined, ver: number | null | undefined): Promise<boolean> {
+  const pepper = cfg.peppers.get(ver ?? 1);
+  const given = await authHash(key, pepper ?? cfg.peppers.get(cfg.pepperVer)!);
+  return constantTimeEqual(given, stored ?? "0".repeat(64)) && !!pepper && !!stored;
+}
+
 /** Constant-time comparison of two equal-length hex strings. */
 export function constantTimeEqual(a: string, b: string): boolean {
   const x = utf8(a);
   const y = utf8(b);
   if (x.length !== y.length) return false;
-  return crypto.subtle.timingSafeEqual(x, y);
+  const subtle = crypto.subtle as SubtleCrypto & { timingSafeEqual?: (a: Uint8Array, b: Uint8Array) => boolean };
+  if (typeof subtle.timingSafeEqual === "function") return subtle.timingSafeEqual(x, y);
+  // Outside Workers (plain Node unit tests): the same constant-time check by hand, no early exit.
+  let diff = 0;
+  for (let i = 0; i < x.length; i++) diff |= x[i]! ^ y[i]!;
+  return diff === 0;
 }
 
 export function normEmail(v: unknown): string | null {
   if (typeof v !== "string") return null;
   const e = v.trim().toLowerCase();
-  return e.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) ? e : null;
+  // Same rule as /^[^\s@]+@[^\s@]+\.[^\s@]+$/ without the overlapping quantifiers (ASVS V1.3.12, ReDoS):
+  // one @ with something before it, no white space, and a dot in the domain that is neither first nor last.
+  if (e.length > 254 || /\s/.test(e)) return null;
+  const at = e.indexOf("@");
+  if (at < 1 || e.indexOf("@", at + 1) >= 0) return null;
+  return e.slice(at + 2, -1).includes(".") ? e : null;
 }
 
 /** base64url string that decodes to exactly `n` bytes. */

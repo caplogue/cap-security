@@ -1,7 +1,7 @@
 # The iOS app's Xcode project, generated with XcodeGen (https://github.com/yonaskolb/XcodeGen):
 #
 #   npm run build -w @cap/web
-#   CAP_VAULT_ORIGIN=https://vault.example.com node apps/ios/scripts/copy-web.mjs
+#   CAP_VAULT_ORIGIN=https://vault.example.com CAP_VAULT_PINS=@pins.txt node apps/ios/scripts/copy-web.mjs
 #   cd apps/ios && xcodegen && open CAPSecurity.xcodeproj
 #
 # Before a signed build, set your own values below (or on the xcodebuild command line):
@@ -11,13 +11,15 @@ name: CAPSecurity
 options:
   bundleIdPrefix: com.example
   deploymentTarget:
-    iOS: "17.0"
+    iOS: "18.0" # MASVS-CODE-1 (#1518): only iOS versions Apple still patches (仮決め; ?ask)
   createIntermediateGroups: true
 packages:
   CapBundle:
     path: .
 settings:
   base:
+    # the app's bundle id: the app, the AutoFill extension (+ .AutoFill) and their shared keychain group (#1770)
+    CAP_APP_BUNDLE_ID: com.example.capsecurity
     MARKETING_VERSION: "0.40.0"
     CURRENT_PROJECT_VERSION: "40"
     SWIFT_VERSION: "5.0"
@@ -27,25 +29,71 @@ targets:
     platform: iOS
     sources:
       - path: App/Sources
+      # the device key bridge, compiled into the app and the AutoFill extension (#1770)
+      - path: Shared
       - path: App/Assets.xcassets
+      # en / ja / ru / fa strings for the native screens and the Face ID prompt (the vault itself is the 4-language web bundle)
+      - path: App/Localization
       - path: App/web
         type: folder
         buildPhase: resources
     dependencies:
       - package: CapBundle
+      # the Password AutoFill extension, embedded in the app's PlugIns (audit T-38)
+      - target: CAPSecurityAutoFill
     entitlements:
       path: App/App.entitlements
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.example.capsecurity
+        PRODUCT_BUNDLE_IDENTIFIER: $(CAP_APP_BUNDLE_ID)
         PRODUCT_NAME: CAPSecurity
         # the hand-written App/Info.plist as it is. (An `info:` block makes XcodeGen write that file
         # anew from its own defaults, which dropped UILaunchScreen: iOS then ran the app letterboxed
         # at 320x480, scaled up with wide bands above and below the vault.)
-        INFOPLIST_FILE: App/Info.plist
+        # App/Info.plist plus NSPinnedDomains for the server (MASVS-NETWORK-2), written by
+        # scripts/copy-web.mjs from CAP_VAULT_PINS. Edit App/Info.plist, then run copy-web again.
+        INFOPLIST_FILE: Generated/App-Info.plist
         CAP_VAULT_HOST: vault.example.com
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
         CODE_SIGN_STYLE: Automatic
         ENABLE_USER_SCRIPT_SANDBOXING: YES
+      configs:
+        # MASVS-NETWORK-1: only a Debug build may talk plain http to a server on this computer
+        # (NSAllowsLocalNetworking, for `copy-web.mjs --test`). App/Info-Debug.plist is
+        # App/Info.plist plus that one ATS key; change both together.
+        Debug:
+          INFOPLIST_FILE: App/Info-Debug.plist
+  # Password AutoFill (audit T-38): opens the checked vault page inside the extension, the person
+  # unlocks it and picks one login; only that one is handed to iOS. No App Group, nothing shared.
+  # Its bundle id is the app's id with .AutoFill (both follow CAP_APP_BUNDLE_ID).
+  CAPSecurityAutoFill:
+    type: app-extension
+    platform: iOS
+    sources:
+      # AutoFill/Info.plist is the source of Generated/AutoFill-Info.plist (INFOPLIST_FILE), not a resource:
+      # copied as one it collides with the processed Info.plist ("Multiple commands produce", #1720)
+      - path: AutoFill
+        excludes:
+          - Info.plist
+      - path: Shared
+      - path: App/web
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - package: CapBundle
+      - sdk: AuthenticationServices.framework
+    entitlements:
+      path: AutoFill/AutoFill.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(CAP_APP_BUNDLE_ID).AutoFill
+        PRODUCT_NAME: CAPSecurityAutoFill
+        # AutoFill/Info.plist plus NSPinnedDomains, written by scripts/copy-web.mjs (MASVS-NETWORK-2)
+        INFOPLIST_FILE: Generated/AutoFill-Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
+        APPLICATION_EXTENSION_API_ONLY: YES

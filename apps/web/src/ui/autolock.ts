@@ -8,6 +8,8 @@ import { keepOfflineCopy, renderOffline } from "./offline.ts";
 import { renderAuth, renderLocked } from "./screens.ts";
 import { replaceAt } from "./router.ts";
 import { forgetKept, keepSession, touchKept } from "./keepopen.ts";
+import { forgetDraft } from "./draft.ts";
+import { keyPullOff } from "./keypull.ts";
 
 export let lockTimer: ReturnType<typeof setTimeout> | undefined;
 let lastReset = 0;
@@ -36,7 +38,9 @@ for (const ev of ["pointerdown", "keydown", "touchstart"]) {
 
 export function lockVault(reason = "") {
   disarmAutoLock();
+  keyPullOff();
   void forgetKept();
+  forgetDraft();
   const wasOffline = client.isOffline;
   client.lock();
   syncRollbackBand();
@@ -53,7 +57,9 @@ export function lockVault(reason = "") {
 
 export async function signOut() {
   disarmAutoLock();
+  keyPullOff();
   void forgetKept();
+  forgetDraft();
   try {
     await client.logout();
   } catch {

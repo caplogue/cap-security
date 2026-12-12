@@ -9,8 +9,9 @@
 import { type Context, type Hono } from "hono";
 import { newId } from "@cap/core/encoding";
 import { type Env, POLICY } from "../config.ts";
-import { type App, audit, idParam, json, overLimit, requireAdmin, requireSession } from "../http.ts";
+import { type App, audit, idParam, json, overLimit, requireAdmin, requireSession, tooFast } from "../http.ts";
 import { sendNotice } from "../emailcheck.ts";
+import { out } from "../outbound.ts";
 
 type Ticket = { id: string; subject: string; status: string; created_at: number; updated_at: number };
 type Msg = { id: string; author: string; body: string; created_at: number };
@@ -35,7 +36,7 @@ async function notifyOperator(env: Env, what: string, ticketId: string): Promise
   const headers: Record<string, string> = { "content-type": "application/json", "user-agent": "Mozilla/5.0 (compatible; CAP SECURITY support)" };
   if (env.SUPPORT_NOTIFY_KEY) headers["x-api-key"] = env.SUPPORT_NOTIFY_KEY;
   try {
-    await fetch(url, {
+    await out("notify")(url, {
       method: "POST",
       headers,
       body: JSON.stringify({ source: "CAP SECURITY support", content: `${what}: request ${ticketId}`, ticket: ticketId }),
@@ -73,6 +74,7 @@ export function supportRoutes(app: Hono<App>) {
     const subject = cleanText(b?.subject, POLICY.supportSubjectMax, false);
     const body = cleanText(b?.body, POLICY.supportBodyMax, true);
     if (!subject || !body) return c.json({ error: `subject (1-${POLICY.supportSubjectMax}) and body (1-${POLICY.supportBodyMax} characters) required` }, 400);
+    if (await tooFast(c, "support", s.accountId)) return c.json({ error: "too fast" }, 429);
     if (await overLimit(c, `support:${s.accountId}`, POLICY.supportMaxPerWindow)) return c.json({ error: "too many requests" }, 429);
     const open = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM support_ticket WHERE account_id = ? AND status <> 'closed'")
       .bind(s.accountId)
@@ -116,6 +118,7 @@ export function supportRoutes(app: Hono<App>) {
     if (!t) return c.json({ error: "not found" }, 404);
     const body = cleanText((await json(c))?.body, POLICY.supportBodyMax, true);
     if (!body) return c.json({ error: `body (1-${POLICY.supportBodyMax} characters) required` }, 400);
+    if (await tooFast(c, "support", s.accountId)) return c.json({ error: "too fast" }, 429);
     if (await overLimit(c, `support:${s.accountId}`, POLICY.supportMaxPerWindow)) return c.json({ error: "too many requests" }, 429);
     const n = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM support_msg WHERE ticket_id = ?").bind(t.id).first<{ n: number }>();
     if ((n?.n ?? 0) >= POLICY.supportMaxMessages) return c.json({ error: "this request is too long: open a new one" }, 409);
@@ -149,7 +152,7 @@ export function supportRoutes(app: Hono<App>) {
 
   // ---- the operator ----
 
-  app.get("/api/admin/support", requireAdmin, async (c) => {
+  app.get("/api/admin/support", requireAdmin("support"), async (c) => {
     const st = c.req.query("status") ?? "open";
     if (!["open", "answered", "closed", "all"].includes(st)) return c.json({ error: "status must be open, answered, closed or all" }, 400);
     const { results } = await c.env.DB.prepare(
@@ -162,7 +165,7 @@ export function supportRoutes(app: Hono<App>) {
     return c.json({ tickets: results });
   });
 
-  app.get("/api/admin/support/:id", requireAdmin, async (c) => {
+  app.get("/api/admin/support/:id", requireAdmin("support"), async (c) => {
     const id = idParam(c);
     const t = id
       ? await c.env.DB.prepare(
@@ -176,7 +179,7 @@ export function supportRoutes(app: Hono<App>) {
   });
 
   // The operator's answer. {"body": "...", "close": true} answers and closes in one go.
-  app.post("/api/admin/support/:id", requireAdmin, async (c) => {
+  app.post("/api/admin/support/:id", requireAdmin("support"), async (c) => {
     const id = idParam(c);
     const t = id
       ? await c.env.DB.prepare("SELECT t.id, t.account_id, a.email FROM support_ticket t JOIN account a ON a.id = t.account_id WHERE t.id = ?")

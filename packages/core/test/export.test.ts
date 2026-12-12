@@ -41,6 +41,19 @@ describe("export", () => {
     expect(lines.at(-2)).toBe(",,login,No password,,,,,,,");
   });
 
+  it("CSV for a spreadsheet prefixes ' to values that would start a formula", async () => {
+    const risky: ExportItem[] = [{ body: { title: "=SUM(1)", username: "+1", password: "-x", notes: "@a", url: "\tz", totp: "\rq" } }];
+    const safe = exportCsv(risky, { spreadsheetSafe: true });
+    expect(safe.split("\r\n")[1]).toBe(`,,login,'=SUM(1),'@a,,,'\tz,'+1,'-x,"'\rq"`);
+    expect((await buildExport(risky, "csv", undefined, { spreadsheetSafe: true })).text).toBe(safe);
+  });
+
+  it("CSV leaves values unchanged when spreadsheetSafe is off", () => {
+    const risky: ExportItem[] = [{ body: { title: "=SUM(1)", password: "-x" } }];
+    expect(exportCsv(risky).split("\r\n")[1]).toBe(",,login,=SUM(1),,,,,,-x,");
+    expect(exportCsv(risky, { spreadsheetSafe: false })).toBe(exportCsv(risky));
+  });
+
   it("buildExport names the file by format", async () => {
     expect((await buildExport(items, "csv")).filename).toMatch(/^cap-export-\d{4}-\d{2}-\d{2}\.csv$/);
     expect((await buildExport(items, "json")).mime).toBe("application/json");

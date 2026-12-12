@@ -1,4 +1,4 @@
-// Screenshots of guarded open sign-up (v0.28): Turnstile on the form, the unconfirmed banner, the confirm page.
+// Screenshots of guarded open sign-up (v0.28): Turnstile on the form, sign-in refused until confirmed (#1547), the confirm page.
 // Uses Cloudflare's published always-pass test keys (needs the network).
 //   node apps/web/test/signup-shots.mjs DIR [ja]
 import { execFileSync, spawn } from "node:child_process";
@@ -35,7 +35,7 @@ execFileSync(process.execPath, [wrangler, "d1", "migrations", "apply", "DB", "--
 const port = 22000 + Math.floor(Math.random() * 2000);
 const base = `http://localhost:${port}`;
 const child = spawn(process.execPath, [wrangler, "dev", "--local", "--port", String(port), "--ip", "127.0.0.1", "--persist-to", persist,
-  ...["EMAIL_VERIFY", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY", "ONION_ORIGIN"].flatMap((k) => ["--var", `${k}:`]), "--var", `PEPPER:${randomBytes(32).toString("hex")}`, "--var", "SIGNUP:open", "--var", "ALIAS_DOMAIN:relay.example.com",
+  ...["EMAIL_VERIFY", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY", "TURNSTILE_ORIGIN", "ONION_ORIGIN"].flatMap((k) => ["--var", `${k}:`]), "--var", `PEPPER:${randomBytes(32).toString("hex")}`, "--var", "SIGNUP:open", "--var", "ALIAS_DOMAIN:relay.example.com",
   "--var", "ALIAS_SENDER:relay@mail.example.test", "--var", `RELAY_API_BASE:${relayBase}`, "--var", `PUBLIC_ORIGIN:${base}`, "--var", "EMAIL_VERIFY:1",
   "--var", "TURNSTILE_SITE_KEY:1x00000000000000000000AA", "--var", "TURNSTILE_SECRET:1x0000000000000000000000000000000AA",
   "--show-interactive-dev-session=false"], { cwd: serverDir, env, stdio: ["ignore", "pipe", "pipe"] });
@@ -70,21 +70,35 @@ try {
     await page.screenshot({ path: join(shots, `${tag}-${lang}-signup-check.png`), fullPage: true });
     await page.locator("form button[type=submit]").first().click();
     await page.getByTestId("recovery-code").waitFor({ timeout: 60_000 });
-    await page.locator("input[type=checkbox]").first().check();
-    await page.locator("button.primary, button[type=submit]").last().click();
-    const banner = page.getByTestId("email-unverified");
-    await banner.waitFor({ timeout: 30_000 });
-    ok(true, `${tag}: signed up through the check, banner shown`);
-    await page.screenshot({ path: join(shots, `${tag}-${lang}-unverified.png`), fullPage: true });
+    // Continue shows once the recovery code is saved
+    await Promise.all([page.waitForEvent("download"), page.getByTestId("recovery-download").click()]);
+    // with a device key, also tick that the kit is kept
+    if (await page.getByTestId("kit-kept").isVisible()) await page.locator("input[name=kit-kept]").check();
+    await page.getByRole("button", { name: lang === "ja" ? "続ける" : "Continue" }).click();
+    // 監査 T-08 (#1547): no sign-in until the address is confirmed; the sign-in screen says so after a 401
+    await page.getByTestId("signin-resend").waitFor({ timeout: 30_000 });
+    await page.locator("input[type=password]").first().fill(master);
+    await page.locator("form button[type=submit]").first().click();
+    const hint = page.getByTestId("signin-unconfirmed");
+    await hint.waitFor({ state: "visible", timeout: 60_000 });
+    ok(true, `${tag}: an unconfirmed account cannot sign in; the hint shows`);
+    await page.getByTestId("signin-resend").click();
+    await page.getByTestId("signin-resend-status").filter({ hasText: /./ }).waitFor({ timeout: 30_000 });
+    ok(true, `${tag}: a new link asked for from the sign-in screen`);
+    await page.screenshot({ path: join(shots, `${tag}-${lang}-unconfirmed-signin.png`), fullPage: true });
     const link = /(http\S+verify-email\?t=\S+)/.exec(mails.filter((m) => m.body.to === email).at(-1).body.text)[1];
     const v = await page.context().newPage();
     await v.goto(link);
     await v.screenshot({ path: join(shots, `${tag}-email-verify.png`) });
     await v.locator("button[type=submit]").click();
     await v.getByText("Confirmed").first().waitFor();
-    await banner.locator("button").nth(1).click();
-    await banner.waitFor({ state: "detached", timeout: 15_000 });
-    ok(true, `${tag}: confirmed, banner gone`);
+    await v.close();
+    await page.locator("input[type=password]").first().fill(master);
+    await page.locator("form button[type=submit]").first().click();
+    await page.getByTestId("signin-unconfirmed").waitFor({ state: "hidden", timeout: 60_000 }).catch(() => {});
+    await page.locator("input[type=password]").first().waitFor({ state: "detached", timeout: 60_000 });
+    ok((await page.getByTestId("email-unverified").count()) === 0, `${tag}: confirmed, signed in, no banner`);
+    await page.screenshot({ path: join(shots, `${tag}-${lang}-confirmed.png`), fullPage: true });
     ok(errors.length === 0, `${tag}: no page errors ${errors.join(" ")}`);
   }
 } finally {

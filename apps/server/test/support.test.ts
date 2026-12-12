@@ -80,7 +80,8 @@ describe("support desk", () => {
     expect(after.messages.map((m) => m.author)).toEqual(["user", "staff"]);
     expect((await c.supportList()).find((x) => x.id === t.id)?.status).toBe("answered");
 
-    // a follow-up reopens it; closing ends it
+    // a follow-up reopens it (a person takes more than a second: POLICY.humanGapMs); closing ends it
+    await new Promise((r) => setTimeout(r, 1100));
     await c.supportReply(t.id, "That worked, thanks");
     expect((await c.supportGet(t.id)).ticket.status).toBe("open");
     await c.supportClose(t.id);
@@ -88,6 +89,14 @@ describe("support desk", () => {
     expect(((await (await admin("GET", "/api/admin/support?status=closed")).json()) as { tickets: { id: string }[] }).tickets.some((x) => x.id === t.id)).toBe(
       true,
     );
+  });
+
+  it("a second send within a second is refused as too fast (ASVS V2.4.2)", async () => {
+    const { c } = await account("fast");
+    const t = await c.supportOpen("First", "one");
+    expect(await status(c.supportReply(t.id, "two, at once"))).toBe(429);
+    await new Promise((r) => setTimeout(r, 1100));
+    expect(await status(c.supportReply(t.id, "three, a moment later"))).toBe(200);
   });
 
   it("nobody else can read, answer or close a request", async () => {
@@ -111,7 +120,13 @@ describe("support desk", () => {
     expect(await status(c.supportOpen("subject", " \u0000 "))).toBe(400);
     expect(await status(c.supportOpen("x".repeat(121), "body"))).toBe(400);
     expect(await status(c.supportOpen("subject", "x".repeat(4001)))).toBe(400);
-    for (let i = 0; i < 5; i++) await c.supportOpen(`open ${i}`, "body");
+    // a person's pace (POLICY.humanGapMs), so the 429 below is the open-request limit, not the speed check
+    const pause = () => new Promise((r) => setTimeout(r, 1100));
+    for (let i = 0; i < 5; i++) {
+      await pause();
+      await c.supportOpen(`open ${i}`, "body");
+    }
+    await pause();
     expect(await status(c.supportOpen("one too many", "body"))).toBe(429);
     expect((await admin("GET", "/api/admin/support?status=nope")).status).toBe(400);
   });

@@ -4,3 +4,4 @@ app/build/
 local.properties
 app/src/main/assets/
 release/
+app/src/release/res/xml/network.xml

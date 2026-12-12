@@ -40,7 +40,7 @@ const port = 22000 + Math.floor(Math.random() * 2000);
 const child = spawn(
   process.execPath,
   [wrangler, "dev", "--local", "--port", String(port), "--ip", "127.0.0.1", "--persist-to", persist,
-    ...["EMAIL_VERIFY", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY", "ONION_ORIGIN"].flatMap((k) => ["--var", `${k}:`]), "--var", `PEPPER:${randomBytes(32).toString("hex")}`, "--var", "SIGNUP:open", "--var", `PUBLIC_ORIGIN:http://localhost:${port}`,
+    ...["EMAIL_VERIFY", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY", "TURNSTILE_ORIGIN", "ONION_ORIGIN"].flatMap((k) => ["--var", `${k}:`]), "--var", `PEPPER:${randomBytes(32).toString("hex")}`, "--var", "SIGNUP:open", "--var", `PUBLIC_ORIGIN:http://localhost:${port}`,
     "--show-interactive-dev-session=false"],
   { cwd: serverDir, env, stdio: ["ignore", "pipe", "pipe"] },
 );
@@ -130,11 +130,13 @@ ${out}`);
 
   // ---------- register, add an item ----------
   const email = `desk-${Date.now()}@example.test`;
-  const master = "desktop app master password 2026";
+  const master = "desktop app walnut ferry harbor 2026"; // no context words alone (#1467 refuses "<app> app master password")
   await page.getByRole("button", { name: "Create an account" }).click();
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Master password", { exact: true }).fill(master);
   await page.getByLabel("Repeat master password").fill(master);
+  // audit T-12: a new vault gets a device key by default; this flow uses the password alone
+  await page.locator('input[name="register-device-key"]').setChecked(false, { timeout: 3000 }).catch(() => {});
   await page.getByRole("button", { name: "Create account" }).click();
   await page.getByTestId("recovery-code").waitFor({ timeout: 60_000 });
   await page.getByTestId("recovery-download").click();
@@ -146,11 +148,16 @@ ${out}`);
   await page.getByRole("button", { name: "Save" }).click();
   await page.getByTestId("items").getByText("Desktop Bank").waitFor();
   ok(true, "register and save an item through the server");
-  const fill = await page.evaluate(() => {
+  // the side menu stays (#1434): the list runs from the menu's right edge (0 when the menu is folded away)
+  // to the window's right edge (clientWidth: inside the page's scroll bar)
+  const fillOf = () => page.evaluate(() => {
     const r = document.querySelector(".card.wide")?.getBoundingClientRect();
-    return r ? { left: r.left, right: innerWidth - r.right } : null;
+    const s = document.querySelector(".side")?.getBoundingClientRect();
+    const side = s && s.right > 1 ? s.right : 0;
+    return r ? { left: Math.round(r.left - side), right: Math.round(document.documentElement.clientWidth - r.right), side: Math.round(side) } : null;
   });
-  ok(fill !== null && fill.left < 2 && fill.right < 2, `the item list fills the window edge to edge (${JSON.stringify(fill)})`);
+  const fill = await fillOf();
+  ok(fill !== null && Math.abs(fill.left) < 2 && fill.right < 2 && fill.side > 0, `the item list fills the window from the side menu to the edge (${JSON.stringify(fill)})`);
   if (shots) {
     await page.screenshot({ path: join(shots, "desktop-pc.png") });
     await page.locator("footer.lang select").selectOption("ja");
@@ -158,6 +165,8 @@ ${out}`);
     await page.screenshot({ path: join(shots, "desktop-pc-ja.png") });
     send("size 390 760");
     await new Promise((r) => setTimeout(r, 400));
+    const narrow = await fillOf();
+    ok(narrow !== null && narrow.side === 0 && Math.abs(narrow.left) < 2 && narrow.right < 2, `a narrow window folds the menu away and the list fills it (${JSON.stringify(narrow)})`);
     await page.screenshot({ path: join(shots, "desktop-narrow-ja.png") });
     await page.locator("footer.lang select").selectOption("en");
     await page.getByRole("button", { name: "New item" }).waitFor();
@@ -199,7 +208,7 @@ ${out}`);
   // the test never brings up the computer's real Windows Security window.
   const cdp = await ctx.newCDPSession(page);
   await cdp.send("WebAuthn.enable", { enableUI: false });
-  await cdp.send("WebAuthn.addVirtualAuthenticator", {
+  const { authenticatorId: helloId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
     options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, hasPrf: true, automaticPresenceSimulation: true },
   });
   ok(await page.evaluate(() => PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()), "the app can use the computer's own authenticator (Windows Hello)");
@@ -208,6 +217,8 @@ ${out}`);
   const fold = page.locator("aside.side details.fold").filter({ has: page.locator("summary .lb", { hasText: /^Security$/ }) });
   if (!(await fold.evaluate((d) => d.open))) await fold.locator("summary").click();
   await fold.getByRole("link", { name: "Passkeys", exact: true }).click();
+  // adding a passkey asks for the master password again (audit T-04), as in apps/web/test/e2e.mjs
+  await page.locator('input[name="passkey-master"]').fill(master);
   await page.getByRole("button", { name: "Add a passkey" }).click();
   await page.getByTestId("passkeys").getByText("Passkey added").waitFor({ timeout: 30_000 });
   ok(true, "a passkey with PRF is added from inside the app");
@@ -223,6 +234,68 @@ ${out}`);
   await helloBtn.click();
   await page.getByTestId("items").getByText("Desktop Bank").waitFor({ timeout: 30_000 });
   ok(true, "after the lock, the passkey (Windows Hello) opens the vault without the master password");
+
+  // ---------- #1658: pulling the YubiKey out locks the vault ----------
+  // the test feeds the USB device list through the control file ("usb 1050" = a Yubico key is plugged in)
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  send("usb 1050");
+  await pause(300);
+  ok((await report()).keyArmed === false, "opened with Windows Hello, the key watch is not armed");
+  send("usb none");
+  await pause(2500);
+  ok(await page.getByTestId("items").getByText("Desktop Bank").isVisible(), "opened with Windows Hello, pulling a key out does not lock the vault");
+  const toPasskeys = async () => {
+    if (await page.locator("#navtg").isVisible()) await page.locator("#navtg").click();
+    const f = page.locator("aside.side details.fold").filter({ has: page.locator("summary .lb", { hasText: /^Security$/ }) });
+    if (!(await f.evaluate((d) => d.open))) await f.locator("summary").click();
+    await f.getByRole("link", { name: "Passkeys", exact: true }).click();
+  };
+  const toItems = async () => {
+    if (await page.locator("#navtg").isVisible()) await page.locator("#navtg").click();
+    await page.locator("aside.side").getByRole("link", { name: "Items", exact: true }).click();
+    await page.getByTestId("items").getByText("Desktop Bank").waitFor();
+  };
+  await toPasskeys();
+  const pullBox = page.locator('input[name="key-pull-lock"]');
+  await pullBox.waitFor({ timeout: 10_000 });
+  ok(await pullBox.isChecked(), "the Passkeys page has the switch \"Lock the vault when the security key is pulled out\", on by default (desktop app)");
+  if (shots) await page.getByTestId("key-pull").screenshot({ path: join(shots, "desktop-key-pull.png") }).catch(() => {});
+  // a USB security key with PRF stands in for the YubiKey (the passkey answers as "cross-platform")
+  await cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: helloId });
+  await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: { protocol: "ctap2", transport: "usb", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, hasPrf: true, automaticPresenceSimulation: true },
+  });
+  send("usb 046d 1050");
+  await page.locator('input[name="passkey-master"]').fill(master);
+  await page.getByRole("button", { name: "Add a security key (YubiKey)" }).click();
+  await page.getByTestId("unlock-keys").getByText("Security key added").waitFor({ timeout: 30_000 });
+  await toItems();
+  send("lock");
+  await helloBtn.waitFor({ timeout: 20_000 });
+  await helloBtn.click();
+  await page.getByTestId("items").getByText("Desktop Bank").waitFor({ timeout: 30_000 });
+  await pause(300);
+  ok((await report()).keyArmed === true, "opened with the security key, the app watches the USB key");
+  send("usb 046d");
+  await page.getByLabel("Master password", { exact: true }).waitFor({ timeout: 20_000 });
+  ok(!(await page.getByText("Desktop Bank").count()) && /lock security key removed/.test(out), "pulling the key out (a fake detach) locks the vault: the window is reloaded");
+  ok((await report()).keyArmed === false, "and the watch is off again until the next key unlock");
+  // with the switch off, a key unlock does not arm it
+  send("usb 1050");
+  await helloBtn.click();
+  await page.getByTestId("items").getByText("Desktop Bank").waitFor({ timeout: 30_000 });
+  await toPasskeys();
+  await pullBox.setChecked(false);
+  await pause(300);
+  ok((await report()).keyArmed === false, "turning the switch off stops the watch");
+  await toItems();
+  send("lock");
+  await helloBtn.waitFor({ timeout: 20_000 });
+  await helloBtn.click();
+  await page.getByTestId("items").getByText("Desktop Bank").waitFor({ timeout: 30_000 });
+  send("usb none");
+  await pause(2500);
+  ok(await page.getByTestId("items").getByText("Desktop Bank").isVisible() && (await report()).keyArmed === false, "with the switch off, pulling the key out leaves the vault open");
 
   // ---------- tray, start at sign-in, shortcut (v0.35) ----------
   let r = await report();

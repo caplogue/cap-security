@@ -20,6 +20,25 @@ const callbackUrl = (c: C) => new URL("/api/sso/callback", c.get("cfg").publicOr
 const back = (c: C, frag: string) => c.redirect(`/#${frag}`, 302);
 
 /**
+ * ASVS V10.1.2・V10.2.1 (#1479): the state is bound to the browser that started the flow. /api/sso/start puts
+ * the state's hash in a cookie (HttpOnly, SameSite=Lax so the provider's redirect back carries it, 10 minutes,
+ * path /api/sso/); /api/sso/callback refuses a state that is not the one in the cookie, so a callback URL made
+ * in someone else's browser (login CSRF) does not sign this browser in. Over https the cookie is __Host- and
+ * Secure; over plain http (a self-hosted test box) the same cookie without them, or browsers would drop it.
+ */
+const isHttps = (c: C) => new URL(c.req.url).protocol === "https:";
+const flowCookie = (c: C) => (isHttps(c) ? "__Host-cap_sso" : "cap_sso");
+const flowCookieAttrs = (c: C, maxAge: number) =>
+  `Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${isHttps(c) ? "; Secure" : ""}`;
+function cookieOf(c: C, name: string): string | null {
+  for (const part of (c.req.header("cookie") ?? "").split(";")) {
+    const i = part.indexOf("=");
+    if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
+  }
+  return null;
+}
+
+/**
  * A ticket is spent once by a sign-up (used_by "register:<account>") and then may be spent once
  * more by the first sign-in of that same account (used_by "login:<account>"), so a new member is
  * not sent to the identity provider twice in a row. Otherwise it is single use.
@@ -69,16 +88,18 @@ export function ssoRoutes(app: Hono<App>) {
       console.error(`sso: ${e.message}`);
       return back(c, "sso-error=provider");
     }
+    const stateHash = await sha256Hex(utf8(flow.state));
     await c.env.DB.batch([
       c.env.DB.prepare("DELETE FROM sso_flow WHERE created_at < ?").bind(now - POLICY.ssoFlowMs),
       c.env.DB.prepare("INSERT INTO sso_flow (state_hash, nonce, verifier, mode, created_at) VALUES (?, ?, ?, ?, ?)").bind(
-        await sha256Hex(utf8(flow.state)),
+        stateHash,
         flow.nonce,
         flow.verifier,
         mode,
         now,
       ),
     ]);
+    c.header("Set-Cookie", `${flowCookie(c)}=${stateHash}; ${flowCookieAttrs(c, Math.floor(POLICY.ssoFlowMs / 1000))}`);
     return c.redirect(flow.url, 302);
   });
 
@@ -88,12 +109,18 @@ export function ssoRoutes(app: Hono<App>) {
     const state = c.req.query("state") ?? "";
     const code = c.req.query("code") ?? "";
     const now = Date.now();
+    // whatever happens next, this browser's flow cookie is spent
+    c.header("Set-Cookie", `${flowCookie(c)}=; ${flowCookieAttrs(c, 0)}`);
+    const stateHash = state ? await sha256Hex(utf8(state)) : "";
+    // a state this browser did not start (no cookie, or another flow's) is refused before the flow is looked up
+    if (!stateHash || cookieOf(c, flowCookie(c)) !== stateHash) {
+      if (state) await audit(c, null, "sso_state_mismatch");
+      return back(c, "sso-error=expired");
+    }
     // the flow is used once, whatever happens next
-    const flow = state
-      ? await c.env.DB.prepare("DELETE FROM sso_flow WHERE state_hash = ? RETURNING nonce, verifier, mode, created_at")
-          .bind(await sha256Hex(utf8(state)))
-          .first<{ nonce: string; verifier: string; mode: string; created_at: number }>()
-      : null;
+    const flow = await c.env.DB.prepare("DELETE FROM sso_flow WHERE state_hash = ? RETURNING nonce, verifier, mode, created_at")
+      .bind(stateHash)
+      .first<{ nonce: string; verifier: string; mode: string; created_at: number }>();
     if (!flow || now - flow.created_at > POLICY.ssoFlowMs) return back(c, "sso-error=expired");
     if (c.req.query("error") || !code) return back(c, "sso-error=denied");
     let email: string;

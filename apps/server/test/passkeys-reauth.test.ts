@@ -154,3 +154,57 @@ describe("passkeys need the master password again", () => {
     expect(auditKinds(email)).toContain("passkey_remove");
   });
 });
+
+// #1655: a YubiKey registered to unlock the vault is kept apart from this device's own authenticator.
+describe("passkey kind (this device or a security key)", () => {
+  it("asks for a cross-platform key when adding a security key, and stores kind and transports", async () => {
+    const { c, email } = await account();
+    const ch = await c.passkeyRegistrationOptions(email, pw, "security_key");
+    const o = ch.options as Json;
+    expect(o.authenticatorSelection).toMatchObject({ authenticatorAttachment: "cross-platform", residentKey: "preferred", userVerification: "required" });
+    expect(o.hints).toEqual(["security-key"]);
+    const cred = new SoftKey().create(o);
+    cred.authenticatorAttachment = "cross-platform";
+    cred.response.transports = ["usb", "nfc", "bogus"];
+    await c.addPasskey(ch.challenge_id, cred, crypto.getRandomValues(new Uint8Array(32)));
+    const rows = sql<{ kind: string; transports: string }>(
+      `SELECT kind, transports FROM passkey WHERE account_id = (SELECT id FROM account WHERE email = '${email}')`,
+    );
+    expect(rows).toEqual([{ kind: "security_key", transports: '["nfc","usb"]' }]);
+
+    // a plain "Add a passkey" does not narrow the authenticator
+    const ch2 = await c.passkeyRegistrationOptions(email, pw);
+    expect((ch2.options as Json).authenticatorSelection.authenticatorAttachment).toBeUndefined();
+    expect((ch2.options as Json).hints ?? []).toEqual([]);
+  });
+
+  it("lists this device's passkey and the security key with their kind", async () => {
+    const { c, email } = await account();
+    const ch1 = await c.passkeyRegistrationOptions(email, pw);
+    const own = new SoftKey().create(ch1.options as Json);
+    own.authenticatorAttachment = "platform";
+    own.response.transports = ["internal"];
+    await c.addPasskey(ch1.challenge_id, own, crypto.getRandomValues(new Uint8Array(32)));
+    const ch2 = await c.passkeyRegistrationOptions(email, pw, "security_key");
+    const yk = new SoftKey().create(ch2.options as Json);
+    yk.authenticatorAttachment = "cross-platform";
+    yk.response.transports = ["usb"];
+    await c.addPasskey(ch2.challenge_id, yk, crypto.getRandomValues(new Uint8Array(32)));
+    // a phone over QR (hybrid) is not a security key
+    const ch3 = await c.passkeyRegistrationOptions(email, pw);
+    const phone = new SoftKey().create(ch3.options as Json);
+    phone.authenticatorAttachment = "cross-platform";
+    phone.response.transports = ["hybrid", "internal"];
+    await c.addPasskey(ch3.challenge_id, phone, crypto.getRandomValues(new Uint8Array(32)));
+
+    const list = (await c.listPasskeys()).passkeys;
+    expect(list.map((p) => [p.id, p.kind, p.transports])).toEqual([
+      [own.id, "platform", ["internal"]],
+      [yk.id, "security_key", ["usb"]],
+      [phone.id, "platform", ["hybrid", "internal"]],
+    ]);
+    // rows from before migration 0054 read as this device's passkey
+    sql(`UPDATE passkey SET transports = '' WHERE credential_id = '${own.id}'`);
+    expect((await c.listPasskeys()).passkeys[0]).toMatchObject({ id: own.id, kind: "platform", transports: [] });
+  });
+});

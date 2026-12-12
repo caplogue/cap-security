@@ -65,8 +65,8 @@ describe("shared vault members", () => {
     const first = newId();
     await a.c.putItem(first, 0, { title: "team wifi" }, vault);
 
-    await a.c.addVaultMember(vault, await b.c.myContactCode(), "write");
-    await a.c.addVaultMember(vault, await r.c.myContactCode(), "read");
+    await a.c.addVaultMember(vault, await b.c.myContactCode(1), "write");
+    await a.c.addVaultMember(vault, await r.c.myContactCode(1), "read");
     // the server holds a sealed key per member, never the key itself
     const rows = sql<{ account_id: string; role: string; wrapped_vault_key: string }>(
       `SELECT account_id, role, wrapped_vault_key FROM vault_member WHERE vault_id = '${vault}' ORDER BY created_at`,
@@ -76,7 +76,8 @@ describe("shared vault members", () => {
       [b.c.accountId, "write"],
       [r.c.accountId, "read"],
     ]);
-    expect(rows.every((x) => /^[A-Za-z0-9_-]{43}\./.test(x.wrapped_vault_key))).toBe(true);
+    // v1 codes seal with X25519; the owner's own seal is X-Wing once it has that key (#1811)
+    expect(rows.every((x) => /^[A-Za-z0-9_-]{43}\./.test(x.wrapped_vault_key) || (x.account_id === a.c.accountId && x.wrapped_vault_key.startsWith("x2.")))).toBe(true);
 
     await b.c.reloadVaults();
     await r.c.reloadVaults();
@@ -109,7 +110,7 @@ describe("shared vault members", () => {
     const a = await account("role");
     const b = await account("role2");
     const vault = await a.c.createSharedVault();
-    await a.c.addVaultMember(vault, await b.c.myContactCode(), "read");
+    await a.c.addVaultMember(vault, await b.c.myContactCode(1), "read");
     await expect(a.c.setVaultMemberRole(vault, a.c.accountId!, "write")).rejects.toMatchObject({ status: 409 });
     await a.c.setVaultMemberRole(vault, b.c.accountId!, "owner");
     await a.c.setVaultMemberRole(vault, a.c.accountId!, "read"); // b is an owner now
@@ -128,8 +129,8 @@ describe("shared vault members", () => {
     const ids = [newId(), newId(), newId()];
     for (const [i, id] of ids.entries()) await a.c.putItem(id, 0, { title: `item ${i}` }, vault);
     await a.c.deleteItem(ids[2]!, 1, vault); // a tombstone stays a tombstone
-    await a.c.addVaultMember(vault, await b.c.myContactCode(), "write");
-    await a.c.addVaultMember(vault, await c.c.myContactCode(), "write");
+    await a.c.addVaultMember(vault, await b.c.myContactCode(1), "write");
+    await a.c.addVaultMember(vault, await c.c.myContactCode(1), "write");
     await b.c.reloadVaults();
     await c.c.reloadVaults();
     const oldKey = keyOf(b.c, vault);
@@ -187,7 +188,7 @@ describe("shared vault members", () => {
     const vault = await a.c.createSharedVault();
     const one = newId();
     await a.c.putItem(one, 0, { title: "one" }, vault);
-    await a.c.addVaultMember(vault, await b.c.myContactCode(), "write");
+    await a.c.addVaultMember(vault, await b.c.myContactCode(1), "write");
     const sealedSelf = sql<{ w: string }>(`SELECT wrapped_vault_key AS w FROM vault_member WHERE vault_id = '${vault}' AND account_id = '${a.c.accountId}'`)[0]!.w;
     const ik = sql<{ w: string }>(`SELECT wrapped_ik AS w FROM item WHERE vault_id = '${vault}'`)[0]!.w;
     const del = (body: unknown) => api(a.c.token!, "DELETE", `/api/vaults/${vault}/members/${b.c.accountId}`, body);
@@ -224,19 +225,19 @@ describe("shared vault members", () => {
     const b = await account("stale-add2");
     const c = await account("stale-add3");
     const vault = await a.c.createSharedVault();
-    await a.c.addVaultMember(vault, await b.c.myContactCode(), "owner");
+    await a.c.addVaultMember(vault, await b.c.myContactCode(1), "owner");
     await b.c.reloadVaults();
-    await a.c.addVaultMember(vault, await c.c.myContactCode(), "read");
+    await a.c.addVaultMember(vault, await c.c.myContactCode(1), "read");
     await b.c.removeVaultMember(vault, c.c.accountId!); // rotates; a still holds key_gen 0
     const raw = await api(a.c.token!, "POST", `/api/vaults/${vault}/members`, {
       account_id: c.c.accountId,
-      public_key: (await c.c.myContactCode()).split(".")[1],
+      public_key: (await c.c.myContactCode(1)).split(".")[1],
       role: "read",
       key_gen: 0,
       wrapped_vault_key: `${"A".repeat(43)}.${"AQ" + "A".repeat(60)}`,
     });
     expect(raw.status).toBe(409);
-    await a.c.addVaultMember(vault, await c.c.myContactCode(), "read");
+    await a.c.addVaultMember(vault, await c.c.myContactCode(1), "read");
     await a.c.putItem(newId(), 0, { title: "after re-adding" }, vault);
     await c.c.reloadVaults();
     expect(await titles(c.c, vault)).toEqual(["after re-adding"]);

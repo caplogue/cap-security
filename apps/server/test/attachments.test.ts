@@ -112,6 +112,11 @@ describe("self-hosted (CLOUD unset)", () => {
     });
     expect(put.status).toBe(409);
     expect(new TextDecoder().decode(await a.downloadAttachment(ref))).toBe("mine");
+    // ASVS V5.4.1 (#1466): the owner's download is an attachment named by the internal id only
+    const got = await fetch(`${baseUrl}/api/attachments/${ref.id}?vault=${a.accountId}`, { headers: { authorization: `Bearer ${a.token}` } });
+    expect(got.status).toBe(200);
+    expect(got.headers.get("content-disposition")).toBe(`attachment; filename="${ref.id}.bin"`);
+    await got.arrayBuffer();
   });
 
   it("a removed attachment is gone from R2; the sweep removes never-saved uploads and files of vaults that are gone", async () => {

@@ -17,7 +17,8 @@ Tor Browser ──Tor──> relay (tor + Caddy) ──HTTPS──> vault.caplog
 - **The relay can change what it passes on.** A relay that rewrote `app.js` could steal master
   passwords, exactly like a hostile server (THREAT_MODEL A5). So the relay changes no body, and
   `scripts/onion-check.py` compares the page and every script over Tor with the clearnet copy.
-- **One client.** The relay adds `X-Cap-Relay: <ONION_RELAY_KEY>`; the Worker then records every relayed
+- **One client.** The relay connects with its own TLS client certificate and adds
+  `X-Cap-Relay: <ONION_RELAY_KEY>`; the Worker then records every relayed
   request as the address `onion` (sessions, audit, rate limits) and never the relay's own address. The
   per-address limits of that one client are `ONION_LIMIT_FACTOR` (10) times higher, because every Tor
   user shares it. Per-email limits on sign-in are not raised.
@@ -51,6 +52,7 @@ claude mcp add --transport stdio cap -- node <path>/apps/mcp-local/src/index.ts 
 | name | kind | meaning |
 |---|---|---|
 | `ONION_RELAY_KEY` | secret | 32+ random characters, the same as `CAP_RELAY_KEY` on the relay. Without it the onion entrance does not exist. |
+| `ONION_RELAY_CERT` | var | SHA-256 fingerprint(s) of the relay's client certificate (hex, comma separated). Set = a request is the relay's only when the TLS connection used that certificate **and** carries the key; the header alone then counts as the caller's own address. Unset = the header alone (a fixed shared key; not enough for ASVS V12.3.5 L3). See "Client certificate". |
 | `ONION_ORIGIN` | var | `http://<56 letters>.onion`. Set only when the onion is published: the clearnet pages then send `Onion-Location` and Tor Browser offers the onion. Needs the key. |
 
 ## Setting up the relay
@@ -83,6 +85,37 @@ claude mcp add --transport stdio cap -- node <path>/apps/mcp-local/src/index.ts 
 5. `systemctl start caddy tor`, then `python scripts/onion-check.py http://<onion> https://<vault>` from a machine with Tor.
 6. To publish, set `ONION_ORIGIN` (`http://vault.<onion>`) in `wrangler.jsonc` and deploy, and send
    `Onion-Location: http://<onion>/` from the public site.
+
+## Client certificate (mutual TLS)
+
+A fixed header is a shared password: whoever copies it is "the relay". The relay therefore also proves
+itself in the TLS handshake with a certificate whose private key stays on the relay (ASVS V12.3.5).
+Cloudflare checks it (API Shield mTLS, every plan) and hands the result to the Worker in
+`request.cf.tlsClientAuth`; the Worker accepts it only when `certVerified` is `SUCCESS`, it is not revoked and
+its SHA-256 is one of `ONION_RELAY_CERT` (`apps/server/src/http.ts` → `relayCertOk`). A replayed request
+without the key cannot make the handshake.
+
+1. **On the relay**, make the key and a request (the key never leaves it):
+   `openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout /etc/caddy/relay-client.key -subj "/CN=cap-onion-relay" -out /tmp/relay.csr`
+   and `chown caddy /etc/caddy/relay-client.key && chmod 600 /etc/caddy/relay-client.key`.
+2. **Have Cloudflare sign it** (zone of the vault, Cloudflare-managed client CA):
+   `POST /zones/<zone>/client_certificates` with `{"csr": "<relay.csr>", "validity_days": 397}`
+   (dashboard: SSL/TLS → Client Certificates → Create, "Use my private key and CSR"). Save the returned
+   certificate as `/etc/caddy/relay-client.crt` on the relay.
+3. **Ask for client certificates on the vault's host**:
+   `PUT /zones/<zone>/certificate_authorities/hostname_associations` with `{"hostnames": ["<CAP_VAULT_HOST>"]}`
+   (dashboard: Client Certificates → Hosts). This only asks; a browser without such a certificate goes on as
+   before, nothing is blocked.
+4. `systemctl reload caddy` with the Caddyfile of this repository (it has the `tls_client_auth` line).
+5. The fingerprint: `openssl x509 -in /etc/caddy/relay-client.crt -noout -fingerprint -sha256 | tr -d :`
+   → put the hex in `vars.ONION_RELAY_CERT` of `apps/server/wrangler.jsonc` and deploy. From then on the
+   header alone no longer counts as the relay.
+6. Check: `python scripts/onion-check.py …` still says `same`, and a direct `curl -H "X-Cap-Relay: <key>"` to
+   the vault is counted under its own address (a page answer carries `Onion-Location` again).
+
+Renew before the certificate ends (397 days): make a new key and certificate on the relay, put both
+fingerprints in `ONION_RELAY_CERT` (comma), deploy, switch Caddy, then take the old one out and revoke it
+(`DELETE /zones/<zone>/client_certificates/<id>`).
 
 ## On your own Worker (self-hosted)
 

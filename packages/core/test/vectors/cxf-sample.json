@@ -1,0 +1,180 @@
+{
+  "version": {
+    "major": 1,
+    "minor": 0
+  },
+  "exporterRpId": "exporter.example.com",
+  "exporterDisplayName": "Example Manager",
+  "timestamp": 1765500000,
+  "accounts": [
+    {
+      "id": "YWNjdC0x",
+      "username": "me",
+      "email": "me@example.com",
+      "collections": [],
+      "items": [
+        {
+          "id": "aXRlbS0x",
+          "creationAt": 1765000000,
+          "modifiedAt": 1765100000,
+          "title": "Shop",
+          "favorite": true,
+          "scope": {
+            "urls": [
+              "https://shop.example.com/login",
+              "https://m.shop.example.com"
+            ],
+            "androidApps": []
+          },
+          "credentials": [
+            {
+              "type": "basic-auth",
+              "username": {
+                "fieldType": "string",
+                "value": "me@example.com"
+              },
+              "password": {
+                "fieldType": "concealed-string",
+                "value": "correct horse battery staple"
+              }
+            },
+            {
+              "type": "passkey",
+              "credentialId": "Y3JlZGVudGlhbC1pZC0wMDAx",
+              "rpId": "shop.example.com",
+              "username": "me@example.com",
+              "userDisplayName": "Me",
+              "userHandle": "dXNlci1oYW5kbGUtMQ",
+              "key": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgmTlop4tqPGBWmN5nfm3ebYJAogx_4XsSOo-httHJYXuhRANCAASTRlNCJv4pcb_O3xFuwafIgMkxkxyLbDv2dWt5xT3wZdqaHuBWb_arWZC2ymKY07PaE4aFVFjCWtPcVwX_FP-H",
+              "fido2Extensions": {
+                "hmacCredentials": {
+                  "algorithm": "hmac-sha256",
+                  "credWithUV": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+                  "credWithoutUV": "CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg"
+                },
+                "largeBlob": {
+                  "uncompressedSize": 340,
+                  "data": "y0jNyclXyEksSk9VSMrJT1LIGBWgVAAA"
+                }
+              }
+            },
+            {
+              "type": "totp",
+              "secret": "JBSWY3DPEHPK3PXP",
+              "period": 30,
+              "digits": 6,
+              "algorithm": "sha1",
+              "issuer": "Shop",
+              "username": "me@example.com"
+            },
+            {
+              "type": "note",
+              "content": {
+                "fieldType": "string",
+                "value": "Shop notes"
+              }
+            },
+            {
+              "type": "credit-card",
+              "number": {
+                "fieldType": "string",
+                "value": "4111111111111111"
+              }
+            },
+            {
+              "type": "future-thing",
+              "whatever": 1
+            }
+          ],
+          "unknownField": {
+            "x": 1
+          }
+        },
+        {
+          "id": "aXRlbS0y",
+          "title": "Ed site",
+          "scope": {
+            "urls": [
+              "https://ed.example.net"
+            ],
+            "androidApps": []
+          },
+          "credentials": [
+            {
+              "type": "passkey",
+              "credentialId": "Y3JlZC1lZA",
+              "rpId": "ed.example.net",
+              "username": "ed",
+              "userDisplayName": "Ed",
+              "userHandle": "dWgtZWQ",
+              "key": "MC4CAQAwBQYDK2VwBCIEIHiEZawPOUQfyzD0iUHXpqb4IsrOOAWCsPSzJacqsbXz"
+            },
+            {
+              "type": "basic-auth",
+              "username": {
+                "fieldType": "string",
+                "value": "ed"
+              },
+              "password": {
+                "fieldType": "concealed-string",
+                "value": "pw-ed"
+              }
+            }
+          ]
+        },
+        {
+          "id": "aXRlbS0z",
+          "title": "Wifi code",
+          "credentials": [
+            {
+              "type": "note",
+              "content": {
+                "fieldType": "string",
+                "value": "door code 1234"
+              }
+            }
+          ]
+        },
+        {
+          "id": "aXRlbS00",
+          "title": "Bad TOTP",
+          "scope": {
+            "urls": [
+              "https://t.example.org"
+            ],
+            "androidApps": []
+          },
+          "credentials": [
+            {
+              "type": "basic-auth",
+              "username": {
+                "fieldType": "string",
+                "value": "t"
+              }
+            },
+            {
+              "type": "totp",
+              "secret": "JBSWY3DPEHPK3PXP",
+              "period": 30,
+              "digits": 6,
+              "algorithm": "md5"
+            }
+          ]
+        },
+        {
+          "id": "aXRlbS01",
+          "title": "Only a card",
+          "credentials": [
+            {
+              "type": "credit-card",
+              "number": {
+                "fieldType": "string",
+                "value": "4111"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -8,6 +8,10 @@
 // auto-lock deadline (AUTO_LOCK_MS after the last key press, click or touch) and
 // is wiped by every lock and sign-out. Closing the tab drops sessionStorage.
 //
+// A session bound to this browser (監査 T-59) is signed with a key pair whose private half cannot be read
+// out: it is kept in the same IndexedDB record as the sealing key (a CryptoKey is stored as is), so a reload
+// in this browser keeps using the session, and the sealed copy alone is useless anywhere else.
+//
 // The desktop, Android and iOS apps lock by reloading the page (screen off,
 // sleep, app switcher): they never keep a session.
 
@@ -75,7 +79,7 @@ export async function keepSession(): Promise<void> {
   // a sync while idle must not move the deadline: only activity does (touchKept)
   const until = old?.until ?? Date.now() + AUTO_LOCK_MS;
   await tx("readwrite", (st) => {
-    st.put({ key, until }, id);
+    st.put({ key, until, proof: client.sessionKey }, id);
     if (old) st.delete(old.id);
   });
   sessionStorage.setItem(SS_KEY, JSON.stringify({ id, iv: b64(iv), ct: b64(ct), email: state.email, until } satisfies Sealed));
@@ -99,12 +103,12 @@ export async function restoreKept(): Promise<boolean> {
   if (!s) return false;
   try {
     if (s.until <= Date.now()) throw new Error("expired");
-    const rec = await tx<{ key: CryptoKey; until: number } | undefined>("readonly", (st) => st.get(s.id));
+    const rec = await tx<{ key: CryptoKey; until: number; proof?: CryptoKeyPair | null } | undefined>("readonly", (st) => st.get(s.id));
     if (!rec?.key) throw new Error("no key");
     const plain = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(s.iv) }, rec.key, unb64(s.ct)));
     const kept = JSON.parse(new TextDecoder().decode(plain)) as KeptSession;
     plain.fill(0);
-    if (!client.restoreSession(kept)) throw new Error("unusable");
+    if (!client.restoreSession(kept, rec.proof ?? null)) throw new Error("unusable");
     state.email = s.email;
     return true;
   } catch {

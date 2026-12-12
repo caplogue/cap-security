@@ -1,0 +1,6 @@
+"CAP SECURITY is locked." = "CAP SECURITY قفل است.";
+"Unlock with Face ID" = "باز کردن قفل با Face ID";
+"Set a passcode for this iPhone (Settings > Face ID & Passcode) to open CAP SECURITY." = "برای باز کردن CAP SECURITY، برای این iPhone رمز عبور تعیین کنید (تنظیمات > Face ID و رمز عبور).";
+"The vault inside this app could not be checked, so it will not open. Install the app again from the App Store." = "گاوصندوق داخل این برنامه بررسی نشد، بنابراین باز نمی‌شود. برنامه را دوباره از App Store نصب کنید.";
+"Cancel" = "لغو";
+"OK" = "تأیید";

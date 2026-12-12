@@ -9,7 +9,7 @@ import type { McpScope } from "./mcp-tokens.ts";
 import { pickAliasDomain } from "../aliaspool.ts";
 import { relayCount } from "../aliases.ts";
 import { edition } from "../edition.ts";
-import { type App, audit, ipOf, isLimited, overLimit, perIpKey, recordFailure, unauthorized, withIpKey } from "../http.ts";
+import { type App, audit, auditCounted, claimAttempt, failAttempt, ipOf, overLimit, perIpKey, unauthorized, withIpKey } from "../http.ts";
 
 export function mcpRemoteRoutes(app: Hono<App>) {
   app.post("/mcp", async (c) => {
@@ -23,7 +23,7 @@ export function mcpRemoteRoutes(app: Hono<App>) {
     // Through the onion relay failures count per presented token (tokens are 256-bit random, so this
     // does not help guessing), not for all Tor users together.
     const failKeys = withIpKey(ip, [await perIpKey(c, "mcpfail", token), POLICY.mcpAuthFailMaxPerIp]);
-    if (await isLimited(c.env.DB, failKeys, now)) return c.json({ error: "too many attempts" }, 429);
+    if ((await claimAttempt(c, failKeys, now)) > 0) return c.json({ error: "too many attempts" }, 429);
     const tokenHash = MCP_TOKEN_RE.test(token) ? await sha256Hex(utf8(token)) : null;
     const row = tokenHash
       ? await c.env.DB.prepare(
@@ -33,18 +33,24 @@ export function mcpRemoteRoutes(app: Hono<App>) {
           .first<{ id: string; account_id: string; last_used_at: number | null; expires_at: number | null; scope: McpScope }>()
       : null;
     if (!row) {
-      await recordFailure(c.env.DB, failKeys, now);
+      await failAttempt(c, failKeys, now);
+      // ASVS V16.3.1 (#1499): every failed token sign-in is a row (bounded by mcpAuthFailMaxPerIp, then 429)
+      await audit(c, null, "mcp_auth_fail");
       return unauthorized(c, { "WWW-Authenticate": 'Bearer realm="mcp"' });
     }
     // audit T-05: a token past its end is refused like an unknown one (RFC 6750 invalid_token)
-    if (row.expires_at !== null && row.expires_at <= now)
+    if (row.expires_at !== null && row.expires_at <= now) {
+      await audit(c, row.account_id, "mcp_auth_expired");
       return unauthorized(c, { "WWW-Authenticate": 'Bearer realm="mcp", error="invalid_token", error_description="token expired"' });
+    }
     if (await overLimit(c, `mcp:${row.id}`, POLICY.mcpMaxPerToken)) return c.json({ error: "too many requests" }, 429);
     const pv = c.req.header("mcp-protocol-version");
     if (pv && !(MCP_PROTOCOL_VERSIONS as readonly string[]).includes(pv)) return c.json({ error: "unsupported MCP-Protocol-Version" }, 400);
     if (!row.last_used_at || now - row.last_used_at > POLICY.sessionTouchMs) {
       await c.env.DB.prepare("UPDATE mcp_token SET last_used_at = ? WHERE id = ?").bind(now, row.id).run();
     }
+    // the successful token sign-ins, counted per token (1st, 10th, 100th, … in 15 minutes)
+    await auditCounted(c, row.account_id, "mcp_auth", row.id);
     let msg: unknown;
     try {
       msg = await c.req.json();

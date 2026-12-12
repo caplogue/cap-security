@@ -8,10 +8,31 @@ import { type Hono } from "hono";
 import { fromB64url, toB64url, utf8 } from "@cap/core/encoding";
 import { POLICY, relyingParty } from "../config.ts";
 import { b64Bytes, hmacSha256, isBlob, normEmail, randomToken } from "../util.ts";
-import { type App, audit, type C, ipOf, isDisabled, isLimited, json, kdfOf, loginKeys, newSession, overLimit, perIpKey, recordFailure, requireSession, unauthorized } from "../http.ts";
+import { type App, audit, type C, claimAttempt, failAttempt, ipOf, isDisabled, json, kdfOf, loginKeys, newSession, overLimit, perIpKey, requireSession, sessionKeyOf, tooManyAttempts, unauthorized } from "../http.ts";
 import { needPassword } from "./seckeys.ts";
+import { KEY_ONLY_MIN_KEYS, wouldBreakKeyOnly } from "./keyonly.ts";
 
 const PRF_SALT_BYTES = 32;
+
+/** What may unlock the vault: this device's own authenticator, or a removable security key (YubiKey). */
+export type PasskeyKind = "platform" | "security_key";
+const TRANSPORTS = ["usb", "nfc", "ble", "hybrid", "internal", "smart-card"] as const;
+
+/** The reported transports, keeping only known names (the browser's list is not trusted as is). */
+export function passkeyTransports(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  return [...new Set(v.filter((t): t is string => typeof t === "string" && (TRANSPORTS as readonly string[]).includes(t)))].sort();
+}
+
+/**
+ * #1655: a security key is a roaming authenticator that is reached over USB, NFC or Bluetooth.
+ * A phone reached with a QR code (hybrid) or the device's own authenticator (internal) is not one.
+ */
+export function passkeyKind(attachment: unknown, transports: string[]): PasskeyKind {
+  if (attachment === "platform") return "platform";
+  if (transports.includes("internal") || transports.includes("hybrid")) return "platform";
+  return transports.some((t) => t === "usb" || t === "nfc" || t === "ble") ? "security_key" : "platform";
+}
 
 async function saveChallenge(c: C, kind: "register" | "login", challenge: string, accountId: string | null, email: string | null, prfSalts: Record<string, string>) {
   const id = toB64url(randomToken());
@@ -47,8 +68,11 @@ export function passkeyRoutes(app: Hono<App>) {
   // session token cannot plant its own passkey or drop the owner's (audit T-04).
   app.post("/api/passkeys/register/options", requireSession, async (c) => {
     const s = c.get("session");
-    const bad = await needPassword(c, s.accountId, b64Bytes((await json(c))?.ak, 32), "passkey_add");
+    const body = await json(c);
+    const bad = await needPassword(c, s.accountId, b64Bytes(body?.ak, 32), "passkey_add");
     if (bad) return bad;
+    // #1655: "security_key" asks the browser for a removable key (YubiKey) instead of this device's own authenticator
+    const securityKey = body?.kind === "security_key";
     const rp = relyingParty(c.get("cfg"), c.req.url);
     const acct = await c.env.DB.prepare("SELECT email FROM account WHERE id = ?").bind(s.accountId).first<{ email: string }>();
     if (!acct) return unauthorized(c);
@@ -64,7 +88,10 @@ export function passkeyRoutes(app: Hono<App>) {
       userID: utf8(s.accountId),
       attestationType: "none",
       excludeCredentials: existing.map((r) => ({ id: r.credential_id })),
-      authenticatorSelection: { residentKey: "preferred", userVerification: "required" },
+      authenticatorSelection: securityKey
+        ? { authenticatorAttachment: "cross-platform", residentKey: "preferred", userVerification: "required" }
+        : { residentKey: "preferred", userVerification: "required" },
+      ...(securityKey ? { preferredAuthenticatorType: "securityKey" as const } : {}),
     });
     // The client adds the PRF extension itself from prf_salts (it needs bytes, not JSON).
     const id = await saveChallenge(c, "register", options.challenge, s.accountId, null, { "": prfSalt });
@@ -97,30 +124,51 @@ export function passkeyRoutes(app: Hono<App>) {
       return c.json({ error: "passkey verification failed" }, 400);
     }
     const cred = v.registrationInfo.credential;
+    const reported = b.credential as { authenticatorAttachment?: unknown; response?: { transports?: unknown } };
+    const transports = passkeyTransports(reported.response?.transports);
+    const kind = passkeyKind(reported.authenticatorAttachment, transports);
     const res = await c.env.DB.prepare(
-      `INSERT INTO passkey (credential_id, account_id, public_key, sign_count, prf_salt, wrapped_vk, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+      `INSERT INTO passkey (credential_id, account_id, public_key, sign_count, prf_salt, wrapped_vk, created_at, kind, transports)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
     )
-      .bind(cred.id, s.accountId, toB64url(cred.publicKey), cred.counter, ch.prfSalts[""]!, b.wrapped_vk as string, Date.now())
+      .bind(cred.id, s.accountId, toB64url(cred.publicKey), cred.counter, ch.prfSalts[""]!, b.wrapped_vk as string, Date.now(), kind, transports.length ? JSON.stringify(transports) : "")
       .run();
     if (!res.meta.changes) return c.json({ error: "passkey already registered" }, 409);
     await audit(c, s.accountId, "passkey_add");
     await notifyAccount(c, s.accountId, "passkey_add");
-    return c.json({ id: cred.id }, 201);
+    return c.json({ id: cred.id, kind }, 201);
   });
 
   app.get("/api/passkeys", requireSession, async (c) => {
-    const { results } = await c.env.DB.prepare("SELECT credential_id, created_at FROM passkey WHERE account_id = ? ORDER BY created_at")
+    const { results } = await c.env.DB.prepare("SELECT credential_id, created_at, kind, transports FROM passkey WHERE account_id = ? ORDER BY created_at")
       .bind(c.get("session").accountId)
-      .all<{ credential_id: string; created_at: number }>();
-    return c.json({ passkeys: results.map((r) => ({ id: r.credential_id, created_at: r.created_at })) });
+      .all<{ credential_id: string; created_at: number; kind: string; transports: string }>();
+    return c.json({
+      passkeys: results.map((r) => ({
+        id: r.credential_id,
+        created_at: r.created_at,
+        kind: r.kind === "security_key" ? "security_key" : "platform",
+        transports: r.transports ? passkeyTransports(JSON.parse(r.transports)) : [],
+      })),
+    });
   });
 
   app.delete("/api/passkeys/:id", requireSession, async (c) => {
     const s = c.get("session");
     const bad = await needPassword(c, s.accountId, b64Bytes((await json(c))?.ak, 32), "passkey_remove");
     if (bad) return bad;
-    const res = await c.env.DB.prepare("DELETE FROM passkey WHERE account_id = ? AND credential_id = ?").bind(s.accountId, c.req.param("id")).run();
+    // #1656: a key-only account keeps two security keys: add the new key first, then remove the old one
+    if (await wouldBreakKeyOnly(c, s.accountId, c.req.param("id"))) {
+      return c.json({ error: `key-only mode needs ${KEY_ONLY_MIN_KEYS} security keys: add another key before removing this one`, key_only: true }, 409);
+    }
+    // the count is checked again in the delete itself (two removals at once cannot both pass)
+    const res = await c.env.DB.prepare(
+      `DELETE FROM passkey WHERE account_id = ?1 AND credential_id = ?2 AND NOT (
+         kind = 'security_key' AND (SELECT key_only FROM account WHERE id = ?1) = 1
+         AND (SELECT COUNT(*) FROM passkey WHERE account_id = ?1 AND kind = 'security_key') - 1 < ?3)`,
+    )
+      .bind(s.accountId, c.req.param("id"), KEY_ONLY_MIN_KEYS)
+      .run();
     if (!res.meta.changes) return c.json({ error: "not found" }, 404);
     await audit(c, s.accountId, "passkey_remove");
     await notifyAccount(c, s.accountId, "passkey_remove");
@@ -162,21 +210,26 @@ export function passkeyRoutes(app: Hono<App>) {
     if (cfg.sso?.required) return c.json({ error: "sso required" }, 403);
     const rp = relyingParty(cfg, c.req.url);
     const b = await json(c);
+    const sk = await sessionKeyOf(c);
+    if (sk instanceof Response) return sk;
     const ch = await takeChallenge(c, b?.challenge_id, "login");
     if (!ch?.email) return c.json({ error: "challenge expired" }, 400);
     const cred = b?.credential as { id?: unknown } | undefined;
     const credId = typeof cred?.id === "string" ? cred.id : "";
     const now = Date.now();
     const keys = await loginKeys(ch.email, ipOf(c));
-    if (await isLimited(c.env.DB, keys, now)) return c.json({ error: "too many attempts" }, 429);
+    const wait = await claimAttempt(c, keys, now);
+    if (wait) return tooManyAttempts(c, wait);
 
     const row =
       credId in ch.prfSalts
         ? await c.env.DB.prepare(
             `SELECT p.account_id, p.public_key, p.sign_count, p.wrapped_vk, a.kdf_m, a.kdf_t, a.kdf_p
-             FROM passkey p JOIN account a ON a.id = p.account_id WHERE p.credential_id = ? AND a.email = ?`,
+             FROM passkey p JOIN account a ON a.id = p.account_id WHERE p.credential_id = ? AND a.email = ?
+             AND (a.email_verified_at IS NOT NULL OR ?3 = 0)`,
           )
-            .bind(credId, ch.email)
+            // 監査 T-08 (#1547): an address not yet proven signs in nowhere (EMAIL_VERIFY=1)
+            .bind(credId, ch.email, c.get("cfg").verifyEmail ? 1 : 0)
             .first<{ account_id: string; public_key: string; sign_count: number; wrapped_vk: string; kdf_m: number; kdf_t: number; kdf_p: number }>()
         : null;
     let v;
@@ -195,7 +248,7 @@ export function passkeyRoutes(app: Hono<App>) {
       }
     }
     if (!row || !v?.verified) {
-      await recordFailure(c.env.DB, keys, now);
+      await failAttempt(c, keys, now);
       await audit(c, row?.account_id ?? null, "login_passkey_fail");
       return c.json({ error: "invalid credentials" }, 401);
     }
@@ -205,6 +258,6 @@ export function passkeyRoutes(app: Hono<App>) {
     ]);
     if (await isDisabled(c, row.account_id)) return c.json({ error: "account disabled" }, 403);
     await audit(c, row.account_id, "login_passkey");
-    return c.json({ ...(await newSession(c, row.account_id, now)), account_id: row.account_id, wrapped_vk: row.wrapped_vk, kdf: kdfOf(row) });
+    return c.json({ ...(await newSession(c, row.account_id, now, sk)), account_id: row.account_id, wrapped_vk: row.wrapped_vk, kdf: kdfOf(row) });
   });
 }

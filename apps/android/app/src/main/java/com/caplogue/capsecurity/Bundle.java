@@ -20,17 +20,26 @@ public final class Bundle {
         byte[] read(String name);
     }
 
-    /** The same policy the server sends with the web vault (apps/server/src/index.ts CSP_WEB). */
-    public static final String CSP_WEB =
-        "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; "
-            + "connect-src 'self' https://api.pwnedpasswords.com; manifest-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; "
+    /**
+     * The same policy the server sends with the web vault (apps/server/src/index.ts cspWeb). frame-src
+     * names the Turnstile check's own origin (turnstile.txt, MASVS-PLATFORM-2) and nothing else: the
+     * server's pages never run inside the vault's origin in the app.
+     */
+    public static String cspWeb(String turnstileOrigin) {
+        return "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; "
+            + "connect-src 'self' https://api.pwnedpasswords.com; manifest-src 'self'; frame-src "
+            + (turnstileOrigin == null || turnstileOrigin.isEmpty() ? "'none'" : turnstileOrigin)
+            + "; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; "
             + "require-trusted-types-for 'script'";
+    }
 
-    public static final Map<String, String> HEADERS;
+    /** cspWeb without a Turnstile origin (no frames at all). */
+    public static final String CSP_WEB = cspWeb("");
 
-    static {
+    /** Headers the app sends with its own files. */
+    public static Map<String, String> headers(String turnstileOrigin) {
         Map<String, String> h = new LinkedHashMap<>();
-        h.put("Content-Security-Policy", CSP_WEB);
+        h.put("Content-Security-Policy", cspWeb(turnstileOrigin));
         h.put("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()");
         h.put("X-Content-Type-Options", "nosniff");
         h.put("X-Frame-Options", "DENY");
@@ -38,7 +47,22 @@ public final class Bundle {
         h.put("Cross-Origin-Opener-Policy", "same-origin");
         h.put("Cross-Origin-Resource-Policy", "same-origin");
         h.put("Cache-Control", "no-store, no-transform");
-        HEADERS = Collections.unmodifiableMap(h);
+        return Collections.unmodifiableMap(h);
+    }
+
+    public static final Map<String, String> HEADERS = headers("");
+
+    /**
+     * The Turnstile check's origin from turnstile.txt (written at build time from CAP_TURNSTILE_ORIGIN),
+     * or "" when there is none or it is not a plain https origin apart from the vault's.
+     */
+    public static String turnstileOriginOf(String raw, String vaultOrigin) {
+        if (raw == null) return "";
+        String t = raw.trim();
+        if (t.isEmpty()) return "";
+        String o = originOf(t);
+        if (o == null || !o.equals(t) || !o.startsWith("https://") || o.equals(vaultOrigin)) return "";
+        return o;
     }
 
     /** Pages that only the server has (they are not part of the web vault's build). */
@@ -110,6 +134,24 @@ public final class Bundle {
         // any other page of the vault (links like /emergency) opens the app's own page
         if (navigate) return "index.html";
         return null;
+    }
+
+    /**
+     * True for a page only the server has (/verify-email, /turnstile…) on the vault's origin: the app
+     * never loads one there (MASVS-PLATFORM-2). Its code is not the app's and it may load other
+     * scripts, which in the vault's origin would reach the device keys' bridges and the vault's
+     * storage. A tap on such a link opens the outside browser instead (MainActivity).
+     */
+    public static boolean isServerPage(String origin, String url) {
+        if (!origin.equals(originOf(url))) return false;
+        String p;
+        try {
+            p = new java.net.URI(url).getPath();
+        } catch (Exception e) {
+            return false;
+        }
+        if (p == null || p.isEmpty()) return false;
+        return isServerPath(p) && !(p.equals("/api") || p.startsWith("/api/"));
     }
 
     static boolean isServerPath(String p) {

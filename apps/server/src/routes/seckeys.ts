@@ -1,7 +1,7 @@
 // ---------- security keys: the second step of a master-password sign-in ----------
 // An account with at least one security key, or an authenticator app (../second.ts), does not get
 // a session from POST /api/login alone. The answer is
-// { second_factor: { challenge_id, kinds, options?, approve_url } } (kinds: "security_key", "totp",
+// { second_factor: { challenge_id, kinds, options?, approve_url, match } } (kinds: "security_key", "totp",
 // "backup"; options only with a key) and the sign-in is finished by one of:
 //   - POST /api/login/2fa { challenge_id, credential }   the web vault, which can talk to the key
 //   - POST /api/login/2fa { challenge_id, kind: "totp" | "backup", code }   a code from the app, or a backup code
@@ -11,6 +11,12 @@
 //     (POST /api/login/2fa/:id/approve), and the CLI or extension collects the
 //     session with POST /api/login/2fa { challenge_id } (no credential = poll).
 //     The approve page also takes a code from the app or a backup code.
+//     Number matching (audit T-29): the device that started the sign-in shows a
+//     2-digit number (second_factor.match); the approve page shows three numbers
+//     and the owner must pick that one ({ match } in the approve body). A wrong or
+//     missing number counts as a wrong answer, so a push someone was talked into
+//     approving fails unless they also read the number off the attacker's screen.
+//     The page shows only a coarse place (city, country) and the browser and OS.
 // A pending sign-in lives 5 minutes, is used once and is dropped after 5 wrong
 // answers. Adding or removing a key needs the master password (AK) again, so a
 // stolen session alone cannot switch the second step off or lock the owner out.
@@ -22,8 +28,9 @@ import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthe
 import { type Hono } from "hono";
 import { fromB64url, toB64url, utf8 } from "@cap/core/encoding";
 import { POLICY, relyingParty } from "../config.ts";
-import { authHash, b64Bytes, constantTimeEqual, randomToken } from "../util.ts";
-import { type App, audit, type C, ipOf, isDisabled, isLimited, json, loginKeys, newSession, overLimit, perIpKey, recordFailure, requireSession, unauthorized } from "../http.ts";
+import { b64Bytes, matchesAuth, randomToken } from "../util.ts";
+import { type App, audit, type C, claimAttempt, failAttempt, ipOf, isDisabled, json, loginKeys, newSession, overLimit, perIpKey, requireSession, tooManyAttempts, unauthorized } from "../http.ts";
+import { keyOnlyRefusal } from "./keyonly.ts";
 import { checkTotp, codeKinds, dropBackupIfAlone, useBackup } from "../second.ts";
 
 const MAX_KEYS = 10;
@@ -33,7 +40,65 @@ const POLL_MAX_PER_IP = 400;
 const ID_RE = /^[A-Za-z0-9_-]{43}$/;
 
 type KeyRow = { credential_id: string; public_key: string; sign_count: number };
-type Pending = { id: string; account_id: string; challenge: string; ip: string | null; ua: string | null; created_at: number; expires_at: number; approved_at: number | null; fails: number };
+type Pending = {
+  id: string; account_id: string; challenge: string; ip: string | null; ua: string | null; created_at: number; expires_at: number; approved_at: number | null; fails: number;
+  match: number | null; choices: string | null; place: string | null; pub_jwk: string | null;
+};
+
+const rand = (n: number) => crypto.getRandomValues(new Uint32Array(1))[0]! % n;
+
+/** The number to match (10..99) and three choices in random order: it and two other numbers. */
+export function matchNumbers(): { match: number; choices: number[] } {
+  const match = 10 + rand(90);
+  const set = new Set([match]);
+  while (set.size < 3) set.add(10 + rand(90));
+  const choices = [...set];
+  for (let i = choices.length - 1; i > 0; i--) {
+    const j = rand(i + 1);
+    [choices[i], choices[j]] = [choices[j]!, choices[i]!];
+  }
+  return { match, choices };
+}
+
+/** "Chrome on Windows": the browser and the OS of a user agent, nothing finer (no versions). */
+export function shortUa(ua: string | null): string | null {
+  if (!ua) return null;
+  const browser =
+    /\bEdg(e|A|iOS)?\//.test(ua) ? "Edge"
+    : /\b(OPR|Opera)\//.test(ua) ? "Opera"
+    : /\bFirefox\/|\bFxiOS\//.test(ua) ? "Firefox"
+    : /\bSamsungBrowser\//.test(ua) ? "Samsung Internet"
+    : /\bChrome\/|\bCriOS\//.test(ua) ? "Chrome"
+    : /\bSafari\//.test(ua) ? "Safari"
+    : /^node\b|\bnode-fetch\b|\bundici\b/i.test(ua) ? "command line"
+    : null;
+  const os =
+    /\b(iPhone|iPad|iPod)\b/.test(ua) ? "iOS"
+    : /\bAndroid\b/.test(ua) ? "Android"
+    : /\bWindows\b/.test(ua) ? "Windows"
+    : /\bMac OS X\b|\bMacintosh\b/.test(ua) ? "macOS"
+    : /\bCrOS\b/.test(ua) ? "ChromeOS"
+    : /\bLinux\b/.test(ua) ? "Linux"
+    : null;
+  if (!browser && !os) return "unknown";
+  return browser && os ? `${browser} on ${os}` : (browser ?? os)!;
+}
+
+/** An address cut down to its network: 203.0.113.x, 2001:db8:1::/48. */
+export function coarseIp(ip: string | null): string | null {
+  if (!ip || ip === "unknown") return null;
+  const v4 = /^(\d+\.\d+\.\d+)\.\d+$/.exec(ip);
+  if (v4) return `${v4[1]}.x`;
+  if (ip.includes(":")) return `${ip.split(":").slice(0, 3).join(":")}::/48`;
+  return ip; // "onion" (through the Tor relay) and the like say nothing finer anyway
+}
+
+/** "Osaka, JP" from Cloudflare's request data; null when it is not known (tests, the onion relay). */
+function placeOf(c: C): string | null {
+  const cf = (c.req.raw as { cf?: { city?: unknown; country?: unknown } }).cf;
+  const parts = [cf?.city, cf?.country].filter((x): x is string => typeof x === "string" && !!x);
+  return parts.length ? parts.join(", ").slice(0, 100) : null;
+}
 
 async function keysOf(c: C, accountId: string): Promise<KeyRow[]> {
   const { results } = await c.env.DB.prepare("SELECT credential_id, public_key, sign_count FROM security_key WHERE account_id = ?").bind(accountId).all<KeyRow>();
@@ -45,10 +110,10 @@ async function keysOf(c: C, accountId: string): Promise<KeyRow[]> {
  * account has no security key (the caller hands out the session), else the
  * body that asks for the key.
  */
-export async function startSecondStep(c: C, accountId: string, now: number): Promise<Record<string, unknown> | null> {
+export async function startSecondStep(c: C, accountId: string, now: number, pubJwk: string | null): Promise<Record<string, unknown> | null> {
   const keys = await keysOf(c, accountId);
-  const codes = await codeKinds(c, accountId);
-  if (!keys.length && !codes.totp) return null;
+  const kinds = kindsOf(c, keys.length, await codeKinds(c, accountId));
+  if (!kinds.length) return null;
   const rp = relyingParty(c.get("cfg"), c.req.url);
   const options = keys.length
     ? await generateAuthenticationOptions({
@@ -57,16 +122,17 @@ export async function startSecondStep(c: C, accountId: string, now: number): Pro
         userVerification: "discouraged",
       })
     : null;
-  const kinds = [...(keys.length ? ["security_key"] : []), ...(codes.totp ? ["totp"] : []), ...(codes.backup ? ["backup"] : [])];
   const id = toB64url(randomToken());
+  const { match, choices } = matchNumbers();
   await c.env.DB.batch([
     c.env.DB.prepare("DELETE FROM login_pending WHERE expires_at < ?").bind(now),
-    c.env.DB.prepare("INSERT INTO login_pending (id, account_id, challenge, ip, ua, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(
+    c.env.DB.prepare("INSERT INTO login_pending (id, account_id, challenge, ip, ua, created_at, expires_at, match, choices, place, pub_jwk) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(
       id, accountId, options?.challenge ?? toB64url(randomToken()), ipOf(c), (c.req.header("user-agent") ?? "").slice(0, 200), now, now + POLICY.challengeMs,
+      match, choices.join(","), placeOf(c), pubJwk,
     ),
   ]);
   await audit(c, accountId, "login_second_step");
-  return { second_factor: { challenge_id: id, kinds, ...(options ? { options } : {}), approve_url: `${rp.origin}/#approve=${id}` } };
+  return { second_factor: { challenge_id: id, kinds, ...(options ? { options } : {}), approve_url: `${rp.origin}/#approve=${id}`, match } };
 }
 
 async function pendingOf(c: C, id: unknown): Promise<Pending | null> {
@@ -98,7 +164,7 @@ async function verifyKey(c: C, p: Pending, credential: unknown): Promise<boolean
     }
   }
   if (!key || !v?.verified) {
-    await c.env.DB.prepare(p.fails + 1 >= MAX_FAILS ? "DELETE FROM login_pending WHERE id = ?" : "UPDATE login_pending SET fails = fails + 1 WHERE id = ?").bind(p.id).run();
+    await countFail(c, p);
     await audit(c, p.account_id, "login_key_fail");
     return false;
   }
@@ -110,7 +176,7 @@ async function verifyKey(c: C, p: Pending, credential: unknown): Promise<boolean
 async function verifyCode(c: C, p: Pending, kind: unknown, code: unknown): Promise<boolean> {
   const ok = kind === "totp" ? await checkTotp(c, p.account_id, code) : kind === "backup" ? await useBackup(c, p.account_id, code) : false;
   if (!ok) {
-    await c.env.DB.prepare(p.fails + 1 >= MAX_FAILS ? "DELETE FROM login_pending WHERE id = ?" : "UPDATE login_pending SET fails = fails + 1 WHERE id = ?").bind(p.id).run();
+    await countFail(c, p);
     await audit(c, p.account_id, kind === "backup" ? "login_backup_fail" : "login_totp_fail");
     return false;
   }
@@ -118,29 +184,52 @@ async function verifyCode(c: C, p: Pending, kind: unknown, code: unknown): Promi
   return true;
 }
 
-/** A key's signature, or a code (body.kind = "totp" | "backup"). */
+/** One more wrong answer for the pending sign-in (the row is dropped at MAX_FAILS). */
+async function countFail(c: C, p: Pending): Promise<void> {
+  await c.env.DB.prepare(p.fails + 1 >= MAX_FAILS ? "DELETE FROM login_pending WHERE id = ?" : "UPDATE login_pending SET fails = fails + 1 WHERE id = ?").bind(p.id).run();
+}
+
+/**
+ * The second steps the account can finish a sign-in with. Empty = none (no session is held back for it).
+ * REQUIRE_SECOND_FACTOR=hardware (ASVS V6.3.3, L3): the app's codes do not count, so an account with only the
+ * app has none (it gets an enroll-only session and adds a key). Backup codes only next to a step that counts.
+ */
+export function kindsOf(c: C, keys: number, codes: { totp: boolean; backup: number }): SecondKindName[] {
+  const totp = codes.totp && c.get("cfg").requireSecondFactor !== "hardware";
+  if (!keys && !totp) return [];
+  return [...(keys ? ["security_key" as const] : []), ...(totp ? ["totp" as const] : []), ...(codes.backup ? ["backup" as const] : [])];
+}
+type SecondKindName = "security_key" | "totp" | "backup";
+
+/** A key's signature, or a code (body.kind = "totp" | "backup"). The app's code is refused under REQUIRE_SECOND_FACTOR=hardware. */
 const verifyAnswer = (c: C, p: Pending, b: Record<string, unknown> | null) =>
-  b?.kind === "totp" || b?.kind === "backup" ? verifyCode(c, p, b.kind, b.code) : verifyKey(c, p, b?.credential);
+  b?.kind === "totp" && c.get("cfg").requireSecondFactor === "hardware"
+    ? verifyCode(c, p, "none", b.code)
+    : b?.kind === "totp" || b?.kind === "backup" ? verifyCode(c, p, b.kind, b.code) : verifyKey(c, p, b?.credential);
 
 /** Ends the pending sign-in with a session. The row is deleted first, so two callers cannot both get one. */
 async function finish(c: C, p: Pending, now: number): Promise<Response> {
   const gone = await c.env.DB.prepare("DELETE FROM login_pending WHERE id = ? RETURNING account_id").bind(p.id).first<{ account_id: string }>();
   if (!gone) return c.json({ error: "challenge expired" }, 400);
-  const acct = await c.env.DB.prepare("SELECT email, wrapped_vk FROM account WHERE id = ?").bind(p.account_id).first<{ email: string; wrapped_vk: string }>();
+  const acct = await c.env.DB.prepare("SELECT email, wrapped_vk, key_only FROM account WHERE id = ?")
+    .bind(p.account_id)
+    .first<{ email: string; wrapped_vk: string; key_only: number }>();
   if (!acct) return c.json({ error: "challenge expired" }, 400);
+  // #1656: key-only mode turned on while this sign-in waited for its second step: still no session
+  if (acct.key_only) return keyOnlyRefusal(c);
   if (await isDisabled(c, p.account_id)) return c.json({ error: "account disabled" }, 403);
   const keys = await loginKeys(acct.email, ipOf(c));
   await c.env.DB.prepare("DELETE FROM login_limit WHERE key = ?").bind(keys[0]![0]).run();
   await audit(c, p.account_id, "login");
-  return c.json({ ...(await newSession(c, p.account_id, now)), account_id: p.account_id, wrapped_vk: acct.wrapped_vk });
+  return c.json({ ...(await newSession(c, p.account_id, now, p.pub_jwk)), account_id: p.account_id, wrapped_vk: acct.wrapped_vk });
 }
 
 /** The master password check for adding and removing keys. Null when right, else the response. */
 export async function needPassword(c: C, accountId: string, ak: Uint8Array | null, kind: string): Promise<Response | null> {
   if (!ak) return c.json({ error: "invalid request" }, 400);
-  const row = await c.env.DB.prepare("SELECT auth_hash FROM account WHERE id = ?").bind(accountId).first<{ auth_hash: string }>();
+  const row = await c.env.DB.prepare("SELECT auth_hash, pepper_ver FROM account WHERE id = ?").bind(accountId).first<{ auth_hash: string; pepper_ver: number }>();
   if (!row) return unauthorized(c);
-  if (!constantTimeEqual(await authHash(ak, c.get("cfg").pepper), row.auth_hash)) {
+  if (!(await matchesAuth(c.get("cfg"), ak, row.auth_hash, row.pepper_ver))) {
     await audit(c, accountId, `${kind}_fail`);
     return c.json({ error: "invalid credentials" }, 403);
   }
@@ -169,9 +258,10 @@ export function securityKeyRoutes(app: Hono<App>) {
     const p = await pendingOf(c, b?.challenge_id);
     if (!p) return c.json({ error: "challenge expired" }, 400);
     const keys = await limitKeys(c, p);
-    if (await isLimited(c.env.DB, keys, now)) return c.json({ error: "too many attempts" }, 429);
+    const wait = await claimAttempt(c, keys, now);
+    if (wait) return tooManyAttempts(c, wait);
     if (!(await verifyAnswer(c, p, b))) {
-      await recordFailure(c.env.DB, keys, now);
+      await failAttempt(c, keys, now);
       return c.json({ error: "invalid credentials" }, 401);
     }
     return finish(c, p, now);
@@ -184,7 +274,7 @@ export function securityKeyRoutes(app: Hono<App>) {
     if (!p || p.approved_at) return c.json({ error: "challenge expired" }, 404);
     const rp = relyingParty(c.get("cfg"), c.req.url);
     const keys = await keysOf(c, p.account_id);
-    const codes = await codeKinds(c, p.account_id);
+    const kinds = kindsOf(c, keys.length, await codeKinds(c, p.account_id));
     const options = keys.length
       ? await generateAuthenticationOptions({
           rpID: rp.rpID,
@@ -193,8 +283,11 @@ export function securityKeyRoutes(app: Hono<App>) {
           userVerification: "discouraged",
         })
       : null;
-    const kinds = [...(keys.length ? ["security_key"] : []), ...(codes.totp ? ["totp"] : []), ...(codes.backup ? ["backup"] : [])];
-    return c.json({ ip: p.ip, ua: p.ua, created_at: p.created_at, expires_at: p.expires_at, kinds, ...(options ? { options } : {}) });
+    // coarse on purpose (audit T-29): enough to tell "not me", not a tracking record
+    const choices = (p.choices ?? "").split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0);
+    return c.json({
+      ip: coarseIp(p.ip), place: p.place, ua: shortUa(p.ua), created_at: p.created_at, expires_at: p.expires_at, kinds, choices, ...(options ? { options } : {}),
+    });
   });
 
   app.post("/api/login/2fa/:id/approve", async (c) => {
@@ -202,9 +295,18 @@ export function securityKeyRoutes(app: Hono<App>) {
     const p = await pendingOf(c, c.req.param("id"));
     if (!p || p.approved_at) return c.json({ error: "challenge expired" }, 404);
     const keys = await limitKeys(c, p);
-    if (await isLimited(c.env.DB, keys, now)) return c.json({ error: "too many attempts" }, 429);
-    if (!(await verifyAnswer(c, p, await json(c)))) {
-      await recordFailure(c.env.DB, keys, now);
+    const wait = await claimAttempt(c, keys, now);
+    if (wait) return tooManyAttempts(c, wait);
+    const b = await json(c);
+    // the number first: a wrong pick must not use up a backup code or the key's counter
+    if (p.match === null || b?.match !== p.match) {
+      await countFail(c, p);
+      await failAttempt(c, keys, now);
+      await audit(c, p.account_id, "login_match_fail");
+      return c.json({ error: "wrong number" }, 401);
+    }
+    if (!(await verifyAnswer(c, p, b))) {
+      await failAttempt(c, keys, now);
       return c.json({ error: "invalid credentials" }, 401);
     }
     const res = await c.env.DB.prepare("UPDATE login_pending SET approved_at = ? WHERE id = ? AND approved_at IS NULL").bind(now, p.id).run();

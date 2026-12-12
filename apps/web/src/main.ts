@@ -10,7 +10,7 @@ import { startI18n } from "./i18n/index.ts";
 import { syncRollbackBand } from "./ui/rollback.ts";
 import { edition } from "./edition.ts";
 import { loadSnapshot } from "./offline.ts";
-import { client, linkInvite, ssoReturn, state } from "./ui/state.ts";
+import { client, linkInvite, ssoReturn, state, useAppDeviceKeys } from "./ui/state.ts";
 import { lockTimer, lockVault } from "./ui/autolock.ts";
 import { renderOffline } from "./ui/offline.ts";
 import { afterUnlock, registerServiceWorker } from "./ui/install.ts";
@@ -18,7 +18,13 @@ import { forgetKept, keepAllowed, restoreKept } from "./ui/keepopen.ts";
 import { renderAuth, renderSsoCode, resume } from "./ui/screens.ts";
 import { renderApprove } from "./ui/seckeys.ts";
 import { copy } from "./ui/pwcheck.ts";
-import { cryptoReady, renderUnsupported } from "./ui/unsupported.ts";
+import { installReauth } from "./ui/reauth.ts";
+import { browserCheck, renderUnsupported, warnWeak } from "./ui/unsupported.ts";
+import { renderUpdateRequired, type UpdateNeeded, updateFrom } from "./ui/update.ts";
+// the Android app's autofill picker (/fill, 監査 T-37): a screen only where the app gives the page its bridge
+import "./ui/appfill.ts";
+// #1660: the Android app as the phone's passkey provider (/passkey): likewise only where the app gives its bridge
+import "./ui/apppasskey.ts";
 
 const SSO_ERRORS: Record<string, string> = {
   expired: "The company sign-in took too long or was already used. Try again.",
@@ -28,6 +34,9 @@ const SSO_ERRORS: Record<string, string> = {
 
 // ---------- start ----------
 
+// where the device key is kept in the operator's own apps (Keystore, Keychain), before anything asks for it
+useAppDeviceKeys(edition.deviceKeys ? (before) => edition.deviceKeys!(before) : undefined);
+
 // v0.34: in the desktop app (apps/desktop adds CAPSecurityDesktop/<version> to its user agent) the
 // screens fill the window like other software instead of a centred page column (style.css html.desktop).
 if (/CAPSecurityDesktop\//.test(navigator.userAgent)) document.documentElement.classList.add("desktop");
@@ -35,6 +44,9 @@ if (/CAPSecurityDesktop\//.test(navigator.userAgent)) document.documentElement.
 // the operator's site bar (the hosted edition only), above <main>, so no screen redraws it
 const bar = document.documentElement.classList.contains("desktop") ? null : edition.siteBar?.();
 if (bar) document.body.prepend(bar);
+// the legal pages, after <main> (the desktop app shows them on the plan screen only)
+const legal = document.documentElement.classList.contains("desktop") ? null : edition.legalBar?.();
+if (legal) document.getElementById("app")?.after(legal);
 
 startI18n();
 
@@ -52,14 +64,19 @@ addEventListener("pageshow", (e) => {
 });
 
 registerServiceWorker();
+installReauth();
 let reachable = false;
+let updateNeeded: UpdateNeeded | null = null;
 fetch("/api/health")
-  .then((r) => r.json() as Promise<{ name?: string; signup?: string; aliases?: boolean; turnstile?: boolean; email_verify?: boolean; sso?: { on?: boolean; required?: boolean } }>)
+  .then((r) => r.json() as Promise<{ update?: unknown; name?: string; signup?: string; aliases?: boolean; turnstile?: boolean; turnstile_origin?: string; email_verify?: boolean; sso?: { on?: boolean; required?: boolean } }>)
   .then((r) => {
     reachable = true;
+    updateNeeded = updateFrom(r.update);
     if (r.name) state.appName = r.name;
     state.aliasesOn = r.aliases === true;
     state.turnstile = r.turnstile === true;
+    // the check on its own https origin (MASVS-PLATFORM-2); anything else = this origin
+    state.turnstileOrigin = typeof r.turnstile_origin === "string" && /^https:\/\/[^/]+$/.test(r.turnstile_origin) ? r.turnstile_origin : "";
     state.emailVerify = r.email_verify === true;
     if (r.signup === "open" || r.signup === "invite" || r.signup === "closed" || r.signup === "sso") state.signup = r.signup;
     state.sso = { on: r.sso?.on === true, required: r.sso?.required === true };
@@ -67,7 +84,12 @@ fetch("/api/health")
   .catch(() => {})
   .finally(async () => {
     document.title = state.appName;
-    if (!(await cryptoReady())) return renderUnsupported();
+    // MASVS-CODE-2 (#1518): an app older than the server serves does not open the vault
+    if (updateNeeded) return renderUpdateRequired(updateNeeded);
+    // docs/BROWSER.md: missing required features stop here; missing protections open with a warning band
+    const browser = await browserCheck();
+    if (browser.missing.length) return renderUnsupported(browser.missing);
+    warnWeak(browser.weak);
     // a sign-in from the command line or the extension, waiting for the security key
     const approve = /^#approve=([A-Za-z0-9_-]{43})$/.exec(location.hash);
     if (approve) return void renderApprove(approve[1]!);
@@ -87,6 +109,8 @@ fetch("/api/health")
     // reloaded within 15 minutes of the last activity: the vault opens again without signing in
     if (reachable && !linkInvite && (await restoreKept())) {
       try {
+        // the kept copy may hold a shared vault key that was rotated since (a member or service account taken away)
+        await client.reloadVaults();
         await afterUnlock();
         return resume();
       } catch {

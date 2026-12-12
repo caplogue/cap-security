@@ -11,6 +11,8 @@
 // A zone holds a limited number of routing rules, so per-alias rules suit small
 // deployments; larger ones should use an apex alias domain with a catch-all.
 
+import { out } from "./outbound.ts";
+
 export interface RoutingConfig {
   /** zone of the first (or only) alias domain */
   zoneId: string;
@@ -34,7 +36,7 @@ const API = "https://api.cloudflare.com/client/v4";
 
 /** Creates the rule; returns its id, or throws with the API's error text. */
 export async function addAliasRoute(rc: RoutingConfig, address: string, fetchFn: typeof fetch = fetch): Promise<string> {
-  const res = await fetchFn(`${API}/zones/${zoneFor(rc, address)}/email/routing/rules`, {
+  const res = await out("cloudflare", { fetch: fetchFn })(`${API}/zones/${zoneFor(rc, address)}/email/routing/rules`, {
     method: "POST",
     headers: { authorization: `Bearer ${rc.token}`, "content-type": "application/json" },
     body: JSON.stringify({
@@ -64,7 +66,7 @@ export async function addAliasRoute(rc: RoutingConfig, address: string, fetchFn:
  */
 export async function removeAliasRoute(rc: RoutingConfig, ruleId: string, fetchFn: typeof fetch = fetch, address?: string): Promise<void> {
   for (const zone of address ? [zoneFor(rc, address)] : allZones(rc)) {
-    const res = await fetchFn(`${API}/zones/${zone}/email/routing/rules/${encodeURIComponent(ruleId)}`, {
+    const res = await out("cloudflare", { fetch: fetchFn })(`${API}/zones/${zone}/email/routing/rules/${encodeURIComponent(ruleId)}`, {
       method: "DELETE",
       headers: { authorization: `Bearer ${rc.token}` },
     });
@@ -79,7 +81,7 @@ export async function removeAliasRoute(rc: RoutingConfig, ruleId: string, fetchF
  * edit the zone's Email Routing settings, not only its rules.
  */
 export async function enableRoutingSubdomain(rc: RoutingConfig, name: string, fetchFn: typeof fetch = fetch): Promise<void> {
-  const res = await fetchFn(`${API}/zones/${zoneFor(rc, name)}/email/routing/dns`, {
+  const res = await out("cloudflare", { fetch: fetchFn })(`${API}/zones/${zoneFor(rc, name)}/email/routing/dns`, {
     method: "POST",
     headers: { authorization: `Bearer ${rc.token}`, "content-type": "application/json" },
     body: JSON.stringify({ name }),

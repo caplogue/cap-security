@@ -5,20 +5,25 @@
 //   encrypted  JSON envelope; key = HKDF(Argon2id(export password, salt), "cap/v1/export"),
 //              data = AES-GCM(key, JSON of the items, aad="cap/v1/export|<version>")
 //   json       the same item list in clear (warn before writing it)
-//   csv        Bitwarden's CSV column order, so other password managers can read it (in clear)
+//   cxf        FIDO Alliance Credential Exchange Format 1.0 (cxf.ts), passkeys included (in clear)
+//   csv        Bitwarden's CSV column order, so other password managers can read it (in clear).
+//              With spreadsheetSafe, a cell starting with = + - @ tab or CR gets a leading '
+//              so a spreadsheet does not run it as a formula (off by default: other managers
+//              would import the ' as part of the password)
 import { deriveMasterKey, hkdf, newSalt, unwrap, wrap } from "./crypto.ts";
 import { fromB64url, fromUtf8, toB64url, utf8 } from "./encoding.ts";
 import { DEFAULT_KDF, type KdfParams } from "./params.ts";
 import type { ItemBody } from "./client.ts";
+import { exportCxf } from "./cxf.ts";
 
 export const EXPORT_FORMAT = "cap-export";
 export const EXPORT_VERSION = 1;
 const EXPORT_LABEL = "cap/v1/export";
 const exportAad = (version: number) => `${EXPORT_LABEL}|${version}`;
 
-export type ExportKind = "encrypted" | "json" | "csv";
-/** Formats that write secrets in clear: the UI must warn and ask before writing them. */
-export const PLAINTEXT_EXPORTS: readonly ExportKind[] = ["json", "csv"];
+export type ExportKind = "encrypted" | "json" | "csv" | "cxf";
+/** Formats that write secrets in clear: the UI must warn and ask before writing them (cxf: passkey private keys too). */
+export const PLAINTEXT_EXPORTS: readonly ExportKind[] = ["json", "csv", "cxf"];
 
 export interface ExportItem {
   /** vault the item came from (informational; import puts items where the caller says) */
@@ -69,15 +74,25 @@ export async function exportEncrypted(items: ExportItem[], exportPassword: strin
 /** Bitwarden CSV columns (login items). */
 export const CSV_COLUMNS = ["folder", "favorite", "type", "name", "notes", "fields", "reprompt", "login_uri", "login_username", "login_password", "login_totp"] as const;
 
-const csvCell = (v: unknown): string => {
-  const s = v === undefined || v === null ? "" : String(v);
+/** Characters a spreadsheet (Excel, LibreOffice, Google Sheets) treats as the start of a formula. */
+const FORMULA_START = /^[=+\-@\t\r]/;
+
+export interface CsvOptions {
+  /** for opening the file in a spreadsheet: prefix ' to values that would start a formula */
+  spreadsheetSafe?: boolean;
+}
+
+const csvCell = (v: unknown, spreadsheetSafe = false): string => {
+  let s = v === undefined || v === null ? "" : String(v);
+  if (spreadsheetSafe && FORMULA_START.test(s)) s = `'${s}`;
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 
 /** Fields we keep inside the item but that have no Bitwarden column go to "fields" as `name: value` lines. */
 const CSV_MAPPED = new Set(["title", "notes", "url", "username", "password", "totp", "folder", "favorite"]);
 
-export function exportCsv(items: ExportItem[]): string {
+export function exportCsv(items: ExportItem[], opts: CsvOptions = {}): string {
+  const safe = opts.spreadsheetSafe === true;
   const rows = [CSV_COLUMNS.join(",")];
   for (const { body: b } of items) {
     const extra = Object.entries(b)
@@ -86,20 +101,21 @@ export function exportCsv(items: ExportItem[]): string {
       .join("\n");
     rows.push(
       [ typeof b.folder === "string" ? b.folder : "", b.favorite === true ? "1" : "", b.kind === "note" ? "note" : "login", b.title, b.notes, extra, "", b.url, b.username, b.password, typeof b.totp === "string" ? b.totp : "" ]
-        .map(csvCell)
+        .map((v) => csvCell(v, safe))
         .join(","),
     );
   }
   return rows.join("\r\n") + "\r\n";
 }
 
-export async function buildExport(items: ExportItem[], kind: ExportKind, exportPassword?: string): Promise<{ text: string; filename: string; mime: string }> {
+export async function buildExport(items: ExportItem[], kind: ExportKind, exportPassword?: string, csv: CsvOptions = {}): Promise<{ text: string; filename: string; mime: string }> {
   const stamp = now().slice(0, 10);
   if (kind === "encrypted") {
     return { text: await exportEncrypted(items, exportPassword ?? ""), filename: `cap-export-${stamp}.encrypted.json`, mime: "application/json" };
   }
   if (kind === "json") return { text: exportJson(items), filename: `cap-export-${stamp}.json`, mime: "application/json" };
-  return { text: exportCsv(items), filename: `cap-export-${stamp}.csv`, mime: "text/csv" };
+  if (kind === "cxf") return { text: (await exportCxf(items)).text, filename: `cap-export-${stamp}.cxf.json`, mime: "application/json" };
+  return { text: exportCsv(items, csv), filename: `cap-export-${stamp}.csv`, mime: "text/csv" };
 }
 
 function checkItems(v: unknown): ExportItem[] {

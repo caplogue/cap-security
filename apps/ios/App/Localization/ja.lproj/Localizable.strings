@@ -1,0 +1,6 @@
+"CAP SECURITY is locked." = "CAP SECURITY はロックされています。";
+"Unlock with Face ID" = "Face ID でロックを解除";
+"Set a passcode for this iPhone (Settings > Face ID & Passcode) to open CAP SECURITY." = "CAP SECURITY を開くには、この iPhone にパスコードを設定してください（設定 > Face ID とパスコード）。";
+"The vault inside this app could not be checked, so it will not open. Install the app again from the App Store." = "このアプリの中の保管庫を確かめられなかったため、開きません。App Store からアプリを入れ直してください。";
+"Cancel" = "キャンセル";
+"OK" = "OK";

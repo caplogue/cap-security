@@ -7,8 +7,9 @@
 // code that was installed, not whatever the server sends today. API calls and
 // the few pages that only the server has go to the server as usual.
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { verifyBuildSignature } from "./sigstore.mjs";
 
 /** The same policy the server sends with the web vault (apps/server/src/index.ts CSP_WEB). */
 export const CSP_WEB =
@@ -48,7 +49,9 @@ const isServerPath = (p) => p === "/api" || p.startsWith("/api/") || SERVER_ONLY
  * Throws if a file is missing or changed: the app must not start with a vault page it cannot vouch for.
  */
 export function loadBundle(dir) {
-  const manifest = JSON.parse(readFileSync(join(dir, "build.json"), "utf8"));
+  const raw = readFileSync(join(dir, "build.json"));
+  const signed = checkSignature(dir, raw);
+  const manifest = JSON.parse(raw.toString("utf8"));
   const files = new Map();
   for (const [name, hash] of Object.entries(manifest)) {
     if (name.includes("/") || name.includes("\\") || name.startsWith(".")) throw new Error(`bad file name in build.json: ${name}`);
@@ -63,7 +66,31 @@ export function loadBundle(dir) {
     files.set(name, body);
   }
   if (!files.has("index.html") || !files.has("app.js")) throw new Error("the web vault inside the app is incomplete");
-  return { files, build: createHash("sha256").update(JSON.stringify(manifest)).digest("hex").slice(0, 16) };
+  return { files, build: createHash("sha256").update(JSON.stringify(manifest)).digest("hex").slice(0, 16), signed };
+}
+
+/**
+ * 監査 T-13: an app built from a signed release carries release.json ({ repository }), the
+ * Sigstore bundle of its build.json (build.json.sigstore.json) and Sigstore's trusted root
+ * (trusted_root.json), put there by scripts/copy-web.mjs. Then build.json must carry a valid
+ * signature by that repository's release workflow, or the app does not start. A build of your
+ * own (no release.json) has nothing to check: null.
+ */
+export function checkSignature(dir, raw) {
+  if (!existsSync(join(dir, "release.json"))) return null;
+  const read = (n) => {
+    try {
+      return JSON.parse(readFileSync(join(dir, n), "utf8"));
+    } catch {
+      throw new Error(`the web vault inside the app is signed, but ${n} is missing or unreadable`);
+    }
+  };
+  const rel = read("release.json");
+  try {
+    return verifyBuildSignature(raw, read("build.json.sigstore.json"), read("trusted_root.json"), rel.repository);
+  } catch (e) {
+    throw new Error(`the web vault inside the app does not carry a valid release signature: ${e.message}`);
+  }
 }
 
 /**

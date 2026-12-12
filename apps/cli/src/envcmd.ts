@@ -4,21 +4,28 @@
 //   cap inject …  fill {{ cap://… }} in a template
 //   cap read …    print one value
 import { spawn } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { win32 } from "node:path";
 import { stdin, stdout, stderr } from "node:process";
-import { CAP_REF, editEnvText, findRefItem, injectCapRefs, type ItemBody, newId, parseAssignment, parseEnvText, resolveCapRef, type VaultItem } from "@cap/core";
+import { CAP_REF, editEnvText, findRefItem, injectCapRefs, type ItemBody, newId, parseEnvText, resolveCapRef, type VaultItem } from "@cap/core";
 import type { CapClient } from "@cap/core";
+import type { SecretIo } from "./secretarg.ts";
 
 export interface EnvDeps {
   unlocked(): Promise<{ client: CapClient }>;
   liveItems(client: CapClient): Promise<VaultItem<ItemBody>[]>;
   usage: string;
+  /** typing a secret without echo (cap env set NAME) */
+  io?: SecretIo;
 }
 
 type Flags = Record<string, string | true>;
 
-/** Variables our own process uses: never handed to the program. */
-const OWN_VARS = ["CAP_PASSWORD", "CAP_EXPORT_PASSWORD"];
+/**
+ * Variables our own process uses (CAP_PASSWORD, CAP_EXPORT_PASSWORD, CAP_DEVICE_KEY, CAP_SSO_CODE…):
+ * every name starting CAP_ is ours and never handed to the program (監査 T-33).
+ */
+const isOwnVar = (name: string) => name.toUpperCase().startsWith("CAP_");
 
 async function snapshot(deps: EnvDeps) {
   const { client } = await deps.unlocked();
@@ -46,7 +53,16 @@ export async function envCommand(pos: string[], flags: Flags, deps: EnvDeps) {
     const title = pos[1];
     const args = pos.slice(2);
     if (!title || !args.length) throw new Error(deps.usage);
-    const set = sub === "set" ? args.map(parseAssignment) : sub === "import" ? parseEnvText(readText(args[0]!)) : [];
+    // 監査 T-33: values are never typed on the command line; `set NAME` asks each one without echo
+    if (sub === "set" && args.some((a) => a.includes("="))) {
+      throw new Error("cap env set takes names only (NAME=value stays in the shell history): cap env set <title> NAME… asks each value, cap env import <title> - reads NAME=value lines from standard input");
+    }
+    if (sub === "set" && args.some((a) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(a))) throw new Error("a variable name is letters, digits and _ (not starting with a digit)");
+    const set: { key: string; value: string }[] = [];
+    if (sub === "set") {
+      if (!deps.io) throw new Error("no terminal to type the values on: use cap env import <title> -");
+      for (const name of args) set.push({ key: name, value: await deps.io.askSecret(`${name}: `) });
+    } else if (sub === "import") set.push(...parseEnvText(readText(args[0]!)));
     const unset = sub === "unset" ? args : [];
     const { items, personal, client } = await snapshot(deps);
     try {
@@ -62,7 +78,7 @@ export async function envCommand(pos: string[], flags: Flags, deps: EnvDeps) {
       const n = parseEnvText(text).length;
       if (hit) await client.putItem(hit.id, hit.revision, { ...hit.body!, env_vars: text }, hit.vault_id);
       else await client.putItem(newId(), 0, { title, kind: "env", env_vars: text });
-      stdout.write(`${hit ? "Updated" : "Added"} ${title}: ${n} variable${n === 1 ? "" : "s"}${sub === "set" ? " (values typed on a command line can stay in the shell history; cap env import <title> - reads them from standard input)" : ""}\n`);
+      stdout.write(`${hit ? "Updated" : "Added"} ${title}: ${n} variable${n === 1 ? "" : "s"}\n`);
     } finally {
       client.lock();
     }
@@ -87,7 +103,7 @@ export async function envCommand(pos: string[], flags: Flags, deps: EnvDeps) {
  */
 export async function runEnvironment(base: NodeJS.ProcessEnv, envTitles: string[], items: VaultItem<ItemBody>[], personal: string | null): Promise<{ env: Record<string, string>; names: string[] }> {
   const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(base)) if (v !== undefined && !OWN_VARS.includes(k)) env[k] = v;
+  for (const [k, v] of Object.entries(base)) if (v !== undefined && !isOwnVar(k)) env[k] = v;
   const names: string[] = [];
   for (const t of envTitles) {
     const it = findRefItem(items, t, personal);
@@ -120,18 +136,60 @@ export async function runCommand(argv: string[], deps: EnvDeps): Promise<number>
   client.lock();
   const { env, names } = await runEnvironment(process.env, titles, items, personal);
   if (!names.length) stderr.write("cap run: no variables from the vault (use --env TITLE, or set a variable to cap://<item>/<field>)\n");
+  const { file, args: argv2, verbatim } = windowsLaunch(cmd, args, env);
   return new Promise((resolve, reject) => {
-    const start = (shell: boolean) => {
-      const child = spawn(cmd, args, { stdio: "inherit", env, shell, windowsHide: true });
-      child.on("error", (e: NodeJS.ErrnoException) => {
-        // npm, yarn and other .cmd scripts on Windows start only through the shell
-        if (!shell && e.code === "ENOENT" && process.platform === "win32") start(true);
-        else reject(e);
-      });
-      child.on("exit", (code, signal) => resolve(code ?? (signal ? 128 : 1)));
-    };
-    start(false);
+    // no shell at all (監査 T-33): a .cmd / .bat goes through cmd.exe with each argument quoted (windowsLaunch)
+    const child = spawn(file, argv2, { stdio: "inherit", env, windowsHide: true, windowsVerbatimArguments: verbatim });
+    child.on("error", reject);
+    child.on("exit", (code, signal) => resolve(code ?? (signal ? 128 : 1)));
   });
+}
+
+/** Characters cmd.exe reads even inside quotes (or that end the quoting): a .cmd started with them is refused. */
+const CMD_SPECIAL = /[&|<>^%"\r\n]/;
+
+export interface LaunchHost {
+  platform: NodeJS.Platform;
+  isFile(path: string): boolean;
+}
+
+const realHost: LaunchHost = {
+  platform: process.platform,
+  isFile: (p) => {
+    try {
+      return existsSync(p) && statSync(p).isFile();
+    } catch {
+      return false;
+    }
+  },
+};
+
+/** Where Windows would find `cmd` (PATH × PATHEXT, as cmd.exe does), or null. */
+function findOnWindows(cmd: string, env: Record<string, string>, host: LaunchHost): string | null {
+  const get = (name: string) => Object.entries(env).find(([k]) => k.toUpperCase() === name)?.[1] ?? "";
+  const exts = (get("PATHEXT") || ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean);
+  const withExt = (base: string) => (win32.extname(base) ? [base, ...exts.map((e) => base + e)] : exts.map((e) => base + e));
+  const hasDir = /[\\/]/.test(cmd) || win32.isAbsolute(cmd);
+  const dirs = hasDir ? [""] : [".", ...get("PATH").split(";").filter(Boolean)];
+  for (const d of dirs) for (const f of withExt(d ? win32.join(d, cmd) : cmd)) if (host.isFile(f)) return f;
+  return null;
+}
+
+/**
+ * How to start `cmd` without a shell. Elsewhere than Windows, and for a Windows program (.exe), as is.
+ * A Windows .cmd / .bat (npm, yarn…) runs only in cmd.exe: `cmd.exe /d /s /c "<"file" "arg"…>"`, every part
+ * quoted, and refused when an argument holds a character cmd.exe would still read (& | < > ^ % ").
+ */
+export function windowsLaunch(cmd: string, args: string[], env: Record<string, string>, host: LaunchHost = realHost): { file: string; args: string[]; verbatim: boolean } {
+  if (host.platform !== "win32") return { file: cmd, args, verbatim: false };
+  const found = findOnWindows(cmd, env, host);
+  if (!found || !/\.(cmd|bat)$/i.test(found)) return { file: cmd, args, verbatim: false };
+  for (const a of [found, ...args]) {
+    if (CMD_SPECIAL.test(a)) throw new Error(`cap run: ${found} is a batch file and an argument holds a character cmd.exe would read (& | < > ^ % "); start it from a terminal instead`);
+  }
+  const comspec = Object.entries(env).find(([k]) => k.toUpperCase() === "COMSPEC")?.[1] || "cmd.exe";
+  const line = [found, ...args].map((a) => `"${a}"`).join(" ");
+  return { file: comspec, args: ["/d", "/s", "/c", `"${line}"`], verbatim: true };
 }
 
 export async function injectCommand(pos: string[], flags: Flags, deps: EnvDeps) {

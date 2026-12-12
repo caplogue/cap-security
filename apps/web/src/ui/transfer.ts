@@ -18,6 +18,7 @@ export function exportSection(part: "export" | "import"): HTMLElement {
     h("option", { value: "encrypted" }, "Encrypted (recommended)"),
     h("option", { value: "json" }, "JSON — in clear"),
     h("option", { value: "csv" }, "CSV (Bitwarden columns) — in clear"),
+    h("option", { value: "cxf" }, "Credential Exchange (CXF, with passkeys) — in clear"),
   );
   const master = h("input", { type: "password", name: "export-master", autocomplete: "current-password", required: true });
   const pw1 = h("input", { type: "password", name: "export-password", autocomplete: "new-password", minlength: String(MIN_MASTER_PASSWORD) });
@@ -25,13 +26,25 @@ export function exportSection(part: "export" | "import"): HTMLElement {
   const pwFields = h("div", {}, field("Export password (to open the file later)", pw1), field("Repeat export password", pw2));
   const warn = h(
     "p",
-    { class: "error", hidden: true },
+    { class: "error", hidden: true, "data-testid": "export-warn" },
     "This file will hold every password in clear. Anyone who gets it can read them all. Store it offline and delete it when you no longer need it.",
+  );
+  // #1670: a CXF file also carries the passkeys' private keys
+  const warnCxf = h("p", { class: "error", hidden: true, "data-testid": "export-warn-cxf" }, "This file will hold every password and every passkey's private key in clear. Anyone who gets it can read them all and sign in with the passkeys. Store it offline and delete it when you no longer need it.");
+  // Off by default: the ' it adds would end up inside the password when another manager imports the file.
+  const sheet = h("input", { type: "checkbox", name: "export-spreadsheet" });
+  const sheetField = h(
+    "div",
+    { hidden: true },
+    h("label", { class: "check" }, sheet, h("span", {}, "Open in a spreadsheet (Excel and the like)")),
+    h("p", { class: "muted" }, "Puts ' before values that start with = + - or @ so the spreadsheet does not run them as formulas. Leave it off to import the file into another password manager."),
   );
   const sync = () => {
     const plain = PLAINTEXT_EXPORTS.includes(kind.value as ExportKind);
     pwFields.hidden = plain;
-    warn.hidden = !plain;
+    warn.hidden = !plain || kind.value === "cxf";
+    warnCxf.hidden = kind.value !== "cxf";
+    sheetField.hidden = kind.value !== "csv";
   };
   kind.addEventListener("change", sync);
   const go = h("button", { type: "submit", class: "primary" }, "Export");
@@ -53,7 +66,7 @@ export function exportSection(part: "export" | "import"): HTMLElement {
         try {
           const items = await guarded(() => client.exportItems(state.email, master.value));
           if (!items) return;
-          const out = await buildExport(items, k, k === "encrypted" ? pw1.value : undefined);
+          const out = await buildExport(items, k, k === "encrypted" ? pw1.value : undefined, { spreadsheetSafe: k === "csv" && sheet.checked });
           download(new Blob([out.text], { type: out.mime }), out.filename);
           done.textContent = `Exported ${items.length} items to ${out.filename}.`;
           done.hidden = false;
@@ -66,7 +79,9 @@ export function exportSection(part: "export" | "import"): HTMLElement {
       },
     },
     field("Format", kind),
+    sheetField,
     warn,
+    warnCxf,
     pwFields,
     field("Master password (asked again for every export)", master),
     go,
@@ -130,7 +145,7 @@ export function exportSection(part: "export" | "import"): HTMLElement {
         }
       },
     },
-    h("p", { class: "muted" }, "From Bitwarden (JSON or CSV), 1Password (1PUX or CSV), Chrome, Edge, Firefox, Safari (CSV) or a CAP SECURITY export. The file is read on this device; delete a file in clear when you are done."),
+    h("p", { class: "muted" }, "From Bitwarden (JSON or CSV), 1Password (1PUX or CSV), Chrome, Edge, Firefox, Safari (CSV), a Credential Exchange (CXF) file or a CAP SECURITY export. The file is read on this device; delete a file in clear when you are done."),
     field("File", file),
     ipwField,
     field("Same URL and username as an item already there", dup),

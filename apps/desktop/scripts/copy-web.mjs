@@ -2,7 +2,7 @@
 // The app checks these files against build.json every time it starts (src/serve.mjs).
 // The server the app talks to is given here, once, as CAP_VAULT_ORIGIN (e.g. https://vault.example.com),
 // and written into the app as web/origin.txt. The source code names no server.
-import { cpSync, existsSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadBundle } from "../src/serve.mjs";
@@ -23,5 +23,19 @@ try {
 }
 if (!/^https:\/\//.test(origin) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) throw new Error(`CAP_VAULT_ORIGIN must be https (or http on localhost): ${origin}`);
 writeFileSync(join(to, "origin.txt"), origin + "\n");
+// 監査 T-13: CAP_RELEASE_DIR = the files of a signed release (build.json or build-hosted.json with
+// its .sigstore.json) and Sigstore's trusted_root.json; CAP_RELEASE_REPO = the repository that
+// signed it. The web vault built here must be byte for byte the signed one; the app then checks
+// the signature every time it starts (src/serve.mjs → checkSignature).
+const relDir = process.env.CAP_RELEASE_DIR;
+if (relDir) {
+  const repository = process.env.CAP_RELEASE_REPO || "caplogue/cap-security";
+  const built = readFileSync(join(to, "build.json"));
+  const name = ["build.json", "build-hosted.json"].find((n) => existsSync(join(relDir, n)) && readFileSync(join(relDir, n)).equals(built));
+  if (!name) throw new Error(`the web vault built here is not the one signed in ${relDir} (build.json / build-hosted.json): build the release's tag`);
+  copyFileSync(join(relDir, `${name}.sigstore.json`), join(to, "build.json.sigstore.json"));
+  copyFileSync(join(relDir, "trusted_root.json"), join(to, "trusted_root.json"));
+  writeFileSync(join(to, "release.json"), JSON.stringify({ repository, file: name }) + "\n");
+}
 const b = loadBundle(to);
-console.log(`web vault copied into the app: ${b.files.size} files, build ${b.build}, server ${origin}`);
+console.log(`web vault copied into the app: ${b.files.size} files, build ${b.build}, server ${origin}${b.signed ? `, signed by ${b.signed.identity}` : ", unsigned (a build of your own)"}`);

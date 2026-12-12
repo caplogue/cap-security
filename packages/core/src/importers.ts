@@ -9,6 +9,7 @@
 //   Chrome / Edge / Brave      CSV  name,url,username,password,note
 //   Firefox                    CSV  url,username,password,httpRealm,formActionOrigin,guid,…
 //   Safari / iCloud Keychain   CSV  Title,URL,Username,Password,Notes,OTPAuth
+//   Credential Exchange (CXF)  JSON (FIDO Alliance CXF 1.0, passkeys included; cxf.ts)
 // Rows that cannot be imported are returned with a reason instead of being dropped silently
 // (`skipped`), and so is any part of an imported item that could not come along (`partial`:
 // passkeys, attached files, codes that are not time-based). Payment cards and identities
@@ -16,10 +17,13 @@
 // that has no field of its own here (tags, custom fields, extra URLs) goes into its notes;
 // a Bitwarden folder becomes the item's folder (folders.ts).
 import { passwordHistory } from "./pwhistory.ts";
+import { trimTrailing } from "./encoding.ts";
 import { withFolder } from "./folders.ts";
 import { type ExportItem, isEncryptedExport, readExport } from "./export.ts";
 import type { ItemBody } from "./client.ts";
 import { parseTotp } from "./totp.ts";
+import { isCxf, readCxf, toStoredPasskey } from "./cxf.ts";
+import type { StoredPasskey } from "./passkey.ts";
 
 export type ImportSource =
   | "cap"
@@ -29,7 +33,8 @@ export type ImportSource =
   | "1password-csv"
   | "chrome-csv"
   | "firefox-csv"
-  | "safari-csv";
+  | "safari-csv"
+  | "cxf";
 
 export const IMPORT_SOURCE_NAMES: Record<ImportSource, string> = {
   cap: "CAP SECURITY export",
@@ -40,6 +45,7 @@ export const IMPORT_SOURCE_NAMES: Record<ImportSource, string> = {
   "chrome-csv": "Chrome / Edge (CSV)",
   "firefox-csv": "Firefox (CSV)",
   "safari-csv": "Safari / iCloud Keychain (CSV)",
+  cxf: "Credential Exchange (CXF)",
 };
 
 /** File types to offer in a file picker. */
@@ -91,9 +97,11 @@ export async function readImport(data: Uint8Array | string, password?: string): 
     if (j && typeof j === "object" && (j as { format?: unknown }).format === "cap-export") {
       return { source: "cap", items: await readExport(t, password), skipped: [], partial: [] };
     }
+    // before 1PUX: a CXF header also has "accounts"
+    if (isCxf(j)) return { source: "cxf", ...(await readCxf(j)) };
     if (j && typeof j === "object" && Array.isArray((j as { accounts?: unknown }).accounts)) return read1pux(j);
     if (j && typeof j === "object" && ("items" in j || "encrypted" in j)) return readBitwardenJson(j as BitwardenJson);
-    throw new Error("unrecognised JSON file: export from Bitwarden (JSON, not encrypted), 1Password (1PUX) or CAP SECURITY");
+    throw new Error("unrecognised JSON file: export from Bitwarden (JSON, not encrypted), 1Password (1PUX), a Credential Exchange (CXF) file or CAP SECURITY");
   }
   return readCsvFile(text);
 }
@@ -393,7 +401,38 @@ const BW_LINKED: Record<number, string> = { 100: "Username", 101: "Password" };
 
 const BW_TYPES: Record<number, string> = { 5: "SSH key" };
 
-function readBitwardenJson(j: BitwardenJson): ImportResult {
+/**
+ * Bitwarden's credentialId: a GUID whose 16 bytes (in the order written) are the WebAuthn id, or
+ * "b64." + base64url for an id that is not a GUID.
+ */
+export function bitwardenCredentialId(id: string): string {
+  if (id.startsWith("b64.")) return id.slice(4);
+  const hex = id.replace(/-/g, "");
+  if (/^[0-9a-fA-F]{32}$/.test(hex)) {
+    const b = new Uint8Array(16);
+    for (let i = 0; i < 16; i++) b[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+    return toB64(b);
+  }
+  return id;
+}
+
+const toB64 = (b: Uint8Array) => trimTrailing(btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_"), "=");
+
+/** #1670: a Bitwarden fido2Credentials entry with its private key (keyValue) → StoredPasskey, or why not. */
+async function bitwardenPasskey(c: unknown): Promise<StoredPasskey | string> {
+  const f = (c && typeof c === "object" ? c : {}) as Record<string, unknown>;
+  if (typeof f.keyValue !== "string" || !f.keyValue) {
+    return "the passkey stays in Bitwarden (its private key is not in this export); sign in with the password, then add a new passkey";
+  }
+  if (str(f.keyAlgorithm) && str(f.keyAlgorithm) !== "ECDSA") return `the passkey's key is ${str(f.keyAlgorithm)}, not ES256 (ECDSA P-256); sign in with the password, then add a new passkey`;
+  const created = Date.parse(str(f.creationDate));
+  return toStoredPasskey({
+    credentialId: bitwardenCredentialId(str(f.credentialId)), rpId: str(f.rpId), userHandle: str(f.userHandle), userName: str(f.userName),
+    userDisplayName: str(f.userDisplayName), key: f.keyValue, ...(created ? { created_at: created } : {}),
+  });
+}
+
+async function readBitwardenJson(j: BitwardenJson): Promise<ImportResult> {
   if (j.encrypted || j.passwordProtected) {
     throw new Error("this Bitwarden export is encrypted: export again as \".json\" (not \".json (Encrypted)\") or as \".csv\"");
   }
@@ -404,13 +443,17 @@ function readBitwardenJson(j: BitwardenJson): ImportResult {
   const names = (list: { id?: string; name?: string }[] | undefined) => new Map((Array.isArray(list) ? list : []).map((x) => [str(x?.id), str(x?.name)]));
   const folders = names(j.folders);
   const collections = names(j.collections);
-  (j.items as BwItem[]).forEach((it, i) => {
+  for (const [i, it] of (j.items as BwItem[]).entries()) {
     const where = `item ${i + 1}${it?.name ? ` (${it.name})` : ""}`;
     const mine: ImportProblem[] = [];
     const lost = (reason: string) => mine.push({ where, reason });
-    if (!it || typeof it !== "object") return skipped.push({ where, reason: "malformed item" });
+    if (!it || typeof it !== "object") {
+      skipped.push({ where, reason: "malformed item" });
+      continue;
+    }
     if (it.type !== 1 && it.type !== 2 && it.type !== 3 && it.type !== 4) {
-      return skipped.push({ where, reason: `Bitwarden ${BW_TYPES[it.type ?? 0] ?? `type ${str(it.type)}`} items are not supported yet` });
+      skipped.push({ where, reason: `Bitwarden ${BW_TYPES[it.type ?? 0] ?? `type ${str(it.type)}`} items are not supported yet` });
+      continue;
     }
     const uris = (it.login?.uris ?? []).map((u) => str(u?.uri)).filter(Boolean);
     const fields = (it.fields ?? [])
@@ -418,8 +461,12 @@ function readBitwardenJson(j: BitwardenJson): ImportResult {
       .map((f) => `${str(f.name)}: ${f.type === 3 ? `(linked to ${BW_LINKED[f.linkedId ?? 0] ?? "another field"})` : str(f.value)}`);
     const folder = it.folderId ? folders.get(it.folderId) : "";
     const cols = (it.collectionIds ?? []).map((id) => collections.get(id)).filter(Boolean);
-    if (Array.isArray(it.login?.fido2Credentials) && it.login!.fido2Credentials!.length) {
-      lost("the passkey stays in Bitwarden (passkeys are not part of its export); sign in with the password, then add a new passkey");
+    // #1670: an unencrypted Bitwarden export carries the passkey's private key (keyValue); then it comes along
+    const passkeys: StoredPasskey[] = [];
+    for (const c of Array.isArray(it.login?.fido2Credentials) ? it.login!.fido2Credentials! : []) {
+      const pk = await bitwardenPasskey(c);
+      if (typeof pk === "string") lost(pk);
+      else passkeys.push(pk);
     }
     const tail = [fields.join("\n"), otherUrls(uris), cols.length ? `Collections: ${cols.join(", ")}` : ""];
     let body: ItemBody | null;
@@ -478,10 +525,12 @@ function readBitwardenJson(j: BitwardenJson): ImportResult {
     }
     if (!body) skipped.push({ where, reason: "the item is empty" });
     else {
-      items.push({ body });
+      // one passkey per item here: the first goes with the login, any other becomes its own item
+      items.push({ body: passkeys[0] ? { ...body, passkey: passkeys[0] } : body });
+      for (const pk of passkeys.slice(1)) items.push({ body: { title: body.title, url: `https://${pk.rpId}`, ...(pk.userName ? { username: pk.userName } : {}), passkey: pk } });
       partial.push(...mine);
     }
-  });
+  }
   return { source: "bitwarden-json", items, skipped, partial };
 }
 
@@ -785,9 +834,9 @@ export function normalizeUrl(url: string): string {
     const p = new URL(/^[a-z][a-z0-9+.-]*:/i.test(u) ? u : `https://${u}`);
     const host = p.hostname.toLowerCase().replace(/^www\./, "");
     const port = p.port ? `:${p.port}` : "";
-    return `${p.protocol === "http:" ? "https:" : p.protocol}//${host}${port}${p.pathname.replace(/\/+$/, "")}`;
+    return `${p.protocol === "http:" ? "https:" : p.protocol}//${host}${port}${trimTrailing(p.pathname, "/")}`;
   } catch {
-    return u.toLowerCase().replace(/\/+$/, "");
+    return trimTrailing(u.toLowerCase(), "/");
   }
 }
 

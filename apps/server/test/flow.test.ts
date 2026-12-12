@@ -2,6 +2,11 @@
 import { execFileSync } from "node:child_process";
 import { describe, expect, inject, it } from "vitest";
 import { ApiError, CapClient, DEFAULT_KDF, isKdfOnLadder, type ItemBody, newId, newRecoveryCode, newVaultKey, toB64url, wrap } from "@cap/core";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+// the CSP report address of this build (empty in an edition that reports nowhere)
+const CSP_REPORT = /const CSP_REPORT = "([^"]*)"/.exec(readFileSync(join(__dirname, "../src/index.ts"), "utf8"))![1]!;
+const expectReport = (csp: string | null) => (CSP_REPORT ? expect(csp).toContain(`report-uri ${CSP_REPORT}`) : expect(csp).not.toContain("report-uri"));
 
 const baseUrl = inject("baseUrl");
 
@@ -193,13 +198,37 @@ describe("audit and sessions", () => {
 
     // revoke b by id (seen from a)
     const bId = (await b.listSessions()).sessions.find((s) => s.current)!.id;
-    expect(await a.revokeSessions(bId)).toBe(1);
+    expect(await a.revokeSessions(aEmail, pw, bId)).toBe(1);
     expect(await status(b.listSessions())).toBe(401);
-    expect(await status(a.revokeSessions(bId))).toBe(404);
+    expect(await status(a.revokeSessions(aEmail, pw, bId))).toBe(404);
     // revoke every other session: c goes, a stays
-    expect(await a.revokeSessions()).toBeGreaterThanOrEqual(1);
+    expect(await a.revokeSessions(aEmail, pw)).toBeGreaterThanOrEqual(1);
     expect(await status(c.listSessions())).toBe(401);
     expect((await a.listSessions()).sessions).toHaveLength(1);
+  });
+
+  it("ASVS V7.5.2: signing other sessions out needs the master password", async () => {
+    const a = new CapClient(baseUrl);
+    const b = new CapClient(baseUrl);
+    for (const x of [a, b]) await x.login(aEmail, pw);
+    const bId = (await b.listSessions()).sessions.find((s) => s.current)!.id;
+    const call = (method: string, path: string, body?: unknown) =>
+      fetch(baseUrl + path, {
+        method,
+        headers: { authorization: `Bearer ${a.token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    // the session alone is no longer enough: the old DELETE and a revoke without ak are 400
+    expect((await call("DELETE", "/api/sessions")).status).toBe(400);
+    expect((await call("DELETE", `/api/sessions/${bId}`)).status).toBe(400);
+    expect((await call("POST", "/api/sessions/revoke", {})).status).toBe(400);
+    expect((await call("POST", "/api/sessions/revoke", { id: bId })).status).toBe(400);
+    // a wrong master password is 403
+    expect(await status(a.revokeSessions(aEmail, "not the master password, but long enough", bId))).toBe(403);
+    expect(await status(a.revokeSessions(aEmail, "not the master password, but long enough"))).toBe(403);
+    expect(await status(b.listSessions())).toBe(0); // b is still signed in
+    expect(await a.revokeSessions(aEmail, pw, bId)).toBe(1);
+    expect(await status(b.listSessions())).toBe(401);
   });
 
   it("rejects a session id from another account", async () => {
@@ -210,7 +239,7 @@ describe("audit and sessions", () => {
     const o = new CapClient(baseUrl);
     await o.register(oEmail, pw);
     await o.login(oEmail, pw);
-    expect(await status(o.revokeSessions(xId))).toBe(404);
+    expect(await status(o.revokeSessions(oEmail, pw, xId))).toBe(404);
     expect(await status(x.listSessions())).toBe(0);
   });
 });
@@ -240,8 +269,20 @@ describe("server hardening", () => {
     const r = await fetch(`${baseUrl}/api/health`);
     expect(r.headers.get("strict-transport-security")).toContain("max-age=");
     expect(r.headers.get("content-security-policy")).toContain("default-src 'none'");
+    expectReport(r.headers.get("content-security-policy"));
+    if (CSP_REPORT) expect(r.headers.get("reporting-endpoints")).toContain("login-guard=");
+    else expect(r.headers.get("reporting-endpoints")).toBeNull();
     expect(r.headers.get("x-content-type-options")).toBe("nosniff");
     expect(r.headers.get("x-frame-options")).toBe("DENY");
+  });
+
+  it("names the charset of the web app's text assets (ASVS V4.1.1)", async () => {
+    for (const p of ["/", "/app.js", "/app.css"]) {
+      const r = await fetch(`${baseUrl}${p}`);
+      expect(r.status).toBe(200);
+      expect(r.headers.get("content-type")).toMatch(/charset=utf-8/i);
+      await r.arrayBuffer();
+    }
   });
 
   it("rate-limits failed logins per email + IP", async () => {

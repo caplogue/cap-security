@@ -58,16 +58,41 @@ export async function forwardDomainOfIntake(db: D1Database, to: string, isServer
   return r?.domain ?? null;
 }
 
+const LOCAL_CH = /[a-z0-9._%+-]/i;
+const DOMAIN_CH = /[a-z0-9.-]/i;
+/**
+ * Every match of /[a-z0-9._%+-]+@[a-z0-9.-]+/gi, left to right, in one pass (ASVS V1.3.12: the
+ * regex rescans a long run of address characters with no "@" after it from every start).
+ */
+export function addressRuns(s: string): string[] {
+  const out: string[] = [];
+  let i = 0;
+  while (i < s.length) {
+    if (!LOCAL_CH.test(s[i]!)) {
+      i++;
+      continue;
+    }
+    const start = i;
+    while (i < s.length && LOCAL_CH.test(s[i]!)) i++;
+    if (s[i] === "@" && i + 1 < s.length && DOMAIN_CH.test(s[i + 1]!)) {
+      let e = i + 1;
+      while (e < s.length && DOMAIN_CH.test(s[e]!)) e++;
+      out.push(s.slice(start, e));
+      i = e;
+    }
+  }
+  return out;
+}
+
 /**
  * Pure: the addresses at `domain` named in recipient headers, in header order
  * (Delivered-To / X-Original-To first: a forwarder that keeps them names the real recipient).
  */
 export function recipientsAt(headers: { get(name: string): string | null }, domain: string): string[] {
   const out: string[] = [];
-  const re = /[a-z0-9._%+-]+@[a-z0-9.-]+/gi;
   for (const h of ["x-original-to", "delivered-to", "x-forwarded-to", "to", "cc"]) {
-    for (const m of (headers.get(h) ?? "").matchAll(re)) {
-      const a = m[0].toLowerCase().replace(/\.$/, "");
+    for (const m of addressRuns(headers.get(h) ?? "")) {
+      const a = m.toLowerCase().replace(/\.$/, "");
       if (a.endsWith(`@${domain}`) && !out.includes(a)) out.push(a);
     }
   }

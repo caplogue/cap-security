@@ -9,6 +9,7 @@
 // renderer were compromised and forged a message from the content-script
 // world, `isTrustedUiSender` rejects any sender that is in a tab or whose URL
 // is not one of the extension's own pages.
+import type { CreateExtensions, GetExtensions, PasskeySignal, PrfValues } from "@cap/core";
 
 export const UI_PORT = "cap-ui";
 
@@ -114,8 +115,9 @@ export type Request =
   | { op: "generate"; length: number }
   | { op: "create"; title: string; username: string; password: string; alias: boolean; fill: boolean }
   | { op: "alias"; id: string }
+  | { op: "setMatch"; id: string; match: "host" | "domain" }
   | { op: "pkPending"; id: string }
-  | { op: "pkDecide"; id: string; decision: "approve" | "deny" | "browser"; item?: string };
+  | { op: "pkDecide"; id: string; decision: "approve" | "deny" | "browser"; item?: string; vault?: string };
 
 export interface Envelope {
   /** correlation id chosen by the UI */
@@ -166,18 +168,22 @@ export function parseEnvelope(msg: unknown): Envelope | null {
     case "fillForm":
       if (only("id") && isItemRef(r.id)) req = { op: r.op, id: r.id };
       break;
+    case "setMatch":
+      if (only("id", "match") && isItemRef(r.id) && (r.match === "host" || r.match === "domain")) req = { op: "setMatch", id: r.id, match: r.match };
+      break;
     case "pkPending":
       if (only("id") && isStr(r.id, 64) && ID_RE.test(r.id)) req = { op: "pkPending", id: r.id };
       break;
     case "pkDecide":
       if (
-        only("id", "decision", "item") &&
+        only("id", "decision", "item", "vault") &&
         isStr(r.id, 64) &&
         ID_RE.test(r.id) &&
         (r.decision === "approve" || r.decision === "deny" || r.decision === "browser") &&
-        (r.item === undefined || isItemRef(r.item))
+        (r.item === undefined || isItemRef(r.item)) &&
+        (r.vault === undefined || (isStr(r.vault, 64) && ID_RE.test(r.vault)))
       )
-        req = { op: "pkDecide", id: r.id, decision: r.decision, ...(r.item ? { item: r.item } : {}) };
+        req = { op: "pkDecide", id: r.id, decision: r.decision, ...(r.item ? { item: r.item } : {}), ...(r.vault ? { vault: r.vault } : {}) };
       break;
     case "generate":
       if (only("length") && typeof r.length === "number" && Number.isInteger(r.length) && r.length >= 8 && r.length <= 128)
@@ -205,8 +211,12 @@ export interface ItemMeta {
   title: string;
   username: string;
   site: string | null;
-  /** the item's site is the current tab's site */
+  /** the item's site is the current tab's site (by the item's match mode) */
   matches: boolean;
+  /** 監査 T-35: "host" (default: the exact host, www. aside) or "domain" (every host of the registrable domain) */
+  match: "host" | "domain";
+  /** the item's exact host (www. aside), shown next to the toggle */
+  host: string | null;
   hasAlias: boolean;
   /** the item has a TOTP secret (the secret itself never reaches the popup; only codes do) */
   hasTotp: boolean;
@@ -223,6 +233,10 @@ export interface StateInfo {
   unlocked: boolean;
   /** 監査 T-10: the server returned an older copy of a vault; the vault was locked (the text to show) */
   rollback?: string;
+  /** 監査 T-13: the instance's page or script matched no signed release (the text to show) */
+  code?: string;
+  /** 監査 T-29: a sign-in waits for approval in a tab; the number to pick on that page */
+  approveMatch?: number;
 }
 
 export interface PageInfo {
@@ -257,14 +271,125 @@ export type PasskeyRequest =
       userDisplayName: string;
       algs: number[];
       exclude: string[];
+      /** #1667: credProps / prf / largeBlob, as the page asked */
+      ext?: CreateExtensions;
     }
-  | { kind: "get"; challenge: string; rpId?: string; allow: string[] };
+  /** conditional: the page asked with mediation "conditional" (autofill). No window opens until the person picks the suggestion (#1666). */
+  | { kind: "get"; challenge: string; rpId?: string; allow: string[]; conditional?: true; ext?: GetExtensions };
 
 const B64 = /^[A-Za-z0-9_-]+$/;
 const isB64 = (v: unknown, min: number, max: number): v is string => typeof v === "string" && v.length >= min && v.length <= max && B64.test(v);
 const isHostLike = (v: unknown): v is string => typeof v === "string" && v.length <= 253 && /^[A-Za-z0-9.-]+$/.test(v);
 const b64List = (v: unknown): string[] | null =>
   Array.isArray(v) && v.length <= 64 && v.every((x) => isB64(x, 1, 1366)) ? (v as string[]) : null;
+
+/** base64url length of LARGE_BLOB_MAX (2048) bytes, kept here so this file pulls no code from @cap/core */
+const LARGE_BLOB_B64_MAX = 2731;
+const plain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+const keysIn = (o: Record<string, unknown>, ...k: string[]) => Object.keys(o).every((x) => k.includes(x));
+
+function prfValues(v: unknown): PrfValues | null {
+  if (!plain(v) || !keysIn(v, "first", "second") || !isB64(v.first, 0, 1366)) return null;
+  if (v.second !== undefined && !isB64(v.second, 0, 1366)) return null;
+  return { first: v.first, ...(v.second !== undefined ? { second: v.second as string } : {}) };
+}
+
+/** #1667: the registration extensions the vault answers. undefined = none asked; null = malformed (dropped). */
+function createExt(v: unknown): CreateExtensions | undefined | null {
+  if (v === undefined) return undefined;
+  if (!plain(v) || !keysIn(v, "credProps", "prf", "largeBlob")) return null;
+  const out: CreateExtensions = {};
+  if (v.credProps !== undefined) {
+    if (v.credProps !== true) return null;
+    out.credProps = true;
+  }
+  if (v.prf !== undefined) {
+    if (!plain(v.prf) || !keysIn(v.prf, "eval")) return null;
+    if (v.prf.eval === undefined) out.prf = {};
+    else {
+      const e = prfValues(v.prf.eval);
+      if (!e) return null;
+      out.prf = { eval: e };
+    }
+  }
+  if (v.largeBlob !== undefined) {
+    if (!plain(v.largeBlob) || !keysIn(v.largeBlob, "support") || (v.largeBlob.support !== "required" && v.largeBlob.support !== "preferred")) return null;
+    out.largeBlob = { support: v.largeBlob.support };
+  }
+  return out;
+}
+
+/** #1667: the sign-in extensions the vault answers. undefined = none asked; null = malformed (dropped). */
+function getExt(v: unknown): GetExtensions | undefined | null {
+  if (v === undefined) return undefined;
+  if (!plain(v) || !keysIn(v, "prf", "largeBlob")) return null;
+  const out: GetExtensions = {};
+  if (v.prf !== undefined) {
+    if (!plain(v.prf) || !keysIn(v.prf, "eval", "evalByCredential")) return null;
+    const prf: NonNullable<GetExtensions["prf"]> = {};
+    if (v.prf.eval !== undefined) {
+      const e = prfValues(v.prf.eval);
+      if (!e) return null;
+      prf.eval = e;
+    }
+    if (v.prf.evalByCredential !== undefined) {
+      const by = v.prf.evalByCredential;
+      if (!plain(by) || Object.keys(by).length > 16) return null;
+      const m: Record<string, PrfValues> = Object.create(null);
+      for (const [k, x] of Object.entries(by)) {
+        const e = prfValues(x);
+        if (!isB64(k, 1, 1366) || !e) return null;
+        m[k] = e;
+      }
+      prf.evalByCredential = m;
+    }
+    out.prf = prf;
+  }
+  if (v.largeBlob !== undefined) {
+    const lb = v.largeBlob;
+    if (!plain(lb) || !keysIn(lb, "read", "write")) return null;
+    if (lb.read !== undefined && lb.read !== true) return null;
+    if (lb.write !== undefined && !isB64(lb.write, 0, LARGE_BLOB_B64_MAX)) return null;
+    if (lb.read && lb.write !== undefined) return null; // WebAuthn: not both
+    out.largeBlob = { ...(lb.read ? { read: true } : {}), ...(lb.write !== undefined ? { write: lb.write as string } : {}) };
+  }
+  return out;
+}
+
+/**
+ * #1668: a WebAuthn Signal API call relayed by the page, `{seq, req: {kind: "signal", op, rpId, …}}`, in fixed
+ * shapes; anything else → null. The background still checks rpId against the tab's origin.
+ */
+export function parsePasskeySignal(msg: unknown): { seq: number; signal: PasskeySignal } | null {
+  if (!msg || typeof msg !== "object") return null;
+  const m = msg as Record<string, unknown>;
+  if (typeof m.seq !== "number" || !Number.isSafeInteger(m.seq) || m.seq < 0) return null;
+  const r = m.req as Record<string, unknown> | null;
+  if (!r || typeof r !== "object" || r.kind !== "signal") return null;
+  const sig = parseSignal(r);
+  return sig ? { seq: m.seq, signal: sig } : null;
+}
+
+function parseSignal(r: Record<string, unknown>): PasskeySignal | null {
+  const keys = Object.keys(r);
+  const only = (...k: string[]) => keys.every((x) => x === "kind" || x === "op" || x === "rpId" || k.includes(x));
+  if (typeof r.rpId !== "string" || !r.rpId || !isHostLike(r.rpId)) return null;
+  const rpId = r.rpId;
+  if (r.op === "unknown") {
+    if (!only("credentialId") || !isB64(r.credentialId, 1, 1366)) return null;
+    return { kind: "unknown", rpId, credentialId: r.credentialId };
+  }
+  if (r.op === "accepted") {
+    const ids = b64List(r.ids);
+    if (!only("userId", "ids") || !isB64(r.userId, 1, 86) || !ids) return null;
+    return { kind: "accepted", rpId, userHandle: r.userId, ids };
+  }
+  if (r.op === "user") {
+    if (!only("userId", "name", "displayName") || !isB64(r.userId, 1, 86) || !isStr(r.name, 256) || !isStr(r.displayName, 256)) return null;
+    return { kind: "user", rpId, userHandle: r.userId, name: r.name, displayName: r.displayName };
+  }
+  return null;
+}
 
 /** Parses one message from the passkey port. Anything unexpected → null (dropped). */
 export function parsePasskeyMessage(msg: unknown): { seq: number; req: PasskeyRequest } | null {
@@ -280,11 +405,12 @@ export function parsePasskeyMessage(msg: unknown): { seq: number; req: PasskeyRe
   if (r.kind === "create") {
     const exclude = b64List(r.exclude);
     if (
-      !only("challenge", "rpId", "rpName", "userId", "userName", "userDisplayName", "algs", "exclude") ||
+      !only("challenge", "rpId", "rpName", "userId", "userName", "userDisplayName", "algs", "exclude", "ext") ||
       !isStr(r.rpName, 256) ||
       !isB64(r.userId, 1, 86) ||
       !isStr(r.userName, 256) ||
       !isStr(r.userDisplayName, 256) ||
+      createExt(r.ext) === null ||
       !Array.isArray(r.algs) ||
       r.algs.length > 16 ||
       !r.algs.every((a) => Number.isSafeInteger(a)) ||
@@ -296,14 +422,36 @@ export function parsePasskeyMessage(msg: unknown): { seq: number; req: PasskeyRe
       req: {
         kind: "create", challenge: r.challenge, ...(r.rpId ? { rpId: r.rpId } : {}), rpName: r.rpName, userId: r.userId,
         userName: r.userName, userDisplayName: r.userDisplayName, algs: r.algs as number[], exclude,
+        ...(r.ext !== undefined ? { ext: createExt(r.ext)! } : {}),
       },
     };
   }
   if (r.kind === "get") {
     const allow = b64List(r.allow);
-    if (!only("challenge", "rpId", "allow") || !allow) return null;
-    return { seq: m.seq, req: { kind: "get", challenge: r.challenge, ...(r.rpId ? { rpId: r.rpId } : {}), allow } };
+    if (!only("challenge", "rpId", "allow", "conditional", "ext") || !allow) return null;
+    if (r.conditional !== undefined && r.conditional !== true) return null;
+    const ext = getExt(r.ext);
+    if (ext === null) return null;
+    return {
+      seq: m.seq,
+      req: { kind: "get", challenge: r.challenge, ...(r.rpId ? { rpId: r.rpId } : {}), allow, ...(r.conditional ? { conditional: true as const } : {}), ...(ext ? { ext } : {}) },
+    };
   }
+  return null;
+}
+
+/**
+ * A control message on the passkey port for a conditional request already sent (#1666):
+ * "pick" = the person clicked the suggestion under the username field (opens the approval window),
+ * "cancel" = the page no longer waits (the browser's own passkey won, or the page aborted).
+ */
+export function parsePasskeyControl(msg: unknown): { seq: number; op: "pick" | "cancel" } | null {
+  if (!msg || typeof msg !== "object") return null;
+  const m = msg as Record<string, unknown>;
+  if (typeof m.seq !== "number" || !Number.isSafeInteger(m.seq) || m.seq < 0) return null;
+  if (Object.keys(m).length !== 2) return null;
+  if (m.pick === true) return { seq: m.seq, op: "pick" };
+  if (m.cancel === true) return { seq: m.seq, op: "cancel" };
   return null;
 }
 
@@ -324,13 +472,13 @@ export function passkeySenderOrigin(sender: SenderLike | undefined, extensionId:
   }
   const ok = u.protocol === "https:" || (u.protocol === "http:" && u.hostname === "localhost");
   if (!ok) return null;
-  // the tab's URL, as the browser reports it, must be the same origin
-  if (typeof tabUrl === "string") {
-    try {
-      if (new URL(tabUrl).origin !== u.origin) return null;
-    } catch {
-      return null;
-    }
+  // the tab's URL, as the browser reports it, must be there and be the same origin
+  // (監査 T-35: a sender without it is refused, not let through unchecked)
+  if (typeof tabUrl !== "string") return null;
+  try {
+    if (new URL(tabUrl).origin !== u.origin) return null;
+  } catch {
+    return null;
   }
   return u.origin;
 }
@@ -343,6 +491,8 @@ export interface PasskeyPending {
   rpName: string;
   userName: string;
   unlocked: boolean;
-  /** get: passkeys in the vault for this rpId (and the site's allow-list) */
-  candidates: { id: string; title: string; userName: string }[];
+  /** get: passkeys in the vault for this rpId (and the site's allow-list), with the vault each is in (#1669) */
+  candidates: { id: string; title: string; userName: string; vault: string }[];
+  /** create: the vaults this account may write to (personal first); the new passkey goes to one of them (#1669) */
+  vaults: { id: string; label: string }[];
 }

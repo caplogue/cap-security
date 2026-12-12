@@ -5,6 +5,9 @@ import { ext } from "./ext.ts";
 import type { ItemMeta, PageInfo, Request, Response, StateInfo } from "./protocol.ts";
 import { UI_PORT } from "./protocol.ts";
 import { ROLLBACK_TEXT } from "./rollback.ts";
+import { startI18n } from "./i18n.ts";
+
+startI18n();
 
 const port = ext.runtime.connect({ name: UI_PORT });
 let seq = 0;
@@ -134,6 +137,23 @@ function itemRow(it: ItemMeta, page: PageInfo, rerender: () => void): HTMLElemen
     const timer = setInterval(() => (code.isConnected ? void show().catch(() => {}) : clearInterval(timer)), 1000);
     actions.append(fc, cc, code);
   }
+  if (it.site && it.host && it.host !== it.site) {
+    // 監査 T-35: exact host by default; widening to every host of the domain is the person's choice, per item
+    const wide = it.match === "domain";
+    const mt = h(
+      "button",
+      { type: "button", class: "ghost", "data-testid": "match-toggle", title: wide ? `Used on every host of ${it.site}` : `Used on ${it.host} only` },
+      wide ? `Only on ${it.host}` : `Use on all of ${it.site}`,
+    );
+    mt.addEventListener("click", () =>
+      run(async () => {
+        const m = await call<"host" | "domain">({ op: "setMatch", id: it.id, match: wide ? "host" : "domain" });
+        say(m === "domain" ? `“${it.title}” is now used on every host of ${it.site}` : `“${it.title}” is now used on ${it.host} only`);
+        rerender();
+      }),
+    );
+    actions.append(mt);
+  }
   if (!it.hasAlias && it.site) {
     const al = h("button", { type: "button", class: "ghost" }, "Create alias");
     al.addEventListener("click", () =>
@@ -149,7 +169,7 @@ function itemRow(it: ItemMeta, page: PageInfo, rerender: () => void): HTMLElemen
     "li",
     {},
     h("div", { class: "title" }, it.title || "(untitled)"),
-    h("div", { class: "muted" }, [it.username, it.site].filter(Boolean).join(" · ")),
+    h("div", { class: "muted" }, [it.username, it.match === "domain" ? `all of ${it.site}` : it.host ?? it.site].filter(Boolean).join(" · ")),
     actions,
   );
 }
@@ -199,6 +219,7 @@ function newLoginForm(page: PageInfo, rerender: () => void): HTMLElement {
 
 async function renderUnlocked() {
   const page = await call<PageInfo>({ op: "page" });
+  const st = await call<StateInfo>({ op: "state" });
   const rerender = () => void run(renderUnlocked);
   const lockBtn = h("button", { type: "button", class: "ghost" }, "Lock");
   lockBtn.addEventListener("click", () => run(async () => (await call({ op: "lock" }), renderLocked())));
@@ -210,8 +231,23 @@ async function renderUnlocked() {
   );
   const list = h("ul", { class: "items" });
   if (!page.site) list.append(h("li", { class: "muted" }, "This tab is not a website."));
-  else if (!page.items.length) list.append(h("li", { class: "muted" }, `No saved login for ${page.site}. Check the address bar: a look-alike name is a different site.`));
+  else if (!page.items.length) {
+    list.append(h("li", { class: "muted" }, `No saved login for ${page.site}. Check the address bar: a look-alike name is a different site.`));
+    // 監査 T-35: items used to match every host of a domain; say once why one may be missing here
+    list.append(
+      h("li", { class: "muted", "data-testid": "exact-host-note" }, "Logins now match the exact address (login.example.com is not www.example.com). Search for the item and choose “Use on all of …” to share it across a domain."),
+    );
+  }
   for (const it of page.items) list.append(itemRow(it, page, rerender));
+  // 監査 T-35: the shortcut opens the popup; one matching login is selected here and Enter fills it
+  const logins = page.items.filter((it) => it.kind !== "card" && it.kind !== "address");
+  const single = logins.length === 1 && page.fillable && logins[0]!.matches ? (list.querySelector("li:not(.muted) .actions button") as HTMLButtonElement | null) : null;
+  if (single) {
+    const row = single.closest("li");
+    row?.classList.add("selected");
+    row?.append(h("div", { class: "muted", "data-testid": "enter-hint" }, "Press Enter to fill"));
+    single.setAttribute("data-testid", "selected-fill");
+  }
   if (page.site && !page.fillable) say("this page is not served over https; filling is off", true);
 
   const q = h("input", { type: "search", placeholder: "Search all items", "aria-label": "Search" });
@@ -233,7 +269,16 @@ async function renderUnlocked() {
   const forms = formItems.length
     ? h("details", { class: "new", "data-testid": "forms" }, h("summary", {}, `Cards and addresses (${formItems.length})`), h("ul", { class: "items" }, ...formItems.map((it) => formRow(it, page))))
     : "";
-  root.replaceChildren(head, list, page.site && page.fillable ? newLoginForm(page, rerender) : "", forms, q, results, status);
+  const codeWarn = st.code ? h("p", { class: "rollback", role: "alert" }, st.code) : "";
+  root.replaceChildren(head, codeWarn, list, page.site && page.fillable ? newLoginForm(page, rerender) : "", forms, q, results, status);
+  single?.focus();
+}
+
+/** 監査 T-29: the number the approve page asks for (the background also puts it on the toolbar button). */
+const matchLine = h("p", { class: "match", role: "status", "data-testid": "approve-match" });
+function showMatch(n: number | undefined) {
+  matchLine.hidden = n === undefined;
+  matchLine.textContent = n === undefined ? "" : `On the approve page, pick ${n}`;
 }
 
 function renderLocked(state?: StateInfo) {
@@ -246,6 +291,10 @@ function renderLocked(state?: StateInfo) {
     e.preventDefault();
     btn.disabled = true;
     say("unlocking…");
+    // 監査 T-29: when the sign-in waits for approval in a tab, show the number to pick there
+    const watch = setInterval(() => {
+      void call<StateInfo>({ op: "state" }).then((st) => showMatch(st.approveMatch)).catch(() => {});
+    }, 700);
     void run(async () => {
       try {
         await call(dk.hidden || !dk.value.trim() ? { op: "unlock", password: pw.value } : { op: "unlock", password: pw.value, deviceKey: dk.value });
@@ -258,13 +307,16 @@ function renderLocked(state?: StateInfo) {
         }
         throw e;
       } finally {
+        clearInterval(watch);
+        showMatch(undefined);
         btn.disabled = false;
       }
     });
   });
-  // 監査 T-10: why the vault was locked
-  const warn = state?.rollback ? h("p", { class: "rollback", role: "alert" }, state.rollback) : "";
-  root.replaceChildren(h("header", {}, h("div", { class: "site" }, "CAP SECURITY")), warn, form, status);
+  // 監査 T-10: why the vault was locked; 監査 T-13: the vault page's code matched no signed release
+  const warn = h("div", {}, state?.rollback ? h("p", { class: "rollback", role: "alert" }, state.rollback) : "", state?.code ? h("p", { class: "rollback", role: "alert" }, state.code) : "");
+  root.replaceChildren(h("header", {}, h("div", { class: "site" }, "CAP SECURITY")), warn, matchLine, form, status);
+  showMatch(state?.approveMatch);
   pw.focus();
 }
 

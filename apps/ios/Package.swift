@@ -5,7 +5,7 @@ import PackageDescription
 
 let package = Package(
     name: "CapBundle",
-    platforms: [.iOS(.v17), .macOS(.v13)],
+    platforms: [.iOS("18.0"), .macOS(.v13)],
     products: [.library(name: "CapBundle", targets: ["CapBundle"])],
     dependencies: [
         // CryptoKit's SHA-256 on Linux, where Apple's CryptoKit does not exist

@@ -1,0 +1,60 @@
+{
+  "encrypted": false,
+  "folders": [],
+  "items": [
+    {
+      "id": "1",
+      "type": 1,
+      "name": "BW site",
+      "favorite": false,
+      "login": {
+        "uris": [
+          {
+            "uri": "https://bw.example.com"
+          }
+        ],
+        "username": "bw",
+        "password": "pw",
+        "totp": null,
+        "fido2Credentials": [
+          {
+            "credentialId": "4f6c2d1e-8a9b-4c3d-9e8f-0a1b2c3d4e5f",
+            "keyType": "public-key",
+            "keyAlgorithm": "ECDSA",
+            "keyCurve": "P-256",
+            "keyValue": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgY9oEw2yv0Lr-Pce0d6iCZ6jE0LG6jurrZJZtBu8wj9ehRANCAASnpmuJs2_MFRvCNcuZDP05z2ahsJzSoh0DQqToilJF1kGJocmyiWH8IbghrA4rF_0GYVB_rPPGVTKoEd60OqNO",
+            "rpId": "bw.example.com",
+            "userHandle": "YnctdXNlcg",
+            "userName": "bw",
+            "counter": "0",
+            "rpName": "BW",
+            "userDisplayName": "BW User",
+            "discoverable": "true",
+            "creationDate": "2026-01-02T03:04:05.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "id": "2",
+      "type": 1,
+      "name": "No key",
+      "login": {
+        "uris": [
+          {
+            "uri": "https://nokey.example.com"
+          }
+        ],
+        "username": "nk",
+        "password": "pw2",
+        "fido2Credentials": [
+          {
+            "credentialId": "b64.AAEC",
+            "rpId": "nokey.example.com",
+            "userName": "nk"
+          }
+        ]
+      }
+    }
+  ]
+}

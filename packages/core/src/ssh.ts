@@ -10,7 +10,7 @@
 // - the public key line "ssh-ed25519 AAAA… comment" and its fingerprint
 // - a new Ed25519 key with WebCrypto
 // Signing (the agent) is in the command line, with node:crypto.
-import { type Bytes, concat, fromUtf8, randomBytes, utf8 } from "./encoding.ts";
+import { type Bytes, concat, fromUtf8, randomBytes, trimTrailing, utf8 } from "./encoding.ts";
 
 export type SshKeyType = "ssh-ed25519" | "ssh-rsa" | "ecdsa-sha2-nistp256" | "ecdsa-sha2-nistp384" | "ecdsa-sha2-nistp521";
 
@@ -182,7 +182,13 @@ export function formatSshPrivateKey(parts: SshPrivateParts, comment: string): st
 // ---------- public keys ----------
 /** "ssh-ed25519 AAAA… comment" → its parts; throws on anything else. */
 export function parseSshPublicKey(line: string): { type: string; blob: Bytes; comment: string } {
-  const m = /^\s*(\S+)\s+([A-Za-z0-9+/=]+)\s*(.*?)\s*$/.exec(line);
+  // trim() + a base64 run that must end at a non-base64 character: the same parts as before without
+  // the overlapping \s* / .*? quantifiers (ASVS V1.3.12, ReDoS).
+  let m = /^(\S+)\s+([A-Za-z0-9+/=]+)(?![A-Za-z0-9+/=])([^]*)$/.exec(line.trim());
+  if (m) {
+    m[3] = m[3]!.trim();
+    if (/[\n\r\u2028\u2029]/.test(m[3])) m = null; // the comment is one line, as before
+  }
   if (!m) throw new Error('not an SSH public key (it looks like "ssh-ed25519 AAAA… comment")');
   let blob: Bytes;
   try {
@@ -203,7 +209,7 @@ export const formatSshPublicKey = (blob: Uint8Array, comment: string): string =>
 /** "SHA256:…" as ssh-keygen -l and GitHub show it. */
 export async function sshFingerprint(blob: Uint8Array): Promise<string> {
   const h = new Uint8Array(await crypto.subtle.digest("SHA-256", blob as Bytes));
-  return `SHA256:${toB64(h).replace(/=+$/, "")}`;
+  return `SHA256:${trimTrailing(toB64(h), "=")}`;
 }
 
 /** The public line and fingerprint of a private key file (to fill the item's other two fields). */

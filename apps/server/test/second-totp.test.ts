@@ -5,7 +5,8 @@
 // - a backup code works once; the second use of the same code is refused
 // - the approve page (CLI / extension) takes a code too
 // - turning the app off needs the master password; the recovery reset turns it off
-import { createHmac } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { createHash, createHmac } from "node:crypto";
 import { describe, expect, inject, it } from "vitest";
 import { ApiError, CapClient, SecondFactorRequired, type SecondFactorHandler } from "@cap/core";
 import { spreadIps } from "./ip.ts";
@@ -37,6 +38,24 @@ function code(secret: string, step: number): string {
   return String((h.readUInt32BE(o) & 0x7fffffff) % 1e6).padStart(6, "0");
 }
 const nowStep = () => Math.floor(Date.now() / 1000 / 30);
+/** A code of a step after `after` (the server takes the current step or the one before, never a future one, each once): waits for the next window. */
+async function codeAfter(secret: string, after: number): Promise<string> {
+  while (nowStep() <= after) await new Promise((r) => setTimeout(r, 500));
+  return code(secret, nowStep());
+}
+
+function sql<T>(query: string): T[] {
+  const out = execFileSync(
+    process.execPath,
+    [inject("wrangler"), "d1", "execute", "DB", "--local", "--persist-to", inject("persist"), "--json", "--command", query],
+    { cwd: inject("serverDir"), env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false", NO_COLOR: "1" }, encoding: "utf8" },
+  );
+  return (JSON.parse(out) as { results: T[] }[])[0]!.results;
+}
+const storedCodes = (email: string): string[] =>
+  JSON.parse(sql<{ backup_codes: string | null }>(`SELECT backup_codes FROM account WHERE email = '${email}'`)[0]!.backup_codes ?? "[]");
+/** The form codes were stored in before 監査 T-25 (auth-kit hashCodes: SHA-256, no key). */
+const legacyHash = (code: string) => createHash("sha256").update("rc:" + code.toLowerCase().replace(/[^a-z0-9]/g, "")).digest("base64url");
 
 async function account() {
   const c = new CapClient(baseUrl);
@@ -83,7 +102,8 @@ describe("authenticator app (TOTP) as the second step", () => {
     expect(early.token).toBeTruthy();
     // a wrong first code does not turn it on
     expect(await status(c.enableTotp(code(setup.secret, nowStep() + 5)))).toBe(400);
-    const backup = await c.enableTotp(code(setup.secret, nowStep()));
+    const enabledAt = nowStep();
+    const backup = await c.enableTotp(code(setup.secret, enabledAt));
     expect(backup).toHaveLength(10);
     for (const b of backup) expect(b).toMatch(/^[a-km-np-z2-9]{5}-[a-km-np-z2-9]{5}$/);
     const s = await c.secondFactors();
@@ -93,7 +113,8 @@ describe("authenticator app (TOTP) as the second step", () => {
     const b = new CapClient(baseUrl);
     await expect(b.login(email, pw)).rejects.toBeInstanceOf(SecondFactorRequired);
     expect(b.token).toBeNull();
-    await b.login(email, pw, { secondFactor: byCode("totp", () => code(setup.secret, nowStep() + 1)) });
+    const next = await codeAfter(setup.secret, enabledAt);
+    await b.login(email, pw, { secondFactor: byCode("totp", () => next) });
     expect(b.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect((await b.sync()).items).toEqual([]);
   });
@@ -104,7 +125,9 @@ describe("authenticator app (TOTP) as the second step", () => {
     // the code that turned the app on is already used
     expect(await status(b.login(email, pw, { secondFactor: byCode("totp", () => code(secret, enabledAt)) }))).toBe(401);
     expect(await status(b.login(email, pw, { secondFactor: byCode("totp", () => "000000") }))).toBe(401);
-    const used = code(secret, nowStep() + 1);
+    // ASVS V6.5.5 (#1473): a code of the next window is refused
+    expect(await status(b.login(email, pw, { secondFactor: byCode("totp", () => code(secret, nowStep() + 1)) }))).toBe(401);
+    const used = await codeAfter(secret, enabledAt);
     await b.login(email, pw, { secondFactor: byCode("totp", () => used) });
     expect(b.token).toBeTruthy();
     const c2 = new CapClient(baseUrl);
@@ -132,8 +155,40 @@ describe("authenticator app (TOTP) as the second step", () => {
     expect(third.token).toBeTruthy();
   });
 
+  it("監査 T-25: backup codes are stored as an HMAC keyed with the pepper, never as a plain SHA-256", async () => {
+    const { c, email, backup } = await withApp();
+    const stored = storedCodes(email);
+    expect(stored).toHaveLength(10);
+    for (const v of stored) expect(v).toMatch(/^h2:\d+:[A-Za-z0-9_-]{43}$/);
+    for (const b of backup) expect(stored).not.toContain(legacyHash(b)); // a copy of the database cannot test codes without the pepper
+    const fresh = await c.newBackupCodes(email, pw);
+    const again = storedCodes(email);
+    for (const v of again) expect(v).toMatch(/^h2:\d+:/);
+    for (const b of fresh) expect(again).not.toContain(legacyHash(b));
+  });
+
+  it("監査 T-25: codes stored in the old SHA-256 form still work once each and are removed when used", async () => {
+    const { c, email } = await withApp();
+    const old = ["abcde-fghjk", "mnpqr-stuvw", "xyz23-45678"];
+    sql(`UPDATE account SET backup_codes = '${JSON.stringify(old.map(legacyHash))}' WHERE email = '${email}'`);
+    expect((await c.secondFactors()).backup_codes).toBe(3);
+    const b = new CapClient(baseUrl);
+    await b.login(email, pw, { secondFactor: byCode("backup", () => old[0]!.toUpperCase()) });
+    expect(b.token).toBeTruthy();
+    const left = storedCodes(email);
+    expect(left).toEqual([legacyHash(old[1]!), legacyHash(old[2]!)]); // only the used one is gone; the rest stay as they were
+    const again = new CapClient(baseUrl);
+    expect(await status(again.login(email, pw, { secondFactor: byCode("backup", () => old[0]!) }))).toBe(401);
+    await again.login(email, pw, { secondFactor: byCode("backup", () => old[1]!) });
+    expect(again.token).toBeTruthy();
+    // new codes replace them in the keyed form
+    await c.newBackupCodes(email, pw);
+    for (const v of storedCodes(email)) expect(v).toMatch(/^h2:\d+:/);
+  });
+
   it("the CLI / extension path: approve with a code on the approve page, then collect", async () => {
-    const { email, secret } = await withApp();
+    const { email, secret, enabledAt } = await withApp();
+    const fresh = await codeAfter(secret, enabledAt);
     const cli = new CapClient(baseUrl);
     await cli.login(email, pw, {
       secondFactor: async (step) => {
@@ -143,8 +198,9 @@ describe("authenticator app (TOTP) as the second step", () => {
         const info = await page.pendingSignIn(id);
         expect(info.kinds).toEqual(["totp", "backup"]);
         expect(info.options).toBeUndefined();
-        expect(await status(page.approveSignInCode(id, "totp", "123456"))).toBe(401);
-        await page.approveSignInCode(id, "totp", code(secret, nowStep() + 1));
+        expect(info.choices).toContain(step.match);
+        expect(await status(page.approveSignInCode(id, "totp", "123456", step.match!))).toBe(401);
+        await page.approveSignInCode(id, "totp", fresh, step.match!);
         return step.poll();
       },
     });
@@ -163,9 +219,10 @@ describe("authenticator app (TOTP) as the second step", () => {
   });
 
   it("the recovery reset turns the app off (the way back when the phone is lost)", async () => {
-    const { email, recoveryCode } = await withApp();
+    const { email, recoveryCode, backup } = await withApp();
     const newPw = "brand new master password after losing the phone";
-    await new CapClient(baseUrl).recover(email, recoveryCode, newPw);
+    // ASVS V6.4.3: the recovery code alone is not enough while the app is on; a backup code is
+    await new CapClient(baseUrl).recover(email, recoveryCode, newPw, { backupCode: backup[0]! });
     const b = new CapClient(baseUrl);
     await b.login(email, newPw);
     expect(b.token).toBeTruthy();

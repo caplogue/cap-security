@@ -58,6 +58,9 @@ describe("Encryption (audit T-27)", () => {
     expect(securityTxt({ ...base, SECURITY_ENCRYPTION: "" }, "https://a.test/", "", 0)).not.toContain("Encryption:");
     expect(securityTxt({ ...base, SECURITY_ENCRYPTION: "http://a.test/k" }, "https://a.test/", "", 0)).not.toContain("Encryption:");
     expect(securityTxt({ ...base, SECURITY_ENCRYPTION: "https://a.test/k\nContact: x" }, "https://a.test/", "", 0)).not.toContain("Encryption:");
+    expect(securityTxt({ ...base, SECURITY_ACKNOWLEDGMENTS: "https://example.test/security/thanks/" }, "https://a.test/", "", 0)).toContain("Acknowledgments: https://example.test/security/thanks/\n");
+    expect(securityTxt(base, "https://a.test/", "", 0)).not.toContain("Acknowledgments:");
+    expect(securityTxt({ ...base, SECURITY_ACKNOWLEDGMENTS: "http://a.test/t" }, "https://a.test/", "", 0)).not.toContain("Acknowledgments:");
   });
 
   it("serves only an armored public key", () => {

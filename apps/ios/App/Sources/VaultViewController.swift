@@ -7,9 +7,17 @@
 // through VaultBundle.navigation: the vault's own pages always come from the app, other sites
 // open in Safari, anything else is blocked. Going to the background or locking the phone locks
 // the vault (the page is shown again from the start, which forgets the keys).
+// Audit T-38: the vault shows only after Face ID (or the phone's passcode) when the app opens and
+// each time it comes back from the background; the device key lives in the Keychain
+// (DeviceKeyBridge); logs go through os.Logger with URLs and origins private.
 import CapBundle
+import LocalAuthentication
+import MachO
 import UIKit
 import WebKit
+import os
+
+private let log = Logger(subsystem: "cap-security", category: "app")
 
 final class VaultViewController: UIViewController, WKNavigationDelegate, WKUIDelegate {
     private var bundle: VaultBundle?
@@ -20,6 +28,16 @@ final class VaultViewController: UIViewController, WKNavigationDelegate, WKUIDel
     /// Covers the vault in the app switcher and while the screen is recorded.
     private let cover = UIView()
     private var store: StoreBridge?
+    private var keys: DeviceKeyBridge?
+    private var clip: ClipBridge?
+    /// Shown instead of the vault until Face ID or the passcode goes through.
+    private let gate = UIView()
+    private let gateMessage = UILabel()
+    /// MASVS-RESILIENCE (#1519): a jailbreak, a debugger or a hooking tool; shown on the gate, the vault still opens.
+    private let gateWarning = UILabel()
+    private var asking = false
+    /// Face ID is to be asked the next time the app is active (at launch and after the background).
+    private var needsOwner = true
 
     private static var version: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
@@ -38,8 +56,14 @@ final class VaultViewController: UIViewController, WKNavigationDelegate, WKUIDel
             problem = "\(error)"
         }
         guard let bundle else { return showBroken(problem ?? "") }
-        NSLog("[cap-ios] ready %@ build %@", bundle.origin, bundle.build)
+        log.info("[cap-ios] ready \(bundle.origin, privacy: .private) build \(bundle.build, privacy: .public)")
 
+        // the web view's storage (localStorage with the offline copy, IndexedDB, cookies) is not backed up
+        // to iCloud or a computer: marked before the web view first writes there (MASVS-STORAGE-2, #1513)
+        if let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first {
+            let marked = WebDataBackup.exclude(library: library)
+            log.info("[cap-ios] web data kept out of backups (\(marked.count, privacy: .public) folders)")
+        }
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         config.applicationNameForUserAgent = "CAPSecurityiOS/\(Self.version)"
@@ -52,6 +76,14 @@ final class VaultViewController: UIViewController, WKNavigationDelegate, WKUIDel
         let store = StoreBridge(origin: bundle.origin)
         self.store = store
         config.userContentController.addScriptMessageHandler(store, contentWorld: .page, name: "capStore")
+        // the device key: in the Keychain behind Face ID, never in the web view's storage (audit T-38)
+        let keys = DeviceKeyBridge(origin: bundle.origin)
+        self.keys = keys
+        config.userContentController.addScriptMessageHandler(keys, contentWorld: .page, name: "capKeys")
+        // copies of secrets: this device only (no Universal Clipboard) and gone after 30 s (MASVS-STORAGE-2, #1512)
+        let clip = ClipBridge(origin: bundle.origin)
+        self.clip = clip
+        config.userContentController.addScriptMessageHandler(clip, contentWorld: .page, name: "capClip")
         webView = WKWebView(frame: view.bounds, configuration: config)
         // The page lays itself out for the whole web view: the web view sits between the status
         // bar and the home indicator (the safe area), and its scroll view adds no insets of its own.
@@ -84,6 +116,7 @@ final class VaultViewController: UIViewController, WKNavigationDelegate, WKUIDel
         cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         cover.isHidden = true
         view.addSubview(cover)
+        buildGate()
 
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(lock), name: UIApplication.didEnterBackgroundNotification, object: nil)
@@ -91,8 +124,128 @@ final class VaultViewController: UIViewController, WKNavigationDelegate, WKUIDel
         nc.addObserver(self, selector: #selector(hide), name: UIApplication.willResignActiveNotification, object: nil)
         nc.addObserver(self, selector: #selector(showAgain), name: UIApplication.didBecomeActiveNotification, object: nil)
         nc.addObserver(self, selector: #selector(captureChanged), name: UIScreen.capturedDidChangeNotification, object: nil)
+        // Face ID is asked once the app is active (asked earlier, its sheet cannot show: "UI activation
+        // timed out"). The sheet itself makes the app resign and become active again, so it is asked only
+        // when needsOwner is set: at launch and after the background, not after each sheet.
+        nc.addObserver(self, selector: #selector(activeAgain), name: UIApplication.didBecomeActiveNotification, object: nil)
+        nc.addObserver(self, selector: #selector(wentAway), name: UIApplication.didEnterBackgroundNotification, object: nil)
 
         load(page: "vault.html", url: URL(string: bundle.origin + "/")!)
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if UIApplication.shared.applicationState == .active { activeAgain() }
+    }
+
+    @objc private func activeAgain() {
+        guard needsOwner, bundle != nil, AppLock.shared.context == nil, !asking else { return }
+        needsOwner = false
+        askOwner()
+    }
+
+    @objc private func wentAway() { needsOwner = true }
+
+    // ---------- Face ID / passcode before the vault shows (audit T-38) ----------
+
+    private func buildGate() {
+        gate.backgroundColor = .black
+        gate.translatesAutoresizingMaskIntoConstraints = false
+        gateMessage.numberOfLines = 0
+        gateMessage.textAlignment = .center
+        gateMessage.textColor = .white
+        gateMessage.font = .preferredFont(forTextStyle: .body)
+        gateMessage.text = NSLocalizedString("CAP SECURITY is locked.", comment: "")
+        let again = UIButton(type: .system)
+        again.setTitle(NSLocalizedString("Unlock with Face ID", comment: ""), for: .normal)
+        again.titleLabel?.font = .preferredFont(forTextStyle: .headline)
+        again.addTarget(self, action: #selector(askOwner), for: .touchUpInside)
+        gateWarning.numberOfLines = 0
+        gateWarning.textAlignment = .center
+        gateWarning.textColor = .systemRed
+        gateWarning.font = .preferredFont(forTextStyle: .callout)
+        gateWarning.accessibilityIdentifier = "cap-integrity"
+        gateWarning.isHidden = true
+        let stack = UIStackView(arrangedSubviews: [gateMessage, gateWarning, again])
+        stack.axis = .vertical
+        stack.spacing = 16
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        gate.addSubview(stack)
+        view.addSubview(gate)
+        NSLayoutConstraint.activate([
+            gate.topAnchor.constraint(equalTo: view.topAnchor),
+            gate.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            gate.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            gate.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            stack.leadingAnchor.constraint(equalTo: gate.layoutMarginsGuide.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: gate.layoutMarginsGuide.trailingAnchor),
+            stack.centerYAnchor.constraint(equalTo: gate.centerYAnchor),
+        ])
+        closeGate()
+    }
+
+    /// The vault is out of sight (and out of reach of touches) until the owner is checked.
+    private func closeGate() {
+        AppLock.shared.context = nil
+        webView?.isHidden = true
+        gate.isHidden = false
+        view.bringSubviewToFront(gate)
+    }
+
+    @objc private func askOwner() {
+        guard bundle != nil, !asking, AppLock.shared.context == nil else { return }
+        let ctx = LAContext()
+        ctx.localizedCancelTitle = "Cancel"
+        // the Keychain reuses this check for the device key for a short while (no second Face ID)
+        ctx.touchIDAuthenticationAllowableReuseDuration = 10
+        var why: NSError?
+        // Face ID / Touch ID, or the phone's passcode when there is none or it fails
+        guard ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &why) else {
+            log.error("[cap-ios] gate unavailable: \(why?.localizedDescription ?? "-", privacy: .public)")
+            gateMessage.text = NSLocalizedString("Set a passcode for this iPhone (Settings > Face ID & Passcode) to open CAP SECURITY.", comment: "")
+            return
+        }
+        showIntegrity()
+        asking = true
+        ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Open your CAP SECURITY vault") { ok, err in
+            DispatchQueue.main.async {
+                self.asking = false
+                if ok {
+                    log.info("[cap-ios] gate passed")
+                    AppLock.shared.context = ctx
+                    self.gate.isHidden = true
+                    self.webView?.isHidden = false
+                } else {
+                    log.info("[cap-ios] gate refused: \((err as? LAError)?.code.rawValue ?? -1, privacy: .public)")
+                    self.gateMessage.text = NSLocalizedString("CAP SECURITY is locked.", comment: "")
+                    self.closeGate()
+                }
+            }
+        }
+    }
+
+    /// Looked at again each time the gate asks (a debugger or a hook can be attached later). 仮決め: warn, do not block.
+    private func showIntegrity() {
+        let found = Integrity.check(Integrity.Probe(
+            exists: { FileManager.default.fileExists(atPath: $0) },
+            traced: {
+                var info = kinfo_proc()
+                var size = MemoryLayout<kinfo_proc>.stride
+                var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+                guard sysctl(&mib, UInt32(mib.count), &info, &size, nil, 0) == 0 else { return false }
+                return (info.kp_proc.p_flag & P_TRACED) != 0
+            },
+            images: { (0 ..< _dyld_image_count()).compactMap { _dyld_get_image_name($0).map { String(cString: $0) } } },
+            writesOutsideSandbox: {
+                let path = "/private/cap-security-\(UUID().uuidString)"
+                guard (try? "x".write(toFile: path, atomically: false, encoding: .utf8)) != nil else { return false }
+                try? FileManager.default.removeItem(atPath: path)
+                return true
+            }
+        ))
+        if !found.isEmpty { log.error("[cap-ios] integrity: \(found.map(\.rawValue).joined(separator: ","), privacy: .public)") }
+        gateWarning.text = Integrity.warning(found)
+        gateWarning.isHidden = found.isEmpty
     }
 
     // ---------- the app's own pages ----------
@@ -108,8 +261,10 @@ final class VaultViewController: UIViewController, WKNavigationDelegate, WKUIDel
         guard let bundle, let url = action.request.url else { return decisionHandler(.cancel) }
         let isMain = action.targetFrame?.isMainFrame ?? true
         if !isMain {
-            // frames of the vault's own origin only (the server's pages it embeds); nothing else
-            return decisionHandler(VaultBundle.originOf(url.absoluteString) == bundle.origin ? .allow : .cancel)
+            // MASVS-PLATFORM-2: the Turnstile check on its own origin (and the widget it frames) only. A frame of
+            // the vault's origin would run code the app did not ship next to the vault's storage: never allowed
+            if !bundle.frame(url.absoluteString) { log.info("[cap-ios] refused a frame \(url.absoluteString, privacy: .private)") }
+            return decisionHandler(bundle.frame(url.absoluteString) ? .allow : .cancel)
         }
         if let own = loadingOwn, own == url {
             loadingOwn = nil
@@ -123,7 +278,7 @@ final class VaultViewController: UIViewController, WKNavigationDelegate, WKUIDel
             decisionHandler(.allow)
         case .outside:
             decisionHandler(.cancel)
-            NSLog("[cap-ios] external %@", url.absoluteString)
+            log.info("[cap-ios] external \(url.absoluteString, privacy: .private)")
             UIApplication.shared.open(url)
         case .block:
             decisionHandler(.cancel)
@@ -154,14 +309,15 @@ final class VaultViewController: UIViewController, WKNavigationDelegate, WKUIDel
 
     // one line in the log after each page: where the web view sits and what the page sees
     // (the CI screenshot check reads it to tell a layout fault from a page fault)
+    // (debug builds only: the release build logs no layout)
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        #if DEBUG
         let sv = webView.scrollView
         webView.evaluateJavaScript("[innerWidth, innerHeight, scrollY, document.documentElement.scrollHeight].join(' ')") { r, _ in
-            NSLog("[cap-ios] layout view %@ web %@ safe %@ inset %@ offset %@ page %@",
-                  NSCoder.string(for: self.view.bounds), NSCoder.string(for: webView.frame),
-                  NSCoder.string(for: self.view.safeAreaInsets), NSCoder.string(for: sv.adjustedContentInset),
-                  NSCoder.string(for: sv.contentOffset), (r as? String) ?? "-")
+            let line = "view \(NSCoder.string(for: self.view.bounds)) web \(NSCoder.string(for: webView.frame)) safe \(NSCoder.string(for: self.view.safeAreaInsets)) inset \(NSCoder.string(for: sv.adjustedContentInset)) offset \(NSCoder.string(for: sv.contentOffset)) page \((r as? String) ?? "-")"
+            log.info("[cap-ios] layout \(line, privacy: .public)")
         }
+        #endif
     }
 
     // the page died (memory pressure): show the vault again from the start
@@ -173,7 +329,8 @@ final class VaultViewController: UIViewController, WKNavigationDelegate, WKUIDel
 
     @objc private func lock() {
         guard let bundle, webView != nil else { return }
-        NSLog("[cap-ios] lock")
+        log.info("[cap-ios] lock")
+        closeGate()
         load(page: "vault.html", url: URL(string: bundle.origin + "/")!)
     }
 
@@ -188,13 +345,13 @@ final class VaultViewController: UIViewController, WKNavigationDelegate, WKUIDel
     // ---------- the vault inside the app cannot be vouched for ----------
 
     private func showBroken(_ why: String) {
-        NSLog("[cap-ios] broken %@", why)
+        log.error("[cap-ios] broken \(why, privacy: .public)")
         let label = UILabel()
         label.numberOfLines = 0
         label.textAlignment = .center
         label.font = .preferredFont(forTextStyle: .body)
         label.textColor = .white
-        label.text = "The vault inside this app could not be checked, so it will not open. Install the app again from the App Store.\n\n" + why
+        label.text = NSLocalizedString("The vault inside this app could not be checked, so it will not open. Install the app again from the App Store.", comment: "") + "\n\n" + why
         label.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(label)
         NSLayoutConstraint.activate([

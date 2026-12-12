@@ -35,6 +35,16 @@ stays within your own accounts and data, does not degrade the service for
 others, does not keep or share other people's data, and is reported to us
 first.
 
+## Acknowledgments
+
+With your consent, we list everyone who sent a valid report on
+<https://caplogue.com/security/thanks/>: the name (or alias) you choose and
+the date. If you would rather not be listed, you are not. The page is also
+named in our `security.txt` (`Acknowledgments:`).
+
+We do not pay bounties at the moment. We plan to start a bug bounty as an
+invitation-only program.
+
 ## Advisories and CVE IDs
 
 A confirmed vulnerability gets a GitHub Security Advisory in this repository.

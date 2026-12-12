@@ -42,9 +42,15 @@ public struct VaultBundle {
     public let files: [String: Data]
     public let origin: String
     public let build: String
+    /// The Turnstile check's own origin (turnstile.txt, listed in app.json; the server's TURNSTILE_ORIGIN),
+    /// the one origin the vault may frame; "" = no frame at all (MASVS-PLATFORM-2).
+    public let turnstileOrigin: String
+
+    /** The host that serves Cloudflare's widget inside the Turnstile check's page. */
+    static let challengeOrigin = "https://challenges.cloudflare.com"
 
     /** Reads every file named in app.json, checks its SHA-256, and reads the server's origin. */
-    public static func load(_ src: Source) throws -> VaultBundle {
+    public static func load(allowLocalhost: Bool = debugBuild, _ src: Source) throws -> VaultBundle {
         guard let raw = src("app.json") else { throw Broken("the web vault inside the app is missing app.json") }
         guard let text = String(data: raw, encoding: .utf8) else { throw Broken("app.json is not text") }
         let manifest = try parseFlat(text)
@@ -61,10 +67,25 @@ public struct VaultBundle {
         // origin.txt is written at build time with the server; it is not in app.json, so check it on its own
         guard let o = src("origin.txt"), let line = String(data: o, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
               let origin = originOf(line), origin == line,
-              origin.hasPrefix("https://") || isLocalhost(origin)
+              origin.hasPrefix("https://") || (allowLocalhost && isLocalhost(origin))
         else { throw Broken("the app does not name a valid server (origin.txt)") }
-        return VaultBundle(files: files, origin: origin, build: String(sha256(raw).prefix(16)))
+        var turnstile = ""
+        if let t = files["turnstile.txt"] {
+            let line = String(decoding: t, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let o = originOf(line), o == line, o.hasPrefix("https://"), o != origin
+            else { throw Broken("turnstile.txt does not name an https origin apart from the vault") }
+            turnstile = o
+        }
+        return VaultBundle(files: files, origin: origin, build: String(sha256(raw).prefix(16)), turnstileOrigin: turnstile)
     }
+
+    /** A server on this computer over plain http is for Debug builds only (MASVS-NETWORK-1): a
+        release build refuses it, as its Info.plist has no ATS exception for it either. */
+    #if DEBUG
+    public static let debugBuild = true
+    #else
+    public static let debugBuild = false
+    #endif
 
     static func isLocalhost(_ origin: String) -> Bool {
         origin == "http://localhost" || origin.hasPrefix("http://localhost:")
@@ -81,7 +102,7 @@ public struct VaultBundle {
     public enum Navigation: Equatable {
         /** Show one of the app's own pages (its file name). */
         case own(String)
-        /** Let the web view load it from the server (the server-only pages of the vault's origin). */
+        /** Let the web view load it from the server (the API of the vault's origin; its pages open outside). */
         case server
         /** Open it outside the app (in Safari, Mail…). */
         case outside
@@ -98,10 +119,23 @@ public struct VaultBundle {
         guard let o = VaultBundle.originOf(url) else { return .block }
         if o != origin { return scheme == "https" ? .outside : .block }
         let p = u.path.isEmpty ? "/" : u.path
-        if VaultBundle.isServerPath(p) { return .server }
+        // MASVS-PLATFORM-2: a page only the server has (/verify-email, /turnstile…) never runs in the vault's
+        // origin inside the app, where its scripts would reach the bridges and the vault's storage: Safari opens it
+        if VaultBundle.isServerPath(p) { return VaultBundle.isApiPath(p) ? .server : (scheme == "https" ? .outside : .block) }
         if p == "/compare.html", files["compare.html"] != nil { return .own("compare.html") }
         // any other page of the vault (links like /emergency) opens the app's own page
         return .own("vault.html")
+    }
+
+    /**
+     Whether a frame (not the main frame) may load url: the Turnstile check on its own origin, and
+     Cloudflare's widget that the check frames. Never the vault's origin (MASVS-PLATFORM-2) and nothing
+     when the app has no Turnstile origin. The pages' policies say the same (csp.txt frame-src).
+     */
+    public func frame(_ url: String) -> Bool {
+        guard !turnstileOrigin.isEmpty, let o = VaultBundle.originOf(url), o.hasPrefix("https://") else { return false }
+        if o == turnstileOrigin { return URLComponents(string: url)?.path == "/turnstile" }
+        return o == VaultBundle.challengeOrigin
     }
 
     /** The Content-Security-Policy header for one of the app's own pages. */
@@ -118,6 +152,8 @@ public struct VaultBundle {
         h["Content-Security-Policy"] = policy(for: page)
         return h
     }
+
+    static func isApiPath(_ p: String) -> Bool { p == "/api" || p.hasPrefix("/api/") }
 
     static func isServerPath(_ p: String) -> Bool {
         if p == "/api" || p.hasPrefix("/api/") { return true }

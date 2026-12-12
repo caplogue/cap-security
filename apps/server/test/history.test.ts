@@ -109,7 +109,9 @@ describe("item history", () => {
     expect((await a.c.itemHistory(id, vault)).length).toBe(1);
     await a.c.addVaultMember(vault, await b.c.myContactCode(), "write");
     await a.c.removeVaultMember(vault, b.c.accountId!);
-    expect(sql<{ n: number }>(`SELECT COUNT(*) AS n FROM item_history WHERE vault_id = '${vault}'`)[0]!.n).toBe(0);
+    // no version under the old key is left (the roster is rewritten after the rotation, under the new key: #1607)
+    expect(sql<{ n: number }>(`SELECT COUNT(*) AS n FROM item_history WHERE vault_id = '${vault}' AND key_gen < (SELECT key_gen FROM vault WHERE id = '${vault}')`)[0]!.n).toBe(0);
+    expect(sql<{ n: number }>(`SELECT COUNT(*) AS n FROM item_history WHERE vault_id = '${vault}' AND id = '${id}'`)[0]!.n).toBe(0);
     // writes after the rotation keep history again, readable with the new key
     const fresh = new CapClient(baseUrl);
     await fresh.login(a.email, pw);

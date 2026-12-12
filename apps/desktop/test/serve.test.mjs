@@ -68,9 +68,12 @@ describe("desktop bundle", () => {
     const src = readFileSync(join(import.meta.dirname, "..", "..", "server", "src", "index.ts"), "utf8");
     // the checkout may have CRLF line ends; the server adds where violations are reported
     // (report-uri / report-to, #1266), which the app does not send: compare the rules themselves
-    const m = src.replace(/\r\n/g, "\n").match(/const CSP_WEB =\s*([\s\S]*?);\n/)[1];
+    // the server builds it with cspWeb(turnstileOrigin) (MASVS-PLATFORM-2): without a Turnstile origin frame-src is 'self'
+    const m = src.replace(/\r\n/g, "\n").match(/const cspWeb = \(turnstileOrigin: string\) =>\s*([\s\S]*?)\s*\/\/ violations/)[1];
     const rules = (csp) => csp.split(";").map((x) => x.trim()).filter((x) => x && !/^report-(uri|to)\b/.test(x));
-    const server = [...m.matchAll(/"([^"]*)"/g)].map((x) => x[1]).join("");
+    const server = [...m.matchAll(/"([^"]*)"|`([^`]*)`/g)]
+      .map((x) => x[1] ?? x[2].replace("${turnstileOrigin || \"'self'\"}", "'self'"))
+      .join("");
     expect(rules(HEADERS["content-security-policy"])).toEqual(rules(server));
   });
 });

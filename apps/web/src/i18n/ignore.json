@@ -57,6 +57,7 @@
     "primary full",
     "turnstile failed",
     "email not verified",
+    "second factor setup required",
     "row end trash-foot",
     "link danger",
     "ghost fav-filter",
@@ -90,7 +91,19 @@
     "challenge expired",
     "wrong code",
     "setup expired",
-    "no key"
+    "no key",
+    "notice ask",
+    "wrong number",
+    "sa-vault sa-pick",
+    "sa-vault sa-add",
+    "123456 / xxxxx-xxxxx",
+    "invalid second factor",
+    "second factor required",
+    "pk wrap",
+    "this login is not for this site",
+    "Credential Exchange (CXF)",
+    "noopener noreferrer",
+    "SecurityError"
   ],
   "prefix": [
     "Other URLs:",
@@ -102,6 +115,8 @@
     "One year, charged to the card stored for your plan: ${prices}. ${",
     "${r.partial.length} ${",
     "Bitwarden's CSV export has no ${type} fields",
-    "sub st-"
+    "sub st-",
+    "Another login: ",
+    "Another one-time code: "
   ]
 }

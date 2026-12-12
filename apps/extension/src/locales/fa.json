@@ -1,0 +1,187 @@
+{
+ "strings": {
+  "set the instance URL and email in the extension options first": "ابتدا نشانی خزانه و ایمیل را در تنظیمات افزونه وارد کنید",
+  "allow access to the instance in the extension options first": "ابتدا در تنظیمات افزونه اجازهٔ دسترسی به خزانه را بدهید",
+  "item not found": "مورد پیدا نشد",
+  "no active page": "صفحهٔ فعالی وجود ندارد",
+  "this page is not served over https": "این صفحه با https باز نشده است",
+  "this item belongs to a different site": "این مورد مال سایت دیگری است",
+  "the browser does not allow filling on this page": "مرورگر اجازهٔ پر کردن در این صفحه را نمی‌دهد",
+  "the page changed; try again": "صفحه تغییر کرد؛ دوباره امتحان کنید",
+  "this item is not a card or an address": "این مورد کارت یا نشانی نیست",
+  "no card form on this page (forms inside a payment provider's frame cannot be filled)": "در این صفحه فرم کارت نیست (فرم‌های درون قاب شرکت پرداخت پر نمی‌شوند)",
+  "no address form on this page": "در این صفحه فرم نشانی نیست",
+  "this request is no longer waiting": "این درخواست دیگر منتظر نیست",
+  "you cannot save a passkey to that vault": "در این خزانه نمی‌توان کلید عبور ذخیره کرد",
+  "choose one of the passkeys for this site": "یکی از کلیدهای عبور این سایت را انتخاب کنید",
+  "this item has no TOTP secret": "این مورد کلید TOTP ندارد",
+  "open the site's page over https first": "ابتدا صفحهٔ سایت را با https باز کنید",
+  "saved, but the vault locked meanwhile; unlock to use it": "ذخیره شد، اما در این فاصله خزانه قفل شد؛ برای استفاده بازش کنید",
+  "this item already has an alias": "این مورد از قبل نام مستعار دارد",
+  "the item has no website": "این مورد وب‌سایت ندارد",
+  "this account opens only with a security key: open it with your security key in the web vault": "این حساب فقط با کلید امنیتی باز می‌شود: آن را با کلید امنیتی در خزانهٔ وب باز کنید",
+  "wrong email or master password": "ایمیل یا گذرواژهٔ اصلی اشتباه است",
+  "email aliases are not enabled on this instance": "نام‌های مستعار ایمیل در این خزانه فعال نیستند",
+  "the item changed elsewhere; reopen the popup": "این مورد جای دیگری تغییر کرد؛ پنجره را دوباره باز کنید",
+  "too many attempts; wait a moment": "تلاش‌ها زیاد بود؛ کمی صبر کنید",
+  "this account uses a device key: enter it below": "این حساب از کلید دستگاه استفاده می‌کند: آن را در پایین وارد کنید",
+  "cannot reach the instance": "به خزانه دسترسی نیست",
+  "the frame navigated away": "قاب به صفحهٔ دیگری رفت",
+  "no visible login form on this page": "در این صفحه فرم ورود دیده نمی‌شود",
+  "no visible code field on this page": "در این صفحه فیلد کد دیده نمی‌شود",
+  "no visible card form on this page": "در این صفحه فرم کارت دیده نمی‌شود",
+  "no visible address form on this page": "در این صفحه فرم نشانی دیده نمی‌شود",
+  "The vault's code differs from every signed release. Do not enter your master password on that page; tell the server's operator.": "کد خزانه با هیچ نسخهٔ امضاشده‌ای یکی نیست. گذرواژهٔ اصلی را در آن صفحه وارد نکنید و به گردانندهٔ سرور خبر دهید.",
+  "no signed release is known yet": "هنوز هیچ نسخهٔ امضاشده‌ای شناخته نشده است",
+  "enter the email address of your account": "ایمیل حساب خود را وارد کنید",
+  "the extension needs access to the instance to sign in": "برای ورود، افزونه باید به خزانه دسترسی داشته باشد",
+  "Saved. Open the toolbar button to unlock.": "ذخیره شد. برای باز کردن، دکمهٔ نوار ابزار را بزنید.",
+  "not allowed: only the releases inside the extension are used": "اجازه داده نشد: فقط نسخه‌های درون افزونه به کار می‌روند",
+  "No sites yet: passkeys are off.": "هنوز سایتی نیست: کلیدهای عبور خاموش‌اند.",
+  "Enter one website's address, like login.example.com (https only, no * or IP address).": "نشانی یک وب‌سایت را وارد کنید، مثل login.example.com (فقط https، بدون * یا نشانی IP).",
+  "Save a passkey?": "کلید عبور ذخیره شود؟",
+  "Sign in with a passkey?": "با کلید عبور وارد می‌شوید؟",
+  "Use another passkey (browser or phone)": "استفاده از کلید عبور دیگر (مرورگر یا تلفن)",
+  "Unlock the vault to continue.": "برای ادامه خزانه را باز کنید.",
+  "None of your vaults can take a new passkey (read only).": "هیچ‌کدام از خزانه‌های شما کلید عبور تازه نمی‌پذیرد (فقط خواندنی).",
+  "Save to": "ذخیره در",
+  "Saved to:": "ذخیره در:",
+  "Account:": "حساب:",
+  "(no name)": "(بدون نام)",
+  "The passkey is kept encrypted in the vault and only used for this site. Everyone who can open a shared vault can use a passkey kept there.": "کلید عبور به‌صورت رمزگذاری‌شده در خزانه نگه داشته می‌شود و فقط برای این سایت به کار می‌رود. هر کسی که بتواند خزانهٔ مشترک را باز کند، می‌تواند از کلید عبوری که آنجاست استفاده کند.",
+  "No passkey for this site in your vault.": "در خزانهٔ شما کلید عبوری برای این سایت نیست.",
+  "could not fill": "پر کردن انجام نشد",
+  "Only on https pages": "فقط در صفحه‌های https",
+  "Fill": "پر کردن",
+  "Card": "کارت",
+  "Only on this item's own site": "فقط در سایت خود این مورد",
+  "Copy user": "کپی نام کاربری",
+  "Fill code": "پر کردن کد",
+  "could not fill the code": "پر کردن کد انجام نشد",
+  "code copied": "کد کپی شد",
+  "Create alias": "ساخت نام مستعار",
+  "username or email": "نام کاربری یا ایمیل",
+  "New password": "گذرواژهٔ تازه",
+  "Save and fill": "ذخیره و پر کردن",
+  "generate or enter a password first": "ابتدا گذرواژه بسازید یا وارد کنید",
+  "New login for this site": "ورود تازه برای این سایت",
+  "Use a new email alias as the username": "استفاده از یک نام مستعار ایمیل تازه به‌عنوان نام کاربری",
+  "no website": "بدون وب‌سایت",
+  "This tab is not a website.": "این زبانه وب‌سایت نیست.",
+  "Logins now match the exact address (login.example.com is not www.example.com). Search for the item and choose “Use on all of …” to share it across a domain.": "ورودها اکنون فقط با نشانی دقیق جور می‌شوند (login.example.com همان www.example.com نیست). برای استفاده در کل دامنه، مورد را جست‌وجو کنید و «استفاده در کل …» را انتخاب کنید.",
+  "Press Enter to fill": "برای پر کردن Enter را بزنید",
+  "this page is not served over https; filling is off": "این صفحه با https باز نشده؛ پر کردن خاموش است",
+  "Search all items": "جست‌وجو در همهٔ موارد",
+  "Device key (CAPK-…)": "کلید دستگاه (CAPK-…)",
+  "Set your instance URL and email first.": "ابتدا نشانی خزانه و ایمیل را وارد کنید.",
+  "The server returned an older state of the vault. Writing is stopped and the vault was locked: do not trust what it shows, and tell the server's operator.": "سرور حالت قدیمی‌تری از خزانه را برگرداند. نوشتن متوقف و خزانه قفل شد: به آنچه نشان می‌دهد اعتماد نکنید و به گردانندهٔ سرور خبر دهید.",
+  "Instance URL": "نشانی خزانه",
+  "Vault code check": "بررسی کد خزانه",
+  "Also compare the vault's code with the latest signed releases on GitHub": "کد خزانه را با تازه‌ترین نسخه‌های امضاشده در GitHub هم مقایسه کن",
+  "Each time the vault's page opens, the extension hashes its script and page and looks them up in the signed releases it carries. With this on it also reads the newest releases from GitHub, so a server updated after this extension is not reported.": "هر بار که صفحهٔ خزانه باز می‌شود، افزونه از اسکریپت و صفحهٔ آن هش می‌گیرد و آن‌ها را در نسخه‌های امضاشده‌ای که همراه دارد پیدا می‌کند. با روشن کردن این گزینه، تازه‌ترین نسخه‌ها را هم از GitHub می‌خواند تا سروری که پس از این افزونه به‌روز شده گزارش نشود.",
+  "Site passkeys": "کلیدهای عبور سایت‌ها",
+  "When a website asks to create or use a passkey, a CAP SECURITY window asks you first; nothing is saved or signed without your click. The passkey is stored encrypted in your vault and works only on the site it was made for. Passkeys work only on the sites you add here: adding a site asks the browser for access to that one site.": "وقتی وب‌سایتی بخواهد کلید عبور بسازد یا به کار ببرد، ابتدا پنجرهٔ CAP SECURITY از شما می‌پرسد؛ بدون کلیک شما چیزی ذخیره یا امضا نمی‌شود. کلید عبور به‌صورت رمزگذاری‌شده در خزانه نگه داشته می‌شود و فقط در سایتی که برایش ساخته شده کار می‌کند. کلیدهای عبور فقط در سایت‌هایی که اینجا اضافه می‌کنید کار می‌کنند: افزودن سایت از مرورگر دسترسی به همان یک سایت را می‌خواهد.",
+  "Add site": "افزودن سایت",
+  "The master password is never stored. The extension keeps the vault in memory only and locks after 15 minutes without use, when the computer is idle or locked, and whenever the browser stops its background.": "گذرواژهٔ اصلی هرگز ذخیره نمی‌شود. افزونه خزانه را فقط در حافظه نگه می‌دارد و پس از ۱۵ دقیقه بی‌استفادگی، وقتی رایانه بیکار یا قفل است، و هر بار که مرورگر کار پس‌زمینه را متوقف کند، آن را قفل می‌کند.",
+  "username": "نام کاربری",
+  "password": "گذرواژه",
+  "alias": "نام مستعار",
+  "Get started": "شروع کار",
+  "Create your account in the web vault:": "حساب خود را در خزانهٔ وب بسازید:",
+  "Enter the email address of that account below and press Save.": "ایمیل همان حساب را در پایین وارد کنید و «ذخیره» را بزنید.",
+  "Open the extension from the toolbar and unlock it with your master password.": "افزونه را از نوار ابزار باز کنید و با گذرواژهٔ اصلی بازش کنید.",
+  "Using a vault you run yourself? Replace the Instance URL with its address.": "از خزانه‌ای که خودتان راه انداخته‌اید استفاده می‌کنید؟ نشانی خزانه را با نشانی آن عوض کنید.",
+  "About CAP SECURITY:": "دربارهٔ CAP SECURITY:",
+  "On the web vault page, choose “Create account”.": "در صفحهٔ خزانهٔ وب، «ساخت حساب» را انتخاب کنید."
+ },
+ "patterns": [
+  [
+   "^the instance answered (\\d+)$",
+   "خزانه $1 برگرداند"
+  ],
+  [
+   "^GitHub answered (\\d+)$",
+   "GitHub مقدار $1 را برگرداند"
+  ],
+  [
+   "^(.+): the instance answered (\\d+)$",
+   "$1: خزانه $2 برگرداند"
+  ],
+  [
+   "^(.+) could not be downloaded$",
+   "دریافت $1 انجام نشد"
+  ],
+  [
+   "^Passkeys turned off on (.+)\\. Site access can also be removed in the browser's extension settings\\.$",
+   "کلیدهای عبور در $1 خاموش شدند. دسترسی به سایت را در تنظیمات افزونه‌های مرورگر هم می‌توان برداشت."
+  ],
+  [
+   "^Passkeys need access to (.+)\\.$",
+   "کلیدهای عبور به $1 دسترسی لازم دارند."
+  ],
+  [
+   "^Passkeys turned on for (.+)\\. Reload its open tabs to use them there\\.$",
+   "کلیدهای عبور برای $1 روشن شدند. برای استفاده، زبانه‌های باز آن را دوباره بارگذاری کنید."
+  ],
+  [
+   "^Emergency access (.+)$",
+   "دسترسی اضطراری $1"
+  ],
+  [
+   "^(.+) copied; the clipboard is cleared in (\\d+) s$",
+   "$t1 کپی شد؛ کلیپ‌بورد پس از $2 ثانیه پاک می‌شود"
+  ],
+  [
+   "^no (.+) saved$",
+   "$t1 ذخیره نشده است"
+  ],
+  [
+   "^(.+) copied$",
+   "$t1 کپی شد"
+  ],
+  [
+   "^Used on every host of (.+)$",
+   "در همهٔ میزبان‌های $1 به کار می‌رود"
+  ],
+  [
+   "^Used on (.+) only$",
+   "فقط در $1 به کار می‌رود"
+  ],
+  [
+   "^Only on (.+)$",
+   "فقط در $1"
+  ],
+  [
+   "^Use on all of (.+)$",
+   "استفاده در کل $1"
+  ],
+  [
+   "^“(.+)” is now used on every host of (.+)$",
+   "«$1» اکنون در همهٔ میزبان‌های $2 به کار می‌رود"
+  ],
+  [
+   "^“(.+)” is now used on (.+) only$",
+   "«$1» اکنون فقط در $2 به کار می‌رود"
+  ],
+  [
+   "^alias (.+) saved in “(.+)”$",
+   "نام مستعار $1 در «$2» ذخیره شد"
+  ],
+  [
+   "^all of (.+)$",
+   "کل $1"
+  ],
+  [
+   "^No saved login for (.+)\\. Check the address bar: a look-alike name is a different site\\.$",
+   "برای $1 ورودی ذخیره نشده است. نوار نشانی را بررسی کنید: نام مشابه، سایت دیگری است."
+  ],
+  [
+   "^Cards and addresses \\((\\d+)\\)$",
+   "کارت‌ها و نشانی‌ها ($1)"
+  ],
+  [
+   "^On the approve page, pick (.+)$",
+   "در صفحهٔ تأیید، $1 را انتخاب کنید"
+  ]
+ ]
+}

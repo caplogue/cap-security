@@ -6,8 +6,9 @@ import { ID_RE, toB64url, utf8 } from "@cap/core/encoding";
 import { SALT_BYTES } from "@cap/core/params";
 import { POLICY } from "../config.ts";
 import { CAP_VERSION } from "../version.ts";
+import { MIN_APP, updateRequired } from "../appversion.ts";
 import { fakePrelogin, preloginAnswer } from "../prelogin.ts";
-import { authHash, b64Bytes, isBlob, normEmail, sha256Hex } from "../util.ts";
+import { b64Bytes, currentAuthHash, isBlob, normEmail, sha256Hex } from "../util.ts";
 import { claimTicketForSignup, ssoTicketOf } from "./sso.ts";
 import { scimAllows } from "./scim.ts";
 import { noticeTakenSignup, sendEmailLink, turnstileOk } from "../emailcheck.ts";
@@ -51,8 +52,13 @@ export function authRoutes(app: Hono<App>) {
       aliases: cfg.aliasDomain !== "",
       sso: { on: !!cfg.sso, required: !!cfg.sso?.required },
       turnstile: turnstileOn(c),
+      // where the check is framed from ("" = this origin), MASVS-PLATFORM-2
+      ...(turnstileOn(c) && cfg.turnstile?.origin ? { turnstile_origin: cfg.turnstile.origin } : {}),
       email_verify: cfg.verifyEmail,
       version: CAP_VERSION,
+      // MASVS-CODE-2 (#1518): the oldest phone apps served, and (for an older app) what to update
+      min_app: MIN_APP,
+      update: updateRequired(c.req.header("user-agent") ?? ""),
     });
   });
 
@@ -85,8 +91,8 @@ export function authRoutes(app: Hono<App>) {
     if ((cfg.signup === "invite" || cfg.signup === "open") && b?.invite != null && !invite) return c.json({ error: "invalid invite" }, 403);
     if (cfg.signup === "invite" && !invite) return c.json({ error: "invalid invite" }, 403);
     if (cfg.signup === "open" && invite) {
-      const live = await c.env.DB.prepare("SELECT 1 AS x FROM invite WHERE code_hash = ? AND used_at IS NULL AND (expires_at IS NULL OR expires_at > ?)")
-        .bind(await sha256Hex(utf8(invite)), Date.now())
+      const live = await c.env.DB.prepare("SELECT 1 AS x FROM invite WHERE code_hash = ? AND used_at IS NULL AND COALESCE(expires_at, created_at + ?) > ?")
+        .bind(await sha256Hex(utf8(invite)), POLICY.inviteMaxTtlSeconds * 1000, Date.now())
         .first();
       if (!live) {
         await audit(c, null, "register_invite_fail");
@@ -110,6 +116,9 @@ export function authRoutes(app: Hono<App>) {
     const rak = b?.recovery_auth == null ? null : b64Bytes(b.recovery_auth, 32);
     // Recovery is all or nothing: both the wrapped VK and the auth key, or neither.
     const recoveryOk = recovery === null ? b?.recovery_auth == null : isBlob(recovery, 128) && rak !== null;
+    // device_key (audit T-12): the client mixed a device key into AK and KEK (new web accounts do by default)
+    if (b?.device_key !== undefined && typeof b.device_key !== "boolean") return c.json({ error: "invalid request" }, 400);
+    const deviceKey = b?.device_key === true ? 1 : 0;
     if (!email || !accountId || !salt || !kdf || !ak || !isBlob(b?.wrapped_vk, 128) || !recoveryOk) {
       return c.json({ error: "invalid request" }, 400);
     }
@@ -122,10 +131,10 @@ export function authRoutes(app: Hono<App>) {
     // Open sign-up with EMAIL_VERIFY=1 starts unproven; an invite or SSO already vouches for the address.
     const proven = !invite && !ticket && cfg.verifyEmail ? null : now;
     const values = [
-      accountId, email, kdf.m, kdf.t, kdf.p, toB64url(salt), await authHash(ak, cfg.pepper), b!.wrapped_vk as string,
-      recovery, rak ? await authHash(rak, cfg.pepper) : null, now, proven,
+      accountId, email, kdf.m, kdf.t, kdf.p, toB64url(salt), await currentAuthHash(cfg, ak), b!.wrapped_vk as string,
+      recovery, rak ? await currentAuthHash(cfg, rak) : null, now, proven, cfg.pepperVer, cfg.pepperVer, deviceKey,
     ];
-    const cols = "(id, email, kdf_m, kdf_t, kdf_p, salt, auth_hash, wrapped_vk, recovery_wrapped_vk, recovery_auth_hash, created_at, email_verified_at)";
+    const cols = "(id, email, kdf_m, kdf_t, kdf_p, salt, auth_hash, wrapped_vk, recovery_wrapped_vk, recovery_auth_hash, created_at, email_verified_at, pepper_ver, recovery_pepper_ver, device_key)";
 
     // The account id is also its personal vault's id: it must not name an existing vault.
     if (await c.env.DB.prepare("SELECT 1 AS x FROM vault WHERE id = ?").bind(accountId).first()) {
@@ -144,7 +153,7 @@ export function authRoutes(app: Hono<App>) {
       };
       if (cfg.verifyEmail && (await c.env.DB.prepare("SELECT 1 AS x FROM account WHERE email = ?").bind(email).first())) return taken();
       const [res] = await c.env.DB.batch([
-        c.env.DB.prepare(`INSERT INTO account ${cols} VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`).bind(...values),
+        c.env.DB.prepare(`INSERT INTO account ${cols} VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`).bind(...values),
         ...personalVault(c, accountId, now),
       ]);
       if (!res!.meta.changes) {
@@ -169,8 +178,8 @@ export function authRoutes(app: Hono<App>) {
       ? {
           stmt: c.env.DB.prepare(
             `UPDATE invite SET used_at = ?1, used_by = ?2
-             WHERE code_hash = ?3 AND used_at IS NULL AND (expires_at IS NULL OR expires_at > ?1)`,
-          ).bind(now, accountId, await sha256Hex(utf8(invite))),
+             WHERE code_hash = ?3 AND used_at IS NULL AND COALESCE(expires_at, created_at + ?4) > ?1`,
+          ).bind(now, accountId, await sha256Hex(utf8(invite)), POLICY.inviteMaxTtlSeconds * 1000),
           held: "EXISTS (SELECT 1 FROM invite WHERE code_hash = ? AND used_by = ? AND used_at = ?)",
           hash: await sha256Hex(utf8(invite)),
           by: accountId,
@@ -185,7 +194,7 @@ export function authRoutes(app: Hono<App>) {
     try {
       const [, ins] = await c.env.DB.batch([
         claim.stmt,
-        c.env.DB.prepare(`INSERT INTO account ${cols} SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${claim.held}`).bind(
+        c.env.DB.prepare(`INSERT INTO account ${cols} SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${claim.held}`).bind(
           ...values,
           claim.hash,
           claim.by,

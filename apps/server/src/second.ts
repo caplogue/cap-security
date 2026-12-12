@@ -1,10 +1,10 @@
 // ---------- an authenticator app (TOTP) and backup codes: more second steps ----------
 // Next to security keys (routes/seckeys.ts), a master-password sign-in can also ask for
 // - a 6-digit code from an authenticator app (RFC 6238: SHA-1, 30 s, 6 digits, ±1 step), or
-// - one of 10 backup codes (shown once when the app is set up, kept only as SHA-256, used once).
+// - one of 10 backup codes (shown once when the app is set up, kept only as an HMAC keyed with the pepper, used once; 監査 T-25).
 // Neither takes part in encryption: the vault keys never depend on them (zero knowledge is unchanged).
-// The TOTP secret is sealed (AES-GCM) with a key derived from PEPPER, so a copy of the database alone
-// does not give the codes. Setting up, removing and new backup codes need the master password (AK)
+// The TOTP secret is sealed (AES-GCM) with TOTP_SEAL_KEY, or without it a key derived from PEPPER, so a
+// copy of the database alone does not give the codes (監査 T-15: the seal names its key, see sealing below). Setting up, removing and new backup codes need the master password (AK)
 // again, so a stolen session alone cannot switch the second step off.
 //
 // The TOTP and backup-code functions are the ones of the operator's shared auth kit (totp.ts,
@@ -13,8 +13,8 @@
 
 import { notifyAccount } from "./notify.ts";
 import { type Hono } from "hono";
-import { fromB64url, toB64url, utf8 } from "@cap/core/encoding";
-import { b64Bytes, hmacSha256, sha256 } from "./util.ts";
+import { fromB64url, toB64url, trimTrailing, utf8 } from "@cap/core/encoding";
+import { b64Bytes, constantTimeEqual, hmacSha256, sha256 } from "./util.ts";
 import { type App, audit, type C, json, requireSession, unauthorized } from "./http.ts";
 import { needPassword } from "./routes/seckeys.ts";
 
@@ -36,7 +36,7 @@ export function b32enc(b: Uint8Array): string {
 export function b32dec(s: string): Uint8Array {
   const out: number[] = [];
   let bits = 0, val = 0;
-  for (const ch of s.replace(/=+$/, "").toUpperCase()) {
+  for (const ch of trimTrailing(s, "=").toUpperCase()) {
     const i = B32.indexOf(ch);
     if (i < 0) continue;
     val = (val << 5) | i;
@@ -58,13 +58,18 @@ export async function hotp(secret: string, counter: number): Promise<string> {
   const n = ((h[o]! & 127) << 24) | (h[o + 1]! << 16) | (h[o + 2]! << 8) | h[o + 3]!;
   return String(n % 1e6).padStart(6, "0");
 }
-/** The 30-second step the code belongs to (now, or one step either side), or null. Steps up to `last` are refused (no reuse). */
+/**
+ * The 30-second step the code belongs to (now, or the one before), or null. Steps up to `last` are refused (no reuse).
+ * ASVS V6.5.5 (#1473): a future step is never taken, so a code is good for at most its own 30 seconds plus the
+ * next 30 (typing it in as the window turns); docs/THREAT_MODEL.md "Authenticator app codes". The shared auth-kit
+ * (the shared TOTP code of the operator's other sites) still takes one step either side.
+ */
 export async function totpStep(secret: string, code: string, last: number | null, atSec = Math.floor(Date.now() / 1000)): Promise<number | null> {
   const t = Math.floor(atSec / 30);
-  for (const d of [0, -1, 1]) {
+  for (const d of [0, -1]) {
     const st = t + d;
     if (last && st <= last) continue;
-    if ((await hotp(secret, st)) === code) return st;
+    if (constantTimeEqual(await hotp(secret, st), code)) return st; // ISMS 07: no early-exit string compare on the code
   }
   return null;
 }
@@ -88,24 +93,90 @@ export function backupCodes(): string[] {
     return `${w.slice(0, 5)}-${w.slice(5)}`;
   });
 }
-const codeHash = async (v: string) => toB64url(await sha256(utf8("rc:" + normCode(v))));
-export const hashCodes = async (codes: string[]) => JSON.stringify(await Promise.all(codes.map(codeHash)));
+/** The auth kit's stored form (SHA-256, no key): what codes made before 監査 T-25 look like. Still accepted, never written. */
+export const legacyCodeHash = async (v: string) => toB64url(await sha256(utf8("rc:" + normCode(v))));
+/** Only the auth kit's form: kept so test/cloud/second-kit.unit.test.ts can compare it with the shared kit. */
+export const legacyHashCodes = async (codes: string[]) => JSON.stringify(await Promise.all(codes.map(legacyCodeHash)));
+// 監査 T-25: a copy of the database alone must not let anyone try the 31^10 codes offline, so the stored
+// form is keyed with the pepper: "h2:<pepper version>:" + b64url(HMAC-SHA256(HMAC(pepper, "cap-security backup codes v1"), "rc:" + code)).
+// The version names the pepper (T-15), so codes made before PEPPER_NEXT keep working until that pepper is removed.
+type CodeKeys = Pick<SealKeys, "peppers" | "pepperVer">;
+async function codeKey(k: CodeKeys, ver: number): Promise<Uint8Array | null> {
+  const pepper = k.peppers.get(ver);
+  return pepper ? hmacSha256(pepper, utf8("cap-security backup codes v1")) : null;
+}
+export async function codeHash(k: CodeKeys, v: string, ver = k.pepperVer): Promise<string> {
+  const key = await codeKey(k, ver);
+  if (!key) throw new Error(`no pepper version ${ver}`);
+  return `h2:${ver}:${toB64url(await hmacSha256(key, utf8("rc:" + normCode(v))))}`;
+}
+export const hashCodes = async (k: CodeKeys, codes: string[]) => JSON.stringify(await Promise.all(codes.map((x) => codeHash(k, x))));
+/** The stored value in list equal to h, compared in constant time (each entry is checked; no early exit inside a compare). */
+function findCt(list: string[], h: string): string | null {
+  let hit: string | null = null;
+  for (const x of list) if (constantTimeEqual(x, h)) hit = x;
+  return hit;
+}
+/** The stored value in list that this code matches (new keyed form of any pepper version the server has, or the old SHA-256 form). */
+async function matchCode(k: CodeKeys, list: string[], n: string): Promise<string | null> {
+  const vers = new Set<number>();
+  for (const x of list) {
+    const m = /^h2:(\d+):/.exec(x);
+    if (m) vers.add(Number(m[1]));
+  }
+  for (const ver of vers) {
+    if (!k.peppers.has(ver)) continue; // made with a pepper this server no longer has: those codes stop working
+    const h = await codeHash(k, n, ver);
+    if (findCt(list, h)) return h;
+  }
+  if (list.some((x) => !x.startsWith("h2:"))) {
+    const old = await legacyCodeHash(n);
+    if (findCt(list, old)) return old;
+  }
+  return null;
+}
 
 // ----- sealing the TOTP secret -----
-async function sealKey(pepper: Uint8Array): Promise<CryptoKey> {
-  const raw = await hmacSha256(pepper, utf8("cap-security totp seal v1"));
+// A seal starts with the key it was made with:
+//   "v2.<iv>.<ct>"     TOTP_SEAL_KEY (HMAC(TOTP_SEAL_KEY, "cap-security totp seal v2"))
+//   "v1-<n>.<iv>.<ct>" the pepper of version n (HMAC(pepper, "cap-security totp seal v1")): a server without TOTP_SEAL_KEY
+//   "<iv>.<ct>"        made before the head existed = "v1-1" (PEPPER, version 1)
+// Any seal whose key the server still has opens; checkTotp moves a used one to the key new seals get.
+export interface SealKeys {
+  peppers: ReadonlyMap<number, Uint8Array>;
+  pepperVer: number;
+  totpSealKey: Uint8Array | null;
+}
+async function aesKey(key: Uint8Array, label: string): Promise<CryptoKey> {
+  const raw = await hmacSha256(key, utf8(label));
   return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
 }
-export async function seal(pepper: Uint8Array, secret: string, accountId: string): Promise<string> {
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: utf8(accountId) }, await sealKey(pepper), utf8(secret)));
-  return `${toB64url(iv)}.${toB64url(ct)}`;
+/** The head new seals get: TOTP_SEAL_KEY when set, else the newest pepper. */
+export const sealHead = (k: SealKeys) => (k.totpSealKey ? "v2" : `v1-${k.pepperVer}`);
+async function keyOf(k: SealKeys, head: string): Promise<CryptoKey> {
+  if (head === "v2") {
+    if (!k.totpSealKey) throw new Error("seal v2 needs TOTP_SEAL_KEY");
+    return aesKey(k.totpSealKey, "cap-security totp seal v2");
+  }
+  const m = /^v1-(\d+)$/.exec(head);
+  const pepper = m ? k.peppers.get(Number(m[1])) : undefined;
+  if (!pepper) throw new Error(`no key for seal ${head}`);
+  return aesKey(pepper, "cap-security totp seal v1");
 }
-export async function unseal(pepper: Uint8Array, v: string, accountId: string): Promise<string> {
-  const [iv, ct] = v.split(".");
-  const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromB64url(iv!), additionalData: utf8(accountId) }, await sealKey(pepper), fromB64url(ct!));
+export async function seal(k: SealKeys, secret: string, accountId: string): Promise<string> {
+  const head = sealHead(k);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: utf8(accountId) }, await keyOf(k, head), utf8(secret)));
+  return `${head}.${toB64url(iv)}.${toB64url(ct)}`;
+}
+/** Opens a seal of any head. Throws when the server no longer has its key (or the seal was tampered with). */
+export async function unseal(k: SealKeys, v: string, accountId: string): Promise<string> {
+  const parts = v.split(".");
+  const [head, iv, ct] = parts.length === 2 ? ["v1-1", parts[0], parts[1]] : parts;
+  const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromB64url(iv!), additionalData: utf8(accountId) }, await keyOf(k, head!), fromB64url(ct!));
   return new TextDecoder().decode(pt);
 }
+const headOf = (v: string) => (v.split(".").length === 2 ? "v1-1" : v.split(".")[0]!);
 
 // ----- what the sign-in uses -----
 type Row = { email: string; totp_enc: string | null; totp_at: number | null; totp_step: number | null; totp_pending: string | null; totp_pending_at: number | null; backup_codes: string | null };
@@ -132,9 +203,22 @@ export async function checkTotp(c: C, accountId: string, input: unknown): Promis
   if (!/^\d{6}$/.test(code)) return false;
   const r = await rowOf(c, accountId);
   if (!r?.totp_enc) return false;
-  const st = await totpStep(await unseal(c.get("cfg").pepper, r.totp_enc, accountId), code, r.totp_step);
+  const cfg = c.get("cfg");
+  let secret: string;
+  try {
+    secret = await unseal(cfg, r.totp_enc, accountId);
+  } catch {
+    // sealed with a key this server no longer has (PEPPER removed before the seal moved): the app cannot be
+    // checked; a backup code, a security key or the recovery code still signs in
+    return false;
+  }
+  const st = await totpStep(secret, code, r.totp_step);
   if (st === null) return false;
-  const res = await c.env.DB.prepare("UPDATE account SET totp_step = ? WHERE id = ? AND COALESCE(totp_step, 0) < ?").bind(st, accountId, st).run();
+  // a right code: move an older seal to the key new seals get (TOTP_SEAL_KEY, or the newest pepper)
+  const moved = headOf(r.totp_enc) === sealHead(cfg) ? null : await seal(cfg, secret, accountId);
+  const res = await c.env.DB.prepare(
+    `UPDATE account SET totp_step = ?${moved ? ", totp_enc = ?" : ""} WHERE id = ? AND COALESCE(totp_step, 0) < ?${moved ? " AND totp_enc = ?" : ""}`,
+  ).bind(...(moved ? [st, moved, accountId, st, r.totp_enc] : [st, accountId, st])).run();
   return !!res.meta.changes;
 }
 
@@ -144,8 +228,8 @@ export async function useBackup(c: C, accountId: string, input: unknown): Promis
   if (n.length !== 10) return false;
   const r = await rowOf(c, accountId);
   const list = codesOf(r);
-  const h = await codeHash(n);
-  if (!list.includes(h)) return false;
+  const h = await matchCode(c.get("cfg"), list, n);
+  if (h === null) return false; // an old-form code that matched is removed like any other: there is no plain code to rewrite it with
   const res = await c.env.DB.prepare("UPDATE account SET backup_codes = ? WHERE id = ? AND backup_codes = ?")
     .bind(JSON.stringify(list.filter((x) => x !== h)), accountId, r!.backup_codes)
     .run();
@@ -187,7 +271,7 @@ export function secondFactorRoutes(app: Hono<App>) {
     if (r.totp_enc) return c.json({ error: "authenticator app already on" }, 409);
     const secret = newSecret();
     await c.env.DB.prepare("UPDATE account SET totp_pending = ?, totp_pending_at = ? WHERE id = ?")
-      .bind(await seal(c.get("cfg").pepper, secret, id), Date.now(), id)
+      .bind(await seal(c.get("cfg"), secret, id), Date.now(), id)
       .run();
     return c.json({ secret, otpauth: otpauthUrl(c.get("cfg").appName, r.email, secret) });
   });
@@ -200,7 +284,8 @@ export function secondFactorRoutes(app: Hono<App>) {
     if (!r) return unauthorized(c);
     if (r.totp_enc) return c.json({ error: "authenticator app already on" }, 409);
     if (!r.totp_pending || !r.totp_pending_at || r.totp_pending_at + SETUP_MS < Date.now()) return c.json({ error: "setup expired" }, 400);
-    const secret = await unseal(c.get("cfg").pepper, r.totp_pending, id);
+    const secret = await unseal(c.get("cfg"), r.totp_pending, id).catch(() => null);
+    if (secret === null) return c.json({ error: "setup expired" }, 400);
     const st = /^\d{6}$/.test(code) ? await totpStep(secret, code, null) : null;
     if (st === null) {
       await audit(c, id, "totp_enable_fail");
@@ -210,7 +295,7 @@ export function secondFactorRoutes(app: Hono<App>) {
     const res = await c.env.DB.prepare(
       "UPDATE account SET totp_enc = totp_pending, totp_at = ?, totp_step = ?, totp_pending = NULL, totp_pending_at = NULL, backup_codes = ? WHERE id = ? AND totp_pending = ? AND totp_enc IS NULL",
     )
-      .bind(Date.now(), st, await hashCodes(codes), id, r.totp_pending)
+      .bind(Date.now(), st, await hashCodes(c.get("cfg"), codes), id, r.totp_pending)
       .run();
     if (!res.meta.changes) return c.json({ error: "setup expired" }, 400);
     await audit(c, id, "totp_enable");
@@ -239,7 +324,7 @@ export function secondFactorRoutes(app: Hono<App>) {
     const res = await c.env.DB.prepare(
       "UPDATE account SET backup_codes = ?1 WHERE id = ?2 AND (totp_enc IS NOT NULL OR EXISTS (SELECT 1 FROM security_key WHERE account_id = ?2))",
     )
-      .bind(await hashCodes(codes), id)
+      .bind(await hashCodes(c.get("cfg"), codes), id)
       .run();
     if (!res.meta.changes) return c.json({ error: "no second step" }, 400);
     await audit(c, id, "backup_codes_new");

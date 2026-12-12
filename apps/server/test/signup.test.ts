@@ -3,6 +3,11 @@ import { CAP_VERSION } from "../src/version.ts";
 import { execFileSync } from "node:child_process";
 import { describe, expect, inject, it } from "vitest";
 import { ApiError, CapClient } from "@cap/core";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+// the CSP report address of this build (empty in an edition that reports nowhere)
+const CSP_REPORT = /const CSP_REPORT = "([^"]*)"/.exec(readFileSync(join(__dirname, "../src/index.ts"), "utf8"))![1]!;
+const expectReport = (csp: string | null) => (CSP_REPORT ? expect(csp).toContain(`report-uri ${CSP_REPORT}`) : expect(csp).not.toContain("report-uri"));
 
 const gateUrl = inject("gateUrl");
 const fakeCfUrl = inject("fakeCfUrl");
@@ -48,6 +53,7 @@ describe("open sign-up, guarded", () => {
     expect(r.status).toBe(200);
     const csp = r.headers.get("content-security-policy")!;
     expect(csp).toContain("frame-ancestors 'self'");
+    expectReport(csp);
     expect(csp).toMatch(/script-src 'nonce-[A-Za-z0-9_-]+' https:\/\/challenges\.cloudflare\.com/);
     expect(r.headers.get("x-frame-options")).toBe("SAMEORIGIN");
     expect(r.headers.get("x-cap-nonce")).toBeNull();
@@ -99,22 +105,49 @@ describe("open sign-up, guarded", () => {
     sql(`DELETE FROM login_limit WHERE key LIKE 'reg:%'`);
   });
 
-  it("an unproven account keeps items but cannot share or use aliases, until the link is pressed", async () => {
+  it("監査 T-08 (#1547): an unproven account cannot sign in (the wrong password's answer) until the link is pressed", async () => {
+    // the raw answer of a call, as the client got it
+    const rawOf = async (path: string, run: (c: CapClient) => Promise<unknown>) => {
+      const c = new CapClient(gateUrl);
+      let got: { status: number; body: Record<string, unknown> } | null = null;
+      c.fetch = async (input, init) => {
+        const r = await globalThis.fetch(input, init);
+        if (String(input).endsWith(path)) got = { status: r.status, body: (await r.clone().json()) as Record<string, unknown> };
+        return r;
+      };
+      let err: unknown = null;
+      await run(c).catch((e: unknown) => {
+        err = e;
+      });
+      if (!got) throw new Error(`${path} was not reached: ${String(err)}`);
+      return got;
+    };
+    const login = (email: string, pw = PW) => rawOf("/api/login", (c) => c.login(email, pw));
     const email = newEmail();
     const c = new CapClient(gateUrl);
     const reg = await c.register(email, PW, undefined, undefined, undefined, "good");
     expect(reg.emailCheck).toBe("sent");
-    await c.login(email, PW);
-    expect(await c.emailStatus()).toMatchObject({ verified: false });
-    expect(typeof (await c.emailStatus()).verifyBy).toBe("number");
+    // pre:<ip> too: this server's prelogin budget is shared with the other files that use it; spent, the
+    // client stops at prelogin (429) and never reaches /api/login
+    sql(`DELETE FROM login_limit WHERE key LIKE 'e:%' OR key LIKE 'ew:%' OR key LIKE 'ip:%' OR key LIKE 'pre:%'`);
 
-    // items work, sharing and aliases do not
-    expect(await c.putItem(crypto.randomUUID(), 0, { kind: "login", title: "x", username: "u", password: "p" })).toBe(1);
-    expect(await statusOf(c.createSharedVault())).toBe(403);
-    expect(await statusOf(c.createAlias("https://example.com/"))).toBe(403);
-
-    // resend waits a minute
-    expect(await statusOf(c.resendEmailLink())).toBe(429);
+    // its own password: the same status and body as a wrong password, and as an address with no account
+    const own = await login(email);
+    const wrong = await login(email, PW + " wrong");
+    const nobody = await login(newEmail());
+    expect(own.status).toBe(401);
+    expect(own).toEqual(wrong);
+    expect(own).toEqual(nobody);
+    // so a taken address and a new one look alike right through to signing in (sign-up with a taken one: 201 too)
+    const owner = newEmail();
+    await new CapClient(gateUrl).register(owner, PW, undefined, undefined, undefined, "good");
+    sql(`UPDATE account SET email_verified_at = ${Date.now()} WHERE email = '${owner}'`);
+    await new CapClient(gateUrl).register(owner, "someone else's password for this", undefined, undefined, undefined, "good");
+    expect(await login(owner, "someone else's password for this")).toEqual(own);
+    // the recovery code is refused alike while the address is unproven
+    expect(await statusOf(new CapClient(gateUrl).recover(email, reg.recoveryCode, "a new long enough master password"))).toBe(401);
+    expect(sql<{ kind: string }>(`SELECT kind FROM audit WHERE kind = 'login_unverified'`).length).toBeGreaterThan(0);
+    sql(`DELETE FROM login_limit WHERE key LIKE 'e:%' OR key LIKE 'ew:%' OR key LIKE 'ip:%' OR key LIKE 'pre:%'`);
 
     const token = (await linkToken(email))!;
     expect(token).toBeTruthy();
@@ -122,12 +155,60 @@ describe("open sign-up, guarded", () => {
     const page = await fetch(`${gateUrl}/verify-email?t=${token}`);
     expect(page.status).toBe(200);
     expect(await page.text()).toContain('method="post"');
-    expect((await c.emailStatus()).verified).toBe(false);
+    expect(await statusOf(new CapClient(gateUrl).login(email, PW))).toBe(401);
     const post = () => fetch(`${gateUrl}/verify-email`, { method: "POST", body: new URLSearchParams({ t: token }) });
     expect((await post()).status).toBe(200);
     expect((await post()).status).toBe(404);
+    // pressed: the owner signs in with the same password, and the whole vault is open
+    await c.login(email, PW);
     expect(await c.emailStatus()).toMatchObject({ verified: true });
     expect(typeof (await c.createSharedVault())).toBe("string");
+
+    // a session from before this rule (an account made unproven again here): items only, no sharing or aliases
+    sql(`UPDATE account SET email_verified_at = NULL WHERE email = '${email}'`);
+    expect(await c.putItem(crypto.randomUUID(), 0, { kind: "login", title: "x", username: "u", password: "p" })).toBe(1);
+    expect(await statusOf(c.createSharedVault())).toBe(403);
+    expect(await statusOf(c.createAlias("https://example.com/"))).toBe(403);
+    // resend from a session waits a minute after the last link
+    sql(`UPDATE account SET email_sent_at = ${Date.now()} WHERE email = '${email}'`);
+    expect(await statusOf(c.resendEmailLink())).toBe(429);
+    sql(`UPDATE account SET email_verified_at = ${Date.now()} WHERE email = '${email}'`);
+  });
+
+  it("監査 T-08 (#1547): a new link from the sign-in screen answers alike for every address", async () => {
+    const resend = (email: string) =>
+      fetch(`${gateUrl}/api/email/resend`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email }) });
+    const links = async (to: string) =>
+      ((await (await fetch(`${fakeCfUrl}/__calls`)).json()) as Call[]).filter((x) => x.path === "/relay/plain" && x.body?.to === to && /verify-email\?t=/.test(x.body?.text ?? "")).length;
+    const unproven = newEmail();
+    const proven = newEmail();
+    for (const e of [unproven, proven]) await new CapClient(gateUrl).register(e, PW, undefined, undefined, undefined, "good");
+    sql(`UPDATE account SET email_verified_at = ${Date.now()} WHERE email = '${proven}'`);
+    // the link mailed at sign-up is a minute old
+    sql(`UPDATE account SET email_sent_at = email_sent_at - 61000 WHERE email IN ('${unproven}', '${proven}')`);
+    const before = { unproven: await links(unproven), proven: await links(proven) };
+    const answers = [];
+    for (const e of [unproven, proven, newEmail()]) {
+      const r = await resend(e);
+      answers.push({ status: r.status, body: await r.json() });
+    }
+    expect(answers[0]).toEqual({ status: 202, body: { ok: true } });
+    expect(answers[1]).toEqual(answers[0]);
+    expect(answers[2]).toEqual(answers[0]);
+    // only the unproven address got a new link; a second ask within the minute sends nothing, and says the same
+    expect(await links(unproven)).toBe(before.unproven + 1);
+    expect(await links(proven)).toBe(before.proven);
+    const again = await resend(unproven);
+    expect({ status: again.status, body: await again.json() }).toEqual(answers[0]);
+    expect(await links(unproven)).toBe(before.unproven + 1);
+    // the new link works and lets the owner in
+    const token = (await linkToken(unproven))!;
+    expect((await fetch(`${gateUrl}/verify-email`, { method: "POST", body: new URLSearchParams({ t: token }) })).status).toBe(200);
+    await new CapClient(gateUrl).login(unproven, PW);
+    // junk, and a server without the email check
+    expect((await resend("not an address")).status).toBe(400);
+    expect((await fetch(`${inject("baseUrl")}/api/email/resend`, { method: "POST", body: JSON.stringify({ email: unproven }) })).status).toBe(404);
+    sql(`DELETE FROM login_limit WHERE key LIKE 'reg:%' OR key LIKE 'emailresend:%'`);
   });
 
   it("unproven accounts are removed after 7 days; proven ones stay", async () => {

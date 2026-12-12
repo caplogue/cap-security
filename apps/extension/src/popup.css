@@ -9,6 +9,7 @@ header { display: flex; justify-content: space-between; align-items: flex-start;
 .muted { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .items { list-style: none; margin: 8px 0; padding: 0; }
 .items li { border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-bottom: 6px; }
+.items li.selected { border-color: var(--accent, #2563eb); box-shadow: 0 0 0 1px var(--accent, #2563eb); }
 .title { font-weight: 600; }
 .actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 button { font: inherit; border: 1px solid var(--accent); background: var(--accent); color: #fff; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
@@ -27,10 +28,23 @@ body.passkey { width: auto; max-width: 420px; margin: 0 auto; padding: 16px; }
 body.passkey h1 { font-size: 17px; margin: 0 0 8px; }
 body.passkey .row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
 body.passkey button.primary { width: 100%; padding: 8px 10px; margin-top: 8px; }
-body.passkey button.item { width: 100%; text-align: left; background: transparent; color: var(--fg); border-color: var(--line); padding: 8px; }
+body.passkey button.item { width: 100%; text-align: start; background: transparent; color: var(--fg); border-color: var(--line); padding: 8px; }
 body.passkey .items li { border: 0; padding: 0; }
 body.passkey form { display: flex; gap: 6px; }
 body.passkey form input { flex: 1; min-width: 0; }
 body.passkey p.muted { word-break: normal; overflow-wrap: anywhere; }
+body.passkey label.field { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; font-size: 13px; }
+body.passkey label.field select { width: 100%; padding: 6px; font: inherit; color: var(--fg); background: var(--bg, transparent); border: 1px solid var(--line); border-radius: 6px; }
+body.passkey button.item .vault { display: block; font-size: 12px; opacity: .7; margin-top: 2px; }
 /* 監査 T-10: the server returned an older copy (rollback.ts) */
 .rollback { margin: 0 0 8px; padding: 8px 10px; border-radius: 6px; background: #b00012; color: #fff; font-weight: 600; font-size: 12px; line-height: 1.4; }
+/* 監査 T-29: the number to pick on the approve page */
+.match { font-weight: 600; font-size: 1.05rem; }
+body.options .pk-add { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; margin: 8px 0; }
+body.options .pk-add label { flex: 1 1 220px; }
+body.options .pk-sites { list-style: none; padding: 0; margin: 8px 0; }
+body.options .pk-sites li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+
+label.lang { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+label.lang select { font: inherit; padding: 2px 4px; }
+[dir="rtl"] body { direction: rtl; }

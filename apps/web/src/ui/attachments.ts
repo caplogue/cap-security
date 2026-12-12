@@ -2,7 +2,7 @@
 
 import { at, replaceAt } from "./router.ts";
 import { navOn } from "./shell.ts";
-import { ApiError, type AttachmentRef, canGenerateSshKey, cardExpiryError, describeSshPrivateKey, generateSshKey, looksLikePrivateKey, parseSshPublicKey, sshFingerprint, generatePassword, ITEM_KINDS, type ItemBody, itemKey, type ItemKind, itemKind, KIND_FIELDS, luhnValid, newId, parseEnvText, parseTotp, passwordHistory, type PlanInfo, cleanFolder, folderNames, folderOf, totpUri, type VaultItem, withoutPasswordHistory, withPasswordHistory, siteOf } from "@cap/core";
+import { ApiError, type AttachmentRef, canGenerateSshKey, cardExpiryError, describeSshPrivateKey, generateSshKey, looksLikePrivateKey, parseSshPublicKey, sshFingerprint, generatePassword, ITEM_KINDS, type ItemBody, itemKey, type ItemKind, itemKind, KIND_FIELDS, luhnValid, newId, parseEnvText, parseTotp, passwordHistory, type PlanInfo, cleanFolder, folderNames, folderOf, totpUri, type VaultItem, withoutPasswordHistory, withPasswordHistory, siteOf, passkeyView, withoutPasskey } from "@cap/core";
 import { GENERATE_LENGTH } from "../config.ts";
 import { busy, download, errorBox, explain, field, h, isMasked, NO_FILL, secretInput, setMasked, show } from "./dom.ts";
 import { client, items, state } from "./state.ts";
@@ -13,6 +13,7 @@ import { qrFromImage, totpLive } from "./totp.ts";
 import { vaultLabel, vaultOf } from "./vaults.ts";
 import { edition } from "../edition.ts";
 import { generateAlias } from "./aliases.ts";
+import { saveDraft, takeDraft } from "./draft.ts";
 import { go } from "./router.ts";
 
 const fmtSize = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
@@ -36,7 +37,17 @@ function attachmentsEditor(
   const file = h("input", { type: "file", name: "attachment", class: "visually-hidden", tabindex: "-1" });
   const add = h("button", { type: "button", class: "ghost" }, "Add file");
   add.addEventListener("click", () => file.click());
-  const box = h("div", { class: "section", "data-testid": "attach-box" }, h("h2", {}, "Attachments"), usage, list, h("div", { class: "row" }, add), file);
+  // ASVS V5.4.3 / docs/DESIGN.md "File policy": the server cannot scan encrypted files, so say so where others can add them
+  const sharedNote = h(
+    "p",
+    { class: "muted", "data-testid": "attach-shared-note", hidden: true },
+    "Files shared with you are not scanned for viruses (they are encrypted on the device that added them). Open them only if you trust who added them.",
+  );
+  const sharedCheck = () => {
+    sharedNote.hidden = vaultOfItem() === client.personalVaultId;
+  };
+  queueMicrotask(sharedCheck); // the caller's vault picker is made after this editor
+  const box = h("div", { class: "section", "data-testid": "attach-box" }, h("h2", {}, "Attachments"), sharedNote, usage, list, h("div", { class: "row" }, add), file);
   let info: PlanInfo | null = null;
 
   const draw = () => {
@@ -137,6 +148,8 @@ function attachmentsEditor(
   return {
     el: box,
     refs: () => refs,
+    /** the vault picker changed (a new item): show or hide the note on shared files */
+    vaultChanged: sharedCheck,
     /** after the item is saved: delete what was removed */
     async flush(vaultId: string) {
       if (client.isOffline) return;
@@ -235,7 +248,7 @@ export function renderEdit(it: VaultItem | null, newKind: ItemKind = "login", ke
       const r = await generateAlias(site);
       done();
       if (r === "setup") return aliasSetupDialog(() => {
-        if (!it) sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ title: title.value, url: url.value }));
+        if (!it) saveDraft({ title: title.value, url: url.value });
       });
       if (!r) return;
       alias = r;
@@ -292,6 +305,7 @@ export function renderEdit(it: VaultItem | null, newKind: ItemKind = "login", ke
     !it && writable.length > 1
       ? h("select", { name: "vault" }, ...writable.map((v) => h("option", { value: v.id }, vaultLabel(v))))
       : null;
+  vaultSel?.addEventListener("change", () => files.vaultChanged());
   const readOnly = !!it && client.vaults().find((v) => v.id === it.vault_id)?.role === "read";
 
   const toggle = h("button", { type: "button", class: "ghost" }, "Show");
@@ -314,6 +328,8 @@ export function renderEdit(it: VaultItem | null, newKind: ItemKind = "login", ke
   del?.addEventListener("click", async () => {
     // v0.29: online, a delete goes to the trash (30 days); an offline copy has no trash
     const offline = client.isOffline;
+    // #1665: an item holding a site passkey: sign-in to that site may depend on it
+    if (passkeyView(b) && !confirm(PASSKEY_WARNING)) return;
     if (!confirm(offline ? `Delete “${b.title}”? This cannot be undone.` : `Move “${b.title}” to the trash? You can restore it for 30 days.`)) return;
     const done = busy(del, "Deleting…");
     try {
@@ -440,6 +456,7 @@ export function renderEdit(it: VaultItem | null, newKind: ItemKind = "login", ke
       : [sshTools, ...kindFields]),
     field(kind === "note" ? "Note" : "Notes", notes),
     files.el,
+    it ? passkeyBox(it, readOnly, err) : null,
     it && !client.isOffline ? versionsBox(it, readOnly, err) : null,
     h("label", { class: "check" }, aiNever, h("span", {}, "Never show this item to AI assistants")),
     err,
@@ -459,16 +476,6 @@ export function renderEdit(it: VaultItem | null, newKind: ItemKind = "login", ke
 }
 
 /** Shown when Generate is pressed before the settings an alias needs are done. */
-const DRAFT_KEY = "cap.itemDraft";
-function takeDraft(): { title?: string; url?: string } | null {
-  const raw = sessionStorage.getItem(DRAFT_KEY);
-  sessionStorage.removeItem(DRAFT_KEY);
-  try {
-    return raw ? JSON.parse(raw) : null;
-  } catch {
-    return null;
-  }
-}
 
 function aliasSetupDialog(beforeLeave: () => void) {
   const dlg = h("dialog", { class: "card", "data-testid": "alias-setup" },
@@ -556,6 +563,66 @@ async function sshCheck(body: ItemBody): Promise<string | null> {
  * 監査 T-09: the item's earlier versions (the server keeps 10 for 30 days, as ciphertext). Loaded when
  * opened; "Restore this version" writes that body as the newest version, so nothing is lost by it.
  */
+const PASSKEY_WARNING = "Before you delete it, make sure you can sign in to this site another way (a password or another passkey).";
+
+/**
+ * #1665: the site passkey kept in this item (the extension made it): site, user and dates. The private key,
+ * the credential id and the user handle never reach the page (core passkeyView leaves them out).
+ * "Remove passkey only" keeps the item and its password.
+ */
+function passkeyBox(it: VaultItem, readOnly: boolean, err: { set: (m: string) => void }) {
+  const v = passkeyView(it.body as ItemBody);
+  if (!v) return null;
+  const when = (t: number | null) => (t ? new Date(t).toLocaleString() : "");
+  const row = (label: string, value: string, data = true) =>
+    h("div", { class: "pk-row" }, h("dt", {}, label), h("dd", data ? { translate: "no" } : {}, value));
+  const remove = readOnly || client.isOffline ? null : h("button", { type: "button", class: "danger", "data-testid": "passkey-remove" }, "Remove passkey only");
+  remove?.addEventListener("click", async () => {
+    if (!confirm(`Remove the passkey for ${v.rpId}? The item and its password stay. Make sure you can sign in to this site another way first (a password or another passkey).`)) return;
+    err.set("");
+    const done = busy(remove, "Removing…");
+    const body = withoutPasskey(it.body as ItemBody);
+    try {
+      const rev = await guarded(() => client.putItem(it.id, it.revision, body, it.vault_id));
+      if (rev === undefined) return done();
+      const saved: VaultItem = { ...it, revision: rev, updated_at: Date.now(), body };
+      items.set(itemKey(saved), saved);
+      renderEdit(saved);
+    } catch (e) {
+      done();
+      if (e instanceof ApiError && e.status === 409) {
+        await guarded(refresh);
+        return err.set("This item was changed on another device. Reopen it and try again.");
+      }
+      err.set(explain(e));
+    }
+  });
+  return h(
+    "fieldset",
+    { class: "passkey-box", "data-testid": "passkey-box" },
+    h("legend", {}, "Passkey"),
+    h(
+      "dl",
+      { class: "pk" },
+      row("Website", v.rpId),
+      row("User", v.userDisplayName && v.userDisplayName !== v.userName ? `${v.userName} (${v.userDisplayName})` : v.userName || "—"),
+      row("Created", when(v.created_at) || "—"),
+      v.last_used_at ? row("Last used", when(v.last_used_at)) : row("Last used", "Not recorded yet", false),
+      v.unknown_at ? row("Site stopped accepting it", when(v.unknown_at)) : null,
+    ),
+    // #1668: the site said (WebAuthn Signal API) it no longer accepts this passkey. Kept, never removed by itself.
+    v.unknown_at
+      ? h(
+          "p",
+          { class: "notice", "data-testid": "passkey-unknown", role: "status" },
+          "This site says it no longer accepts this passkey. It was not deleted: once you are sure you can sign in another way, remove it with “Remove passkey only”.",
+        )
+      : null,
+    h("p", { class: "muted" }, "Made by the CAP SECURITY browser extension. Its private key stays encrypted in this item and is never shown."),
+    remove ? h("div", { class: "row" }, remove) : null,
+  );
+}
+
 function versionsBox(it: VaultItem, readOnly: boolean, err: { set: (m: string) => void }) {
   const list = h("ul", { class: "pwhist", "data-testid": "versions-list" });
   const note = h("p", { class: "muted", role: "status" });

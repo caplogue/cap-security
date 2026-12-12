@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- CAP SECURITY as the phone's autofill service (audit T-37, CapAutofillService.java).
+     No compatibility packages: browsers that fill through the autofill framework themselves
+     (Chrome: Settings > Autofill services > "Autofill using another service") get the suggestion. -->
+<autofill-service xmlns:android="http://schemas.android.com/apk/res/android" />

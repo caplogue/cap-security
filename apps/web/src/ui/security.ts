@@ -7,7 +7,7 @@
 
 import { createPasskey, passkeysAvailable } from "../webauthn.ts";
 import { busy, errorBox, explain, field, h, show } from "./dom.ts";
-import { ApiError } from "@cap/core";
+import { ApiError, type PasskeyKind, parseRecoveryCode } from "@cap/core";
 import { client, state } from "./state.ts";
 import { guarded } from "./install.ts";
 import { offlineSection } from "./offline.ts";
@@ -15,19 +15,24 @@ import { edition } from "../edition.ts";
 import { exportSection } from "./transfer.ts";
 import { deleteAccountSection } from "./account.ts";
 import { emergencySection, mcpSection } from "./mcp.ts";
+import { serviceSection } from "./service.ts";
 import { secondStepPage } from "./second.ts";
 import { deviceKeySection } from "./devicekey.ts";
+import { masterPasswordSection } from "./masterpw.ts";
 import { deviceName, header, renderList } from "./screens.ts";
 import { at } from "./router.ts";
 import { navOn } from "./shell.ts";
+import { NFC_MINUTES, keyPullAvailable, keyPullOn, nfcLimitAvailable, nfcMinutes, setKeyPull, setNfcMinutes } from "./keypull.ts";
 
 export const SECURITY_PAGES = [
+  ["master-password", "Master password"],
   ["passkeys", "Passkeys"],
   ["keys", "Second step"],
   ["device-key", "Device key"],
   ["devices", "Signed-in devices"],
   ["emergency", "Emergency access"],
   ["agents", "AI agent access"],
+  ["service-accounts", "Service accounts"],
 ] as const;
 /** the account menu: the account's data, then the account itself */
 export const DATA_PAGES = [
@@ -52,79 +57,224 @@ function bare(el: HTMLElement): HTMLElement {
   return el;
 }
 
-/** A 403 from a passkey change: the re-entered master password was wrong. */
-const passkeyError = (e: unknown) => (e instanceof ApiError && e.status === 403 ? "Wrong master password." : explain(e));
+/** A 403 from a passkey change: the re-entered master password was wrong. A 409 with key_only: the last-but-one key. */
+const passkeyError = (e: unknown) =>
+  e instanceof ApiError && e.status === 409 && e.body.key_only
+    ? "Key-only mode needs two security keys. Add another key first, then remove this one."
+    : e instanceof ApiError && e.status === 403
+      ? "Wrong master password."
+      : explain(e);
+
+/** #1657: why turning key-only mode on was refused, in the owner's words. */
+const keyOnlyError = (e: unknown) =>
+  e instanceof ApiError && e.status === 403 && /recovery code/.test(e.message)
+    ? "The recovery code is not right. Type it exactly as written on your paper."
+    : e instanceof ApiError && e.status === 409 && /security keys/.test(e.message)
+      ? "Register two security keys first."
+      : e instanceof ApiError && e.status === 409 && /recovery code/.test(e.message)
+        ? "This account has no recovery code. Make one first."
+        : passkeyError(e);
+
+/**
+ * #1657: key-only mode — the vault opens only with a security key (or the recovery code). Three steps,
+ * each with its mark, before the switch can be pressed: a first key, a spare key, and the recovery code
+ * typed back from the paper (checked by the server when the mode is turned on).
+ */
+function keyOnlySection(master: HTMLInputElement, reload: () => Promise<void>) {
+  const err = errorBox();
+  const step = (testid: string, text: string) => h("li", { "data-testid": testid }, h("span", { class: "mark", "aria-hidden": "true" }), h("span", {}, text));
+  const s1 = step("ko-step-1", "Register a first security key");
+  const s2 = step("ko-step-2", "Register a spare security key (a second one)");
+  const s3 = step("ko-step-3", "Write the recovery code on paper and type it here");
+  const code = h("input", { type: "text", name: "ko-recovery", autocomplete: "off", spellcheck: false, placeholder: "XXXX-XXXX-…" });
+  const on = h("button", { type: "button", class: "primary", disabled: true, "data-testid": "ko-on" }, "Turn on");
+  const off = h("button", { type: "button", class: "danger", "data-testid": "ko-off" }, "Turn off and use the master password again");
+  const status = h("p", { "data-testid": "ko-state" });
+  const offPart = h("div", {}, h("ol", { class: "ko-steps" }, s1, s2, s3), field("Recovery code", code), on);
+  const onPart = h(
+    "div",
+    { hidden: true },
+    h("p", { class: "muted" }, "Keep at least two keys, the spare included."),
+    h("p", { class: "muted" }, "Lost a key? Add a new key first, then remove the lost one."),
+    off,
+  );
+  let keys = 0;
+  const codeOk = () => {
+    try {
+      parseRecoveryCode(code.value.trim());
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const mark = (li: HTMLElement, done: boolean) => {
+    li.classList.toggle("done", done);
+    (li.firstElementChild as HTMLElement).textContent = done ? "✓" : "○";
+  };
+  const paint = () => {
+    mark(s1, keys >= 1);
+    mark(s2, keys >= 2);
+    mark(s3, codeOk());
+    on.disabled = !(keys >= 2 && codeOk());
+    status.textContent = state.keyOnly
+      ? "On. This vault opens only with a security key or the recovery code."
+      : "Off. The master password also opens this vault.";
+    offPart.hidden = state.keyOnly;
+    onPart.hidden = !state.keyOnly;
+  };
+  code.addEventListener("input", paint);
+  on.addEventListener("click", async () => {
+    err.set("");
+    if (!master.value) {
+      master.focus();
+      return err.set("Enter your master password to turn on key-only mode.");
+    }
+    if (!confirm("Turn on key-only mode? From now on the master password alone does not open this vault. Keep both keys and the paper with the recovery code.")) return;
+    const done = busy(on, "Turning on…");
+    try {
+      await guarded(() => client.enableKeyOnly(state.email, master.value, code.value.trim()));
+      state.keyOnly = true;
+      master.value = "";
+      code.value = "";
+    } catch (e) {
+      err.set(keyOnlyError(e));
+    } finally {
+      done();
+      paint();
+    }
+  });
+  off.addEventListener("click", async () => {
+    err.set("");
+    if (!master.value) {
+      master.focus();
+      return err.set("Enter your master password to turn off key-only mode.");
+    }
+    const done = busy(off, "Turning off…");
+    try {
+      await guarded(() => client.disableKeyOnly(state.email, master.value));
+      state.keyOnly = false;
+      master.value = "";
+    } catch (e) {
+      err.set(passkeyError(e));
+    } finally {
+      done();
+      paint();
+      await reload();
+    }
+  });
+  const el = h(
+    "div",
+    { class: "keyonly", "data-testid": "key-only" },
+    h("h3", {}, "Open only with a security key"),
+    h(
+      "p",
+      { class: "muted" },
+      "Then the master password alone opens nothing, even with a copy of the server's data. The vault opens with one of your security keys; if you lose every key, the paper recovery code resets the account.",
+    ),
+    status,
+    offPart,
+    onPart,
+    err,
+  );
+  return {
+    el,
+    update: (securityKeys: number, keyOnly: boolean) => {
+      keys = securityKeys;
+      state.keyOnly = keyOnly;
+      paint();
+    },
+  };
+}
 
 function passkeysPage(): { el: HTMLElement; load: () => Promise<void> } {
   const err = errorBox();
   // Adding or removing a passkey asks for the master password again (audit T-04)
   const master = h("input", { type: "password", name: "passkey-master", autocomplete: "current-password" });
+  // #1655: this device's own authenticator and removable security keys (YubiKey) are listed apart
   const list = h("ul", { class: "items", "data-testid": "passkeys" });
+  const keyList = h("ul", { class: "items", "data-testid": "unlock-keys" });
+  const row = (p: { id: string; created_at: number; kind: PasskeyKind }) =>
+    h(
+      "li",
+      { class: "pk" },
+      h(
+        "span",
+        {},
+        p.kind === "security_key"
+          ? `Security key added ${new Date(p.created_at).toLocaleString()}`
+          : `Passkey added ${new Date(p.created_at).toLocaleString()}`,
+      ),
+      h(
+        "button",
+        {
+          type: "button",
+          class: "danger",
+          onclick: async () => {
+            err.set("");
+            if (!master.value) {
+              master.focus();
+              return err.set("Enter your master password to remove a passkey.");
+            }
+            if (!confirm("Remove this passkey? It will no longer unlock the vault.")) return;
+            try {
+              await guarded(() => client.deletePasskey(p.id, state.email, master.value));
+              master.value = "";
+            } catch (e) {
+              return err.set(passkeyError(e));
+            }
+            await load();
+          },
+        },
+        "Remove",
+      ),
+    );
+  const ko = keyOnlySection(master, () => load());
   const load = async () => {
     const r = await guarded(() => client.listPasskeys());
     if (!r) return;
-    list.replaceChildren(
-      ...r.passkeys.map((p) =>
-        h(
-          "li",
-          { class: "pk" },
-          h("span", {}, `Passkey added ${new Date(p.created_at).toLocaleString()}`),
-          h(
-            "button",
-            {
-              type: "button",
-              class: "danger",
-              onclick: async () => {
-                err.set("");
-                if (!master.value) {
-                  master.focus();
-                  return err.set("Enter your master password to remove a passkey.");
-                }
-                if (!confirm("Remove this passkey? It will no longer unlock the vault.")) return;
-                try {
-                  await guarded(() => client.deletePasskey(p.id, state.email, master.value));
-                  master.value = "";
-                } catch (e) {
-                  return err.set(passkeyError(e));
-                }
-                await load();
-              },
-            },
-            "Remove",
-          ),
-        ),
-      ),
-    );
-    if (!r.passkeys.length) list.append(h("li", { class: "muted pk" }, "No passkeys yet."));
+    const keyOnly = await guarded(() => client.keyOnly());
+    ko.update(r.passkeys.filter((p) => p.kind === "security_key").length, keyOnly ?? state.keyOnly);
+    const own = r.passkeys.filter((p) => p.kind !== "security_key");
+    const keys = r.passkeys.filter((p) => p.kind === "security_key");
+    list.replaceChildren(...own.map(row));
+    if (!own.length) list.append(h("li", { class: "muted pk" }, "No passkeys yet."));
+    keyList.replaceChildren(...keys.map(row));
+    if (!keys.length) keyList.append(h("li", { class: "muted pk" }, "No security keys yet."));
   };
-  const add = h("button", { type: "button", class: "primary", disabled: !passkeysAvailable() }, "Add a passkey");
-  add.addEventListener("click", async () => {
-    err.set("");
-    if (!master.value) {
-      master.focus();
-      return err.set("Enter your master password to add a passkey.");
-    }
-    const done = busy(add, "Waiting for passkey…");
-    try {
-      const ch = await guarded(() => client.passkeyRegistrationOptions(state.email, master.value));
-      if (!ch) return;
-      const created = await createPasskey(ch);
-      if (!created.prf) {
-        done();
-        return err.set(
-          "This authenticator cannot unlock the vault (it does not support the PRF extension), so it was not added. Keep using your master password, or try another passkey provider.",
-        );
+  const adder = (kind: PasskeyKind) => {
+    const label = kind === "security_key" ? "Add a security key (YubiKey)" : "Add a passkey";
+    const btn = h("button", { type: "button", class: kind === "security_key" ? "" : "primary", disabled: !passkeysAvailable() }, label);
+    btn.addEventListener("click", async () => {
+      err.set("");
+      if (!master.value) {
+        master.focus();
+        return err.set(kind === "security_key" ? "Enter your master password to add a security key." : "Enter your master password to add a passkey.");
       }
-      await guarded(() => client.addPasskey(ch.challenge_id, created.credential, created.prf!));
-      created.prf.fill(0);
-      master.value = "";
-      done();
-      await load();
-    } catch (e) {
-      done();
-      err.set(passkeyError(e));
-    }
-  });
+      const done = busy(btn, kind === "security_key" ? "Touch your security key…" : "Waiting for passkey…");
+      try {
+        const ch = await guarded(() => client.passkeyRegistrationOptions(state.email, master.value, kind));
+        if (!ch) return done();
+        const created = await createPasskey(ch);
+        if (!created.prf) {
+          done();
+          return err.set(
+            kind === "security_key"
+              ? "This key cannot unlock the vault, so it was not added. It needs FIDO2 with the hmac-secret extension and a PIN set on the key (a YubiKey 5 with a FIDO2 PIN works)."
+              : "This authenticator cannot unlock the vault (it does not support the PRF extension), so it was not added. Keep using your master password, or try another passkey provider.",
+          );
+        }
+        await guarded(() => client.addPasskey(ch.challenge_id, created.credential, created.prf!));
+        created.prf.fill(0);
+        master.value = "";
+        done();
+        await load();
+      } catch (e) {
+        done();
+        err.set(passkeyError(e));
+      }
+    });
+    return btn;
+  };
   const el = h(
     "div",
     {},
@@ -134,19 +284,73 @@ function passkeysPage(): { el: HTMLElement; load: () => Promise<void> } {
       "A passkey can unlock this vault instead of the master password. Only passkeys whose authenticator supports the PRF extension can be added. Your master password and recovery code keep working.",
     ),
     passkeysAvailable() ? null : h("p", { class: "notice" }, "This browser does not support passkeys."),
+    h("h3", {}, "This device (Windows Hello and the like)"),
     list,
+    h("h3", {}, "Security keys"),
+    h(
+      "p",
+      { class: "muted" },
+      "A security key such as a YubiKey, over USB or NFC. Register a spare key too: either one opens the vault, and it is the only place you need to register them.",
+    ),
+    keyList,
+    keyPullField(),
     field("Master password", master),
     h("p", { class: "muted" }, "Asked again to add or remove a passkey."),
     err,
-    add,
+    h("div", { class: "row" }, adder("platform"), adder("security_key")),
+    ko.el,
   );
   return { el, load };
+}
+
+/** #1658: the desktop app and (#1659) the Android app only (a browser cannot see the key being pulled out) */
+function keyPullField(): HTMLElement | null {
+  if (!keyPullAvailable()) return null;
+  const box = h("input", { type: "checkbox", name: "key-pull-lock", checked: keyPullOn() }) as HTMLInputElement;
+  // #1659: a key held to the phone (NFC) cannot be pulled out: the vault locks this long after it opened
+  const nfc = nfcLimitAvailable()
+    ? (h(
+        "select",
+        { name: "key-nfc-minutes", "aria-label": "Lock after (NFC)" },
+        ...NFC_MINUTES.map((m) => h("option", { value: String(m), selected: m === nfcMinutes() }, `${m} minutes`)),
+      ) as HTMLSelectElement)
+    : null;
+  nfc?.addEventListener("change", () => setNfcMinutes(Number(nfc.value)));
+  const sync = () => {
+    if (nfc) nfc.disabled = !box.checked;
+  };
+  box.addEventListener("change", () => {
+    setKeyPull(box.checked);
+    sync();
+  });
+  sync();
+  return h(
+    "div",
+    { "data-testid": "key-pull" },
+    h("label", { class: "check" }, box, h("span", {}, "Lock the vault when the security key is pulled out")),
+    h("p", { class: "muted" }, "When the vault was opened with a security key over USB, it locks as soon as no key is plugged in."),
+    ...(nfc
+      ? [
+          h("label", {}, h("span", {}, "When the key was held to the phone (NFC), lock the vault after"), nfc),
+          h("p", { class: "muted" }, "Hold the key to the phone again to open it."),
+        ]
+      : []),
+  );
 }
 
 function devicesPage(): { el: HTMLElement; load: () => Promise<void> } {
   const devList = h("ul", { class: "items", "data-testid": "sessions" });
   const devErr = errorBox();
   const revokeOthers = h("button", { type: "button", class: "ghost full" }, "Sign out all other devices");
+  // ASVS V7.5.2: signing a device out asks for the master password first
+  const master = h("input", { type: "password", name: "devices-master", autocomplete: "current-password" });
+  const needMaster = () => {
+    if (master.value) return true;
+    devErr.set("Enter your master password first.");
+    master.focus();
+    return false;
+  };
+  const revokeError = (e: unknown) => (e instanceof ApiError && e.status === 403 ? "Wrong master password." : explain(e));
   const load = async () => {
     devErr.set("");
     const r = await guarded(() => client.listSessions());
@@ -171,10 +375,13 @@ function devicesPage(): { el: HTMLElement; load: () => Promise<void> } {
                   type: "button",
                   class: "danger",
                   onclick: async () => {
+                    devErr.set("");
+                    if (!needMaster()) return;
                     try {
-                      await guarded(() => client.revokeSessions(s.id));
+                      await guarded(() => client.revokeSessions(state.email, master.value, s.id));
+                      master.value = "";
                     } catch (e) {
-                      devErr.set(explain(e));
+                      return devErr.set(revokeError(e));
                     }
                     await load();
                   },
@@ -184,18 +391,27 @@ function devicesPage(): { el: HTMLElement; load: () => Promise<void> } {
         ),
       ),
     );
-    revokeOthers.hidden = r.sessions.length < 2;
+    revokeOthers.hidden = masterField.hidden = r.sessions.length < 2;
   };
   revokeOthers.addEventListener("click", async () => {
+    devErr.set("");
+    if (!needMaster()) return;
     if (!confirm("Sign out every other device? They will need the master password or a passkey again.")) return;
-    await guarded(() => client.revokeSessions());
+    try {
+      await guarded(() => client.revokeSessions(state.email, master.value));
+      master.value = "";
+    } catch (e) {
+      return devErr.set(revokeError(e));
+    }
     await load();
   });
+  const masterField = field("Master password (asked to sign a device out)", master);
   const el = h(
     "div",
     {},
     h("p", { class: "muted" }, "Signing a device out ends its session. It cannot read the vault without the master password or a passkey anyway."),
     devList,
+    masterField,
     devErr,
     revokeOthers,
   );
@@ -224,6 +440,12 @@ export async function renderSecurity(page: SecurityPage = "passkeys", notice = "
       load = p.load;
       break;
     }
+    case "master-password": {
+      const p = masterPasswordSection();
+      body = p.el;
+      load = p.load;
+      break;
+    }
     case "device-key": {
       const p = deviceKeySection();
       body = p.el;
@@ -248,6 +470,12 @@ export async function renderSecurity(page: SecurityPage = "passkeys", notice = "
     case "emergency":
     case "agents": {
       const p = page === "emergency" ? emergencySection() : mcpSection();
+      body = bare(p.el);
+      load = p.load;
+      break;
+    }
+    case "service-accounts": {
+      const p = serviceSection();
       body = bare(p.el);
       load = p.load;
       break;

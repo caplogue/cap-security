@@ -22,9 +22,10 @@ import { removeAliasRoute } from "../routing.ts";
 import { isServerAliasDomain } from "../aliaspool.ts";
 import { retireStatements } from "../aliasretired.ts";
 import { edition } from "../edition.ts";
-import { authHash, b64Bytes, constantTimeEqual, isBlob, normEmail } from "../util.ts";
-import { type App, audit, type C, ipOf, isDisabled, isLimited, json, kdfOf, loginKeys, newSession, parseKdf, recordFailure, requireSession, sealSoon, unauthorized } from "../http.ts";
+import { b64Bytes, currentAuthHash, isBlob, matchesAuth, normEmail } from "../util.ts";
+import { type App, audit, type C, claimAttempt, failAttempt, ipOf, isDisabled, json, kdfOf, loginKeys, newSession, parseKdf, renewSession, requireSession, sealSoon, sessionKeyOf, tooManyAttempts, unauthorized } from "../http.ts";
 import { startSecondStep } from "./seckeys.ts";
+import { keyOnlyRefusal } from "./keyonly.ts";
 import { claimTicket, ssoTicketOf, ticketValid } from "./sso.ts";
 
 export function accountRoutes(app: Hono<App>) {
@@ -34,24 +35,35 @@ export function accountRoutes(app: Hono<App>) {
     const email = normEmail(b?.email);
     const ak = b64Bytes(b?.ak, 32);
     if (!email || !ak) return c.json({ error: "invalid request" }, 400);
+    const sk = await sessionKeyOf(c);
+    if (sk instanceof Response) return sk;
     const ip = ipOf(c);
     const now = Date.now();
     const keys = await loginKeys(email, ip);
-    if (await isLimited(c.env.DB, keys, now)) return c.json({ error: "too many attempts" }, 429);
+    const wait = await claimAttempt(c, keys, now);
+    if (wait) return tooManyAttempts(c, wait);
     // Company sign-in required: the identity provider's ticket for this email comes first.
     // It is checked here and spent only once the password is right.
     const ticket = ssoTicketOf(b?.sso_ticket);
     if (cfg.sso?.required && !(ticket && (await ticketValid(c, ticket, email, now)))) return c.json({ error: "sso required" }, 403);
 
-    const row = await c.env.DB.prepare("SELECT id, auth_hash, wrapped_vk FROM account WHERE email = ?")
+    // a service account (v1.1) signs in only through /api/service-accounts/login
+    const row = await c.env.DB.prepare("SELECT id, auth_hash, pepper_ver, wrapped_vk, email_verified_at, key_only FROM account WHERE email = ? AND service_owner IS NULL")
       .bind(email)
-      .first<{ id: string; auth_hash: string; wrapped_vk: string }>();
-    const given = await authHash(ak, cfg.pepper);
+      .first<{ id: string; auth_hash: string; pepper_ver: number; wrapped_vk: string; email_verified_at: number | null; key_only: number }>();
     // Compare even for unknown emails so timing does not reveal existence.
-    const ok = constantTimeEqual(given, row?.auth_hash ?? "0".repeat(64)) && !!row;
+    const ok = (await matchesAuth(cfg, ak, row?.auth_hash, row?.pepper_ver)) && !!row;
     if (!ok || !row) {
-      await recordFailure(c.env.DB, keys, now);
+      await failAttempt(c, keys, now);
       await audit(c, row?.id ?? null, "login_fail");
+      return c.json({ error: "invalid credentials" }, 401);
+    }
+    // 監査 T-08 (#1547): with EMAIL_VERIFY=1 an address not yet proven signs in nowhere, with the answer a wrong
+    // password gets (counted the same). Otherwise signing in after sign-up would still tell a taken address
+    // (the sign-up's 201 is the same for both) from a new one. The link in the mail lets the owner in.
+    if (cfg.verifyEmail && row.email_verified_at === null) {
+      await failAttempt(c, keys, now);
+      await audit(c, row.id, "login_unverified");
       return c.json({ error: "invalid credentials" }, 401);
     }
     if (await isDisabled(c, row.id)) {
@@ -61,27 +73,80 @@ export function accountRoutes(app: Hono<App>) {
     if (cfg.sso?.required && !(await (await claimTicket(c, ticket!, email, row.id, now)).run()).meta.changes) {
       return c.json({ error: "sso required" }, 403);
     }
+    // 監査 T-15: the password is right, so this is the one moment the AK is here: move the stored hash to
+    // the newest pepper (PEPPER_NEXT). Guarded by the old hash, so a password changed meanwhile is not undone.
+    if (row.pepper_ver < cfg.pepperVer) {
+      await c.env.DB.prepare("UPDATE account SET auth_hash = ?, pepper_ver = ? WHERE id = ? AND auth_hash = ? AND pepper_ver = ?")
+        .bind(await currentAuthHash(cfg, ak), cfg.pepperVer, row.id, row.auth_hash, row.pepper_ver)
+        .run();
+    }
+    // #1656: key-only mode — the password is right, but it opens nothing here (no session, no second step).
+    // Counted as a success (the password was right): the device says to use a security key or the recovery code.
+    if (row.key_only) {
+      await c.env.DB.prepare("DELETE FROM login_limit WHERE key = ?").bind(keys[0]![0]).run();
+      await audit(c, row.id, "login_key_only");
+      return keyOnlyRefusal(c);
+    }
     // a security key, if the account has one, is the second step: no session yet
-    const second = await startSecondStep(c, row.id, now);
+    const second = await startSecondStep(c, row.id, now, sk);
     if (second) return c.json(second);
     await c.env.DB.prepare("DELETE FROM login_limit WHERE key = ?").bind(keys[0]![0]).run();
+    // ASVS V6.3.3: the server asks for a second step and the account has none: a session that can only set one
+    // up (src/http.ts ENROLL_PATHS), then the owner signs in again through it. No wrapped_vk: nothing to open.
+    if (cfg.requireSecondFactor !== "off") {
+      await audit(c, row.id, "login_enroll_only");
+      const kinds = cfg.requireSecondFactor === "hardware" ? ["security_key"] : ["security_key", "totp"];
+      return c.json({ ...(await newSession(c, row.id, now, sk, true)), account_id: row.id, second_factor_setup: { kinds } });
+    }
     await audit(c, row.id, "login");
-    return c.json({ ...(await newSession(c, row.id, now)), account_id: row.id, wrapped_vk: row.wrapped_vk });
+    return c.json({ ...(await newSession(c, row.id, now, sk)), account_id: row.id, wrapped_vk: row.wrapped_vk });
   });
 
   app.post("/api/logout", requireSession, async (c) => {
     const s = c.get("session");
     await c.env.DB.prepare("DELETE FROM session WHERE token_hash = ?").bind(s.tokenHash).run();
     await audit(c, s.accountId, "logout");
+    // ASVS V14.3.1 (#1494): the browser drops this origin's HTTP cache. Not "storage": what stays there is the
+    // device's own choice (device key, opt-in offline copy, last email, layout), sealed or not vault data;
+    // the session-only data (keep-open seal, item draft) is removed by the app itself (apps/web/src/ui/autolock.ts signOut).
+    c.header("Clear-Site-Data", '"cache"');
     return c.json({ ok: true });
+  });
+
+  // ASVS V7.2.4 (#1476): the unlock after a lock is a re-authentication: the AK again, a new token, the old one ends.
+  // Failures count like a sign-in (same limit keys), so a stolen token cannot be used to guess the password faster.
+  app.post("/api/session/renew", requireSession, async (c) => {
+    const s = c.get("session");
+    const ak = b64Bytes((await json(c))?.ak, 32);
+    if (!ak) return c.json({ error: "invalid request" }, 400);
+    const now = Date.now();
+    const row = await c.env.DB.prepare("SELECT email, auth_hash, pepper_ver, key_only FROM account WHERE id = ?")
+      .bind(s.accountId)
+      .first<{ email: string; auth_hash: string; pepper_ver: number; key_only: number }>();
+    if (!row) return unauthorized(c);
+    // #1656: in key-only mode the password does not unlock: a key (passkey sign-in) does
+    if (row.key_only) return keyOnlyRefusal(c);
+    const keys = await loginKeys(row.email, ipOf(c));
+    const wait = await claimAttempt(c, keys, now);
+    if (wait) return tooManyAttempts(c, wait);
+    if (!(await matchesAuth(c.get("cfg"), ak, row.auth_hash, row.pepper_ver))) {
+      await failAttempt(c, keys, now);
+      await audit(c, s.accountId, "session_renew_fail");
+      // 403, not 401: the session itself is still good, only the password was wrong
+      return c.json({ error: "invalid credentials" }, 403);
+    }
+    const renewed = await renewSession(c, s.tokenHash, now);
+    if (!renewed) return unauthorized(c);
+    await audit(c, s.accountId, "session_renew");
+    return c.json(renewed);
   });
 
   app.get("/api/account", requireSession, async (c) => {
     const row = await c.env.DB.prepare(
-      "SELECT id, email, kdf_m, kdf_t, kdf_p, wrapped_vk, public_key, wrapped_private_key, email_verified_at, created_at FROM account WHERE id = ?",
+      "SELECT id, email, kdf_m, kdf_t, kdf_p, wrapped_vk, public_key, wrapped_private_key, email_verified_at, created_at, key_only FROM account WHERE id = ?",
     )
       .bind(c.get("session").accountId)
-      .first<{ id: string; email: string; kdf_m: number; kdf_t: number; kdf_p: number; wrapped_vk: string; public_key: string | null; wrapped_private_key: string | null; email_verified_at: number | null; created_at: number }>();
+      .first<{ id: string; email: string; kdf_m: number; kdf_t: number; kdf_p: number; wrapped_vk: string; public_key: string | null; wrapped_private_key: string | null; email_verified_at: number | null; created_at: number; key_only: number }>();
     if (!row) return unauthorized(c);
     const proven = row.email_verified_at !== null;
     return c.json({
@@ -92,6 +157,8 @@ export function accountRoutes(app: Hono<App>) {
       public_key: row.public_key,
       wrapped_private_key: row.wrapped_private_key,
       email_verified: proven,
+      // #1656: wrapped_vk is "" while this is true (the master password alone opens nothing)
+      key_only: row.key_only === 1,
       // unproven accounts are removed at this time (emailcheck.ts purgeUnverified)
       ...(proven ? {} : { email_verify_by: row.created_at + UNVERIFIED_TTL_MS }),
     });
@@ -108,11 +175,11 @@ export function accountRoutes(app: Hono<App>) {
     if (!ak || !newAk || !newSalt || !isBlob(b?.new_wrapped_vk, 128)) return c.json({ error: "invalid request" }, 400);
     if (!newKdf) return c.json({ error: "KDF parameters out of range" }, 400);
 
-    const row = await c.env.DB.prepare("SELECT auth_hash, kdf_m, kdf_t, kdf_p, device_key FROM account WHERE id = ?")
+    const row = await c.env.DB.prepare("SELECT auth_hash, pepper_ver, kdf_m, kdf_t, kdf_p, device_key, key_only FROM account WHERE id = ?")
       .bind(s.accountId)
-      .first<{ auth_hash: string; kdf_m: number; kdf_t: number; kdf_p: number; device_key: number }>();
+      .first<{ auth_hash: string; pepper_ver: number; kdf_m: number; kdf_t: number; kdf_p: number; device_key: number; key_only: number }>();
     if (!row) return unauthorized(c);
-    if (!constantTimeEqual(await authHash(ak, cfg.pepper), row.auth_hash)) {
+    if (!(await matchesAuth(cfg, ak, row.auth_hash, row.pepper_ver))) {
       await audit(c, s.accountId, "password_change_fail");
       return c.json({ error: "invalid credentials" }, 403);
     }
@@ -120,15 +187,19 @@ export function accountRoutes(app: Hono<App>) {
     // v0.22: whether the new wrapping mixes in a device key. Absent: unchanged.
     if (b?.device_key !== undefined && typeof b.device_key !== "boolean") return c.json({ error: "invalid request" }, 400);
     const dk = typeof b?.device_key === "boolean" ? (b.device_key ? 1 : 0) : null;
+    // #1656: key-only mode keeps no password-wrapped VK (the one sent is dropped), and the device key cannot be turned on
+    if (row.key_only && dk === 1 && row.device_key === 0) return c.json({ error: "the device key cannot be turned on in key-only mode", key_only: true }, 409);
+    const newWrapped = row.key_only ? "" : (b!.new_wrapped_vk as string);
 
     await c.env.DB.batch([
-      c.env.DB.prepare("UPDATE account SET kdf_m = ?, kdf_t = ?, kdf_p = ?, salt = ?, auth_hash = ?, wrapped_vk = ?, device_key = COALESCE(?, device_key) WHERE id = ?").bind(
+      c.env.DB.prepare("UPDATE account SET kdf_m = ?, kdf_t = ?, kdf_p = ?, salt = ?, auth_hash = ?, pepper_ver = ?, wrapped_vk = ?, device_key = COALESCE(?, device_key) WHERE id = ?").bind(
         newKdf.m,
         newKdf.t,
         newKdf.p,
         toB64url(newSalt),
-        await authHash(newAk, cfg.pepper),
-        b!.new_wrapped_vk as string,
+        await currentAuthHash(cfg, newAk),
+        cfg.pepperVer,
+        newWrapped,
         dk,
         s.accountId,
       ),
@@ -150,9 +221,9 @@ export function accountRoutes(app: Hono<App>) {
     const confirm = normEmail(b?.confirm_email);
     if (!ak) return c.json({ error: "invalid request" }, 400);
     const db = c.env.DB;
-    const row = await db.prepare("SELECT auth_hash, email FROM account WHERE id = ?").bind(s.accountId).first<{ auth_hash: string; email: string }>();
+    const row = await db.prepare("SELECT auth_hash, pepper_ver, email FROM account WHERE id = ?").bind(s.accountId).first<{ auth_hash: string; pepper_ver: number; email: string }>();
     if (!row) return unauthorized(c);
-    if (!constantTimeEqual(await authHash(ak, cfg.pepper), row.auth_hash)) {
+    if (!(await matchesAuth(cfg, ak, row.auth_hash, row.pepper_ver))) {
       await audit(c, s.accountId, "account_delete_fail");
       return c.json({ error: "invalid credentials" }, 403);
     }
@@ -175,9 +246,10 @@ export async function removeAccount(c: C, accountId: string, kind: "account_dele
   const { results: soleOwner } = await db
     .prepare(
       `SELECT m.vault_id FROM vault_member m JOIN vault v ON v.id = m.vault_id
-       WHERE m.account_id = ? AND v.kind = 'shared' AND m.role = 'owner'
+       WHERE m.account_id = ?1 AND v.kind = 'shared' AND m.role = 'owner'
          AND NOT EXISTS (SELECT 1 FROM vault_member o WHERE o.vault_id = m.vault_id AND o.account_id <> m.account_id AND o.role = 'owner')
-         AND EXISTS (SELECT 1 FROM vault_member o WHERE o.vault_id = m.vault_id AND o.account_id <> m.account_id)`,
+         AND EXISTS (SELECT 1 FROM vault_member o JOIN account oa ON oa.id = o.account_id
+                     WHERE o.vault_id = m.vault_id AND o.account_id <> m.account_id AND (oa.service_owner IS NULL OR oa.service_owner <> ?1))`,
     )
     .bind(accountId)
     .all<{ vault_id: string }>();
@@ -203,8 +275,9 @@ export async function removeAccount(c: C, accountId: string, kind: "account_dele
   const { results: solo } = await db
     .prepare(
       `SELECT m.vault_id FROM vault_member m JOIN vault v ON v.id = m.vault_id
-       WHERE m.account_id = ? AND v.kind = 'shared'
-         AND NOT EXISTS (SELECT 1 FROM vault_member o WHERE o.vault_id = m.vault_id AND o.account_id <> m.account_id)`,
+       WHERE m.account_id = ?1 AND v.kind = 'shared'
+         AND NOT EXISTS (SELECT 1 FROM vault_member o JOIN account oa ON oa.id = o.account_id
+                         WHERE o.vault_id = m.vault_id AND o.account_id <> m.account_id AND (oa.service_owner IS NULL OR oa.service_owner <> ?1))`,
     )
     .bind(accountId)
     .all<{ vault_id: string }>();
@@ -240,12 +313,31 @@ export async function removeAccount(c: C, accountId: string, kind: "account_dele
       db.prepare("DELETE FROM vault WHERE id = ?").bind(v),
     ]),
     by("DELETE FROM vault_member WHERE account_id = ?"),
+    // the account's service accounts (v1.1) go with it
+    by("DELETE FROM session WHERE account_id IN (SELECT id FROM account WHERE service_owner = ?)"),
+    by("DELETE FROM vault_member WHERE account_id IN (SELECT id FROM account WHERE service_owner = ?)"),
+    by("UPDATE audit SET account_id = NULL, ip = NULL WHERE account_id IN (SELECT id FROM account WHERE service_owner = ?)"),
+    by("DELETE FROM account WHERE service_owner = ?"),
     by("DELETE FROM alias_message WHERE alias_id IN (SELECT id FROM alias WHERE account_id = ?)"),
     by("DELETE FROM alias_sender WHERE alias_id IN (SELECT id FROM alias WHERE account_id = ?)"),
     by("DELETE FROM alias WHERE account_id = ?"),
     db.prepare("DELETE FROM emergency_access WHERE grantor_id = ? OR grantee_id = ?").bind(accountId, accountId),
-    ...["session", "passkey", "mcp_token", "webauthn_challenge", "account_plan", "plan_payment", "user_domain", "forward_domain", "domain_notice", "domain_purchase", "security_key", "login_pending", "support_msg", "support_ticket"].map((tbl) =>
+    ...["session", "passkey", "mcp_token", "webauthn_challenge", "account_plan", "user_domain", "forward_domain", "domain_notice", "security_key", "login_pending", "support_msg", "support_ticket", "alias_lapse", "alias_lapsed_use", "promo_use"].map((tbl) =>
       by(`DELETE FROM ${tbl} WHERE account_id = ?`),
+    ),
+    // Family plan (#1449): the person's membership, the members of a family they own, and their open invites.
+    by("DELETE FROM family_member WHERE member_id = ?1 OR owner_id = ?1"),
+    by("DELETE FROM family_invite WHERE owner_id = ?"),
+    // Payment records stay 7 years (privacy policy; tax law) without the account (#1449, migration 0047):
+    // amounts, dates and the provider's numbers only. account_plan above held the card digits and the
+    // customer id, and is gone. The daily cron removes them after 7 years (src/cloud/retention.ts).
+    ...["plan_payment", "domain_purchase", "store_sub"].map((tbl) => by(`UPDATE ${tbl} SET account_id = NULL WHERE account_id = ?`)),
+    // An open crypto invoice can no longer be paid; money that already came but was not applied goes to the
+    // operator (status 'late' = refund by hand, the hosted edition's payment code tells the operator).
+    by(
+      `UPDATE crypto_invoice SET account_id = NULL,
+         status = CASE WHEN status = 'open' THEN 'expired' WHEN status = 'paid' AND applied_at IS NULL THEN 'late' ELSE status END
+       WHERE account_id = ?`,
     ),
     // the account's audit rows stay without the account id and the address (the chained log keeps its order)
     by("UPDATE audit SET account_id = NULL, ip = NULL WHERE account_id = ?"),

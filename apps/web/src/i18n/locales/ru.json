@@ -1,0 +1,1931 @@
+{
+  "name": "Русский",
+  "listSep": ", ",
+  "strings": {
+    "Before you delete it, make sure you can sign in to this site another way (a password or another passkey).": "Перед удалением убедитесь, что можете войти на этот сайт другим способом (паролем или другим ключом доступа).",
+    "Remove passkey only": "Удалить только ключ доступа",
+    "Site stopped accepting it": "Сайт перестал принимать",
+    "This site says it no longer accepts this passkey. It was not deleted: once you are sure you can sign in another way, remove it with “Remove passkey only”.": "Сайт сообщил, что больше не принимает этот ключ доступа. Он не удалён: убедитесь, что можете войти другим способом, и удалите его кнопкой «Удалить только ключ доступа».",
+    "Removing…": "Удаление…",
+    "Passkey": "Ключ доступа",
+    "User": "Пользователь",
+    "Created": "Создан",
+    "Last used": "Последнее использование",
+    "Not recorded yet": "Пока нет записей",
+    "Made by the CAP SECURITY browser extension. Its private key stays encrypted in this item and is never shown.": "Создан расширением CAP SECURITY для браузера. Его закрытый ключ хранится в этой записи в зашифрованном виде и никогда не показывается.",
+    "Has passkey": "С ключом доступа",
+    "(you)": "(вы)",
+    "(untitled)": "(без названия)",
+    "Renewed automatically.": "Продлевается автоматически.",
+    "— read only": "— только чтение",
+    "— why": "— почему",
+    ". Its key fingerprint is:": ". Отпечаток его ключа:",
+    "This code belongs to": "Этот код принадлежит",
+    "A passkey can unlock this vault instead of the master password. Only passkeys whose authenticator supports the PRF extension can be added. Your master password and recovery code keep working.": "Ключ доступа может открывать это хранилище вместо мастер-пароля. Добавить можно только ключи доступа, аутентификатор которых поддерживает расширение PRF. Мастер-пароль и код восстановления продолжают работать.",
+    "A shared vault has its own key, encrypted on your device to each member's key. The server stores only those encrypted copies and cannot open the vault.": "У общего хранилища свой ключ, который шифруется на вашем устройстве ключом каждого участника. Сервер хранит только эти зашифрованные копии и не может открыть хранилище.",
+    "A shared vault needs at least one owner.": "В общем хранилище должен быть хотя бы один владелец.",
+    "A trusted contact (another account on this server) can ask for your vault. If you do not reject the request within the waiting period, they get it. Your vault key is encrypted to their key on this device: the server cannot open it.": "Доверенный контакт (другая учётная запись на этом сервере) может запросить ваше хранилище. Если вы не отклоните запрос в течение срока ожидания, он его получит. Ключ хранилища шифруется его ключом на этом устройстве: сервер не может его открыть.",
+    "AI agent access (remote MCP)": "Доступ для ИИ-агентов (удалённый MCP)",
+    "API credential": "Учётные данные API",
+    "Active": "Активен",
+    "Add a domain you own": "Добавить свой домен",
+    "Add a member": "Добавить участника",
+    "Add a passkey": "Добавить ключ доступа",
+    "Add domain": "Добавить домен",
+    "Add file": "Добавить файл",
+    "Add member": "Добавить участника",
+    "Add trusted contact": "Добавить доверенный контакт",
+    "Adding…": "Добавление…",
+    "Address line 1": "Адрес, строка 1",
+    "Address line 2": "Адрес, строка 2",
+    "Address": "Адрес",
+    "Alias domain": "Домен псевдонимов",
+    "Aliases": "Псевдонимы",
+    "An account with this email already exists.": "Учётная запись с этим адресом эл. почты уже существует.",
+    "Another own domain": "Ещё один свой домен",
+    "Approve now": "Одобрить сейчас",
+    "Attaching files": "Прикрепление файлов",
+    "Attachments": "Вложения",
+    "Back to sign in": "Вернуться ко входу",
+    "Back": "Назад",
+    "Brand": "Платёжная система",
+    "Buy a new domain": "Купить новый домен",
+    "Buying…": "Покупка…",
+    "CAP SECURITY export": "Экспорт CAP SECURITY",
+    "CSV (Bitwarden columns) — in clear": "CSV (столбцы Bitwarden) — без шифрования",
+    "Cancel": "Отмена",
+    "Card number": "Номер карты",
+    "Card number: the digits do not add up. Check it and try again.": "Номер карты: контрольная сумма не сходится. Проверьте его и попробуйте снова.",
+    "Change card and resume": "Сменить карту и возобновить",
+    "Check again": "Проверить снова",
+    "Check code": "Проверить код",
+    "Check now": "Проверить сейчас",
+    "Check": "Проверить",
+    "Checking…": "Проверка…",
+    "Choose a file to import first.": "Сначала выберите файл для импорта.",
+    "Choose an item to link this alias to.": "Выберите запись, к которой привязать этот псевдоним.",
+    "Choose an item…": "Выберите запись…",
+    "City": "Город",
+    "Command line": "Командная строка",
+    "Company": "Компания",
+    "Contact code": "Код контакта",
+    "Continue": "Продолжить",
+    "Copied": "Скопировано",
+    "Copy code": "Скопировать код",
+    "Copy failed": "Не удалось скопировать",
+    "Copy password": "Скопировать пароль",
+    "Copy this token now. It is not shown again: the server keeps only a hash of it.": "Скопируйте этот токен сейчас. Он больше не будет показан: сервер хранит только его хеш.",
+    "Copy": "Копировать",
+    "Country": "Страна",
+    "Create a shared vault": "Создать общее хранилище",
+    "Create account": "Создать учётную запись",
+    "Create alias for item": "Создать псевдоним для записи",
+    "Create an account": "Создать учётную запись",
+    "Create token": "Создать токен",
+    "Create your vault": "Создайте хранилище",
+    "Creating accounts is turned off on this server.": "Создание учётных записей на этом сервере отключено.",
+    "Creating…": "Создание…",
+    "Decrypting…": "Расшифровка…",
+    "Delete account": "Удаление учётной записи",
+    "Delete my account": "Удалить мою учётную запись",
+    "Delete the offline copy from this device? The vault on the server is not touched.": "Удалить офлайн-копию с этого устройства? Хранилище на сервере не затрагивается.",
+    "Delete the offline copy from this device?": "Удалить офлайн-копию с этого устройства?",
+    "Delete the offline copy": "Удалить офлайн-копию",
+    "Delete this account and everything in it? This cannot be undone.": "Удалить эту учётную запись и всё её содержимое? Это действие нельзя отменить.",
+    "Delete": "Удалить",
+    "Deleting…": "Удаление…",
+    "Disable": "Отключить",
+    "Disabled": "Отключено",
+    "Download": "Скачать",
+    "Edit item": "Изменить запись",
+    "Email aliases": "Почтовые псевдонимы",
+    "Email": "Эл. почта",
+    "Emergency access": "Экстренный доступ",
+    "Enable": "Включить",
+    "Encrypted (recommended)": "Зашифрованный (рекомендуется)",
+    "Encrypting…": "Шифрование…",
+    "Enter a domain you own, like example.com.": "Введите свой домен, например example.com.",
+    "Send the link again": "Отправить ссылку снова",
+    "Confirmed. Alias mail is delivered to this address.": "Подтверждено. Письма на псевдонимы доставляются на этот адрес.",
+    "Wait a minute before sending another link.": "Подождите минуту, прежде чем отправлять новую ссылку.",
+    "Saved, but the confirmation link could not be sent. Try again in a minute.": "Сохранено, но не удалось отправить ссылку для подтверждения. Попробуйте снова через минуту.",
+    "Saved.": "Сохранено.",
+    "We sent a confirmation link to this address. Open it and press the button; until then, mail to your aliases is not delivered.": "Мы отправили ссылку для подтверждения на этот адрес. Откройте её и нажмите кнопку; до этого письма на ваши псевдонимы не доставляются.",
+    "Not confirmed yet. Send the link and open it; until then, mail to your aliases is not delivered.": "Ещё не подтверждено. Отправьте ссылку и откройте её; до этого письма на ваши псевдонимы не доставляются.",
+    "Enter a valid address that is not on the alias domain.": "Введите действительный адрес, который не находится на домене псевдонимов.",
+    "Enter the domain you want, like my-name.com.": "Введите нужный домен, например my-name.com.",
+    "Enter your email first.": "Сначала введите адрес эл. почты.",
+    "Expected": "Ожидаемо",
+    "Expired": "Истёк",
+    "Expiry (MM/YY)": "Срок действия (ММ/ГГ)",
+    "Export and import": "Экспорт и импорт",
+    "Export password (to open the file later)": "Пароль экспорта (чтобы потом открыть файл)",
+    "Export password of the file": "Пароль экспорта файла",
+    "Export writes every item of every vault to a file on this device. Nothing is sent to the server. Import adds the items of a file from another password manager or a CAP SECURITY export to your personal vault.": "Экспорт записывает все записи всех хранилищ в файл на этом устройстве. На сервер ничего не отправляется. Импорт добавляет в ваше личное хранилище записи из файла другого менеджера паролей или из экспорта CAP SECURITY.",
+    "Export": "Экспортировать",
+    "Exporting…": "Экспорт…",
+    "File": "Файл",
+    "Files are encrypted on this device before upload.": "Файлы шифруются на этом устройстве перед загрузкой.",
+    "Forgot your master password?": "Забыли мастер-пароль?",
+    "Format": "Формат",
+    "Forward to": "Пересылать на",
+    "From QR image": "Из изображения QR",
+    "Full name": "Полное имя",
+    "Generate": "Сгенерировать",
+    "Give the item a title.": "Дайте записи название.",
+    "Give the token a name.": "Дайте токену имя.",
+    "Give this to someone who wants to name you as their trusted contact.": "Передайте это тому, кто хочет назначить вас своим доверенным контактом.",
+    "Hide": "Скрыть",
+    "I already have an account": "У меня уже есть учётная запись",
+    "Import": "Импортировать",
+    "Importing…": "Импорт…",
+    "Invite code": "Код приглашения",
+    "Item": "Запись",
+    "Items": "Записи",
+    "JSON file": "Файл JSON",
+    "JSON — in clear": "JSON — без шифрования",
+    "Keep an offline copy on this device": "Хранить офлайн-копию на этом устройстве",
+    "Keep both": "Оставить обе",
+    "Leak": "Утечка",
+    "Leaked passwords are looked up at Have I Been Pwned by the first 5 characters of their SHA-1 hash only.": "Утёкшие пароли проверяются в Have I Been Pwned только по первым 5 символам их хеша SHA-1.",
+    "Leave": "Выйти",
+    "Licence number": "Номер водительского удостоверения",
+    "Link to item": "Привязать к записи",
+    "Linked item not found": "Привязанная запись не найдена",
+    "Loading…": "Загрузка…",
+    "Lock": "Заблокировать",
+    "Locked after 15 minutes without activity.": "Заблокировано после 15 минут бездействия.",
+    "Login": "Логин",
+    "Master password (asked again for every export)": "Мастер-пароль (запрашивается при каждом экспорте)",
+    "Master password": "Мастер-пароль",
+    "Name on card": "Имя на карте",
+    "Name, e.g. laptop agent": "Название, например агент на ноутбуке",
+    "Never show this item to AI assistants": "Никогда не показывать эту запись ИИ-ассистентам",
+    "New item": "Новая запись",
+    "New master password": "Новый мастер-пароль",
+    "No account matches this contact code. Ask them to copy it again.": "Нет учётной записи с этим кодом контакта. Попросите скопировать его снова.",
+    "No aliases yet.": "Псевдонимов пока нет.",
+    "No connection to the server. You can open the offline copy kept on this device.": "Нет связи с сервером. Можно открыть офлайн-копию, сохранённую на этом устройстве.",
+    "No domains yet.": "Доменов пока нет.",
+    "No files.": "Нет файлов.",
+    "No items with a password.": "Нет записей с паролем.",
+    "No items yet.": "Записей пока нет.",
+    "No passkey was created.": "Ключ доступа не был создан.",
+    "No passkey was used.": "Ключ доступа не был использован.",
+    "No passkeys yet.": "Ключей доступа пока нет.",
+    "No tokens.": "Нет токенов.",
+    "No trusted contacts.": "Нет доверенных контактов.",
+    "Your account was recovered since. Remove this contact and add them again to give them the new key.": "С тех пор ваша учётная запись была восстановлена. Удалите этот контакт и добавьте его снова, чтобы передать ему новый ключ.",
+    "This account was recovered since. Its owner has to name you as a trusted contact again.": "С тех пор эта учётная запись была восстановлена. Её владелец должен снова назначить вас доверенным контактом.",
+    "Nobody has named you as a trusted contact.": "Никто не назначил вас доверенным контактом.",
+    "Not linked to an item": "Не привязан к записи",
+    "Note": "Заметка",
+    "Notes": "Заметки",
+    "Off.": "Выкл.",
+    "Offline copy on this device": "Офлайн-копия на этом устройстве",
+    "Offline copy": "Офлайн-копия",
+    "Open offline copy": "Открыть офлайн-копию",
+    "Open vault": "Открыть хранилище",
+    "Opening the card page…": "Открытие страницы карты…",
+    "Opening…": "Открытие…",
+    "Own alias domains: not included": "Собственные домены псевдонимов: не включены",
+    "Paid — registering (retrying)": "Оплачено — регистрация (повторная попытка)",
+    "Paid — registering": "Оплачено — регистрация",
+    "Passkeys": "Ключи доступа",
+    "Passport number": "Номер паспорта",
+    "Password check": "Проверка паролей",
+    "Password": "Пароль",
+    "Paste the contact code they gave you (Sharing → Your contact code on their side).": "Вставьте код контакта, который вам дали (у них: Общий доступ → Ваш код контакта).",
+    "Paste the contact code your trusted contact gave you.": "Вставьте код контакта, который дал вам доверенный контакт.",
+    "Paying…": "Оплата…",
+    "Payment card": "Платёжная карта",
+    "Payment failed": "Ошибка оплаты",
+    "Payments are not open yet on this server.": "Платежи на этом сервере пока не принимаются.",
+    "People who trust you": "Те, кто доверяет вам",
+    "People you trust": "Те, кому доверяете вы",
+    "Personal vault": "Личное хранилище",
+    "Phone": "Телефон",
+    "Plan": "Тариф",
+    "Possible leak": "Возможная утечка",
+    "Postal code": "Почтовый индекс",
+    "Problem": "Проблема",
+    "Re-encrypting…": "Повторное шифрование…",
+    "Recover your vault": "Восстановить хранилище",
+    "Recovering…": "Восстановление…",
+    "Recovery code": "Код восстановления",
+    "Reject": "Отклонить",
+    "Remove this passkey? It will no longer unlock the vault.": "Удалить этот ключ доступа? Он больше не будет открывать хранилище.",
+    "Remove": "Удалить",
+    "Removes every item, attachment, email alias, passkey, signed-in device, AI token and emergency contact of this account from the server, and the shared vaults only you use. Shared vaults other people use stay with them (items you added stay there). Export first if you want a copy. This cannot be undone.": "Удаляет с сервера все записи, вложения, почтовые псевдонимы, ключи доступа, устройства с выполненным входом, токены ИИ и экстренные контакты этой учётной записи, а также общие хранилища, которыми пользуетесь только вы. Общие хранилища, которыми пользуются другие, остаются у них (добавленные вами записи остаются там). Если нужна копия, сначала выполните экспорт. Это действие нельзя отменить.",
+    "Renew soon": "Скоро продление",
+    "Renewal stopped.": "Продление остановлено.",
+    "Renewed automatically each year.": "Продлевается автоматически каждый год.",
+    "Renewing…": "Продление…",
+    "Repeat export password": "Повторите пароль экспорта",
+    "Repeat master password": "Повторите мастер-пароль",
+    "Repeat new master password": "Повторите новый мастер-пароль",
+    "Replace the item already there": "Заменить уже существующую запись",
+    "Request access": "Запросить доступ",
+    "Resume renewal": "Возобновить продление",
+    "Revoke": "Отозвать",
+    "Role in this vault": "Роль в этом хранилище",
+    "SSH key": "SSH-ключ",
+    "Same URL and username as an item already there": "Тот же URL и имя пользователя, что и у существующей записи",
+    "Save": "Сохранить",
+    "Saving…": "Сохранение…",
+    "Search this vault": "Поиск в этом хранилище",
+    "Search": "Поиск",
+    "Secure note": "Защищённая заметка",
+    "Security code (CVC)": "Код безопасности (CVC)",
+    "Security": "Безопасность",
+    "Set new master password": "Установить новый мастер-пароль",
+    "Set these name servers at your registrar:": "Укажите у регистратора следующие серверы имён:",
+    "Setting up mail routing. This takes up to a day.": "Настраивается пересылка почты. Это может занять до суток.",
+    "Setting up": "Настройка",
+    "Sharing": "Общий доступ",
+    "Show": "Показать",
+    "Sign in online": "Войти онлайн",
+    "Sign in with a passkey": "Войти с ключом доступа",
+    "Sign in with Windows Hello": "Войти с Windows Hello",
+    "Sign in with Touch ID": "Войти с Touch ID",
+    "Sign in with your new master password.": "Войдите с новым мастер-паролем.",
+    "Previous versions": "Предыдущие версии",
+    "Restore this version": "Восстановить эту версию",
+    "No earlier versions. Versions are kept for 30 days (up to 10).": "Более ранних версий нет. Версии хранятся 30 дней (не более 10).",
+    "We sent you a confirmation email. Open the link in it, then sign in with your new master password.": "Мы отправили вам письмо с подтверждением. Откройте ссылку из него, затем войдите с новым мастер-паролем.",
+    "We sent a confirmation email. Open the link in it to confirm your address.": "Мы отправили письмо с подтверждением. Откройте ссылку из него, чтобы подтвердить адрес.",
+    "Sign in": "Войти",
+    "Sign out all other devices": "Выйти на всех других устройствах",
+    "Sign out every other device? They will need the master password or a passkey again.": "Выйти на всех других устройствах? На них снова понадобится мастер-пароль или ключ доступа.",
+    "Sign out": "Выйти",
+    "Signed-in devices": "Устройства, на которых выполнен вход",
+    "Signing a device out ends its session. It cannot read the vault without the master password or a passkey anyway.": "Выход на устройстве завершает его сеанс. Без мастер-пароля или ключа доступа оно в любом случае не может прочитать хранилище.",
+    "Skip it (keep the item already there)": "Пропустить (оставить уже существующую запись)",
+    "Social security number": "Номер социального страхования",
+    "State / prefecture": "Область / регион",
+    "Stop renewal": "Отключить продление",
+    "Stopping…": "Остановка…",
+    "Take over": "Перехватить",
+    "That does not look like a domain name (example.com).": "Это не похоже на доменное имя (example.com).",
+    "That does not look like a domain name (my-name.com).": "Это не похоже на доменное имя (my-name.com).",
+    "That domain is already in use.": "Этот домен уже используется.",
+    "That domain was just taken or its price changed. Check it again.": "Этот домен только что заняли или его цена изменилась. Проверьте ещё раз.",
+    "That email and recovery code do not match.": "Адрес эл. почты и код восстановления не совпадают.",
+    "That is not a valid contact code (or it is your own).": "Недействительный код контакта (или это ваш собственный код).",
+    "That is not a valid contact code.": "Недействительный код контакта.",
+    "That is not a valid recovery code.": "Недействительный код восстановления.",
+    "The card was not stored (the card page was closed or is still waiting). Try again.": "Карта не сохранена (страница карты была закрыта или всё ещё ожидает). Попробуйте ещё раз.",
+    "The card was stored, but the payment did not go through. Try another card.": "Карта сохранена, но платёж не прошёл. Попробуйте другую карту.",
+    "The export passwords do not match.": "Пароли для экспорта не совпадают.",
+    "The file was not added.": "Файл не добавлен.",
+    "The offline copy was deleted from this device.": "Офлайн-копия удалена с этого устройства.",
+    "The passkey request was cancelled or timed out.": "Запрос ключа доступа отменён или истекло время ожидания.",
+    "This password is on the list of the most common passwords. Choose another one.": "Этот пароль входит в список самых распространённых паролей. Выберите другой.",
+    "This password is built from easy-to-guess words (the service name or your email). Choose another one.": "Этот пароль составлен из легко угадываемых слов (название сервиса или ваш адрес эл. почты). Выберите другой.",
+    "This password has appeared in a data breach. Choose another one.": "Этот пароль обнаружен в утечке данных. Выберите другой.",
+    "Lock the vault and unlock it with your master password to change the master password.": "Чтобы сменить мастер-пароль, заблокируйте хранилище и разблокируйте его мастер-паролем.",
+    "Change master password": "Сменить мастер-пароль",
+    "The new master password is the same as the current one.": "Новый мастер-пароль совпадает с текущим.",
+    "Changing…": "Смена…",
+    "Your master password was changed. Your other devices were signed out and your AI agent tokens were removed.": "Мастер-пароль изменён. На других устройствах выполнен выход, токены ИИ-агентов удалены.",
+    "Current master password": "Текущий мастер-пароль",
+    "Use at least 12 characters. A common password, the service name or your email, or a password found in a data breach is refused.": "Не менее 12 символов. Распространённый пароль, название сервиса или ваш адрес эл. почты, а также пароль из утечки данных не принимаются.",
+    "After the change, every other device is signed out and your AI agent tokens are removed. Passkeys, your recovery code and the device key keep working.": "После смены на всех других устройствах будет выполнен выход, а токены ИИ-агентов будут удалены. Ключи доступа, код восстановления и ключ устройства продолжат работать.",
+    "The two passwords do not match.": "Пароли не совпадают.",
+    "The waiting period is 1 to 90 days.": "Период ожидания — от 1 до 90 дней.",
+    "Their contact code": "Код контакта собеседника",
+    "This alias is already bound to a site.": "Этот псевдоним уже привязан к сайту.",
+    "This authenticator cannot unlock the vault (it does not support the PRF extension), so it was not added. Keep using your master password, or try another passkey provider.": "Этот аутентификатор не может разблокировать хранилище (он не поддерживает расширение PRF), поэтому он не добавлен. Продолжайте пользоваться мастер-паролем или попробуйте другого поставщика ключей доступа.",
+    "This browser does not support passkeys.": "Этот браузер не поддерживает ключи доступа.",
+    "This device": "Это устройство",
+    "This domain cannot be renewed right now (too early, already renewing, or the price changed). Reload and try again.": "Сейчас этот домен нельзя продлить (слишком рано, продление уже идёт или цена изменилась). Обновите страницу и попробуйте ещё раз.",
+    "This file is too large to attach.": "Файл слишком большой для вложения.",
+    "This file will hold every password in clear. Anyone who gets it can read them all. Store it offline and delete it when you no longer need it.": "В этом файле все пароли будут в открытом виде. Любой, кто его получит, сможет их прочитать. Храните его офлайн и удалите, когда он больше не нужен.",
+    "This invite code is not valid, has expired or was already used.": "Код приглашения недействителен, истёк или уже использован.",
+    "This item was changed on another device. Reopen it and try again.": "Эта запись изменена на другом устройстве. Откройте её заново и попробуйте ещё раз.",
+    "This item was changed on another device. Your edit was not saved; reopen the item to see the latest version.": "Эта запись изменена на другом устройстве. Ваши изменения не сохранены; откройте запись заново, чтобы увидеть последнюю версию.",
+    "This passkey is already registered.": "Этот ключ доступа уже зарегистрирован.",
+    "This passkey signed you in, but it cannot unlock the vault on this device (the authenticator does not support PRF). Enter your master password.": "Вход с этим ключом доступа выполнен, но разблокировать хранилище на этом устройстве он не может (аутентификатор не поддерживает PRF). Введите мастер-пароль.",
+    "This vault is empty.": "Это хранилище пусто.",
+    "Title": "Название",
+    "To join someone's shared vault, give them your contact code, then read them your fingerprint so they can check it.": "Чтобы присоединиться к чьему-то общему хранилищу, передайте этому человеку свой код контакта, затем зачитайте ему свой отпечаток, чтобы он мог его проверить.",
+    "Token name": "Имя токена",
+    "Too many attempts. Wait 15 minutes and try again.": "Слишком много попыток. Подождите 15 минут и попробуйте ещё раз.",
+    "Too many tokens. Revoke one first.": "Слишком много токенов. Сначала отзовите один.",
+    "Turn off and delete the copy": "Выключить и удалить копию",
+    "Two-step code (TOTP)": "Код двухэтапной проверки (TOTP)",
+    "Two-step codes (TOTP), import and export: included on every plan": "Коды двухэтапной проверки (TOTP), импорт и экспорт: во всех тарифах",
+    "Type": "Тип",
+    "Unknown device": "Неизвестное устройство",
+    "Unknown": "Неизвестно",
+    "Unlock with a passkey": "Разблокировать ключом доступа",
+    "Unlock with Windows Hello": "Разблокировать с Windows Hello",
+    "Unlock with Touch ID": "Разблокировать с Touch ID",
+    "Unlock your vault": "Разблокируйте хранилище",
+    "Unlock": "Разблокировать",
+    "Unlocking…": "Разблокировка…",
+    "Untitled": "Без названия",
+    "Unverified sender": "Отправитель не подтверждён",
+    "Use your own domain for aliases. You keep the domain at your registrar and point its name servers here; mail routing is set up for you.": "Используйте для псевдонимов собственный домен. Домен остаётся у вашего регистратора, а его серверы имён нужно направить сюда; пересылку почты мы настроим за вас.",
+    "Use your own domain for aliases: add one you already have (point its name servers here), or buy a new one here. Mail routing is set up for you.": "Используйте для псевдонимов собственный домен: добавьте уже имеющийся (направив его серверы имён сюда) или купите новый здесь. Пересылку почты мы настроим за вас.",
+    "Username": "Имя пользователя",
+    "Vault locked": "Хранилище заблокировано",
+    "Vault": "Хранилище",
+    "Compare with others": "Сравнить с другими",
+    "Leak watch": "Мониторинг утечек",
+    "Site": "Сайт",
+    "View only": "Только просмотр",
+    "Waiting for name servers": "Ожидание серверов имён",
+    "Waiting for passkey…": "Ожидание ключа доступа…",
+    "Waiting period in days": "Период ожидания в днях",
+    "We remind you 30 and 7 days before it expires; renew here.": "Мы напомним за 30 и за 7 дней до истечения срока; продлить можно здесь.",
+    "Website": "Веб-сайт",
+    "What they may do": "Что им разрешено",
+    "Wrong email or master password.": "Неверный адрес эл. почты или мастер-пароль.",
+    "Wrong export password.": "Неверный пароль экспорта.",
+    "Wrong master password.": "Неверный мастер-пароль.",
+    "You are not in any shared vault yet.": "Вы пока не состоите ни в одном общем хранилище.",
+    "You": "Вы",
+    "Your account and everything in it were deleted.": "Ваша учётная запись и всё её содержимое удалены.",
+    "Your aliases": "Ваши псевдонимы",
+    "Your contact code": "Ваш код контакта",
+    "Your fingerprint": "Ваш отпечаток",
+    "Your master password never leaves this device. Nobody, including the server owner, can reset it.": "Мастер-пароль никогда не покидает это устройство. Никто, включая владельца сервера, не может его сбросить.",
+    "Your master password was changed and the old recovery code no longer works.": "Мастер-пароль изменён, старый код восстановления больше не действует.",
+    "Your new recovery code": "Ваш новый код восстановления",
+    "Your own domains": "Ваши собственные домены",
+    "Your recovery code unlocks the vault on this device and sets a new master password. You will get a new recovery code.": "Код восстановления разблокирует хранилище на этом устройстве и позволяет задать новый мастер-пароль. Вы получите новый код восстановления.",
+    "Your recovery code": "Ваш код восстановления",
+    "Your session ended. Sign in again.": "Сеанс завершён. Войдите снова.",
+    "a link to another 1Password item cannot be kept": "ссылку на другую запись 1Password сохранить нельзя",
+    "access granted": "доступ предоставлен",
+    "another field": "другое поле",
+    "bank account": "банковский счёт",
+    "can edit": "может редактировать",
+    "crypto wallet": "криптокошелёк",
+    "driver licence": "водительское удостоверение",
+    "email account": "учётная запись эл. почты",
+    "has access now": "доступ уже есть",
+    "leak check: unknown": "проверка утечек: неизвестно",
+    "malformed item": "повреждённая запись",
+    "medical record": "медицинская карта",
+    "never used": "не использовался",
+    "no QR code found in the image": "на изображении не найден QR-код",
+    "no problems found": "проблем не найдено",
+    "no request": "запросов нет",
+    "outdoor licence": "охотничья / рыболовная лицензия",
+    "owner": "владелец",
+    "read only": "только чтение",
+    "reward program": "программа лояльности",
+    "social security number": "номер социального страхования",
+    "software licence": "лицензия на ПО",
+    "take over": "перехватить",
+    "the CSV file ends inside a quoted field": "CSV-файл обрывается внутри поля в кавычках",
+    "the file is empty": "файл пуст",
+    "the file is too large to import": "файл слишком большой для импорта",
+    "the item is empty": "запись пуста",
+    "the item is in 1Password's trash": "запись находится в корзине 1Password",
+    "the passkey stays in 1Password (passkeys are not part of its export); sign in with the password, then add a new passkey": "ключ доступа остаётся в 1Password (ключи доступа не входят в его экспорт); войдите с паролем, затем добавьте новый ключ доступа",
+    "the row is empty": "строка пуста",
+    "the zip entry is larger than it claims": "элемент zip больше заявленного размера",
+    "the zip file is damaged (no central directory)": "zip-файл повреждён (нет центрального каталога)",
+    "the zip file is damaged": "zip-файл повреждён",
+    "this Bitwarden export is encrypted: export again as \".json\" (not \".json (Encrypted)\") or as \".csv\"": "этот экспорт Bitwarden зашифрован: экспортируйте заново как «.json» (не «.json (Encrypted)») или как «.csv»",
+    "this browser cannot read images": "этот браузер не может читать изображения",
+    "this zip file is not a 1Password export (no export.data inside)": "этот zip-файл не является экспортом 1Password (внутри нет export.data)",
+    "unrecognised 1Password file (no accounts)": "нераспознанный файл 1Password (нет учётных записей)",
+    "unrecognised Bitwarden file (no items)": "нераспознанный файл Bitwarden (нет записей)",
+    "unrecognised CSV columns: export from Bitwarden, 1Password, Chrome, Edge, Firefox or Safari (Passwords → Export)": "нераспознанные столбцы CSV: экспортируйте из Bitwarden, 1Password, Chrome, Edge, Firefox или Safari (Пароли → Экспорт)",
+    "use MM/YY, e.g. 08/29": "используйте формат ММ/ГГ, например 08/29",
+    "view only": "только просмотр",
+    "weak": "слабый",
+    "wireless router": "беспроводной маршрутизатор",
+    "wrong master password": "неверный мастер-пароль",
+    "zip64 files are not supported": "файлы zip64 не поддерживаются",
+    "Open": "Открыть",
+    "Edit": "Изменить",
+    "Close": "Закрыть",
+    "OK": "OK",
+    "https://": "https://",
+    "otpauth://totp/… or the setup key": "otpauth://totp/… или ключ настройки",
+    "days": "дн.",
+    "This account asks for its security key, and this browser cannot use one.": "Эта учётная запись требует ключ безопасности, а этот браузер не может его использовать.",
+    "This security key is already registered.": "Этот ключ безопасности уже зарегистрирован.",
+    "You can register up to 10 security keys.": "Можно зарегистрировать до 10 ключей безопасности.",
+    "The security key could not be verified. Try again.": "Не удалось проверить ключ безопасности. Попробуйте ещё раз.",
+    "The security key request was cancelled or timed out.": "Запрос ключа безопасности отменён или истекло время ожидания.",
+    "Add a security key": "Добавить ключ безопасности",
+    "No security keys yet. Signing in needs only the master password.": "Ключей безопасности пока нет. Для входа нужен только мастер-пароль.",
+    "Enter your master password to remove a key.": "Введите мастер-пароль, чтобы удалить ключ.",
+    "Remove this security key? It will no longer be asked for when signing in.": "Удалить этот ключ безопасности? Он больше не будет запрашиваться при входе.",
+    "Enter your master password to add a key.": "Введите мастер-пароль, чтобы добавить ключ.",
+    "Enter your master password to add a passkey.": "Введите мастер-пароль, чтобы добавить ключ доступа.",
+    "Enter your master password to remove a passkey.": "Введите мастер-пароль, чтобы удалить ключ доступа.",
+    "Asked again to add or remove a passkey.": "Запрашивается повторно при добавлении или удалении ключа доступа.",
+    "Waiting for security key…": "Ожидание ключа безопасности…",
+    "Key name": "Имя ключа",
+    "Security keys (second step)": "Ключи безопасности (второй шаг)",
+    "With a security key registered, signing in with the master password also asks you to touch the key. Signing in with a passkey does not. If you lose every key, the recovery code removes them.": "Если зарегистрирован ключ безопасности, при входе с мастер-паролем нужно будет также коснуться ключа. При входе с ключом доступа этого не требуется. Если вы потеряете все ключи, код восстановления удалит их.",
+    "This browser cannot use security keys.": "Этот браузер не может использовать ключи безопасности.",
+    "Open the vault": "Открыть хранилище",
+    "Approve sign-in": "Подтвердить вход",
+    "This sign-in request has expired or was already used. Start signing in again.": "Этот запрос на вход истёк или уже использован. Начните вход заново.",
+    "Touch my security key": "Коснуться ключа безопасности",
+    "Sign-in approved": "Вход подтверждён",
+    "Someone entered your master password and is waiting for your security key. Approve only if it is you.": "Кто-то ввёл ваш мастер-пароль и ожидает ваш ключ безопасности. Подтверждайте, только если это вы.",
+    "Device": "Устройство",
+    "Started": "Начато",
+    "If this was not you, close this page and change your master password.": "Если это были не вы, закройте эту страницу и смените мастер-пароль.",
+    "No security key was added.": "Ключ безопасности не добавлен.",
+    "No security key was used.": "Ключ безопасности не использован.",
+    "IP address": "IP-адрес",
+    "e.g. YubiKey": "например, YubiKey",
+    "Private key": "Закрытый ключ",
+    "Public key": "Открытый ключ",
+    "Fingerprint": "Отпечаток",
+    "Hidden. Choose Show to see or change it.": "Скрыто. Нажмите «Показать», чтобы увидеть или изменить.",
+    "Generate a new Ed25519 key": "Создать новый ключ Ed25519",
+    "Replace the private key in this item with a new one? The old key is lost unless you saved it elsewhere.": "Заменить закрытый ключ в этой записи новым? Старый ключ будет потерян, если вы не сохранили его в другом месте.",
+    "A new key is ready. Save the item, then add the public key to the server or the service (for example GitHub → Settings → SSH keys).": "Новый ключ готов. Сохраните запись, затем добавьте открытый ключ на сервер или в сервис (например, GitHub → Settings → SSH keys).",
+    "Private key: paste the whole file, from -----BEGIN to -----END.": "Закрытый ключ: вставьте файл целиком, от -----BEGIN до -----END.",
+    "this key is in the older PEM form; convert it with \"ssh-keygen -p -o -f <file>\" (it rewrites the file in OpenSSH form)": "этот ключ в старом формате PEM; преобразуйте его командой «ssh-keygen -p -o -f <файл>» (она перезапишет файл в формате OpenSSH)",
+    "not an OpenSSH private key (it starts with -----BEGIN OPENSSH PRIVATE KEY-----)": "это не закрытый ключ OpenSSH (он начинается с -----BEGIN OPENSSH PRIVATE KEY-----)",
+    "not an OpenSSH private key": "это не закрытый ключ OpenSSH",
+    "the file holds more than one key; store one key per item": "в файле больше одного ключа; сохраняйте по одному ключу в записи",
+    "the key is damaged (its check numbers differ)": "ключ повреждён (контрольные числа не совпадают)",
+    "the Ed25519 key has the wrong length": "неверная длина ключа Ed25519",
+    "the key is cut short": "ключ обрезан",
+    "not an SSH public key (it looks like \"ssh-ed25519 AAAA… comment\")": "это не открытый ключ SSH (он выглядит как «ssh-ed25519 AAAA… комментарий»)",
+    "the public key is damaged": "открытый ключ повреждён",
+    "the public key is damaged (its two type names differ)": "открытый ключ повреждён (два имени типа не совпадают)",
+    "this key has a passphrase; remove it from a copy with ssh-keygen -p -f <copy> (leave the new passphrase empty), then paste the copy (the vault keeps it encrypted)": "у этого ключа есть парольная фраза; снимите её с копии командой ssh-keygen -p -f <копия> (оставьте новую парольную фразу пустой), затем вставьте копию (хранилище держит её в зашифрованном виде)",
+    "Environment variables": "Переменные окружения",
+    "Variables (.env)": "Переменные (.env)",
+    "expected NAME=value": "ожидается ИМЯ=значение",
+    "a quote ' is not closed": "кавычка ' не закрыта",
+    "a quote \" is not closed": "кавычка \" не закрыта",
+    "text after the closing quote": "текст после закрывающей кавычки",
+    "Write this device key down and keep it with your recovery code. Every new device asks for it once, together with the master password.": "Запишите этот ключ устройства и храните его вместе с кодом восстановления. Каждое новое устройство один раз запросит его вместе с мастер-паролем.",
+    "Device key": "Ключ устройства",
+    "Lock the vault and unlock it with your master password to see or change the device key.": "Заблокируйте хранилище и разблокируйте его мастер-паролем, чтобы увидеть или изменить ключ устройства.",
+    "Turn off the device key": "Отключить ключ устройства",
+    "Turn on the device key": "Включить ключ устройства",
+    "Turning off…": "Отключение…",
+    "Turning on…": "Включение…",
+    "Turn off the device key? The master password alone will open the vault again.": "Отключить ключ устройства? Хранилище снова будет открываться одним мастер-паролем.",
+    "This device does not keep the device key.": "Это устройство не хранит ключ устройства.",
+    "The device key store is in use by another tab. Close the other tabs and try again.": "Хранилище ключа устройства занято другой вкладкой. Закройте другие вкладки и повторите попытку.",
+    "This browser could not keep the device key safely.": "Этот браузер не смог надёжно сохранить ключ устройства.",
+    "Confirm with your fingerprint or PIN to use the device key.": "Подтвердите отпечатком пальца или PIN-кодом, чтобы использовать ключ устройства.",
+    "This phone could not use its key store.": "Этот телефон не смог использовать своё хранилище ключей.",
+    "the app did not answer": "приложение не ответило",
+    "Show the device key": "Показать ключ устройства",
+    "Adds a second secret, kept only on your devices, to the master password. Even someone with a copy of the server's data cannot try passwords without it. Your recovery code still works without it, and turns it off.": "Добавляет к мастер-паролю второй секрет, который хранится только на ваших устройствах. Даже имея копию данных сервера, без него нельзя подбирать пароли. Код восстановления работает и без него, а при использовании отключает его.",
+    "On: this device has the device key.": "Включено: на этом устройстве есть ключ устройства.",
+    "This account uses a device key. Enter it from where you wrote it down.": "Эта учётная запись использует ключ устройства. Введите его оттуда, где вы его записали.",
+    "Wrong master password or device key.": "Неверный мастер-пароль или ключ устройства.",
+    "Open the offline copy": "Открыть офлайн-копию",
+    "Offline copy.": "Офлайн-копия.",
+    "Changes are kept on this device and sent when you sign in online.": "Изменения хранятся на этом устройстве и будут отправлены, когда вы войдёте онлайн.",
+    "1 change is kept on this device and sent when you sign in online.": "1 изменение хранится на этом устройстве и будет отправлено, когда вы войдёте онлайн.",
+    "1 change made offline has not been sent yet.": "1 изменение, сделанное офлайн, ещё не отправлено.",
+    "Opens with your master password on this device, without the internet. Changes you make are kept on this device and sent the next time you sign in online.": "Открывается мастер-паролем на этом устройстве без интернета. Внесённые изменения хранятся на этом устройстве и будут отправлены при следующем входе онлайн.",
+    "Keeps the vault on this device, still encrypted, so you can open it, read it and change it without the internet (for example on a phone added to the home screen). Changes are sent the next time you sign in online; if the item was changed elsewhere meanwhile, both versions are kept. It opens only with your master password, not a passkey. Do not turn it on for a shared computer.": "Сохраняет хранилище на этом устройстве в зашифрованном виде, чтобы его можно было открывать, читать и изменять без интернета (например, на телефоне, где сайт добавлен на главный экран). Изменения отправляются при следующем входе онлайн; если запись тем временем изменили в другом месте, сохраняются обе версии. Открывается только мастер-паролем, а не ключом доступа. Не включайте это на общем компьютере.",
+    "Switching…": "Переключение…",
+    "Family": "Семья",
+    "Your vault stays your own: nobody in the family can see it.": "Ваше хранилище остаётся только вашим: никто в семье его не видит.",
+    "That family plan has ended, so this account is on the free plan. Nothing was deleted.": "Этот семейный тариф закончился, поэтому учётная запись перешла на бесплатный тариф. Ничего не удалено.",
+    "Leave the family": "Выйти из семьи",
+    "You left the family.": "Вы вышли из семьи.",
+    "Leave this family? This account goes back to the free plan. Nothing is deleted.": "Выйти из этой семьи? Учётная запись вернётся на бесплатный тариф. Ничего не будет удалено.",
+    "Make a code for one person": "Создать код для одного человека",
+    "Making…": "Создание…",
+    "Each person has their own vault and their own master password. Being in the family shares nothing; use a shared vault for that.": "У каждого своё хранилище и свой мастер-пароль. Членство в семье не даёт общего доступа ни к чему; для этого используйте общее хранилище.",
+    "The family plan is not active, so the people below are on the free plan until it is.": "Семейный тариф не активен, поэтому люди ниже пользуются бесплатным тарифом, пока он не станет активным.",
+    "Cancel the code": "Отменить код",
+    "The code was cancelled.": "Код отменён.",
+    "Family code": "Семейный код",
+    "Join": "Присоединиться",
+    "Join a family plan": "Присоединиться к семейному тарифу",
+    "If someone with the Family plan gave you a code, enter it here. Your vault stays your own.": "Если человек с семейным тарифом дал вам код, введите его здесь. Ваше хранилище остаётся только вашим.",
+    "Joining…": "Присоединение…",
+    "You joined the family plan.": "Вы присоединились к семейному тарифу.",
+    "This code is not valid, has expired or was already used.": "Этот код недействителен, истёк или уже использован.",
+    "Sign in with your company account first.": "Сначала войдите с рабочей учётной записью.",
+    "Your company has not given you access to this server yet. Ask your administrator.": "Ваша компания ещё не предоставила вам доступ к этому серверу. Обратитесь к администратору.",
+    "This account was turned off by your company. Ask your administrator.": "Эта учётная запись отключена вашей компанией. Обратитесь к администратору.",
+    "Sign in with your company account": "Войти с рабочей учётной записью",
+    "Your sign-in code": "Ваш код для входа",
+    "Paste this code where you started signing in. It works once, for 10 minutes.": "Вставьте этот код там, где вы начали вход. Он действует один раз в течение 10 минут.",
+    "Use this browser instead": "Войти в этом браузере",
+    "This server signs you in through your company. Your master password still unlocks the vault and never leaves this device.": "На этом сервере вход выполняется через вашу компанию. Хранилище по-прежнему открывается мастер-паролем, который никогда не покидает это устройство.",
+    "The company sign-in took too long or was already used. Try again.": "Вход через компанию занял слишком много времени или уже был использован. Повторите попытку.",
+    "The company sign-in was cancelled.": "Вход через компанию отменён.",
+    "Your company's sign-in service did not confirm your account. Try again, or ask your administrator.": "Служба входа вашей компании не подтвердила вашу учётную запись. Повторите попытку или обратитесь к администратору.",
+    "Your company account was confirmed. Enter your master password to unlock. New here? Create your account below.": "Рабочая учётная запись подтверждена. Введите мастер-пароль, чтобы разблокировать хранилище. Впервые здесь? Создайте учётную запись ниже.",
+    "The security check did not pass. Complete it again.": "Проверка безопасности не пройдена. Пройдите её ещё раз.",
+    "Confirm your email address first. Use the link we mailed you.": "Сначала подтвердите адрес электронной почты по ссылке из нашего письма.",
+    "Security check": "Проверка безопасности",
+    "Sending…": "Отправка…",
+    "Sent. Check your inbox.": "Отправлено. Проверьте входящие.",
+    "Wait a minute before sending again.": "Подождите минуту, прежде чем отправить снова.",
+    "Not confirmed yet.": "Ещё не подтверждено.",
+    "I have confirmed it": "Готово, подтверждено",
+    "Confirm your email address.": "Подтвердите адрес электронной почты.",
+    "We mailed a link to": "Мы отправили ссылку на адрес",
+    "Until then you can keep items, but not share, use aliases or change your plan. Accounts that are not confirmed are removed 7 days after sign-up.": "До этого вы можете сохранять записи, но не можете делиться ими, использовать псевдонимы или менять тариф. Неподтверждённые учётные записи удаляются через 7 дней после регистрации.",
+    "Complete the security check first.": "Сначала пройдите проверку безопасности.",
+    "Trash": "Корзина",
+    "This item was changed on another device. Try again.": "Эта запись была изменена на другом устройстве. Повторите попытку.",
+    "Empty trash": "Очистить корзину",
+    "The trash is empty.": "Корзина пуста.",
+    "Restore": "Восстановить",
+    "Delete for good": "Удалить навсегда",
+    "Restoring…": "Восстановление…",
+    "Deleted items stay here for 30 days, then they are removed for good. They are not in your offline copy.": "Удалённые записи хранятся здесь 30 дней, затем удаляются навсегда. Их нет в офлайн-копии.",
+    "the trash needs a connection": "для корзины нужно подключение",
+    "Use": "Использовать",
+    "Clear history": "Очистить историю",
+    "The history will be removed when you save.": "История будет удалена при сохранении.",
+    "★ Favorites": "★ Избранное",
+    "Remove from favorites": "Убрать из избранного",
+    "Add to favorites": "Добавить в избранное",
+    "Favorite": "Избранное",
+    "Folder": "Папка",
+    "No folder": "Без папки",
+    "All folders": "Все папки",
+    "This browser is too old for the vault": "Этот браузер слишком стар для хранилища",
+    "Files shared with you are not scanned for viruses (they are encrypted on the device that added them). Open them only if you trust who added them.": "Файлы, которыми с вами поделились, не проверяются на вирусы (они зашифрованы на устройстве, с которого их добавили). Открывайте их, только если доверяете тому, кто их добавил.",
+    "The page is not on a secure (HTTPS) connection.": "Страница открыта не через защищённое соединение (HTTPS).",
+    "The browser cannot make the vault's encryption keys (X25519 in WebCrypto).": "Браузер не может создавать ключи шифрования хранилища (X25519 в WebCrypto).",
+    "The browser cannot run WebAssembly, needed to protect the master password.": "Браузер не может запускать WebAssembly, необходимый для защиты мастер-пароля.",
+    "Open the vault over HTTPS": "Откройте хранилище через HTTPS",
+    "Use the https:// address of this vault. The vault does not open on an insecure connection.": "Используйте адрес https:// этого хранилища. Хранилище не открывается через незащищённое соединение.",
+    "This browser lacks some protections against malicious scripts": "В этом браузере нет части защиты от вредоносных скриптов",
+    "It does not enforce Trusted Types or the Content Security Policy.": "Он не применяет Trusted Types и Content Security Policy.",
+    "It does not enforce Trusted Types.": "Он не применяет Trusted Types.",
+    "It does not enforce the Content Security Policy.": "Он не применяет Content Security Policy.",
+    "Your vault still opens, but update the browser to the latest version as soon as you can.": "Хранилище всё равно откроется, но как можно скорее обновите браузер до последней версии.",
+    "Update Android System WebView (and Chrome) from Google Play, then open the app again.": "Обновите Android System WebView (и Chrome) в Google Play, затем снова откройте приложение.",
+    "Update iOS in Settings > General > Software Update, then open the app again.": "Обновите iOS в разделе «Настройки» > «Основные» > «Обновление ПО», затем снова откройте приложение.",
+    "Update your browser to the latest version, then open this page again.": "Обновите браузер до последней версии, затем снова откройте эту страницу.",
+    "Waiting for an answer": "Ожидает ответа",
+    "Answered": "Есть ответ",
+    "Closed": "Закрыто",
+    "Do not write passwords, recovery codes or other secrets here. Messages are read by the operator and are not end-to-end encrypted. We will never ask for your master password.": "Не пишите здесь пароли, коды восстановления и другие секреты. Сообщения читает оператор, и они не защищены сквозным шифрованием. Мы никогда не попросим ваш мастер-пароль.",
+    "Support": "Поддержка",
+    "You have 5 open requests. Close one before opening another.": "Открытых обращений: 5. Закройте одно, прежде чем создать новое.",
+    "This conversation is too long. Open a new request.": "Эта переписка слишком длинная. Создайте новое обращение.",
+    "Send": "Отправить",
+    "New request": "Новое обращение",
+    "Subject": "Тема",
+    "Message": "Сообщение",
+    "Write a subject and a message.": "Укажите тему и сообщение.",
+    "Ask the people who run this server. The answer appears here, and we email you when there is one.": "Задайте вопрос тем, кто обслуживает этот сервер. Ответ появится здесь, и мы сообщим вам о нём по почте.",
+    "Your requests": "Ваши обращения",
+    "No requests yet.": "Обращений пока нет.",
+    "Close this request": "Закрыть обращение",
+    "Reply": "Ответить",
+    "Write a message.": "Напишите сообщение.",
+    "Closing…": "Закрытие…",
+    "Sent. We will answer here and email you when we do.": "Отправлено. Мы ответим здесь и сообщим вам по почте.",
+    "you@gmail.com or example.com": "you@gmail.com или example.com",
+    "Create own alias": "Создать собственный псевдоним",
+    "Enter your email address (you@gmail.com) or a domain whose catch-all reaches you (example.com).": "Введите свой адрес электронной почты (you@gmail.com) или домен, catch-all которого доставляет почту вам (example.com).",
+    "That domain's mail comes through us: use “Create alias for item” above instead.": "Почта этого домена проходит через нас: используйте выше «Создать псевдоним для записи».",
+    "That address cannot be used. Enter your email address (you@gmail.com) or your domain (example.com).": "Этот адрес нельзя использовать. Введите свой адрес электронной почты (you@gmail.com) или домен (example.com).",
+    "That alias already exists. Press Create again for a new one.": "Такой псевдоним уже существует. Нажмите «Создать» ещё раз, чтобы получить новый.",
+    "Aliases on your own mail": "Псевдонимы на вашей почте",
+    "Create an alias": "Создать псевдоним",
+    "Your address or domain": "Ваш адрес или домен",
+    "Own mail": "Своя почта",
+    "This is shown once. It is the only way back in if you forget your master password. Download it as a text file and keep it offline.": "Он показывается один раз. Это единственный способ вернуться, если вы забудете мастер-пароль. Скачайте его в виде текстового файла и храните офлайн.",
+    "Download the recovery code": "Скачать код восстановления",
+    "Download again": "Скачать ещё раз",
+    "CAP SECURITY recovery code": "Код восстановления CAP SECURITY",
+    "Keep this file offline. Anyone who has it can reset your master password.": "Храните этот файл офлайн. Любой, у кого он есть, может сбросить ваш мастер-пароль.",
+    "Free. Uses your own mailbox: with an address like you@gmail.com the alias is you+word.word.1234@gmail.com (Gmail, iCloud, Outlook and Fastmail deliver these to you); with a domain whose catch-all reaches you, it is word.word.1234@example.com. Mail goes straight to you and never through us, so the leak check below does not see it.": "Бесплатно. Использует ваш собственный почтовый ящик: для адреса вида you@gmail.com псевдоним будет you+word.word.1234@gmail.com (Gmail, iCloud, Outlook и Fastmail доставляют такие письма вам); для домена, catch-all которого доставляет почту вам, — word.word.1234@example.com. Почта приходит напрямую вам и никогда не проходит через нас, поэтому проверка утечек ниже её не видит.",
+    "Open or close the menu": "Открыть или закрыть меню",
+    "Menu": "Меню",
+    "Account": "Учётная запись",
+    "Signed in": "Вход выполнен",
+    "Contact": "Связаться с нами",
+    "Aliases forwarded by this server are not available here.": "Псевдонимы, пересылаемые этим сервером, здесь недоступны.",
+    "Your own domains are not available here.": "Собственные домены здесь недоступны.",
+    "Forwarding address": "Адрес для пересылки",
+    "Shared vaults": "Общие хранилища",
+    "Security keys": "Ключи безопасности",
+    "AI agent access": "Доступ для ИИ-агентов",
+    "This server has no plans.": "На этом сервере нет тарифов.",
+    "Export writes every item of every vault to a file on this device. Nothing is sent to the server.": "Экспорт записывает все записи всех хранилищ в файл на этом устройстве. На сервер ничего не отправляется.",
+    "Import adds the items of a file from another password manager or a CAP SECURITY export to your personal vault.": "Импорт добавляет в ваше личное хранилище записи из файла другого менеджера паролей или экспорта CAP SECURITY.",
+    "Members": "Участники",
+    "This shared vault is not open to you.": "Это общее хранилище вам недоступно.",
+    "Shared vault created. Add members below.": "Общее хранилище создано. Добавьте участников ниже.",
+    "Available with Premium": "Доступно в тарифе Premium",
+    "How mail reaches you": "Как к вам приходит почта",
+    "Forwarded by CAP SECURITY": "Пересылает CAP SECURITY",
+    "Every message is checked for leaks.": "Каждое письмо проверяется на утечки.",
+    "Your own mail address": "Ваш собственный адрес почты",
+    "Free. Mail comes straight to you.": "Бесплатно. Почта приходит напрямую вам.",
+    "Create the alias": "Создать псевдоним",
+    "That domain's mail comes through us: choose “Forwarded by CAP SECURITY” instead.": "Почта этого домена проходит через нас: выберите «Пересылает CAP SECURITY».",
+    "Open items": "Открыть записи",
+    "Your data": "Ваши данные",
+    "Site top": "Главная сайта",
+    "No items to link": "Нет записей для привязки",
+    "Enter the address to forward to.": "Введите адрес для пересылки.",
+    "Alias settings": "Настройки псевдонимов",
+    "Generate email": "Создать адрес",
+    "Enter the website first.": "Сначала укажите сайт.",
+    "Generating…": "Создание…",
+    "Set up email aliases first": "Сначала настройте почтовые псевдонимы",
+    "Choose how mail to your aliases reaches you.": "Выберите, как к вам будет приходить почта на псевдонимы.",
+    "Open settings": "Открыть настройки",
+    "Settings": "Настройки",
+    "Name servers": "Серверы имён",
+    "Point the domain's name servers to CAP SECURITY. For a domain that has no other mail.": "Направьте серверы имён домена на CAP SECURITY. Для домена без другой почты.",
+    "TXT record": "Запись TXT",
+    "Keep your current mail service. Add one TXT record and forward the domain's mail to CAP SECURITY.": "Оставьте текущий почтовый сервис. Добавьте одну запись TXT и пересылайте почту домена в CAP SECURITY.",
+    "Domain for new aliases": "Домен для новых псевдонимов",
+    "Email aliases need your own domain.": "Для почтовых псевдонимов нужен собственный домен.",
+    "Email aliases on your own domain: included": "Почтовые псевдонимы на собственном домене: включено",
+    "How do you connect your domain?": "Как вы подключите свой домен?",
+    "Your email address": "Ваш адрес электронной почты",
+    "Your domain": "Ваш домен",
+    "Finish the alias settings to generate an address.": "Завершите настройку псевдонимов, чтобы создать адрес.",
+    "Buying a domain needs a paid plan with a stored card. See Account → Plan.": "Для покупки домена нужен платный тариф с сохранённой картой. См. «Учётная запись» → «Тариф».",
+    "The payment did not go through. Check your card in Account → Plan.": "Платёж не прошёл. Проверьте карту в разделе «Учётная запись» → «Тариф».",
+    "Give this code to one person. They enter it in Account → Plan.": "Передайте этот код одному человеку. Он вводит его в разделе «Учётная запись» → «Тариф».",
+    "Active (forwarded)": "Активен (пересылка)",
+    "Waiting for TXT record": "Ожидание записи TXT",
+    "Forward all mail for this domain (catch-all) to": "Пересылать всю почту этого домена (catch-all) на",
+    "1. At your DNS, add a TXT record": "1. В настройках DNS добавьте запись TXT",
+    "with the value": "со значением",
+    "the App Store": "App Store",
+    "Google Play": "Google Play",
+    "a month": "в месяц",
+    "a year": "в год",
+    "Billing period": "Период оплаты",
+    "Monthly": "Ежемесячно",
+    "Yearly": "Ежегодно",
+    "People on Business": "Пользователей в Business",
+    "Email aliases forwarded to your inbox, with leak alerts: included": "Почтовые псевдонимы с пересылкой во входящие и оповещениями об утечках: включено",
+    "Files in items: not included": "Файлы в записях: не включено",
+    "Pay monthly instead": "Перейти на ежемесячную оплату",
+    "Pay yearly instead": "Перейти на ежегодную оплату",
+    "The billing period stays as it is.": "Период оплаты не изменится.",
+    "Change the number of people": "Изменить число пользователей",
+    "There are more people in the group than that. Remove some first.": "В группе больше людей. Сначала удалите кого-нибудь.",
+    "Keep paying monthly": "Оставить ежемесячную оплату",
+    "Keep paying yearly": "Оставить ежегодную оплату",
+    "Restore purchases": "Восстановить покупки",
+    "Opening the store…": "Открываем магазин…",
+    "There is nothing to restore in this store account.": "В этой учётной записи магазина нечего восстанавливать.",
+    "Purchases restored.": "Покупки восстановлены.",
+    "Privacy": "Конфиденциальность",
+    "Terms of use": "Условия использования",
+    "Terms": "Условия",
+    "Commercial transactions notice": "Сведения о продавце (закон Японии о коммерческих сделках)",
+    "Legal": "Правовая информация",
+    "Apple's terms of use": "Условия использования Apple",
+    "bad answer from the app": "некорректный ответ от приложения",
+    "the store did not answer": "магазин не ответил",
+    "Pay with bitcoin (prepaid)": "Оплатить биткоинами (предоплата)",
+    "Pay one month or one year ahead. Nothing renews by itself: pay again before it ends.": "Оплатите месяц или год вперёд. Ничего не продлевается автоматически: оплатите снова до окончания срока.",
+    "Testnet — test coins only.": "Testnet — только тестовые монеты.",
+    "1 month": "1 месяц",
+    "1 year": "1 год",
+    "Making the invoice…": "Создаём счёт…",
+    "Period paid in bitcoin": "Период оплаты биткоинами",
+    "The price in bitcoin is fixed for 30 minutes at the current rate.": "Цена в биткоинах фиксируется на 30 минут по текущему курсу.",
+    "Your plan is being extended…": "Продлеваем ваш тариф…",
+    "Your plan has been extended.": "Ваш тариф продлён.",
+    "Done": "Готово",
+    "Bitcoin arrived after this invoice expired. We will contact you about a refund or adding it by hand.": "Биткоины пришли после истечения срока этого счёта. Мы свяжемся с вами по поводу возврата или ручного зачисления.",
+    "This invoice has expired. Do not send to its address any more; make a new one.": "Срок этого счёта истёк. Больше не отправляйте средства на этот адрес — создайте новый счёт.",
+    "New invoice": "Новый счёт",
+    "Copy address": "Копировать адрес",
+    "Copy amount": "Копировать сумму",
+    "Send exactly": "Отправьте ровно",
+    "to:": "на адрес:",
+    "Open in wallet": "Открыть в кошельке",
+    "Payment seen — waiting for one confirmation (about 10 minutes, sometimes longer).": "Платёж получен — ждём одно подтверждение (около 10 минут, иногда дольше).",
+    "Renew automatically with a card": "Продлевать автоматически с карты",
+    "Pay with Monero (prepaid)": "Оплатить в Monero (предоплата)",
+    "Test network — test coins only.": "Тестовая сеть — только тестовые монеты.",
+    "Period paid in Monero": "Период оплаты в Monero",
+    "The price in Monero is fixed for 30 minutes at the current rate.": "Цена в Monero фиксируется на 30 минут по текущему курсу.",
+    "Monero arrived after this invoice expired. We will contact you about a refund or adding it by hand.": "Monero пришли после истечения срока этого счёта. Мы свяжемся с вами по поводу возврата или ручного зачисления.",
+    "Payment seen — waiting for 10 confirmations (about 20 minutes).": "Платёж получен — ждём 10 подтверждений (около 20 минут).",
+    "Pay with Zcash (prepaid)": "Оплатить в Zcash (предоплата)",
+    "Period paid in Zcash": "Период оплаты в Zcash",
+    "The price in Zcash is fixed for 30 minutes at the current rate.": "Цена в Zcash фиксируется на 30 минут по текущему курсу.",
+    "Zcash arrived after this invoice expired. We will contact you about a refund or adding it by hand.": "Zcash пришли после истечения срока этого счёта. Мы свяжемся с вами по поводу возврата или ручного зачисления.",
+    "Payment seen — waiting for 10 confirmations (about 15 minutes).": "Платёж получен — ждём 10 подтверждений (около 15 минут).",
+    "Pay with ether (prepaid)": "Оплатить в эфире (предоплата)",
+    "Period paid in ether": "Период оплаты в эфире",
+    "The price in ether is fixed for 30 minutes at the current rate. Ethereum mainnet only. Send the exact amount (its last digits tell us it is yours) from an ordinary wallet address, not from an exchange or a smart-contract wallet.": "Цена в эфире фиксируется на 30 минут по текущему курсу. Только основная сеть Ethereum. Отправьте точную сумму (по последним цифрам мы узнаём ваш платёж) с обычного адреса кошелька, а не с биржи или кошелька на смарт-контракте.",
+    "Ether arrived after this invoice expired. We will contact you about a refund or adding it by hand.": "Эфир пришёл после истечения срока этого счёта. Мы свяжемся с вами по поводу возврата или ручного зачисления.",
+    "Payment seen — waiting for 12 confirmations (about 3 minutes).": "Платёж получен — ждём 12 подтверждений (около 3 минут).",
+    "Address type": "Тип адреса",
+    "Shielded (unified address)": "Защищённый (единый адрес)",
+    "Transparent address": "Прозрачный адрес",
+    "Use the transparent address only if your wallet cannot send to the shielded one: a transparent payment is visible on the blockchain.": "Используйте прозрачный адрес, только если ваш кошелёк не может отправлять на защищённый: прозрачный платёж виден в блокчейне.",
+    "QR code": "QR-код",
+    "The payment is waiting for its first confirmation. If it does not go through, this period is taken back and we will email you.": "Платёж ждёт первого подтверждения. Если он не пройдёт, этот период будет отменён, и мы сообщим вам по эл. почте.",
+    "This browser cannot use passkeys or security keys (Tor Browser turns them off). Sign in with your master password. If your account also asks for a security key, you get a link to approve the sign-in on another device.": "Этот браузер не поддерживает ключи доступа и ключи безопасности (Tor Browser их отключает). Войдите с мастер-паролем. Если ваша учётная запись также требует ключ безопасности, вы получите ссылку для подтверждения входа на другом устройстве.",
+    "Approve link": "Ссылка для подтверждения",
+    "Copy link": "Копировать ссылку",
+    "Approve on another device": "Подтвердите на другом устройстве",
+    "Your account asks for its security key, and this browser cannot use one (Tor Browser turns security keys off).": "Ваша учётная запись требует ключ безопасности, а этот браузер не может его использовать (Tor Browser отключает ключи безопасности).",
+    "Open this link on a phone or computer where your security key works, and touch the key there. This page then finishes signing in by itself.": "Откройте эту ссылку на телефоне или компьютере, где работает ваш ключ безопасности, и коснитесь ключа. Эта страница затем завершит вход сама.",
+    "Waiting for approval…": "Ждём подтверждения…",
+    "Go back to where you started signing in (the command line, the browser extension or the other browser): it finishes by itself.": "Вернитесь туда, где вы начали вход (командная строка, расширение браузера или другой браузер): вход завершится сам.",
+    "Email aliases: not included": "Почтовые псевдонимы: не включено",
+    "Free plan": "Бесплатный тариф",
+    "Use email aliases (upgrade to Premium)": "Использовать почтовые псевдонимы (перейти на Premium)",
+    "Keep your documents here too (upgrade to Premium)": "Храните здесь и документы (перейти на Premium)",
+    "Pay now instead": "Оплатить сейчас",
+    "Your plan": "Ваш тариф",
+    "Everything in the free plan, plus the tools that keep your identity and your papers safe.": "Всё из бесплатного тарифа, а также инструменты для защиты вашей личности и документов.",
+    "A different email address for every site you sign up to, made with one press in the item. Mail to it reaches your own inbox.": "Отдельный адрес эл. почты для каждого сайта, где вы регистрируетесь, — одним нажатием в записи. Письма на него приходят в ваш обычный ящик.",
+    "When a site leaks or sells your address, you see which one did it. Turn that alias off and the spam stops, without changing your real address.": "Если сайт допустит утечку или продаст ваш адрес, вы увидите, какой именно. Отключите этот псевдоним — и спам прекратится, без смены настоящего адреса.",
+    "Documents and files": "Документы и файлы",
+    "Your own domain": "Собственный домен",
+    "Sharing with more people": "Общий доступ для большего числа людей",
+    "What Premium adds": "Что даёт Premium",
+    "Premium": "Premium",
+    "Pay with WLD in World App (prepaid)": "Оплатить WLD в World App (предоплата)",
+    "Period paid in WLD": "Период оплаты в WLD",
+    "The price in WLD is fixed for 30 minutes at the current rate. You pay inside World App.": "Цена в WLD фиксируется на 30 минут по текущему курсу. Оплата производится в World App.",
+    "The WLD payment arrived after this invoice expired. We will contact you about a refund or adding it by hand.": "Платёж в WLD пришёл после истечения срока этого счёта. Мы свяжемся с вами по поводу возврата или ручного зачисления.",
+    "Payment sent — waiting for World App to confirm it (usually under a minute).": "Платёж отправлен — ждём подтверждения от World App (обычно меньше минуты).",
+    "Open in World App": "Открыть в World App",
+    "Amount:": "Сумма:",
+    "On a computer, scan this with your phone's camera to open it in World App:": "На компьютере отсканируйте это камерой телефона, чтобы открыть в World App:",
+    "Someone entered your master password and is waiting for the second step. Approve only if it is you.": "Кто-то ввёл ваш мастер-пароль и ожидает второго шага. Подтверждайте, только если это вы.",
+    "Or:": "Или:",
+    "That code is not right. Try the newest code from the app.": "Неверный код. Введите самый новый код из приложения.",
+    "This sign-in has expired. Start signing in again.": "Срок этого входа истёк. Начните вход заново.",
+    "That code is not right. Check the time on your phone and try the newest code.": "Неверный код. Проверьте время на телефоне и введите самый новый код.",
+    "Setting up took too long. Start again.": "Настройка заняла слишком много времени. Начните заново.",
+    "6-digit code from your authenticator app": "6-значный код из приложения-аутентификатора",
+    "Backup code": "Резервный код",
+    "Use a backup code": "Использовать резервный код",
+    "Use the authenticator app": "Использовать приложение-аутентификатор",
+    "Enter the 6-digit code.": "Введите 6-значный код.",
+    "Enter a backup code.": "Введите резервный код.",
+    "Second step": "Второй шаг",
+    "Your master password was right. Your account also asks for a second step.": "Мастер-пароль верный. Ваша учётная запись также требует второго шага.",
+    "Your backup codes. Write them down or keep them somewhere safe now: they are shown only this once. Each works once, in place of the authenticator app or a security key.": "Ваши резервные коды. Запишите их или сохраните в надёжном месте сейчас: они показываются только один раз. Каждый код действует один раз вместо приложения-аутентификатора или ключа безопасности.",
+    "Enter your master password first.": "Сначала введите мастер-пароль.",
+    "Authenticator app: on": "Приложение-аутентификатор: вкл.",
+    "Authenticator app: off": "Приложение-аутентификатор: выкл.",
+    "Off. Signing in needs only the master password.": "Выключено. Для входа нужен только мастер-пароль.",
+    "Turn off the authenticator app": "Отключить приложение-аутентификатор",
+    "Turn off the authenticator app? Signing in will no longer ask for its code.": "Отключить приложение-аутентификатор? При входе его код больше не будет запрашиваться.",
+    "Authenticator app": "Приложение-аутентификатор",
+    "Set up an authenticator app": "Настроить приложение-аутентификатор",
+    "Preparing…": "Подготовка…",
+    "1. Add this key to an authenticator app (Google Authenticator, Microsoft Authenticator, 1Password, Aegis …). On a phone, the link opens the app.": "1. Добавьте этот ключ в приложение-аутентификатор (Google Authenticator, Microsoft Authenticator, 1Password, Aegis …). На телефоне ссылка открывает приложение.",
+    "Open in the authenticator app": "Открыть в приложении-аутентификаторе",
+    "2. Enter the 6-digit code the app shows. The app is turned on, and you get 10 backup codes.": "2. Введите 6-значный код, который показывает приложение. Приложение будет включено, и вы получите 10 резервных кодов.",
+    "A 6-digit code from an app on your phone as the second step, in place of a security key or next to it.": "6-значный код из приложения на телефоне как второй шаг — вместо ключа безопасности или вместе с ним.",
+    "New backup codes": "Новые резервные коды",
+    "Make 10 new backup codes? The old ones stop working.": "Создать 10 новых резервных кодов? Старые перестанут работать.",
+    "Backup codes": "Резервные коды",
+    "Turn on a security key or the authenticator app first.": "Сначала включите ключ безопасности или приложение-аутентификатор.",
+    "Asked again to turn a second step on or off and for new backup codes.": "Запрашивается повторно при включении или отключении второго шага и при создании новых резервных кодов.",
+    "Use one when your phone or security key is out of reach. Each code works once.": "Используйте, когда телефон или ключ безопасности недоступны. Каждый код действует один раз.",
+    "no expiry": "бессрочно",
+    "How long the token works": "Срок действия токена",
+    "7 days": "7 дней",
+    "30 days": "30 дней",
+    "90 days": "90 дней",
+    "What the token may do": "Права токена",
+    "Read and create aliases": "Чтение и создание псевдонимов",
+    "Read only": "Только чтение",
+    "Enter your master password to create a token.": "Введите мастер-пароль, чтобы создать токен.",
+    "A token stops working when its time is up. A read-only token cannot create aliases.": "Токен перестаёт работать по истечении срока. Токен только для чтения не может создавать псевдонимы.",
+    "Changing the master password or using the recovery code removes every token: make them again afterwards.": "Смена мастер-пароля или использование кода восстановления удаляет все токены: затем создайте их заново.",
+    "Turning it on or off changes the master password wrapping: your MCP tokens are removed, make them again afterwards.": "Включение или отключение меняет шифрование ключа мастер-паролем: ваши токены MCP будут удалены, затем создайте их заново.",
+    "aliases": "псевдонимы",
+    "expired": "истёк",
+    "The server returned an older state. Writing is stopped.": "Сервер вернул более старое состояние. Запись остановлена.",
+    "What is shown may be out of date. Do not change anything; lock the vault and tell the server's operator.": "Показанные данные могут быть устаревшими. Ничего не меняйте; заблокируйте хранилище и сообщите оператору сервера.",
+    "Open in a spreadsheet (Excel and the like)": "Для открытия в электронной таблице (Excel и т. п.)",
+    "Puts ' before values that start with = + - or @ so the spreadsheet does not run them as formulas. Leave it off to import the file into another password manager.": "Ставит ' перед значениями, начинающимися с = + - или @, чтобы таблица не выполняла их как формулы. Оставьте выключенным, чтобы импортировать файл в другой менеджер паролей.",
+    "On the approve page, pick this number:": "На странице подтверждения выберите это число:",
+    "Which number does the device you are signing in on show?": "Какое число показывает устройство, на котором вы входите?",
+    "Did you start this sign-in yourself?": "Вы сами начали этот вход?",
+    "If someone asked you by phone or message to press approve, do not. CAP SECURITY never asks you to approve a sign-in for someone else.": "Если кто-то по телефону или в сообщении просит вас нажать «Подтвердить», не делайте этого. CAP SECURITY никогда не просит подтверждать вход за другого человека.",
+    "Place": "Место",
+    "Network": "Сеть",
+    "Pick the number shown where you are signing in.": "Выберите число, показанное там, где вы входите.",
+    "That is not the number shown where you are signing in. If you did not start this sign-in, close this page.": "Это не то число, которое показано там, где вы входите. Если вы не начинали этот вход, закройте эту страницу.",
+    "Keep a second key on this device (recommended)": "Хранить второй ключ на этом устройстве (рекомендуется)",
+    "Then a copy of the server's data is useless for guessing your master password. A new device asks for this key once; it is in the emergency kit you save next.": "Тогда копия данных сервера бесполезна для подбора вашего мастер-пароля. Новое устройство запросит этот ключ один раз; он есть в аварийном комплекте, который вы сохраните далее.",
+    "I saved the recovery code and the device key somewhere I can find them": "Я сохранил(а) код восстановления и ключ устройства там, где смогу их найти",
+    "Device key (a new device asks for it once, with the master password)": "Ключ устройства (новое устройство запросит его один раз вместе с мастер-паролем)",
+    "Download the emergency kit": "Скачать аварийный комплект",
+    "Your emergency kit": "Ваш аварийный комплект",
+    "Your device key. This device keeps it; any other phone or computer asks for it once, together with the master password. Without it (and without the recovery code) a new device cannot open the vault.": "Ваш ключ устройства. Это устройство хранит его; любой другой телефон или компьютер запросит его один раз вместе с мастер-паролем. Без него (и без кода восстановления) новое устройство не сможет открыть хранилище.",
+    "Fill in": "Заполнить",
+    "Logins saved for ": "Сохранённые логины для ",
+    "Logins saved for": "Сохранённые логины для",
+    "There is no login for this site in your vault.": "Для этого сайта в вашем хранилище нет логинов.",
+    "No login in your vault is saved for this site.": "В вашем хранилище нет логинов для этого сайта.",
+    "This login could not be filled.": "Не удалось заполнить этот логин.",
+    "This login is not saved for this site.": "Этот логин не сохранён для этого сайта.",
+    "This login has no user name or password to fill.": "В этом логине нет имени пользователя или пароля для заполнения.",
+    "I have neither: recover without it after 72 hours": "У меня нет ни того, ни другого: восстановить без него через 72 часа",
+    "That code from the authenticator app (or backup code) is not right.": "Неверный код из приложения-аутентификатора (или резервный код).",
+    "Two-step sign-in is on for this account. Enter a code from your authenticator app or a backup code.": "Для этой учётной записи включён двухэтапный вход. Введите код из приложения-аутентификатора или резервный код.",
+    "Authenticator app code or backup code (only if two-step sign-in is on)": "Код из приложения-аутентификатора или резервный код (только если включён двухэтапный вход)",
+    "Set up a second step": "Настроить второй шаг",
+    "This server asks every sign-in for a second step: a security key or a code from an authenticator app. Your account has none yet, so the vault stays closed until you add one.": "Этот сервер при каждом входе требует второй шаг: ключ безопасности или код из приложения-аутентификатора. У вашей учётной записи его ещё нет, поэтому хранилище останется закрытым, пока вы его не добавите.",
+    "This server asks every sign-in for a security key (a passkey or a FIDO key you touch). Your account has none yet, so the vault stays closed until you add one.": "Этот сервер при каждом входе требует ключ безопасности (ключ доступа или FIDO-ключ, которого вы касаетесь). У вашей учётной записи его ещё нет, поэтому хранилище останется закрытым, пока вы его не добавите.",
+    "When it is on, sign in again: the sign-in then asks for it. You can also sign in with a passkey.": "Когда он будет включён, войдите снова: вход тогда запросит его. Также можно войти с ключом доступа.",
+    "Sign in again": "Войти снова",
+    "Set up a security key or an authenticator app first, then sign in again.": "Сначала настройте ключ безопасности или приложение-аутентификатор, затем войдите снова.",
+    "Not set up yet.": "Ещё не настроено.",
+    "Service accounts": "Сервисные аккаунты",
+    "Too many service accounts. Delete one first.": "Слишком много сервисных аккаунтов. Сначала удалите один.",
+    "A vault's key changed meanwhile. Try again.": "Тем временем ключ хранилища изменился. Попробуйте снова.",
+    "Name": "Имя",
+    "e.g. CI, Claude Code": "напр. CI, Claude Code",
+    "Create service account": "Создать сервисный аккаунт",
+    "You own no shared vault yet. A service account opens shared vaults only, never your personal vault.": "У вас ещё нет собственного общего хранилища. Сервисный аккаунт открывает только общие хранилища и никогда — ваше личное.",
+    "Vaults it may open": "Хранилища, которые он может открывать",
+    "Add vault": "Добавить хранилище",
+    "No vault: this token opens nothing.": "Нет хранилищ: этот токен ничего не открывает.",
+    "No service accounts.": "Нет сервисных аккаунтов.",
+    "Give the service account a name.": "Дайте сервисному аккаунту имя.",
+    "Choose at least one vault.": "Выберите хотя бы одно хранилище.",
+    "Enter your master password to create a service account.": "Введите мастер-пароль, чтобы создать сервисный аккаунт.",
+    "Copy this token now. It is not shown again, and the server cannot make it again.": "Скопируйте этот токен сейчас. Он больше не будет показан, и сервер не может создать его заново.",
+    "Command line: put it in the environment variable CAP_SERVICE_TOKEN, then run cap ls, cap get, cap run.": "Командная строка: укажите его в переменной окружения CAP_SERVICE_TOKEN, затем запускайте cap ls, cap get, cap run.",
+    "Local MCP: set CAP_SERVICE_TOKEN in the MCP server's environment (env in the MCP settings).": "Локальный MCP: задайте CAP_SERVICE_TOKEN в окружении MCP-сервера (env в настройках MCP).",
+    "Keep it like a password: anyone with the token can open these vaults.": "Храните его как пароль: любой, у кого есть токен, может открыть эти хранилища.",
+    "A service account token lets the cap command line, the local MCP (an AI assistant on your computer) or a CI job open the shared vaults you choose here, without your master password.": "Токен сервисного аккаунта позволяет командной строке cap, локальному MCP (ИИ-ассистенту на вашем компьютере) или задаче CI открывать выбранные здесь общие хранилища без вашего мастер-пароля.",
+    "The items are decrypted on the computer that holds the token. The server cannot read them, and a token never opens your personal vault.": "Записи расшифровываются на компьютере, где хранится токен. Сервер не может их прочитать, а токен никогда не открывает ваше личное хранилище.",
+    "Removing a vault from a service account, or deleting it, gives that vault a new key.": "Удаление хранилища из сервисного аккаунта или удаление самого аккаунта даёт этому хранилищу новый ключ.",
+    "New service account": "Новый сервисный аккаунт",
+    "Confirm it is you": "Подтвердите, что это вы",
+    "You are signed in from a different place or browser than before. Enter your master password to continue.": "Вы вошли из другого места или браузера, чем раньше. Введите мастер-пароль, чтобы продолжить.",
+    "Master password (asked to sign a device out)": "Мастер-пароль (запрашивается для выхода устройства)",
+    "Update the app to open your vault": "Обновите приложение, чтобы открыть хранилище",
+    "This version of the app is no longer supported: newer versions fix security problems in it. Your vault and its items are safe on the server.": "Эта версия приложения больше не поддерживается: в новых версиях исправлены её проблемы безопасности. Ваше хранилище и его записи в сохранности на сервере.",
+    "Update CAP SECURITY from Google Play, then open the app again.": "Обновите CAP SECURITY в Google Play, затем снова откройте приложение.",
+    "Update CAP SECURITY from the App Store, then open the app again.": "Обновите CAP SECURITY в App Store, затем снова откройте приложение.",
+    "Open Google Play": "Открыть Google Play",
+    "Open the App Store": "Открыть App Store",
+    "If you have just created the account, open the link in the confirmation email first, then sign in.": "Если вы только что создали учётную запись, сначала откройте ссылку из письма с подтверждением, затем войдите.",
+    "Send the confirmation link again": "Отправить ссылку для подтверждения ещё раз",
+    "If this address has an account that is not confirmed yet, a new link is on its way. It can be sent once a minute.": "Если у этого адреса есть неподтверждённая учётная запись, новая ссылка уже отправлена. Отправлять можно раз в минуту.",
+    "Have a code?": "Есть код?",
+    "Code": "Код",
+    "Use code": "Применить код",
+    "Enter the code.": "Введите код.",
+    "Too many wrong codes. Try again later.": "Слишком много неверных кодов. Попробуйте позже.",
+    "This code is not valid or has expired.": "Код недействителен или срок его действия истёк.",
+    "This code cannot be used on this account.": "Этот код нельзя использовать для этой учётной записи.",
+    "With a code from a support group, you can use the paid features for free.": "С кодом от организации поддержки платные функции доступны бесплатно.",
+    "⚠ Key changed since it was checked": "⚠ Ключ изменился после проверки",
+    "Key not checked": "Ключ не проверен",
+    "Compare fingerprint": "Сверить отпечаток",
+    "Confirm key": "Подтвердить ключ",
+    "Compare each member's fingerprint once more and confirm it. From then on every member's device notices if the server ever changes their key.": "Сверьте ещё раз отпечаток каждого участника и подтвердите его. После этого устройство каждого участника заметит, если сервер подменит чей-либо ключ.",
+    "machine key · read only": "ключ машины · только чтение",
+    "old key (not post-quantum): make a new one and delete this": "старый ключ (не постквантовый): создайте новый и удалите этот",
+    "No security keys yet.": "Ключей безопасности пока нет.",
+    "When the key was held to the phone (NFC), lock the vault after": "Если ключ приложили к телефону (NFC), блокировать хранилище через",
+    "Hold the key to the phone again to open it.": "Чтобы открыть снова, приложите ключ ещё раз.",
+    "Lock after (NFC)": "Блокировать через (NFC)",
+    "5 minutes": "5 минут",
+    "15 minutes": "15 минут",
+    "60 minutes": "60 минут",
+    "Lock the vault when the security key is pulled out": "Блокировать хранилище, когда ключ безопасности извлечён",
+    "When the vault was opened with a security key over USB, it locks as soon as no key is plugged in.": "Если хранилище открыто ключом безопасности по USB, оно блокируется, как только не остаётся ни одного вставленного ключа.",
+    "Add a security key (YubiKey)": "Добавить ключ безопасности (YubiKey)",
+    "Enter your master password to add a security key.": "Введите мастер-пароль, чтобы добавить ключ безопасности.",
+    "Touch your security key…": "Коснитесь ключа безопасности…",
+    "This key cannot unlock the vault, so it was not added. It needs FIDO2 with the hmac-secret extension and a PIN set on the key (a YubiKey 5 with a FIDO2 PIN works).": "Этот ключ не может открыть хранилище, поэтому он не добавлен. Нужен FIDO2 с расширением hmac-secret и установленный на ключе PIN (подойдёт YubiKey 5 с PIN FIDO2).",
+    "This device (Windows Hello and the like)": "Это устройство (Windows Hello и подобные)",
+    "A security key such as a YubiKey, over USB or NFC. Register a spare key too: either one opens the vault, and it is the only place you need to register them.": "Ключ безопасности, например YubiKey, по USB или NFC. Зарегистрируйте и запасной ключ: хранилище открывает любой из них, и регистрировать ключи нужно только здесь.",
+    "Credential Exchange (CXF, with passkeys) — in clear": "Credential Exchange (CXF, с ключами доступа) — без шифрования",
+    "This file will hold every password and every passkey's private key in clear. Anyone who gets it can read them all and sign in with the passkeys. Store it offline and delete it when you no longer need it.": "В этом файле будут все пароли и закрытые ключи всех ключей доступа без шифрования. Любой, кто получит файл, сможет прочитать всё и войти с этими ключами доступа. Храните его офлайн и удалите, когда он больше не нужен.",
+    "From Bitwarden (JSON or CSV), 1Password (1PUX or CSV), Chrome, Edge, Firefox, Safari (CSV), a Credential Exchange (CXF) file or a CAP SECURITY export. The file is read on this device; delete a file in clear when you are done.": "Из Bitwarden (JSON или CSV), 1Password (1PUX или CSV), Chrome, Edge, Firefox, Safari (CSV), файла Credential Exchange (CXF) или экспорта CAP SECURITY. Файл читается на этом устройстве; удалите незашифрованный файл, когда закончите.",
+    "unrecognised JSON file: export from Bitwarden (JSON, not encrypted), 1Password (1PUX), a Credential Exchange (CXF) file or CAP SECURITY": "Не удалось распознать файл JSON: экспортируйте из Bitwarden (JSON без шифрования), 1Password (1PUX), в формате Credential Exchange (CXF) или из CAP SECURITY",
+    "the passkey stays in Bitwarden (its private key is not in this export); sign in with the password, then add a new passkey": "Ключ доступа остаётся в Bitwarden (его закрытого ключа нет в этом экспорте); войдите с паролем, затем добавьте новый ключ доступа",
+    "the passkey has no usable credential id": "У ключа доступа нет пригодного идентификатора",
+    "the passkey names no site (rpId)": "В ключе доступа не указан сайт (rpId)",
+    "the passkey's private key is missing": "Нет закрытого ключа ключа доступа",
+    "the passkey's user handle is malformed": "Идентификатор пользователя ключа доступа повреждён",
+    "the passkey's key is not an ES256 (ECDSA P-256) key, the only kind the vault can sign with; sign in with the password and add a new passkey": "Ключ ключа доступа не ES256 (ECDSA P-256) — хранилище подписывает только такими; войдите с паролем и добавьте новый ключ доступа",
+    "the passkey's PRF (hmac-secret) values are in a form the vault cannot use; a site that relies on them will not get the same values": "Значения PRF (hmac-secret) ключа доступа в непригодном для хранилища виде; сайт, который на них опирается, получит другие значения",
+    "the passkey's large blob could not be read and was left out": "Не удалось прочитать large blob ключа доступа; он не перенесён",
+    "the passkey's credBlob is not supported and was left out": "credBlob ключа доступа не поддерживается и не перенесён",
+    "nothing in the item could be imported": "Из этого элемента нечего импортировать",
+    "Can switch to a passkey": "Можно перейти на ключ доступа",
+    "These sites accept passkeys, but your item still uses a password. A passkey cannot be phished or leaked from the site. The list of sites is downloaded whole; your items are compared with it on this device only.": "Эти сайты принимают ключи доступа, но ваш элемент всё ещё использует пароль. Ключ доступа нельзя выманить фишингом или украсть с сайта. Список сайтов загружается целиком; ваши элементы сравниваются с ним только на этом устройстве.",
+    "The list of sites could not be loaded. Try again later.": "Не удалось загрузить список сайтов. Попробуйте позже.",
+    "No item found that could switch to a passkey.": "Элементов, которые можно перевести на ключ доступа, нет.",
+    "Passkey sign-in": "Вход по ключу доступа",
+    "Passkey as second step": "Ключ доступа как второй шаг",
+    "How to add a passkey on this site": "Как добавить ключ доступа на этом сайте",
+    "1 item can use a passkey instead of the password.": "Один элемент может использовать ключ доступа вместо пароля.",
+    "From Bitwarden (JSON or CSV), 1Password (1PUX or CSV), Chrome, Edge, Firefox, Safari (CSV) or a CAP SECURITY export. The file is read on this device; delete a file in clear when you are done.": "Из Bitwarden (JSON или CSV), 1Password (1PUX или CSV), Chrome, Edge, Firefox, Safari (CSV) или экспорта CAP SECURITY. Файл читается на этом устройстве; незашифрованный файл удалите, когда закончите.",
+    "the passkey stays in Bitwarden (passkeys are not part of its export); sign in with the password, then add a new passkey": "ключ доступа остаётся в Bitwarden (ключи доступа не входят в его экспорт); войдите с паролем, затем добавьте новый ключ доступа",
+    "unrecognised JSON file: export from Bitwarden (JSON, not encrypted), 1Password (1PUX) or CAP SECURITY": "нераспознанный JSON-файл: экспортируйте из Bitwarden (JSON без шифрования), 1Password (1PUX) или CAP SECURITY",
+    "This account opens only with a security key. Sign in with a passkey using your key, or use the recovery code.": "Эта учётная запись открывается только ключом безопасности. Войдите с ключом доступа, используя свой ключ, или воспользуйтесь кодом восстановления.",
+    "Open with a security key": "Открыть ключом безопасности",
+    "Lost every key? Use the recovery code": "Потеряли все ключи? Используйте код восстановления",
+    "This vault opens only with a security key.": "Это хранилище открывается только ключом безопасности.",
+    "Key-only mode needs two security keys. Add another key first, then remove this one.": "Режиму «только ключ» нужны два ключа безопасности. Сначала добавьте другой ключ, затем удалите этот.",
+    "The recovery code is not right. Type it exactly as written on your paper.": "Код восстановления неверен. Введите его точно так, как он записан на бумаге.",
+    "Register two security keys first.": "Сначала зарегистрируйте два ключа безопасности.",
+    "This account has no recovery code. Make one first.": "У этой учётной записи нет кода восстановления. Сначала создайте его.",
+    "Register a first security key": "Зарегистрируйте первый ключ безопасности",
+    "Register a spare security key (a second one)": "Зарегистрируйте запасной ключ безопасности (второй)",
+    "Write the recovery code on paper and type it here": "Запишите код восстановления на бумаге и введите его здесь",
+    "Turn on": "Включить",
+    "Turn off and use the master password again": "Выключить и снова пользоваться мастер-паролем",
+    "Lost a key? Add a new key first, then remove the lost one.": "Потеряли ключ? Сначала добавьте новый ключ, затем удалите потерянный.",
+    "On. This vault opens only with a security key or the recovery code.": "Включено. Хранилище открывается только ключом безопасности или кодом восстановления.",
+    "Off. The master password also opens this vault.": "Выключено. Хранилище открывается и мастер-паролем.",
+    "Enter your master password to turn on key-only mode.": "Введите мастер-пароль, чтобы включить режим «только ключ».",
+    "Turn on key-only mode? From now on the master password alone does not open this vault. Keep both keys and the paper with the recovery code.": "Включить режим «только ключ»? Отныне один мастер-пароль не открывает хранилище. Храните оба ключа и бумагу с кодом восстановления.",
+    "Enter your master password to turn off key-only mode.": "Введите мастер-пароль, чтобы выключить режим «только ключ».",
+    "Open only with a security key": "Открывать только ключом безопасности",
+    "Then the master password alone opens nothing, even with a copy of the server's data. The vault opens with one of your security keys; if you lose every key, the paper recovery code resets the account.": "Тогда один мастер-пароль ничего не открывает, даже с копией данных сервера. Хранилище открывается любым из ваших ключей безопасности; если вы потеряете все ключи, бумажный код восстановления сбросит учётную запись.",
+    "Keep at least two keys, the spare included.": "Оставляйте не меньше двух ключей, включая запасной.",
+    "Asked by the app ": "Запрос от приложения ",
+    "Save a passkey": "Сохранить ключ доступа",
+    "Your vault already has a passkey for this account.": "В вашем хранилище уже есть ключ доступа для этой учётной записи.",
+    "Save passkey": "Сохранить ключ доступа",
+    "The passkey could not be saved.": "Не удалось сохранить ключ доступа.",
+    "A new passkey for ": "Новый ключ доступа для ",
+    "This passkey could not be used.": "Не удалось использовать этот ключ доступа.",
+    "Passkeys saved for ": "Сохранённые ключи доступа для ",
+    "No passkey in your vault is saved for this site.": "В вашем хранилище нет ключа доступа для этого сайта.",
+    "This contact uses an old key. Ask them to update the app.": "Этот контакт использует старый ключ. Попросите его обновить приложение.",
+    "This vault takes only new keys. Nothing was sent. Ask them to update the app, then add them with their new contact code.": "Это хранилище принимает только новые ключи. Ничего не отправлено. Попросите обновить приложение и добавьте по новому коду контакта.",
+    "The server answered with a key that does not match this contact code. Nothing was sent. Ask them to read their contact code to you and try again; if it happens again, the server may be trying to read your vault.": "Сервер вернул ключ, который не совпадает с этим кодом контакта. Ничего не отправлено. Попросите собеседника продиктовать код контакта и попробуйте снова; если это повторится, сервер, возможно, пытается прочитать ваше хранилище.",
+    "Show QR code": "Показать QR-код",
+    "Hide QR code": "Скрыть QR-код",
+    "QR code of your contact code": "QR-код вашего кода контакта",
+    "Old key": "Старый ключ",
+    "Passkey support data: 2factorauth/passkeys": "Данные о поддержке ключей доступа: 2factorauth/passkeys",
+    "XXXX-XXXX-…": "XXXX-XXXX-…",
+    "New key offered": "Предложен новый ключ",
+    "Seal to their new keys": "Запечатать их новыми ключами",
+    "Sealing…": "Запечатывание…",
+    "Some trusted contacts offered a post-quantum key. It is checked against the key you named them with before your vault key is sealed to it.": "Некоторые доверенные контакты предложили постквантовый ключ. Перед тем как запечатать им ключ хранилища, он сверяется с ключом, по которому вы их добавили.",
+    "Re-protect with the new keys": "Перезащитить новыми ключами",
+    "Some members now have a post-quantum key. Re-protect this vault: a new vault key is made and sealed to those keys, so what is written from now on stays safe even from a future quantum computer. Items written before stay under the old key.": "У некоторых участников теперь есть постквантовый ключ. Перезащитите хранилище: будет создан новый ключ хранилища, запечатанный этими ключами, и всё записанное с этого момента останется защищённым даже от будущего квантового компьютера. Ранее записанные элементы остаются под старым ключом."
+  },
+  "patterns": [
+    [
+      "^Remove the passkey for (.+)\\? The item and its password stay\\. Make sure you can sign in to this site another way first \\(a password or another passkey\\)\\.$",
+      "Удалить ключ доступа для $1? Запись и её пароль останутся. Сначала убедитесь, что можете войти на этот сайт другим способом (паролем или другим ключом доступа)."
+    ],
+    [
+      "^Nothing was changed: the key of (.+) changed on the server since it was checked\\. Compare fingerprints again \\(Sharing → the vault's members\\) before continuing\\.$",
+      "Ничего не изменено: ключ $1 изменился на сервере после проверки. Прежде чем продолжить, сверьте отпечатки ещё раз (Общий доступ → участники хранилища)."
+    ],
+    [
+      "^Nothing was changed: (.+) still uses an old key, and this vault takes only new keys\\. Ask them to update the app and open it once\\.$",
+      "Ничего не изменено: $1 всё ещё использует старый ключ, а это хранилище принимает только новые ключи. Попросите обновить приложение и открыть его один раз."
+    ],
+    [
+      "^Nothing was changed: nobody has checked the key of (.+) yet\\. Compare fingerprints in the vault's member list first\\.$",
+      "Ничего не изменено: ключ $1 ещё никто не проверял. Сначала сверьте отпечатки в списке участников хранилища."
+    ],
+    [
+      "^Nobody has checked the key of (.+) yet\\. The new vault key would be encrypted to the key the server lists for them now\\. Continue without checking\\?$",
+      "Ключ $1 ещё никто не проверял. Новый ключ хранилища будет зашифрован для ключа, который сервер показывает сейчас. Продолжить без проверки?"
+    ],
+    [
+      "^✔ Checked by you on (.+)$",
+      "✔ Проверено вами $1"
+    ],
+    [
+      "^✔ Checked by a former member on (.+)$",
+      "✔ Проверено бывшим участником $1"
+    ],
+    [
+      "^✔ Checked by (.+) on (.+)$",
+      "✔ Проверено: $1, $2"
+    ],
+    [
+      "^The server now lists another key for (.+) than the one that was checked\\. If they did not reset their account, someone may be trying to read this vault\\. Its fingerprint is:$",
+      "Сервер теперь показывает для $1 другой ключ, не тот, что был проверен. Если этот человек не сбрасывал учётную запись, кто-то может пытаться прочитать это хранилище. Отпечаток ключа:"
+    ],
+    [
+      "^Nobody has checked (.+)'s key in this vault yet\\. Its fingerprint is:$",
+      "В этом хранилище ключ $1 ещё никто не проверял. Отпечаток ключа:"
+    ],
+    [
+      "^Ask (.+) to read the fingerprint on their own Sharing screen — in person, by phone or by video, not by a message sent through this server\\. Confirm only if every digit matches\\.$",
+      "Попросите $1 прочитать отпечаток на своём экране «Общий доступ» — лично, по телефону или по видео, но не сообщением через этот сервер. Подтверждайте, только если совпадают все цифры."
+    ],
+    [
+      "^(.+) was added, but the checked key could not be saved\\. Use \"Compare fingerprint\" in the member list to try again\\.$",
+      "$1 добавлен(а), но проверенный ключ не удалось сохранить. Повторите через «Сверить отпечаток» в списке участников."
+    ],
+    [
+      "^⚠ The key of (.+) changed since it was checked\\. Do not remove members or add secrets until the fingerprint was compared again\\.$",
+      "⚠ Ключ $1 изменился после проверки. Не удаляйте участников и не добавляйте секреты, пока отпечаток не будет сверен заново."
+    ],
+    [
+      "^(\\d+) items$",
+      "Записей: $1"
+    ],
+    [
+      "^Role in (.+)$",
+      "Роль в $t1"
+    ],
+    [
+      "^Role of (.+) in (.+)$",
+      "Роль $1 в $t2"
+    ],
+    [
+      "^Vault to give (.+)$",
+      "Хранилище для $1"
+    ],
+    [
+      "^Role for (.+)$",
+      "Роль для $1"
+    ],
+    [
+      "^Take (.+) away from “(.+)”\\? The vault gets a new key; the token can no longer open it\\.$",
+      "Убрать $t1 из «$2»? Хранилище получит новый ключ, и токен больше не сможет его открыть."
+    ],
+    [
+      "^Delete “(.+)”\\? Its token stops working at once, and the vaults it could open get new keys\\.$",
+      "Удалить «$1»? Его токен сразу перестанет работать, а хранилища, которые он мог открыть, получат новые ключи."
+    ],
+    [
+      "^The payment for (.+) did not go through, so the period it added was taken back\\. Make a new invoice and pay again\\. If the first payment confirms later after all, the period comes back by itself\\.$",
+      "Оплата за $t1 не прошла, поэтому добавленный период отменён. Создайте новый счёт и оплатите снова. Если первый платёж всё же подтвердится позже, период вернётся автоматически."
+    ],
+    [
+      "^Received (\\S+) (\\S+) — not enough\\. Send (\\S+) (\\S+) more to the same address \\(exactly this amount: its last digits tell us it is yours\\)\\.$",
+      "Получено $1 $2 — недостаточно. Отправьте ещё $3 $4 на тот же адрес (ровно эту сумму: по последним цифрам мы узнаём, что платёж ваш)."
+    ],
+    [
+      "^Received (\\S+) (\\S+) — (\\S+) (\\S+) short\\. Send the rest to the same address\\.$",
+      "Получено $1 $2 — не хватает $3 $4. Отправьте остаток на тот же адрес."
+    ],
+    [
+      "^Upgrade to (.+)$",
+      "Перейти на $t1"
+    ],
+    [
+      "^You are on (.+)\\. These features are on\\.$",
+      "У вас план $t1. Эти функции включены."
+    ],
+    [
+      "^Keep scans of your passport, insurance cards, contracts and certificates inside the items they belong to(?:, up to (\\d+) files)?\\. They are encrypted on your device before they are uploaded, like your passwords\\.$",
+      "Храните сканы паспорта, страховых полисов, договоров и свидетельств внутри соответствующих записей (максимум файлов: $1). Как и пароли, они шифруются на вашем устройстве перед загрузкой."
+    ],
+    [
+      "^Make aliases on a domain of your own \\(up to (\\d+)\\), so they stay yours even if you leave\\.$",
+      "Создавайте псевдонимы на собственном домене (максимум: $1), чтобы они оставались вашими, даже если вы уйдёте."
+    ],
+    [
+      "^Shared vaults for up to (\\d+) people\\.$",
+      "Общие хранилища (участников — не более $1)."
+    ],
+    [
+      "^The first (\\d+) days are free\\. Switching needs no card; nothing is charged unless you add one to keep (.+)\\.$",
+      "Первые $1 дн. бесплатно. Для перехода карта не нужна; оплата не взимается, пока вы не добавите карту, чтобы сохранить $t2."
+    ],
+    [
+      "^Switch to Premium — free for (\\d+) days$",
+      "Перейти на Premium — бесплатно $1 дн."
+    ],
+    [
+      "^Switched to Premium\\. Free until (.+)\\. Nothing is charged unless you add a card\\.$",
+      "Вы перешли на Premium. Бесплатно до $1. Оплата не взимается, пока вы не добавите карту."
+    ],
+    [
+      "^(.+): ¥([\\d,]+) a month, or ¥([\\d,]+) a year$",
+      "$t1: ¥$2 в месяц или ¥$3 в год"
+    ],
+    [
+      "^(.+): the TXT record is not visible yet\\. DNS changes can take up to an hour\\.$",
+      "$1: TXT-запись пока не видна. Изменения DNS могут вступать в силу до часа."
+    ],
+    [
+      "^Remove (.+)\\? Mail forwarded from it is no longer accepted\\.$",
+      "Удалить $1? Почта, пересланная с него, больше не будет приниматься."
+    ],
+    [
+      "^(.+) added\\. Add the TXT record and the forwarding rule shown below, then press Check now\\.$",
+      "$1 добавлен. Добавьте TXT-запись и правило пересылки, показанные ниже, затем нажмите «Проверить сейчас»."
+    ],
+    [
+      "^From (\\d+) people\\. Each person has their own vault; shared vaults for the team\\.$",
+      "Участников — от $1. У каждого своё хранилище; для команды — общие хранилища."
+    ],
+    [
+      "^Forwarded email aliases, files in items \\(up to (\\d+)\\), (\\d+) own domains\\.$",
+      "Пересылающие почтовые псевдонимы, файлы в записях (максимум: $1), собственные домены: $2."
+    ],
+    [
+      "^Paid in (.+)\\. Change or stop it there\\. Renews on (.+)\\.$",
+      "Оплата через $t1. Изменить или отменить подписку можно в $t1. Продление: $2."
+    ],
+    [
+      "^Free trial until (.+)\\. Nothing is charged unless you add a card\\.$",
+      "Бесплатный пробный период до $1. Оплата не взимается, пока вы не добавите карту."
+    ],
+    [
+      "^(\\d+) people from (.+)\\.$",
+      "Участников: $1, с $2."
+    ],
+    [
+      "^Files in items: up to (\\d+)$",
+      "Файлы в записях: до $1"
+    ],
+    [
+      "^Pay monthly from (.+)\\? Your plan stays as it is until then\\.$",
+      "Платить ежемесячно с $1? До этого ваш план не изменится."
+    ],
+    [
+      "^Pay yearly from (.+)\\? Your plan stays as it is until then\\.$",
+      "Платить ежегодно с $1? До этого ваш план не изменится."
+    ],
+    [
+      "^Paid monthly from (.+)\\.$",
+      "Ежемесячная оплата с $1."
+    ],
+    [
+      "^Paid yearly from (.+)\\.$",
+      "Ежегодная оплата с $1."
+    ],
+    [
+      "^Enter a number of people from (\\d+) to (\\d+)\\.$",
+      "Введите число участников от $1 до $2."
+    ],
+    [
+      "^Add (\\d+) people now\\? The difference for the rest of this month is charged to your card now\\.$",
+      "Добавить участников ($1) сейчас? Разница за оставшуюся часть месяца будет сразу списана с вашей карты."
+    ],
+    [
+      "^Add (\\d+) people now\\? The difference for the rest of this year is charged to your card now\\.$",
+      "Добавить участников ($1) сейчас? Разница за оставшуюся часть года будет сразу списана с вашей карты."
+    ],
+    [
+      "^Change to (\\d+) people on (.+)\\? It stays at (\\d+) until then\\.$",
+      "Изменить число участников на $1 с $2? До этого останется $3."
+    ],
+    [
+      "^(\\d+) people from now\\.$",
+      "Участников с этого момента: $1."
+    ],
+    [
+      "^(\\d+) people\\.$",
+      "Участников: $1."
+    ],
+    [
+      "^(.+): ¥([\\d,]+) a month for (\\d+) people$",
+      "$t1: ¥$2 в месяц (участников: $3)"
+    ],
+    [
+      "^(.+): ¥([\\d,]+) a year for (\\d+) people$",
+      "$t1: ¥$2 в год (участников: $3)"
+    ],
+    [
+      "^(.+): ¥([\\d,]+) a month$",
+      "$t1: ¥$2 в месяц"
+    ],
+    [
+      "^(.+): ¥([\\d,]+) a year$",
+      "$t1: ¥$2 в год"
+    ],
+    [
+      "^— ¥([\\d,]+) a month$",
+      "— ¥$1 в месяц"
+    ],
+    [
+      "^— ¥([\\d,]+) a year$",
+      "— ¥$1 в год"
+    ],
+    [
+      "^· (\\d+) people$",
+      "· участников: $1"
+    ],
+    [
+      "^Keep (.+) after the trial$",
+      "Сохранить $t1 после пробного периода"
+    ],
+    [
+      "^Switch to (.+) now\\? The difference for the rest of this year is charged to your card now; from (.+) it renews at ¥([\\d,]+) a year\\.$",
+      "Перейти на $t1 сейчас? Разница за оставшуюся часть года будет сразу списана с вашей карты; с $2 продление — ¥$3 в год."
+    ],
+    [
+      "^(.+): (.+) \\(personal vault\\)\\.$",
+      "$1: $l2 (личное хранилище)."
+    ],
+    [
+      "^(\\d+) added$",
+      "Добавлено: $1"
+    ],
+    [
+      "^(\\d+) replaced$",
+      "Заменено: $1"
+    ],
+    [
+      "^(\\d+) duplicates skipped$",
+      "Пропущено дубликатов: $1"
+    ],
+    [
+      "^(\\d+) duplicates merged$",
+      "Объединено дубликатов: $1"
+    ],
+    [
+      "^(\\d+) not imported$",
+      "Не импортировано: $1"
+    ],
+    [
+      "^(\\d+) things? left out of imported items$",
+      "Не перенесено из импортированных записей: $1"
+    ],
+    [
+      "^(\\d+) left out$",
+      "Не перенесено: $1"
+    ],
+    [
+      "^(.+) — why$",
+      "$l1 — почему"
+    ],
+    [
+      "^(\\d+) of (\\d+) files included in your plan are in use; (\\d+) extra at ¥([\\d,]+) each a month\\.$",
+      "Используется файлов из включённых в план: $1 из $2; сверх лимита: $3, по ¥$4 в месяц за каждый."
+    ],
+    [
+      "^(\\d+) of (\\d+) files included in your plan are in use\\.$",
+      "Используется файлов из включённых в план: $1 из $2."
+    ],
+    [
+      "^(.+) is renewed until (\\S+)\\.$",
+      "$1 продлён до $2."
+    ],
+    [
+      "^(\\d+)-day wait$",
+      "Ожидание: $1 дн."
+    ],
+    [
+      "^(.+) read me the same fingerprint$",
+      "$1 зачитал(а) мне тот же отпечаток"
+    ],
+    [
+      "^(.+): ¥([\\d,]+) a month — up to (\\d+) people per shared vault, (\\d+) own domains\\.$",
+      "$1: ¥$2 в месяц — участников в общем хранилище: до $3, собственных доменов: $4."
+    ],
+    [
+      "^(.+) is not available\\. Try another name\\.$",
+      "$1 недоступен. Попробуйте другое имя."
+    ],
+    [
+      "^(.+) is yours\\. Mail routing is being set up; it becomes active within a day\\.$",
+      "$1 теперь ваш. Настраивается маршрутизация почты; она заработает в течение суток."
+    ],
+    [
+      "^(.+) added\\. Set the two name servers shown below at your registrar, then press Check now\\.$",
+      "$1 добавлен. Укажите у регистратора два сервера имён, показанных ниже, затем нажмите «Проверить сейчас»."
+    ],
+    [
+      "^(.+) is active\\. You can create aliases on it\\.$",
+      "$1 активен. На нём можно создавать псевдонимы."
+    ],
+    [
+      "^(.+): the name servers are not pointing here yet\\. This can take up to a day after you change them\\.$",
+      "$1: серверы имён пока не указывают сюда. После изменения это может занять до суток."
+    ],
+    [
+      "^(\\d+) passwords$",
+      "Паролей: $1"
+    ],
+    [
+      "^(\\d+) leaked$",
+      "Утёкших: $1"
+    ],
+    [
+      "^(\\d+) reused$",
+      "Повторно используемых: $1"
+    ],
+    [
+      "^(\\d+) weak$",
+      "Слабых: $1"
+    ],
+    [
+      "^(\\d+) not checked for leaks \\(lookup failed\\)$",
+      "Не проверено на утечки: $1 (запрос не удался)"
+    ],
+    [
+      "^leaked \\(([\\d,]+) times\\)$",
+      "утечка (раз: $1)"
+    ],
+    [
+      "^reused \\((\\d+) items\\)$",
+      "повторно (записей: $1)"
+    ],
+    [
+      "^(.+) needs the (.+) plan \\(from ¥([\\d,]+) a month\\), or remove one first\\. See Account → Plan\\.$",
+      "Для $t1 нужен план $2 (от ¥$3 в месяц), или сначала удалите один. См. «Аккаунт» → «План»."
+    ],
+    [
+      "^Your plan does not allow more (.+)\\.$",
+      "Ваш план не позволяет добавить больше $t1."
+    ],
+    [
+      "^own domains$",
+      "собственных доменов"
+    ],
+    [
+      "^Ask (.+) to read the fingerprint on their own Sharing screen — in person, by phone or by video, not by a message sent through this server\\. Add them only if every digit matches\\.$",
+      "Попросите $1 зачитать отпечаток на его собственном экране «Общий доступ» — лично, по телефону или по видео, а не в сообщении через этот сервер. Добавляйте, только если совпадают все цифры."
+    ],
+    [
+      "^An agent with a token can call (\\S+) to list and create email aliases and read leak reports and vault counts\\. It can never read passwords, notes, titles or URLs: the server cannot decrypt them either\\.$",
+      "Агент с токеном может вызывать $1, чтобы просматривать и создавать почтовые псевдонимы, а также читать отчёты об утечках и количество записей в хранилищах. Он никогда не сможет прочитать пароли, заметки, названия или URL: сервер тоже не может их расшифровать."
+    ],
+    [
+      "^Ask for access to (.+)'s vault\\? They are told, and can reject it during the (\\d+)-day wait\\.$",
+      "Запросить доступ к хранилищу $1? Ему сообщат, и он сможет отклонить запрос во время ожидания (дн.: $2)."
+    ],
+    [
+      "^Buy (.+) for one year\\? ¥([\\d,]+) is charged now to the card stored for your plan\\.$",
+      "Купить $1 на один год? ¥$2 будет сразу списано с карты, привязанной к вашему плану."
+    ],
+    [
+      "^Delete “(.+)”\\? This cannot be undone\\.$",
+      "Удалить «$1»? Это действие нельзя отменить."
+    ],
+    [
+      "^Disable (.+)\\? Mail to it will be rejected\\.$",
+      "Отключить $1? Письма на него будут отклоняться."
+    ],
+    [
+      "^Email alias: (.+) \\(manage it under Aliases\\)$",
+      "Почтовый псевдоним: $1 (управление в разделе «Псевдонимы»)"
+    ],
+    [
+      "^Expired on (\\S+)\\. Mail to its aliases no longer arrives\\.$",
+      "Срок истёк $1. Письма на его псевдонимы больше не доставляются."
+    ],
+    [
+      "^Export every password IN CLEAR as (\\S+)\\? Anyone who gets the file can read them all\\.$",
+      "Экспортировать все пароли В ОТКРЫТОМ ВИДЕ как $1? Любой, кто получит файл, сможет прочитать их все."
+    ],
+    [
+      "^Exported (\\d+) items to (.+)\\.$",
+      "Экспортировано записей: $1 → $2."
+    ],
+    [
+      "^Give (.+) access now, without waiting\\?$",
+      "Предоставить $1 доступ сейчас, без ожидания?"
+    ],
+    [
+      "^Give each site its own address on (\\S+)\\. Mail is forwarded to you\\. If a site's alias starts getting authenticated mail from another company, the address was passed on\\.$",
+      "Дайте каждому сайту свой адрес на $1. Почта пересылается вам. Если на псевдоним сайта начнут приходить аутентифицированные письма от другой компании, значит, адрес был передан."
+    ],
+    [
+      "^Off for this account \\(this device keeps another account's copy: (.+)\\)\\.$",
+      "Выключено для этого аккаунта (на этом устройстве хранится копия другого аккаунта: $1)."
+    ],
+    [
+      "^On\\. Saved (.+); refreshed every time the vault syncs\\.$",
+      "Включено. Сохранено: $1; обновляется при каждой синхронизации хранилища."
+    ],
+    [
+      "^One year, charged to the card stored for your plan: (.+)\\. Renewed automatically each year\\.$",
+      "Один год, списывается с карты, привязанной к вашему плану: $1. Продлевается автоматически каждый год."
+    ],
+    [
+      "^One year, charged to the card stored for your plan: (.+)\\. We remind you 30 and 7 days before it expires; renew here\\.$",
+      "Один год, списывается с карты, привязанной к вашему плану: $1. Мы напомним за 30 и 7 дней до окончания срока; продлить можно здесь."
+    ],
+    [
+      "^Own alias domains: up to (\\d+)$",
+      "Собственные домены для псевдонимов: до $1"
+    ],
+    [
+      "^Paid\\. (.+) is being renewed; this page will show the new date\\.$",
+      "Оплачено. $1 продлевается; на этой странице появится новая дата."
+    ],
+    [
+      "^Paid\\. (.+) is being registered; it shows up below when done\\.$",
+      "Оплачено. $1 регистрируется; по завершении он появится ниже."
+    ],
+    [
+      "^Passkey added (.+)$",
+      "Ключ доступа добавлен $1"
+    ],
+    [
+      "^Security key added (.+)$",
+      "Ключ безопасности добавлен $1"
+    ],
+    [
+      "^People in one shared vault: up to (\\d+)$",
+      "Участников в одном общем хранилище: до $1"
+    ],
+    [
+      "^Registered through us until (\\S+) \\((\\d+) days\\)\\.$",
+      "Зарегистрирован через нас до $1 (осталось дн.: $2)."
+    ],
+    [
+      "^Remove (.+) as a trusted contact\\?$",
+      "Удалить $1 из доверенных контактов?"
+    ],
+    [
+      "^Remove (.+) from this vault\\? A new vault key is made and every item key is re-encrypted on this device, so .+ cannot open anything written from now on\\. They may still remember what they already saw: change those passwords if that matters\\.$",
+      "Удалить $1 из этого хранилища? На этом устройстве будет создан новый ключ хранилища и заново зашифрованы ключи всех записей, поэтому $1 не сможет открыть ничего, что будет записано с этого момента. Он может помнить то, что уже видел: смените эти пароли, если это важно."
+    ],
+    [
+      "^Remove “(.+)” from this item\\? It is deleted when you save\\.$",
+      "Убрать «$1» из этой записи? Он будет удалён при сохранении."
+    ],
+    [
+      "^Renew (.+) for one year\\? ¥([\\d,]+) is charged to the card stored for your plan\\.$",
+      "Продлить $1 на один год? ¥$2 будет списано с карты, привязанной к вашему плану."
+    ],
+    [
+      "^Renewal stopped\\. (.+) stays until (.+)\\.$",
+      "Продление остановлено. $1 действует до $2."
+    ],
+    [
+      "^Renews automatically on (.+)$",
+      "Автоматическое продление $1"
+    ],
+    [
+      "^Revoke “(.+)”\\? Agents using it stop working at once\\.$",
+      "Отозвать «$1»? Агенты, которые его используют, сразу перестанут работать."
+    ],
+    [
+      "^Role of (.+)$",
+      "Роль: $1"
+    ],
+    [
+      "^Saved\\. Mail only arrives once this address is verified as a destination in Email Routing\\. Forwarded mail can land in spam: add a filter for \"(.+)\" in that mailbox that never sends it to spam\\.$",
+      "Сохранено. Почта начнёт приходить только после того, как этот адрес будет подтверждён как получатель в Email Routing. Пересланные письма могут попадать в спам: добавьте в этом почтовом ящике фильтр для «$1», который никогда не отправляет их в спам."
+    ],
+    [
+      "^Server error \\((\\d+)\\)\\.$",
+      "Ошибка сервера ($1)."
+    ],
+    [
+      "^Shared vault (\\S+)$",
+      "Общее хранилище $1"
+    ],
+    [
+      "^Stop being (.+)'s trusted contact\\?$",
+      "Перестать быть доверенным контактом для $1?"
+    ],
+    [
+      "^Stop renewing (.+)\\? It stays until (.+); after that the vault goes back to the free plan\\. Nothing is deleted\\.$",
+      "Отменить продление $1? План будет действовать до $2, после чего хранилище вернётся на бесплатный план. Ничего не будет удалено."
+    ],
+    [
+      "^Subscribe to (.+)$",
+      "Оформить подписку: $1"
+    ],
+    [
+      "^Subscribed\\. Paid until (.+)\\.$",
+      "Подписка оформлена. Оплачено до $1."
+    ],
+    [
+      "^The last payment failed\\. (.+) stays until (.+)\\.$",
+      "Последний платёж не прошёл. $1 будет действовать до $2."
+    ],
+    [
+      "^This device keeps an offline copy for (.+)\\. Replace it with this account's\\?$",
+      "На этом устройстве хранится офлайн-копия для $1. Заменить её копией этой учётной записи?"
+    ],
+    [
+      "^Two-step code: (.+)$",
+      "Код двухэтапной проверки: $t1"
+    ],
+    [
+      "^Use at least (\\d+) characters for the export password\\.$",
+      "Пароль для экспорта слишком короткий. Минимум символов: $1."
+    ],
+    [
+      "^Use at least (\\d+) characters\\.$",
+      "Минимум символов: $1."
+    ],
+    [
+      "^You are the only owner of (\\d+) shared vaults? that other people use\\. Make one of them an owner \\(Sharing\\), or remove them, first\\.$",
+      "Вы единственный владелец общих хранилищ, которыми пользуются другие (количество: $1). Сначала сделайте владельцем одного из участников (Общий доступ) или удалите их."
+    ],
+    [
+      "^Your plan includes (\\d+) files\\. This file adds ¥([\\d,]+) a month while you keep it\\. Add it\\?$",
+      "Файлов в вашем плане: $1. Этот файл добавит ¥$2 в месяц, пока он хранится. Добавить?"
+    ],
+    [
+      "^Your purchased domains? (.+) (?:is|are) still running\\. Contact the operator to move (?:it|them) first\\.$",
+      "Купленные вами домены ещё работают: $1. Сначала свяжитесь с оператором, чтобы перенести их."
+    ],
+    [
+      "^created (.+)$",
+      "создано $1"
+    ],
+    [
+      "^last used (.+) from (.+)$",
+      "последнее использование: $1 с адреса $2"
+    ],
+    [
+      "^last used (.+)$",
+      "последнее использование: $1"
+    ],
+    [
+      "^left out — (.+): (.+)$",
+      "пропущено — $1: $t2"
+    ],
+    [
+      "^not imported — (.+): (.+)$",
+      "не импортировано — $1: $t2"
+    ],
+    [
+      "^requested access — opens in (\\d+) day\\(s\\) unless you reject$",
+      "запрошен доступ — откроется через $1 дн., если вы не отклоните"
+    ],
+    [
+      "^requested — opens in (\\d+) day\\(s\\) unless rejected$",
+      "запрошено — откроется через $1 дн., если не отклонят"
+    ],
+    [
+      "^the (.+) is not valid JSON$",
+      "$1 — недопустимый JSON"
+    ],
+    [
+      "^the attached file \"(.+)\" is not in the 1PUX data; download it from 1Password and attach it again$",
+      "вложенного файла «$1» нет в данных 1PUX; скачайте его из 1Password и прикрепите снова"
+    ],
+    [
+      "^the one-time code is not a time-based \\(TOTP\\) code that can be generated here \\((.+)\\); it is kept in the notes$",
+      "одноразовый код не является кодом на основе времени (TOTP), который можно создать здесь ($1); он сохранён в заметках"
+    ],
+    [
+      "^zip compression method (\\d+) is not supported$",
+      "метод сжатия zip $1 не поддерживается"
+    ],
+    [
+      "^Bitwarden item type \"(.+)\" is not supported yet$",
+      "тип записи Bitwarden «$1» пока не поддерживается"
+    ],
+    [
+      "^Bitwarden's CSV export has no (\\S+) fields; export as \"\\.json\" to bring (?:cards|identities) along$",
+      "в CSV-экспорте Bitwarden нет полей $1; экспортируйте в «.json», чтобы перенести карты и личные данные"
+    ],
+    [
+      "^(.+) items are not supported yet$",
+      "записи типа $1 пока не поддерживаются"
+    ],
+    [
+      "^(\\d+) messages?$",
+      "Писем: $1"
+    ],
+    [
+      "^For (.+)$",
+      "Для $1"
+    ],
+    [
+      "^(\\d+) day\\(s\\)$",
+      "Дней: $1"
+    ],
+    [
+      "^(\\d+) of (\\d+) items$",
+      "Записи: $1 из $2"
+    ],
+    [
+      "^(\\d+) could not be decrypted on this device$",
+      "Не удалось расшифровать на этом устройстве: $1"
+    ],
+    [
+      "^Type (.+) to confirm\\.?$",
+      "Для подтверждения введите $1"
+    ],
+    [
+      "^(Chrome|Edge|Firefox|Safari|Opera|Samsung Internet) on (\\S+)$",
+      "$1 на $2"
+    ],
+    [
+      "^added (.+)$",
+      "добавлено $1"
+    ],
+    [
+      "^Private key: (.+)$",
+      "Закрытый ключ: $t1"
+    ],
+    [
+      "^Public key: (.+)$",
+      "Открытый ключ: $t1"
+    ],
+    [
+      "^(.+) keys are not supported \\(Ed25519, RSA and ECDSA are\\)$",
+      "ключи $1 не поддерживаются (поддерживаются Ed25519, RSA и ECDSA)"
+    ],
+    [
+      "^Variables \\(\\.env\\): line (\\d+): (.+)$",
+      "Переменные (.env): строка $1: $t2"
+    ],
+    [
+      "^\"(.+)\" is not a variable name \\(letters, digits and _, not starting with a digit\\)$",
+      "«$1» — недопустимое имя переменной (буквы, цифры и _, не может начинаться с цифры)"
+    ],
+    [
+      "^Offline copy saved (.+)\\.$",
+      "Офлайн-копия сохранена $1."
+    ],
+    [
+      "^(\\d+) changes are kept on this device and sent when you sign in online\\.$",
+      "Изменений сохранено на этом устройстве: $1. Они будут отправлены, когда вы войдёте в сеть."
+    ],
+    [
+      "^(\\d+) changes made offline have not been sent yet\\.$",
+      "Неотправленных изменений, сделанных офлайн: $1."
+    ],
+    [
+      "^(.+) Delete the offline copy anyway\\? Those changes are lost\\.$",
+      "$t1 Всё равно удалить офлайн-копию? Эти изменения будут потеряны."
+    ],
+    [
+      "^(\\d+) changes made offline were sent\\.$",
+      "Отправлено изменений, сделанных офлайн: $1."
+    ],
+    [
+      "^(\\d+) items had been changed on another device: your version was saved as a second item next to it\\.$",
+      "Записей, изменённых на другом устройстве: $1. Ваша версия сохранена рядом как отдельная запись."
+    ],
+    [
+      "^(\\d+) items you deleted offline had been changed on another device and were kept\\.$",
+      "Записей, удалённых вами офлайн, но изменённых на другом устройстве: $1. Они сохранены."
+    ],
+    [
+      "^(\\d+) changes could not be saved \\(the vault is no longer open to you for editing\\)\\.$",
+      "Не удалось сохранить изменений: $1 (хранилище больше недоступно вам для редактирования)."
+    ],
+    [
+      "^(\\d+) changes could not be sent yet and stay on this device\\.$",
+      "Изменений, которые пока не удалось отправить: $1. Они остаются на этом устройстве."
+    ],
+    [
+      "^Moves to (.+) on (.+)\\.$",
+      "Переход на $t1: $2."
+    ],
+    [
+      "^Up to (\\d+) people, each with their own vault\\.$",
+      "Участников: до $1, у каждого своё хранилище."
+    ],
+    [
+      "^Switch to (.+) now\\? The difference for the rest of this month is charged to your card now; from (.+) it renews at ¥([\\d,]+) a month\\.$",
+      "Перейти на $t1 сейчас? Разница за оставшуюся часть месяца будет списана с карты сейчас; с $2 продление составит ¥$3 в месяц."
+    ],
+    [
+      "^Switch to (.+) on (.+)\\? Your plan stays as it is until then\\.$",
+      "Перейти на $t1 с $2? До этого ваш план остаётся прежним."
+    ],
+    [
+      "^Switch to (.+)$",
+      "Перейти на $t1"
+    ],
+    [
+      "^Switched to (.+)\\.$",
+      "Вы перешли на $t1."
+    ],
+    [
+      "^(.+) starts on (.+)\\.$",
+      "$t1 начнёт действовать $2."
+    ],
+    [
+      "^Keep (.+)$",
+      "Оставить $t1"
+    ],
+    [
+      "^(.+) continues\\.$",
+      "$t1 продолжает действовать."
+    ],
+    [
+      "^You are in the family plan of (.+)\\.$",
+      "Вы в семейном плане пользователя $1."
+    ],
+    [
+      "^It works once, until (.+), and is not shown again\\.$",
+      "Код действует один раз, до $1, и больше не будет показан."
+    ],
+    [
+      "^(\\d+) of (\\d+) people \\(you included\\)\\.$",
+      "Участников: $1 из $2 (включая вас)."
+    ],
+    [
+      "^Remove (.+) from the family\\? Their account goes back to the free plan\\. Nothing of theirs is deleted\\.$",
+      "Удалить $1 из семьи? Учётная запись вернётся на бесплатный план. Ничего из данных этого человека не будет удалено."
+    ],
+    [
+      "^(.+) was removed from the family\\.$",
+      "$1 удалён(а) из семьи."
+    ],
+    [
+      "^A code not used yet, valid until (.+)$",
+      "Ещё не использованный код, действует до $1"
+    ],
+    [
+      "^joined (.+)$",
+      "вступление: $1"
+    ],
+    [
+      "^Restore the version from (.+)\\? The current one is kept in the history\\.$",
+      "Восстановить версию от $1? Текущая версия сохранится в истории."
+    ],
+    [
+      "^Move “(.+)” to the trash\\? You can restore it for 30 days\\.$",
+      "Переместить «$1» в корзину? Восстановить можно в течение 30 дней."
+    ],
+    [
+      "^Delete (\\d+) item\\(s\\) in the trash for good\\? This cannot be undone\\.$",
+      "Окончательно удалить записи из корзины ($1)? Это действие нельзя отменить."
+    ],
+    [
+      "^Delete “(.+)” for good\\? This cannot be undone\\.$",
+      "Окончательно удалить «$1»? Это действие нельзя отменить."
+    ],
+    [
+      "^deleted (.+)$",
+      "удалено $1"
+    ],
+    [
+      "^removed for good on (.+)$",
+      "будет удалено окончательно $1"
+    ],
+    [
+      "^Password history \\((\\d+)\\)$",
+      "История паролей ($1)"
+    ],
+    [
+      "^Aliases on (.+) that we forward for you, with the leak check on every message, and your own domains come with Premium\\. See Account → Plan\\.$",
+      "Почтовые псевдонимы на $1, которые мы пересылаем вам с проверкой каждого письма на утечки, и собственные домены доступны в Premium. См. «Учётная запись» → «План»."
+    ],
+    [
+      "^Hide (.+)\\? Your mail service still delivers it; filter it there to stop it\\.$",
+      "Скрыть $1? Почтовый сервис по-прежнему будет доставлять эти письма; чтобы остановить их, настройте фильтр там."
+    ],
+    [
+      "^(\\d+) of (\\d+) files in use\\.$",
+      "Используется файлов: $1 из $2."
+    ],
+    [
+      "^This plan keeps up to (\\d+) files\\. Remove one first\\.$",
+      "В этом плане можно хранить файлов: до $1. Сначала удалите один."
+    ],
+    [
+      "^Aliases on (\\S+) that we forward for you, with the leak check on every message, and your own domains come with Premium\\. ?$",
+      "Почтовые псевдонимы на $1, которые мы пересылаем вам с проверкой каждого письма на утечки, и собственные домены доступны в Premium."
+    ],
+    [
+      "^Aliases on (\\S+)$",
+      "Почтовые псевдонимы на $1"
+    ],
+    [
+      "^Mail to your aliases on (\\S+) is forwarded to this address\\.$",
+      "Почта на ваши псевдонимы на $1 пересылается на этот адрес."
+    ],
+    [
+      "^Free trial until (.+)\\.$",
+      "Бесплатный пробный период до $1."
+    ],
+    [
+      "^Subscribed to (.+)\\.$",
+      "Вы подписались на $t1."
+    ],
+    [
+      "^(.+): (\\S+) a month$",
+      "$t1: $2 в месяц"
+    ],
+    [
+      "^(.+): (\\S+) a year$",
+      "$t1: $2 в год"
+    ],
+    [
+      "^Paid through (.+)\\. It renews automatically until you stop it there\\.$",
+      "Оплата через $t1. Подписка продлевается автоматически, пока вы не отмените её в $t1."
+    ],
+    [
+      "^(.+) needs the (.+) plan, or remove one first\\. See Account → Plan\\.$",
+      "Для $t1 нужен план $2, или сначала удалите один элемент. См. «Учётная запись» → «План»."
+    ],
+    [
+      "^Received ([0-9.]+) (BTC|XMR) — ([0-9.]+) (?:BTC|XMR) short\\. Send the rest to the same address\\.$",
+      "Получено $1 $2 — не хватает $3 $2. Отправьте остаток на тот же адрес."
+    ],
+    [
+      "^Waiting for the payment\\. Send by (.+)\\.$",
+      "Ожидаем оплату. Отправьте до $1."
+    ],
+    [
+      "^Rate: (.+) per (BTC|XMR|ZEC|ETH|WLD)\\.$",
+      "Курс: $1 за 1 $2."
+    ],
+    [
+      "^(.+), (1 month|1 year): (¥[\\d,]+)$",
+      "$1, $t2: $3"
+    ],
+    [
+      "^(.+), (1 month|1 year) \\((¥[\\d,]+)\\)$",
+      "$1, $t2 ($3)"
+    ],
+    [
+      "^Paid: (.+), (1 month|1 year) \\((¥[\\d,]+)\\)\\. (Your plan is being extended…|Your plan has been extended\\.)$",
+      "Оплачено: $1, $t2 ($3). $t4"
+    ],
+    [
+      "^Paid ahead until (.+)\\. Pay again before then, or add a card, to keep (.+)\\.$",
+      "Оплачено заранее до $1. Чтобы сохранить $2, оплатите снова до этой даты или добавьте карту."
+    ],
+    [
+      "^The payment for (.+), (1 month|1 year) \\((¥[\\d,]+)\\) did not go through, so the period it added was taken back\\. Make a new invoice and pay again\\. If the first payment confirms later after all, the period comes back by itself\\.$",
+      "Платёж за $1, $t2 ($3) не прошёл, поэтому добавленный период отменён. Создайте новый счёт и оплатите снова. Если первый платёж всё же подтвердится позже, период вернётся автоматически."
+    ],
+    [
+      "^Waiting for the payment\\. Pay by (.+)\\.$",
+      "Ожидаем оплату. Оплатите до $1."
+    ],
+    [
+      "^Received (\\S+) (\\S+), less than (\\S+) (\\S+)\\. We will contact you about it\\.$",
+      "Получено $1 $2 — меньше, чем $3 $4. Мы свяжемся с вами."
+    ],
+    [
+      "^Security keys: (\\d+)$",
+      "Ключи безопасности: $1"
+    ],
+    [
+      "^Backup codes left: (\\d+)$",
+      "Осталось резервных кодов: $1"
+    ],
+    [
+      "^On since (.+)$",
+      "Включено с $1"
+    ],
+    [
+      "^expires (.+)$",
+      "истекает $1"
+    ],
+    [
+      "^Received (\\S+) (\\S+) — not enough\\. Send (\\S+) (\\S+) more to the same address \\(exactly this amount: its last digits tell us it is yours\\)\\.$",
+      "Получено $1 $2 — недостаточно. Отправьте ещё $3 $4 на тот же адрес (ровно эту сумму: по последним цифрам мы поймём, что платёж ваш)."
+    ],
+    [
+      "^Recovery without two-step sign-in opens at (.+)\\. A mail with a link to cancel it went to the account's address\\. Come back then with the same recovery code\\.$",
+      "Восстановление без двухэтапного входа станет доступно $1. Письмо со ссылкой для отмены отправлено на адрес учётной записи. Вернитесь в это время с тем же кодом восстановления."
+    ],
+    [
+      "^Code accepted\\. Premium until (.+)\\. Nothing is charged\\.$",
+      "Код принят. Премиум до $1. Оплата не взимается."
+    ],
+    [
+      "^the passkey\\'s key is (.+), not ES256 \\(ECDSA P-256\\); sign in with the password, then add a new passkey$",
+      "Ключ ключа доступа — $1, а не ES256 (ECDSA P-256); войдите с паролем, затем добавьте новый ключ доступа"
+    ],
+    [
+      "^the one-time code uses an unknown algorithm \\((.*)\\) and was ignored$",
+      "Одноразовый код использует неизвестный алгоритм ($1) и пропущен"
+    ],
+    [
+      "^the one-time code cannot be generated here \\((.+)\\)$",
+      "Этот одноразовый код здесь не сгенерировать ($1)"
+    ],
+    [
+      "^this Credential Exchange file is version (.+)\\.(.+); only (.+)\\.x can be read$",
+      "Этот файл Credential Exchange версии $1.$2; читаются только $3.x"
+    ],
+    [
+      "^the passkey\\'s large blob is larger than (\\d+) bytes and was left out$",
+      "large blob ключа доступа больше $1 байт и не перенесён"
+    ],
+    [
+      "^this item\\'s \"(.+)\" part is not imported \\(not supported from Credential Exchange files yet\\)$",
+      "Часть «$1» этого элемента не импортирована (из файлов Credential Exchange пока не поддерживается)"
+    ],
+    [
+      "^(\\d+) items? can use a passkey instead of the password\\.$",
+      "Элементов, где вместо пароля можно использовать ключ доступа: $1."
+    ],
+    [
+      "^Sealed to the new key of (.+)\\.$",
+      "Запечатано новым ключом: $1."
+    ],
+    [
+      "^The new key of (.+) could not be verified, so nothing was sealed to it\\. Ask them for a new contact code\\.$",
+      "Новый ключ $1 не удалось проверить, поэтому ничего не запечатано. Попросите новый код контакта."
+    ],
+    [
+      "^(.+) was named before keys could be checked\\. Ask them for a new contact code, remove them and add them again\\.$",
+      "$1 добавлен(а) до того, как ключи стало можно проверять. Попросите новый код контакта, удалите и добавьте снова."
+    ]
+  ]
+}

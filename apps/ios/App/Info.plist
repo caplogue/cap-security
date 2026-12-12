@@ -4,6 +4,13 @@
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>ja</string>
+		<string>ru</string>
+		<string>fa</string>
+	</array>
 	<key>CFBundleDisplayName</key>
 	<string>CAP SECURITY</string>
 	<key>CFBundleExecutable</key>
@@ -24,11 +31,8 @@
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
-	<key>NSAppTransportSecurity</key>
-	<dict>
-		<key>NSAllowsLocalNetworking</key>
-		<true/>
-	</dict>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Face ID opens your CAP SECURITY vault and its device key on this iPhone.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

@@ -24,12 +24,24 @@ export function randomBytes(n: number): Bytes {
   return b;
 }
 
+/**
+ * `s` without the run of `ch` at its end, in one pass from the end: the linear form of
+ * s.replace(/ch+$/, "") (that regex rescans the run from every start, quadratic on a long
+ * run that is not at the end; ASVS V1.3.12, scripts/lint-regex.mjs no-super-linear-move).
+ */
+export function trimTrailing(s: string, ch: string): string {
+  if (ch.length !== 1) throw new Error("trimTrailing: one character");
+  let i = s.length;
+  while (i > 0 && s[i - 1] === ch) i--;
+  return i === s.length ? s : s.slice(0, i);
+}
+
 export function toB64url(b: Uint8Array): string {
   let s = "";
   for (let i = 0; i < b.length; i += 0x8000) {
     s += String.fromCharCode(...b.subarray(i, i + 0x8000));
   }
-  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return trimTrailing(btoa(s).replace(/\+/g, "-").replace(/\//g, "_"), "=");
 }
 
 export function fromB64url(s: string): Bytes {

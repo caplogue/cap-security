@@ -12,6 +12,7 @@
 // sender moves into the display name and Reply-To, so replies still go to them.
 // Only the header block is touched; the body bytes are not decoded.
 import type { Env, RelayConfig } from "./config.ts";
+import { out } from "./outbound.ts";
 
 /** Email Sending's limit for one message. */
 export const RELAY_MAX_BYTES = 25 * 1024 * 1024;
@@ -172,7 +173,7 @@ export function rewriteForRelay(raw: Uint8Array, h: RelayHeaders): Uint8Array | 
 /** Re-sends a rewritten message. Throws when Email Sending refuses it. */
 export async function sendRaw(env: Env, relay: RelayConfig, to: string, raw: Uint8Array): Promise<void> {
   if (relay.apiBase) {
-    const r = await fetch(`${relay.apiBase}/raw`, {
+    const r = await out("relay")(`${relay.apiBase}/raw`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ from: relay.from, to, raw: latin1(raw) }),
@@ -196,7 +197,7 @@ export interface PlainMail {
 /** Sends a short notice from the relay sender (the destination check). */
 export async function sendPlain(env: Env, relay: RelayConfig, appName: string, m: PlainMail): Promise<void> {
   if (relay.apiBase) {
-    const r = await fetch(`${relay.apiBase}/plain`, {
+    const r = await out("relay")(`${relay.apiBase}/plain`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ ...m, from: m.from || relay.from }),

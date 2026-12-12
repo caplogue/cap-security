@@ -3,6 +3,11 @@ import { execFileSync } from "node:child_process";
 import { describe, expect, inject, it } from "vitest";
 import { ApiError, CapClient } from "@cap/core";
 import { spreadIps } from "./ip.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+// the CSP report address of this build (empty in an edition that reports nowhere)
+const CSP_REPORT = /const CSP_REPORT = "([^"]*)"/.exec(readFileSync(join(__dirname, "../src/index.ts"), "utf8"))![1]!;
+const expectReport = (csp: string | null) => (CSP_REPORT ? expect(csp).toContain(`report-uri ${CSP_REPORT}`) : expect(csp).not.toContain("report-uri"));
 
 spreadIps();
 
@@ -100,6 +105,7 @@ describe("relay", () => {
     expect(page.status).toBe(200);
     expect(page.headers.get("content-security-policy")).toContain("form-action 'self'");
     expect(page.headers.get("content-security-policy")).not.toContain("script-src");
+    expectReport(page.headers.get("content-security-policy"));
     expect(await page.text()).toContain('method="post"');
     expect((await c.aliasSettings()).destination_verified).toBe(false);
 

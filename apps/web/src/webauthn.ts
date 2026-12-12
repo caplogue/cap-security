@@ -2,8 +2,10 @@
 // API → JSON for the server. The PRF output is returned separately and is
 // NEVER put into what goes to the server (clientExtensionResults is sent empty).
 import { type Bytes, type PasskeyChallenge, fromB64url, toB64url } from "@cap/core";
+import { appKey, askKey } from "./appkey.ts";
 
-export const passkeysAvailable = () => typeof PublicKeyCredential !== "undefined" && !!navigator.credentials;
+/** In the Android app a security key works through the app (#1659), whatever the WebView offers. */
+export const passkeysAvailable = () => !!appKey() || (typeof PublicKeyCredential !== "undefined" && !!navigator.credentials);
 
 const buf = (s: string) => fromB64url(s) as Bytes;
 const b64 = (b: ArrayBuffer | ArrayBufferView | null | undefined) =>
@@ -57,6 +59,25 @@ function getOptions(ch: PasskeyChallenge, only?: string): CredentialRequestOptio
   };
 }
 
+/** The PRF output the Android app sent beside the credential (base64url), or null. */
+function appPrf(v: unknown): Bytes | null {
+  if (typeof v !== "string" || !v) return null;
+  const u = buf(v);
+  return u.length >= 32 ? u : null;
+}
+
+/** #1659: the Android app asks the YubiKey (CTAP2) for an assertion with the PRF salts, as the browser would. */
+async function appGet(o: Json, ids: string[], salts: Record<string, string>): Promise<{ credential: Json; prf: Bytes | null }> {
+  const only: Record<string, string> = {};
+  for (const id of ids) if (salts[id]) only[id] = salts[id]!;
+  const a = await askKey({
+    op: "get",
+    options: { challenge: o.challenge, rpId: o.rpId, timeout: o.timeout, userVerification: o.userVerification ?? "required", allowCredentials: ids.map((id) => ({ id })) },
+    salts: only,
+  });
+  return { credential: a.credential as Json, prf: appPrf(a.prf) };
+}
+
 export interface CreatedPasskey {
   credential: Json;
   /** null when the authenticator does not support PRF: it cannot unlock the vault. */
@@ -67,6 +88,18 @@ export interface CreatedPasskey {
 /** navigator.credentials.create with PRF. Falls back to one get() if create gave no PRF output. */
 export async function createPasskey(ch: PasskeyChallenge): Promise<CreatedPasskey> {
   const o = ch.options as Json;
+  if (appKey()) {
+    // #1659: in the Android app the key is registered through the app; PRF is evaluated with one get() after it
+    const made = await askKey({ op: "create", options: o });
+    const credential = made.credential as Json;
+    const id = String(credential.id);
+    let prf: Bytes | null = null;
+    if (made.enabled === true) {
+      const again = await appGet({ challenge: toB64url(crypto.getRandomValues(new Uint8Array(32))), rpId: o.rp.id, userVerification: "required" }, [id], { [id]: ch.prf_salts[""]! });
+      prf = again.prf;
+    }
+    return { credential, prf, id };
+  }
   const salt = buf(ch.prf_salts[""]!);
   const cred = (await navigator.credentials.create({
     publicKey: {
@@ -78,8 +111,10 @@ export async function createPasskey(ch: PasskeyChallenge): Promise<CreatedPasske
       attestation: "none",
       excludeCredentials: (o.excludeCredentials ?? []).map((c: Json) => ({ type: "public-key", id: buf(c.id) })),
       authenticatorSelection: o.authenticatorSelection,
+      // #1655: "security-key" when a YubiKey is being added (the browser offers USB/NFC first)
+      ...(Array.isArray(o.hints) && o.hints.length ? { hints: o.hints } : {}),
       extensions: { prf: { eval: { first: salt } } } as AuthenticationExtensionsClientInputs,
-    },
+    } as PublicKeyCredentialCreationOptions,
   })) as PublicKeyCredential | null;
   if (!cred) throw new Error("No passkey was created.");
   const ext = cred.getClientExtensionResults() as Json;
@@ -103,6 +138,7 @@ export async function createPasskey(ch: PasskeyChallenge): Promise<CreatedPasske
 
 /** navigator.credentials.get with PRF evaluated for every allowed credential. */
 export async function getPasskey(ch: PasskeyChallenge): Promise<{ credential: Json; prf: Bytes | null }> {
+  if (appKey()) return appGet(ch.options as Json, Object.keys(ch.prf_salts), ch.prf_salts);
   const cred = (await navigator.credentials.get(getOptions(ch))) as PublicKeyCredential | null;
   if (!cred) throw new Error("No passkey was used.");
   return { credential: toJSON(cred), prf: prfFirst(cred) };

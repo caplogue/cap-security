@@ -1,0 +1,1932 @@
+{
+  "name": "فارسی",
+  "dir": "rtl",
+  "listSep": "، ",
+  "strings": {
+    "Before you delete it, make sure you can sign in to this site another way (a password or another passkey).": "پیش از حذف، مطمئن شوید که می‌توانید به روش دیگری (گذرواژه یا کلید عبور دیگر) وارد این سایت شوید.",
+    "Remove passkey only": "فقط کلید عبور را حذف کن",
+    "Site stopped accepting it": "سایت دیگر آن را نمی‌پذیرد از",
+    "This site says it no longer accepts this passkey. It was not deleted: once you are sure you can sign in another way, remove it with “Remove passkey only”.": "این سایت اعلام کرده که دیگر این کلید عبور را نمی‌پذیرد. حذف نشده است: وقتی مطمئن شدید که می‌توانید از راه دیگری وارد شوید، آن را با «فقط کلید عبور را حذف کن» حذف کنید.",
+    "Removing…": "در حال حذف…",
+    "Passkey": "کلید عبور",
+    "User": "کاربر",
+    "Created": "ساخته‌شده",
+    "Last used": "آخرین استفاده",
+    "Not recorded yet": "هنوز ثبت نشده",
+    "Made by the CAP SECURITY browser extension. Its private key stays encrypted in this item and is never shown.": "این کلید عبور را افزونهٔ مرورگر CAP SECURITY ساخته است. کلید خصوصی آن رمزگذاری‌شده در همین مورد می‌ماند و هرگز نمایش داده نمی‌شود.",
+    "Has passkey": "دارای کلید عبور",
+    "(you)": "(شما)",
+    "(untitled)": "(بدون عنوان)",
+    "Renewed automatically.": "به‌طور خودکار تمدید می‌شود.",
+    "— read only": "— فقط خواندنی",
+    "— why": "— چرا",
+    ". Its key fingerprint is:": " است. اثر انگشت کلید آن:",
+    "This code belongs to": "این کد متعلق به",
+    "A passkey can unlock this vault instead of the master password. Only passkeys whose authenticator supports the PRF extension can be added. Your master password and recovery code keep working.": "کلید عبور می‌تواند به‌جای گذرواژهٔ اصلی این گاوصندوق را باز کند. فقط کلیدهای عبوری را می‌توان افزود که احرازگرشان از افزونهٔ PRF پشتیبانی کند. گذرواژهٔ اصلی و کد بازیابی شما همچنان کار می‌کنند.",
+    "A shared vault has its own key, encrypted on your device to each member's key. The server stores only those encrypted copies and cannot open the vault.": "گاوصندوق مشترک کلید مخصوص خود را دارد که روی دستگاه شما با کلید هر عضو رمزگذاری می‌شود. سرور فقط همین نسخه‌های رمزگذاری‌شده را نگه می‌دارد و نمی‌تواند گاوصندوق را باز کند.",
+    "A shared vault needs at least one owner.": "گاوصندوق مشترک دست‌کم به یک مالک نیاز دارد.",
+    "A trusted contact (another account on this server) can ask for your vault. If you do not reject the request within the waiting period, they get it. Your vault key is encrypted to their key on this device: the server cannot open it.": "مخاطب مورد اعتماد (حساب دیگری روی همین سرور) می‌تواند گاوصندوق شما را درخواست کند. اگر درخواست را در مدت انتظار رد نکنید، آن را دریافت می‌کند. کلید گاوصندوق شما روی همین دستگاه با کلید او رمزگذاری می‌شود: سرور نمی‌تواند آن را باز کند.",
+    "AI agent access (remote MCP)": "دسترسی عامل‌های هوش مصنوعی (MCP راه دور)",
+    "API credential": "اعتبارنامهٔ API",
+    "Active": "فعال",
+    "Add a domain you own": "افزودن دامنه‌ای که مالک آن هستید",
+    "Add a member": "افزودن عضو",
+    "Add a passkey": "افزودن کلید عبور",
+    "Add domain": "افزودن دامنه",
+    "Add file": "افزودن فایل",
+    "Add member": "افزودن عضو",
+    "Add trusted contact": "افزودن مخاطب مورد اعتماد",
+    "Adding…": "در حال افزودن…",
+    "Address line 1": "نشانی، خط 1",
+    "Address line 2": "نشانی، خط 2",
+    "Address": "نشانی",
+    "Alias domain": "دامنهٔ نام مستعار",
+    "Aliases": "نام‌های مستعار",
+    "An account with this email already exists.": "حسابی با این ایمیل از قبل وجود دارد.",
+    "Another own domain": "دامنهٔ شخصی دیگر",
+    "Approve now": "اکنون تأیید شود",
+    "Attaching files": "پیوست کردن فایل‌ها",
+    "Attachments": "پیوست‌ها",
+    "Back to sign in": "بازگشت به ورود",
+    "Back": "بازگشت",
+    "Brand": "برند",
+    "Buy a new domain": "خرید دامنهٔ جدید",
+    "Buying…": "در حال خرید…",
+    "CAP SECURITY export": "خروجی CAP SECURITY",
+    "CSV (Bitwarden columns) — in clear": "CSV (ستون‌های Bitwarden) — بدون رمزگذاری",
+    "Cancel": "لغو",
+    "Card number": "شمارهٔ کارت",
+    "Card number: the digits do not add up. Check it and try again.": "شمارهٔ کارت: ارقام با هم جور درنمی‌آیند. آن را بررسی کنید و دوباره امتحان کنید.",
+    "Change card and resume": "تغییر کارت و ازسرگیری",
+    "Check again": "بررسی دوباره",
+    "Check code": "بررسی کد",
+    "Check now": "اکنون بررسی شود",
+    "Check": "بررسی",
+    "Checking…": "در حال بررسی…",
+    "Choose a file to import first.": "ابتدا فایلی را برای وارد کردن انتخاب کنید.",
+    "Choose an item to link this alias to.": "موردی را برای پیوند دادن این نام مستعار انتخاب کنید.",
+    "Choose an item…": "انتخاب مورد…",
+    "City": "شهر",
+    "Command line": "خط فرمان",
+    "Company": "شرکت",
+    "Contact code": "کد مخاطب",
+    "Continue": "ادامه",
+    "Copied": "کپی شد",
+    "Copy code": "کپی کد",
+    "Copy failed": "کپی نشد",
+    "Copy password": "کپی گذرواژه",
+    "Copy this token now. It is not shown again: the server keeps only a hash of it.": "این توکن را همین حالا کپی کنید. دوباره نمایش داده نمی‌شود: سرور فقط هش آن را نگه می‌دارد.",
+    "Copy": "کپی",
+    "Country": "کشور",
+    "Create a shared vault": "ایجاد گاوصندوق مشترک",
+    "Create account": "ایجاد حساب",
+    "Create alias for item": "ایجاد نام مستعار برای مورد",
+    "Create an account": "ایجاد حساب",
+    "Create token": "ایجاد توکن",
+    "Create your vault": "گاوصندوق خود را بسازید",
+    "Creating accounts is turned off on this server.": "ایجاد حساب در این سرور غیرفعال است.",
+    "Creating…": "در حال ایجاد…",
+    "Decrypting…": "در حال رمزگشایی…",
+    "Delete account": "حذف حساب",
+    "Delete my account": "حذف حساب من",
+    "Delete the offline copy from this device? The vault on the server is not touched.": "نسخهٔ آفلاین از این دستگاه حذف شود؟ گاوصندوق روی سرور دست نمی‌خورد.",
+    "Delete the offline copy from this device?": "نسخهٔ آفلاین از این دستگاه حذف شود؟",
+    "Delete the offline copy": "حذف نسخهٔ آفلاین",
+    "Delete this account and everything in it? This cannot be undone.": "این حساب و همهٔ محتوای آن حذف شود؟ این کار برگشت‌پذیر نیست.",
+    "Delete": "حذف",
+    "Deleting…": "در حال حذف…",
+    "Disable": "غیرفعال کردن",
+    "Disabled": "غیرفعال",
+    "Download": "دانلود",
+    "Edit item": "ویرایش مورد",
+    "Email aliases": "نام‌های مستعار ایمیل",
+    "Email": "ایمیل",
+    "Emergency access": "دسترسی اضطراری",
+    "Enable": "فعال کردن",
+    "Encrypted (recommended)": "رمزگذاری‌شده (توصیه می‌شود)",
+    "Encrypting…": "در حال رمزگذاری…",
+    "Enter a domain you own, like example.com.": "دامنه‌ای را که مالک آن هستید وارد کنید، مثلاً example.com.",
+    "Send the link again": "ارسال دوبارهٔ پیوند",
+    "Confirmed. Alias mail is delivered to this address.": "تأیید شد. ایمیل‌های نام‌های مستعار به این نشانی تحویل داده می‌شوند.",
+    "Wait a minute before sending another link.": "پیش از ارسال پیوند دیگر یک دقیقه صبر کنید.",
+    "Saved, but the confirmation link could not be sent. Try again in a minute.": "ذخیره شد، اما پیوند تأیید ارسال نشد. یک دقیقه دیگر دوباره امتحان کنید.",
+    "Saved.": "ذخیره شد.",
+    "We sent a confirmation link to this address. Open it and press the button; until then, mail to your aliases is not delivered.": "پیوند تأیید را به این نشانی فرستادیم. آن را باز کنید و دکمه را بزنید؛ تا آن زمان ایمیل‌های نام‌های مستعار شما تحویل داده نمی‌شوند.",
+    "Not confirmed yet. Send the link and open it; until then, mail to your aliases is not delivered.": "هنوز تأیید نشده است. پیوند را بفرستید و باز کنید؛ تا آن زمان ایمیل‌های نام‌های مستعار شما تحویل داده نمی‌شوند.",
+    "Enter a valid address that is not on the alias domain.": "نشانی معتبری وارد کنید که روی دامنهٔ نام مستعار نباشد.",
+    "Enter the domain you want, like my-name.com.": "دامنهٔ دلخواه خود را وارد کنید، مثلاً my-name.com.",
+    "Enter your email first.": "ابتدا ایمیل خود را وارد کنید.",
+    "Expected": "مطابق انتظار",
+    "Expired": "منقضی‌شده",
+    "Expiry (MM/YY)": "تاریخ انقضا (MM/YY)",
+    "Export and import": "خروجی گرفتن و وارد کردن",
+    "Export password (to open the file later)": "گذرواژهٔ خروجی (برای باز کردن فایل در آینده)",
+    "Export password of the file": "گذرواژهٔ خروجی فایل",
+    "Export writes every item of every vault to a file on this device. Nothing is sent to the server. Import adds the items of a file from another password manager or a CAP SECURITY export to your personal vault.": "خروجی گرفتن همهٔ موردهای همهٔ گاوصندوق‌ها را در فایلی روی این دستگاه می‌نویسد. چیزی به سرور فرستاده نمی‌شود. وارد کردن، موردهای فایلی از مدیر گذرواژهٔ دیگر یا خروجی CAP SECURITY را به گاوصندوق شخصی شما می‌افزاید.",
+    "Export": "خروجی گرفتن",
+    "Exporting…": "در حال خروجی گرفتن…",
+    "File": "فایل",
+    "Files are encrypted on this device before upload.": "فایل‌ها پیش از بارگذاری روی این دستگاه رمزگذاری می‌شوند.",
+    "Forgot your master password?": "گذرواژهٔ اصلی را فراموش کرده‌اید؟",
+    "Format": "قالب",
+    "Forward to": "ارسال به",
+    "From QR image": "از تصویر QR",
+    "Full name": "نام کامل",
+    "Generate": "تولید",
+    "Give the item a title.": "برای مورد عنوانی بگذارید.",
+    "Give the token a name.": "برای توکن نامی بگذارید.",
+    "Give this to someone who wants to name you as their trusted contact.": "این را به کسی بدهید که می‌خواهد شما را مخاطب مورد اعتماد خود کند.",
+    "Hide": "پنهان کردن",
+    "I already have an account": "از قبل حساب دارم",
+    "Import": "وارد کردن",
+    "Importing…": "در حال وارد کردن…",
+    "Invite code": "کد دعوت",
+    "Item": "مورد",
+    "Items": "موردها",
+    "JSON file": "فایل JSON",
+    "JSON — in clear": "JSON — بدون رمزگذاری",
+    "Keep an offline copy on this device": "نگه داشتن نسخهٔ آفلاین روی این دستگاه",
+    "Keep both": "نگه داشتن هر دو",
+    "Leak": "نشت",
+    "Leaked passwords are looked up at Have I Been Pwned by the first 5 characters of their SHA-1 hash only.": "گذرواژه‌های نشت‌کرده فقط با 5 نویسهٔ نخست هش SHA-1 آن‌ها در Have I Been Pwned جست‌وجو می‌شوند.",
+    "Leave": "ترک کردن",
+    "Licence number": "شمارهٔ گواهینامه",
+    "Link to item": "پیوند به مورد",
+    "Linked item not found": "مورد پیوندشده پیدا نشد",
+    "Loading…": "در حال بارگیری…",
+    "Lock": "قفل کردن",
+    "Locked after 15 minutes without activity.": "پس از 15 دقیقه بی‌فعالیتی قفل شد.",
+    "Login": "ورود",
+    "Master password (asked again for every export)": "گذرواژهٔ اصلی (برای هر خروجی دوباره پرسیده می‌شود)",
+    "Master password": "گذرواژهٔ اصلی",
+    "Name on card": "نام روی کارت",
+    "Name, e.g. laptop agent": "نام، مثلاً عامل لپ‌تاپ",
+    "Never show this item to AI assistants": "هرگز این مورد را به دستیارهای هوش مصنوعی نشان نده",
+    "New item": "مورد جدید",
+    "New master password": "گذرواژهٔ اصلی جدید",
+    "No account matches this contact code. Ask them to copy it again.": "هیچ حسابی با این کد مخاطب مطابقت ندارد. از او بخواهید دوباره آن را کپی کند.",
+    "No aliases yet.": "هنوز نام مستعاری وجود ندارد.",
+    "No connection to the server. You can open the offline copy kept on this device.": "اتصال به سرور برقرار نیست. می‌توانید نسخهٔ آفلاین ذخیره‌شده روی این دستگاه را باز کنید.",
+    "No domains yet.": "هنوز دامنه‌ای وجود ندارد.",
+    "No files.": "فایلی وجود ندارد.",
+    "No items with a password.": "هیچ موردی با گذرواژه وجود ندارد.",
+    "No items yet.": "هنوز موردی وجود ندارد.",
+    "No passkey was created.": "هیچ کلید عبوری ایجاد نشد.",
+    "No passkey was used.": "هیچ کلید عبوری استفاده نشد.",
+    "No passkeys yet.": "هنوز کلید عبوری وجود ندارد.",
+    "No tokens.": "توکنی وجود ندارد.",
+    "No trusted contacts.": "مخاطب مورد اعتمادی وجود ندارد.",
+    "Your account was recovered since. Remove this contact and add them again to give them the new key.": "حساب شما پس از آن بازیابی شده است. این مخاطب را حذف کنید و دوباره بیفزایید تا کلید جدید را به او بدهید.",
+    "This account was recovered since. Its owner has to name you as a trusted contact again.": "این حساب پس از آن بازیابی شده است. مالک آن باید دوباره شما را مخاطب مورد اعتماد کند.",
+    "Nobody has named you as a trusted contact.": "هیچ‌کس شما را مخاطب مورد اعتماد خود نکرده است.",
+    "Not linked to an item": "به موردی پیوند داده نشده",
+    "Note": "یادداشت",
+    "Notes": "یادداشت‌ها",
+    "Off.": "خاموش.",
+    "Offline copy on this device": "نسخهٔ آفلاین روی این دستگاه",
+    "Offline copy": "نسخهٔ آفلاین",
+    "Open offline copy": "باز کردن نسخهٔ آفلاین",
+    "Open vault": "باز کردن گاوصندوق",
+    "Opening the card page…": "در حال باز کردن صفحهٔ کارت…",
+    "Opening…": "در حال باز کردن…",
+    "Own alias domains: not included": "دامنه‌های نام مستعار شخصی: شامل نمی‌شود",
+    "Paid — registering (retrying)": "پرداخت شد — در حال ثبت (تلاش دوباره)",
+    "Paid — registering": "پرداخت شد — در حال ثبت",
+    "Passkeys": "کلیدهای عبور",
+    "Passport number": "شمارهٔ گذرنامه",
+    "Password check": "بررسی گذرواژه‌ها",
+    "Password": "گذرواژه",
+    "Paste the contact code they gave you (Sharing → Your contact code on their side).": "کد مخاطبی را که به شما داده‌اند بچسبانید (در سمت آن‌ها: اشتراک‌گذاری ← کد مخاطب شما).",
+    "Paste the contact code your trusted contact gave you.": "کد مخاطبی را که مخاطب مورد اعتمادتان به شما داده است بچسبانید.",
+    "Paying…": "در حال پرداخت…",
+    "Payment card": "کارت پرداخت",
+    "Payment failed": "پرداخت ناموفق بود",
+    "Payments are not open yet on this server.": "پرداخت هنوز در این سرور فعال نشده است.",
+    "People who trust you": "کسانی که به شما اعتماد دارند",
+    "People you trust": "کسانی که به آن‌ها اعتماد دارید",
+    "Personal vault": "گاوصندوق شخصی",
+    "Phone": "تلفن",
+    "Plan": "طرح",
+    "Possible leak": "نشت احتمالی",
+    "Postal code": "کد پستی",
+    "Problem": "مشکل",
+    "Re-encrypting…": "در حال رمزگذاری دوباره…",
+    "Recover your vault": "بازیابی گاوصندوق",
+    "Recovering…": "در حال بازیابی…",
+    "Recovery code": "کد بازیابی",
+    "Reject": "رد کردن",
+    "Remove this passkey? It will no longer unlock the vault.": "این کلید عبور حذف شود؟ دیگر گاوصندوق را باز نخواهد کرد.",
+    "Remove": "حذف",
+    "Removes every item, attachment, email alias, passkey, signed-in device, AI token and emergency contact of this account from the server, and the shared vaults only you use. Shared vaults other people use stay with them (items you added stay there). Export first if you want a copy. This cannot be undone.": "همهٔ موردها، پیوست‌ها، نام‌های مستعار ایمیل، کلیدهای عبور، دستگاه‌های واردشده، توکن‌های هوش مصنوعی و مخاطبان اضطراری این حساب و نیز گاوصندوق‌های مشترکی را که فقط شما استفاده می‌کنید از سرور حذف می‌کند. گاوصندوق‌های مشترکی که دیگران استفاده می‌کنند نزد آن‌ها می‌مانند (موردهایی که افزوده‌اید همان‌جا می‌مانند). اگر نسخه‌ای می‌خواهید، ابتدا خروجی بگیرید. این کار برگشت‌پذیر نیست.",
+    "Renew soon": "به‌زودی تمدید",
+    "Renewal stopped.": "تمدید متوقف شد.",
+    "Renewed automatically each year.": "هر سال به‌طور خودکار تمدید می‌شود.",
+    "Renewing…": "در حال تمدید…",
+    "Repeat export password": "تکرار گذرواژهٔ خروجی",
+    "Repeat master password": "تکرار گذرواژهٔ اصلی",
+    "Repeat new master password": "تکرار گذرواژهٔ اصلی جدید",
+    "Replace the item already there": "جایگزینی مورد موجود",
+    "Request access": "درخواست دسترسی",
+    "Resume renewal": "ازسرگیری تمدید",
+    "Revoke": "لغو دسترسی",
+    "Role in this vault": "نقش در این گاوصندوق",
+    "SSH key": "کلید SSH",
+    "Same URL and username as an item already there": "همان URL و نام کاربری مورد موجود",
+    "Save": "ذخیره",
+    "Saving…": "در حال ذخیره…",
+    "Search this vault": "جست‌وجو در این گاوصندوق",
+    "Search": "جست‌وجو",
+    "Secure note": "یادداشت امن",
+    "Security code (CVC)": "کد امنیتی (CVC)",
+    "Security": "امنیت",
+    "Set new master password": "تنظیم گذرواژهٔ اصلی جدید",
+    "Set these name servers at your registrar:": "این سرورهای نام را نزد ثبت‌کنندهٔ دامنهٔ خود تنظیم کنید:",
+    "Setting up mail routing. This takes up to a day.": "در حال راه‌اندازی هدایت ایمیل. این کار تا یک روز طول می‌کشد.",
+    "Setting up": "در حال راه‌اندازی",
+    "Sharing": "اشتراک‌گذاری",
+    "Show": "نمایش",
+    "Sign in online": "ورود آنلاین",
+    "Sign in with a passkey": "ورود با کلید عبور",
+    "Sign in with Windows Hello": "ورود با Windows Hello",
+    "Sign in with Touch ID": "ورود با Touch ID",
+    "Sign in with your new master password.": "با گذرواژهٔ اصلی جدید خود وارد شوید.",
+    "Previous versions": "نسخه‌های قبلی",
+    "Restore this version": "بازگرداندن این نسخه",
+    "No earlier versions. Versions are kept for 30 days (up to 10).": "نسخهٔ قدیمی‌تری وجود ندارد. نسخه‌ها 30 روز نگه داشته می‌شوند (حداکثر 10 نسخه).",
+    "We sent you a confirmation email. Open the link in it, then sign in with your new master password.": "یک ایمیل تأیید برایتان فرستادیم. پیوند داخل آن را باز کنید و سپس با گذرواژهٔ اصلی جدید وارد شوید.",
+    "We sent a confirmation email. Open the link in it to confirm your address.": "یک ایمیل تأیید فرستادیم. برای تأیید نشانی خود، پیوند داخل آن را باز کنید.",
+    "Sign in": "ورود",
+    "Sign out all other devices": "خروج از همهٔ دستگاه‌های دیگر",
+    "Sign out every other device? They will need the master password or a passkey again.": "از همهٔ دستگاه‌های دیگر خارج می‌شوید؟ آن‌ها دوباره به گذرواژهٔ اصلی یا کلید عبور نیاز خواهند داشت.",
+    "Sign out": "خروج",
+    "Signed-in devices": "دستگاه‌های واردشده",
+    "Signing a device out ends its session. It cannot read the vault without the master password or a passkey anyway.": "خارج کردن یک دستگاه، نشست آن را پایان می‌دهد. آن دستگاه بدون گذرواژهٔ اصلی یا کلید عبور در هر صورت نمی‌تواند گاوصندوق را بخواند.",
+    "Skip it (keep the item already there)": "رد کردن (مورد موجود حفظ شود)",
+    "Social security number": "شمارهٔ تأمین اجتماعی",
+    "State / prefecture": "استان / ایالت",
+    "Stop renewal": "توقف تمدید",
+    "Stopping…": "در حال توقف…",
+    "Take over": "در اختیار گرفتن",
+    "That does not look like a domain name (example.com).": "این شبیه نام دامنه نیست (example.com).",
+    "That does not look like a domain name (my-name.com).": "این شبیه نام دامنه نیست (my-name.com).",
+    "That domain is already in use.": "این دامنه از قبل در حال استفاده است.",
+    "That domain was just taken or its price changed. Check it again.": "این دامنه همین الان گرفته شد یا قیمتش تغییر کرد. دوباره بررسی کنید.",
+    "That email and recovery code do not match.": "ایمیل و کد بازیابی با هم مطابقت ندارند.",
+    "That is not a valid contact code (or it is your own).": "این کد تماس معتبر نیست (یا کد خود شماست).",
+    "That is not a valid contact code.": "این کد تماس معتبر نیست.",
+    "That is not a valid recovery code.": "این کد بازیابی معتبر نیست.",
+    "The card was not stored (the card page was closed or is still waiting). Try again.": "کارت ذخیره نشد (صفحهٔ کارت بسته شد یا هنوز در انتظار است). دوباره تلاش کنید.",
+    "The card was stored, but the payment did not go through. Try another card.": "کارت ذخیره شد، اما پرداخت انجام نشد. کارت دیگری را امتحان کنید.",
+    "The export passwords do not match.": "گذرواژه‌های برون‌بری با هم مطابقت ندارند.",
+    "The file was not added.": "فایل افزوده نشد.",
+    "The offline copy was deleted from this device.": "نسخهٔ آفلاین از این دستگاه حذف شد.",
+    "The passkey request was cancelled or timed out.": "درخواست کلید عبور لغو شد یا زمان آن به پایان رسید.",
+    "This password is on the list of the most common passwords. Choose another one.": "این گذرواژه در فهرست رایج‌ترین گذرواژه‌ها است. گذرواژهٔ دیگری انتخاب کنید.",
+    "This password is built from easy-to-guess words (the service name or your email). Choose another one.": "این گذرواژه از واژه‌های قابل حدس (نام سرویس یا ایمیل شما) ساخته شده است. گذرواژهٔ دیگری انتخاب کنید.",
+    "This password has appeared in a data breach. Choose another one.": "این گذرواژه در یک نشت داده دیده شده است. گذرواژهٔ دیگری انتخاب کنید.",
+    "Lock the vault and unlock it with your master password to change the master password.": "برای تغییر گذرواژهٔ اصلی، گاوصندوق را قفل کنید و با گذرواژهٔ اصلی باز کنید.",
+    "Change master password": "تغییر گذرواژهٔ اصلی",
+    "The new master password is the same as the current one.": "گذرواژهٔ اصلی جدید با گذرواژهٔ فعلی یکسان است.",
+    "Changing…": "در حال تغییر…",
+    "Your master password was changed. Your other devices were signed out and your AI agent tokens were removed.": "گذرواژهٔ اصلی شما تغییر کرد. از دستگاه‌های دیگرتان خارج شدید و توکن‌های عامل هوش مصنوعی حذف شدند.",
+    "Current master password": "گذرواژهٔ اصلی فعلی",
+    "Use at least 12 characters. A common password, the service name or your email, or a password found in a data breach is refused.": "دست‌کم 12 نویسه به کار ببرید. گذرواژهٔ رایج، نام سرویس یا ایمیل شما، یا گذرواژه‌ای که در نشت داده پیدا شده پذیرفته نمی‌شود.",
+    "After the change, every other device is signed out and your AI agent tokens are removed. Passkeys, your recovery code and the device key keep working.": "پس از تغییر، از همهٔ دستگاه‌های دیگر خارج می‌شوید و توکن‌های عامل هوش مصنوعی حذف می‌شوند. کلیدهای عبور، کد بازیابی و کلید دستگاه همچنان کار می‌کنند.",
+    "The two passwords do not match.": "دو گذرواژه با هم مطابقت ندارند.",
+    "The waiting period is 1 to 90 days.": "دورهٔ انتظار بین 1 تا 90 روز است.",
+    "Their contact code": "کد تماس طرف مقابل",
+    "This alias is already bound to a site.": "این نام مستعار ایمیل از قبل به یک سایت متصل است.",
+    "This authenticator cannot unlock the vault (it does not support the PRF extension), so it was not added. Keep using your master password, or try another passkey provider.": "این احرازگر نمی‌تواند گاوصندوق را باز کند (از افزونهٔ PRF پشتیبانی نمی‌کند)، بنابراین افزوده نشد. به استفاده از گذرواژهٔ اصلی ادامه دهید یا ارائه‌دهندهٔ کلید عبور دیگری را امتحان کنید.",
+    "This browser does not support passkeys.": "این مرورگر از کلید عبور پشتیبانی نمی‌کند.",
+    "This device": "این دستگاه",
+    "This domain cannot be renewed right now (too early, already renewing, or the price changed). Reload and try again.": "این دامنه اکنون قابل تمدید نیست (خیلی زود است، در حال تمدید است یا قیمت تغییر کرده). صفحه را دوباره بارگذاری کنید و دوباره تلاش کنید.",
+    "This file is too large to attach.": "این فایل برای پیوست کردن بیش از حد بزرگ است.",
+    "This file will hold every password in clear. Anyone who gets it can read them all. Store it offline and delete it when you no longer need it.": "این فایل همهٔ گذرواژه‌ها را بدون رمزگذاری نگه می‌دارد. هر کس به آن دست یابد می‌تواند همه را بخواند. آن را به‌صورت آفلاین نگه دارید و وقتی دیگر لازم ندارید حذفش کنید.",
+    "This invite code is not valid, has expired or was already used.": "این کد دعوت معتبر نیست، منقضی شده یا قبلاً استفاده شده است.",
+    "This item was changed on another device. Reopen it and try again.": "این مورد در دستگاه دیگری تغییر کرده است. آن را دوباره باز کنید و دوباره تلاش کنید.",
+    "This item was changed on another device. Your edit was not saved; reopen the item to see the latest version.": "این مورد در دستگاه دیگری تغییر کرده است. ویرایش شما ذخیره نشد؛ برای دیدن آخرین نسخه، مورد را دوباره باز کنید.",
+    "This passkey is already registered.": "این کلید عبور از قبل ثبت شده است.",
+    "This passkey signed you in, but it cannot unlock the vault on this device (the authenticator does not support PRF). Enter your master password.": "این کلید عبور شما را وارد کرد، اما نمی‌تواند گاوصندوق را در این دستگاه باز کند (احرازگر از PRF پشتیبانی نمی‌کند). گذرواژهٔ اصلی خود را وارد کنید.",
+    "This vault is empty.": "این گاوصندوق خالی است.",
+    "Title": "عنوان",
+    "To join someone's shared vault, give them your contact code, then read them your fingerprint so they can check it.": "برای پیوستن به گاوصندوق مشترک کسی، کد تماس خود را به او بدهید و سپس اثر انگشت خود را برایش بخوانید تا بتواند آن را بررسی کند.",
+    "Token name": "نام توکن",
+    "Too many attempts. Wait 15 minutes and try again.": "تلاش‌های بیش از حد. 15 دقیقه صبر کنید و دوباره تلاش کنید.",
+    "Too many tokens. Revoke one first.": "توکن‌ها بیش از حد است. ابتدا یکی را باطل کنید.",
+    "Turn off and delete the copy": "خاموش کردن و حذف نسخه",
+    "Two-step code (TOTP)": "کد ورود دومرحله‌ای (TOTP)",
+    "Two-step codes (TOTP), import and export: included on every plan": "کدهای ورود دومرحله‌ای (TOTP)، درون‌بری و برون‌بری: در همهٔ طرح‌ها",
+    "Type": "نوع مورد",
+    "Unknown device": "دستگاه ناشناخته",
+    "Unknown": "ناشناخته",
+    "Unlock with a passkey": "باز کردن با کلید عبور",
+    "Unlock with Windows Hello": "باز کردن با Windows Hello",
+    "Unlock with Touch ID": "باز کردن با Touch ID",
+    "Unlock your vault": "گاوصندوق خود را باز کنید",
+    "Unlock": "باز کردن",
+    "Unlocking…": "در حال باز کردن…",
+    "Untitled": "بدون عنوان",
+    "Unverified sender": "فرستندهٔ تأییدنشده",
+    "Use your own domain for aliases. You keep the domain at your registrar and point its name servers here; mail routing is set up for you.": "برای نام‌های مستعار ایمیل از دامنهٔ خودتان استفاده کنید. دامنه نزد ثبت‌کنندهٔ شما می‌ماند و سرورهای نام آن را به اینجا هدایت می‌کنید؛ هدایت ایمیل برایتان راه‌اندازی می‌شود.",
+    "Use your own domain for aliases: add one you already have (point its name servers here), or buy a new one here. Mail routing is set up for you.": "برای نام‌های مستعار ایمیل از دامنهٔ خودتان استفاده کنید: دامنه‌ای را که دارید اضافه کنید (سرورهای نام آن را به اینجا هدایت کنید) یا یک دامنهٔ جدید از اینجا بخرید. هدایت ایمیل برایتان راه‌اندازی می‌شود.",
+    "Username": "نام کاربری",
+    "Vault locked": "گاوصندوق قفل شد",
+    "Vault": "گاوصندوق",
+    "Compare with others": "مقایسه با دیگران",
+    "Leak watch": "پایش نشت",
+    "Site": "سایت",
+    "View only": "فقط مشاهده",
+    "Waiting for name servers": "در انتظار سرورهای نام",
+    "Waiting for passkey…": "در انتظار کلید عبور…",
+    "Waiting period in days": "دورهٔ انتظار (روز)",
+    "We remind you 30 and 7 days before it expires; renew here.": "30 و 7 روز پیش از انقضا به شما یادآوری می‌کنیم؛ تمدید را از اینجا انجام دهید.",
+    "Website": "وب‌سایت",
+    "What they may do": "چه کارهایی می‌توانند انجام دهند",
+    "Wrong email or master password.": "ایمیل یا گذرواژهٔ اصلی نادرست است.",
+    "Wrong export password.": "گذرواژهٔ برون‌بری نادرست است.",
+    "Wrong master password.": "گذرواژهٔ اصلی نادرست است.",
+    "You are not in any shared vault yet.": "هنوز عضو هیچ گاوصندوق مشترکی نیستید.",
+    "You": "شما",
+    "Your account and everything in it were deleted.": "حساب شما و همهٔ محتوای آن حذف شد.",
+    "Your aliases": "نام‌های مستعار ایمیل شما",
+    "Your contact code": "کد تماس شما",
+    "Your fingerprint": "اثر انگشت شما",
+    "Your master password never leaves this device. Nobody, including the server owner, can reset it.": "گذرواژهٔ اصلی شما هرگز از این دستگاه خارج نمی‌شود. هیچ‌کس، حتی مالک سرور، نمی‌تواند آن را بازنشانی کند.",
+    "Your master password was changed and the old recovery code no longer works.": "گذرواژهٔ اصلی شما تغییر کرد و کد بازیابی قبلی دیگر کار نمی‌کند.",
+    "Your new recovery code": "کد بازیابی جدید شما",
+    "Your own domains": "دامنه‌های خودتان",
+    "Your recovery code unlocks the vault on this device and sets a new master password. You will get a new recovery code.": "کد بازیابی، گاوصندوق را در این دستگاه باز می‌کند و یک گذرواژهٔ اصلی جدید تنظیم می‌کند. یک کد بازیابی جدید دریافت خواهید کرد.",
+    "Your recovery code": "کد بازیابی شما",
+    "Your session ended. Sign in again.": "نشست شما پایان یافت. دوباره وارد شوید.",
+    "a link to another 1Password item cannot be kept": "پیوند به مورد دیگری در 1Password قابل نگه‌داری نیست",
+    "access granted": "دسترسی داده شد",
+    "another field": "فیلد دیگر",
+    "bank account": "حساب بانکی",
+    "can edit": "می‌تواند ویرایش کند",
+    "crypto wallet": "کیف پول رمزارز",
+    "driver licence": "گواهینامهٔ رانندگی",
+    "email account": "حساب ایمیل",
+    "has access now": "اکنون دسترسی دارد",
+    "leak check: unknown": "بررسی نشت: نامشخص",
+    "malformed item": "مورد معیوب",
+    "medical record": "پروندهٔ پزشکی",
+    "never used": "هرگز استفاده نشده",
+    "no QR code found in the image": "هیچ کد QR در تصویر پیدا نشد",
+    "no problems found": "مشکلی پیدا نشد",
+    "no request": "درخواستی نیست",
+    "outdoor licence": "مجوز شکار / ماهیگیری",
+    "owner": "مالک",
+    "read only": "فقط خواندنی",
+    "reward program": "برنامهٔ وفاداری",
+    "social security number": "شمارهٔ تأمین اجتماعی",
+    "software licence": "مجوز نرم‌افزار",
+    "take over": "در اختیار گرفتن",
+    "the CSV file ends inside a quoted field": "فایل CSV در میانهٔ یک فیلد داخل گیومه تمام می‌شود",
+    "the file is empty": "فایل خالی است",
+    "the file is too large to import": "فایل برای درون‌بری بیش از حد بزرگ است",
+    "the item is empty": "مورد خالی است",
+    "the item is in 1Password's trash": "این مورد در سطل زبالهٔ 1Password است",
+    "the passkey stays in 1Password (passkeys are not part of its export); sign in with the password, then add a new passkey": "کلید عبور در 1Password می‌ماند (کلیدهای عبور جزو برون‌بری آن نیستند)؛ با گذرواژه وارد شوید و سپس یک کلید عبور جدید اضافه کنید",
+    "the row is empty": "ردیف خالی است",
+    "the zip entry is larger than it claims": "ورودی zip بزرگ‌تر از اندازهٔ اعلام‌شده است",
+    "the zip file is damaged (no central directory)": "فایل zip آسیب دیده است (فهرست مرکزی ندارد)",
+    "the zip file is damaged": "فایل zip آسیب دیده است",
+    "this Bitwarden export is encrypted: export again as \".json\" (not \".json (Encrypted)\") or as \".csv\"": "این برون‌بری Bitwarden رمزگذاری شده است: دوباره به‌صورت «.json» (نه «.json (Encrypted)») یا «.csv» برون‌بری کنید",
+    "this browser cannot read images": "این مرورگر نمی‌تواند تصویر بخواند",
+    "this zip file is not a 1Password export (no export.data inside)": "این فایل zip برون‌بری 1Password نیست (export.data درون آن نیست)",
+    "unrecognised 1Password file (no accounts)": "فایل 1Password شناخته نشد (حسابی ندارد)",
+    "unrecognised Bitwarden file (no items)": "فایل Bitwarden شناخته نشد (موردی ندارد)",
+    "unrecognised CSV columns: export from Bitwarden, 1Password, Chrome, Edge, Firefox or Safari (Passwords → Export)": "ستون‌های CSV شناخته نشد: از Bitwarden، 1Password، Chrome، Edge، Firefox یا Safari برون‌بری کنید (Passwords → Export)",
+    "use MM/YY, e.g. 08/29": "از قالب MM/YY استفاده کنید، مثلاً 08/29",
+    "view only": "فقط مشاهده",
+    "weak": "ضعیف",
+    "wireless router": "روتر بی‌سیم",
+    "wrong master password": "گذرواژهٔ اصلی نادرست است",
+    "zip64 files are not supported": "فایل‌های zip64 پشتیبانی نمی‌شوند",
+    "Open": "باز کردن",
+    "Edit": "ویرایش",
+    "Close": "بستن",
+    "OK": "تأیید",
+    "https://": "https://",
+    "otpauth://totp/… or the setup key": "otpauth://totp/… یا کلید راه‌اندازی",
+    "days": "روز",
+    "This account asks for its security key, and this browser cannot use one.": "این حساب کلید امنیتی می‌خواهد، و این مرورگر نمی‌تواند از آن استفاده کند.",
+    "This security key is already registered.": "این کلید امنیتی از قبل ثبت شده است.",
+    "You can register up to 10 security keys.": "می‌توانید حداکثر 10 کلید امنیتی ثبت کنید.",
+    "The security key could not be verified. Try again.": "کلید امنیتی تأیید نشد. دوباره تلاش کنید.",
+    "The security key request was cancelled or timed out.": "درخواست کلید امنیتی لغو شد یا زمان آن به پایان رسید.",
+    "Add a security key": "افزودن کلید امنیتی",
+    "No security keys yet. Signing in needs only the master password.": "هنوز کلید امنیتی ندارید. ورود فقط به گذرواژهٔ اصلی نیاز دارد.",
+    "Enter your master password to remove a key.": "برای حذف کلید، گذرواژهٔ اصلی خود را وارد کنید.",
+    "Remove this security key? It will no longer be asked for when signing in.": "این کلید امنیتی حذف شود؟ دیگر هنگام ورود درخواست نخواهد شد.",
+    "Enter your master password to add a key.": "برای افزودن کلید، گذرواژهٔ اصلی خود را وارد کنید.",
+    "Enter your master password to add a passkey.": "برای افزودن کلید عبور، گذرواژهٔ اصلی خود را وارد کنید.",
+    "Enter your master password to remove a passkey.": "برای حذف کلید عبور، گذرواژهٔ اصلی خود را وارد کنید.",
+    "Asked again to add or remove a passkey.": "هنگام افزودن یا حذف کلید عبور دوباره پرسیده می‌شود.",
+    "Waiting for security key…": "در انتظار کلید امنیتی…",
+    "Key name": "نام کلید",
+    "Security keys (second step)": "کلیدهای امنیتی (مرحلهٔ دوم)",
+    "With a security key registered, signing in with the master password also asks you to touch the key. Signing in with a passkey does not. If you lose every key, the recovery code removes them.": "با ثبت یک کلید امنیتی، ورود با گذرواژهٔ اصلی از شما می‌خواهد کلید را لمس کنید. ورود با کلید عبور این را نمی‌خواهد. اگر همهٔ کلیدها را گم کنید، کد بازیابی آن‌ها را حذف می‌کند.",
+    "This browser cannot use security keys.": "این مرورگر نمی‌تواند از کلیدهای امنیتی استفاده کند.",
+    "Open the vault": "باز کردن گاوصندوق",
+    "Approve sign-in": "تأیید ورود",
+    "This sign-in request has expired or was already used. Start signing in again.": "این درخواست ورود منقضی شده یا قبلاً استفاده شده است. دوباره ورود را آغاز کنید.",
+    "Touch my security key": "لمس کلید امنیتی من",
+    "Sign-in approved": "ورود تأیید شد",
+    "Someone entered your master password and is waiting for your security key. Approve only if it is you.": "کسی گذرواژهٔ اصلی شما را وارد کرده و منتظر کلید امنیتی شماست. فقط اگر خودتان هستید تأیید کنید.",
+    "Device": "دستگاه",
+    "Started": "آغاز",
+    "If this was not you, close this page and change your master password.": "اگر این شما نبودید، این صفحه را ببندید و گذرواژهٔ اصلی خود را تغییر دهید.",
+    "No security key was added.": "هیچ کلید امنیتی افزوده نشد.",
+    "No security key was used.": "هیچ کلید امنیتی استفاده نشد.",
+    "IP address": "نشانی IP",
+    "e.g. YubiKey": "مثلاً YubiKey",
+    "Private key": "کلید خصوصی",
+    "Public key": "کلید عمومی",
+    "Fingerprint": "اثر انگشت",
+    "Hidden. Choose Show to see or change it.": "پنهان است. برای دیدن یا تغییر، «نمایش» را بزنید.",
+    "Generate a new Ed25519 key": "ساخت کلید Ed25519 جدید",
+    "Replace the private key in this item with a new one? The old key is lost unless you saved it elsewhere.": "کلید خصوصی این مورد با کلید جدید جایگزین شود؟ کلید قبلی از دست می‌رود مگر اینکه آن را جای دیگری ذخیره کرده باشید.",
+    "A new key is ready. Save the item, then add the public key to the server or the service (for example GitHub → Settings → SSH keys).": "کلید جدید آماده است. مورد را ذخیره کنید، سپس کلید عمومی را به سرور یا سرویس اضافه کنید (برای نمونه GitHub → Settings → SSH keys).",
+    "Private key: paste the whole file, from -----BEGIN to -----END.": "کلید خصوصی: کل فایل را، از -----BEGIN تا -----END، جای‌گذاری کنید.",
+    "this key is in the older PEM form; convert it with \"ssh-keygen -p -o -f <file>\" (it rewrites the file in OpenSSH form)": "این کلید در قالب قدیمی PEM است؛ آن را با «ssh-keygen -p -o -f <file>» تبدیل کنید (این فرمان فایل را به قالب OpenSSH بازنویسی می‌کند)",
+    "not an OpenSSH private key (it starts with -----BEGIN OPENSSH PRIVATE KEY-----)": "این کلید خصوصی OpenSSH نیست (با -----BEGIN OPENSSH PRIVATE KEY----- شروع می‌شود)",
+    "not an OpenSSH private key": "این کلید خصوصی OpenSSH نیست",
+    "the file holds more than one key; store one key per item": "این فایل بیش از یک کلید دارد؛ در هر مورد فقط یک کلید ذخیره کنید",
+    "the key is damaged (its check numbers differ)": "کلید آسیب دیده است (اعداد کنترلی آن یکسان نیستند)",
+    "the Ed25519 key has the wrong length": "طول کلید Ed25519 نادرست است",
+    "the key is cut short": "کلید ناقص است",
+    "not an SSH public key (it looks like \"ssh-ed25519 AAAA… comment\")": "این کلید عمومی SSH نیست (شکل آن چنین است: «ssh-ed25519 AAAA… توضیح»)",
+    "the public key is damaged": "کلید عمومی آسیب دیده است",
+    "the public key is damaged (its two type names differ)": "کلید عمومی آسیب دیده است (دو نام نوع آن یکسان نیستند)",
+    "this key has a passphrase; remove it from a copy with ssh-keygen -p -f <copy> (leave the new passphrase empty), then paste the copy (the vault keeps it encrypted)": "این کلید عبارت عبور دارد؛ آن را با ssh-keygen -p -f <copy> از یک نسخهٔ کپی بردارید (عبارت عبور جدید را خالی بگذارید)، سپس نسخهٔ کپی را جای‌گذاری کنید (گاوصندوق آن را رمزگذاری‌شده نگه می‌دارد)",
+    "Environment variables": "متغیرهای محیطی",
+    "Variables (.env)": "متغیرها (.env)",
+    "expected NAME=value": "باید به شکل NAME=value باشد",
+    "a quote ' is not closed": "علامت نقل‌قول ' بسته نشده است",
+    "a quote \" is not closed": "علامت نقل‌قول \" بسته نشده است",
+    "text after the closing quote": "پس از علامت نقل‌قول پایانی متن وجود دارد",
+    "Write this device key down and keep it with your recovery code. Every new device asks for it once, together with the master password.": "این کلید دستگاه را یادداشت کنید و کنار کد بازیابی نگه دارید. هر دستگاه جدید یک بار آن را همراه با گذرواژهٔ اصلی می‌خواهد.",
+    "Device key": "کلید دستگاه",
+    "Lock the vault and unlock it with your master password to see or change the device key.": "برای دیدن یا تغییر کلید دستگاه، گاوصندوق را قفل کنید و با گذرواژهٔ اصلی دوباره باز کنید.",
+    "Turn off the device key": "خاموش کردن کلید دستگاه",
+    "Turn on the device key": "روشن کردن کلید دستگاه",
+    "Turning off…": "در حال خاموش کردن…",
+    "Turning on…": "در حال روشن کردن…",
+    "Turn off the device key? The master password alone will open the vault again.": "کلید دستگاه خاموش شود؟ گاوصندوق دوباره فقط با گذرواژهٔ اصلی باز می‌شود.",
+    "This device does not keep the device key.": "این دستگاه کلید دستگاه را نگه نمی‌دارد.",
+    "The device key store is in use by another tab. Close the other tabs and try again.": "محل نگهداری کلید دستگاه در دست زبانهٔ دیگری است. زبانه‌های دیگر را ببندید و دوباره تلاش کنید.",
+    "This browser could not keep the device key safely.": "این مرورگر نتوانست کلید دستگاه را به‌طور امن نگه دارد.",
+    "Confirm with your fingerprint or PIN to use the device key.": "برای استفاده از کلید دستگاه، با اثر انگشت یا PIN تأیید کنید.",
+    "This phone could not use its key store.": "این تلفن نتوانست از انبار کلیدهای خود استفاده کند.",
+    "the app did not answer": "برنامه پاسخ نداد",
+    "Show the device key": "نمایش کلید دستگاه",
+    "Adds a second secret, kept only on your devices, to the master password. Even someone with a copy of the server's data cannot try passwords without it. Your recovery code still works without it, and turns it off.": "رازی دوم را که فقط روی دستگاه‌های شما نگه داشته می‌شود به گذرواژهٔ اصلی اضافه می‌کند. حتی کسی که نسخه‌ای از داده‌های سرور دارد، بدون آن نمی‌تواند گذرواژه‌ها را امتحان کند. کد بازیابی شما بدون آن هم کار می‌کند و آن را خاموش می‌کند.",
+    "On: this device has the device key.": "روشن: این دستگاه کلید دستگاه را دارد.",
+    "This account uses a device key. Enter it from where you wrote it down.": "این حساب از کلید دستگاه استفاده می‌کند. آن را از جایی که یادداشت کرده‌اید وارد کنید.",
+    "Wrong master password or device key.": "گذرواژهٔ اصلی یا کلید دستگاه نادرست است.",
+    "Open the offline copy": "باز کردن نسخهٔ آفلاین",
+    "Offline copy.": "نسخهٔ آفلاین.",
+    "Changes are kept on this device and sent when you sign in online.": "تغییرات روی این دستگاه نگه داشته می‌شوند و وقتی آنلاین وارد شوید فرستاده می‌شوند.",
+    "1 change is kept on this device and sent when you sign in online.": "1 تغییر روی این دستگاه نگه داشته شده و وقتی آنلاین وارد شوید فرستاده می‌شود.",
+    "1 change made offline has not been sent yet.": "1 تغییرِ انجام‌شده در حالت آفلاین هنوز فرستاده نشده است.",
+    "Opens with your master password on this device, without the internet. Changes you make are kept on this device and sent the next time you sign in online.": "روی این دستگاه با گذرواژهٔ اصلی و بدون اینترنت باز می‌شود. تغییراتی که می‌دهید روی این دستگاه نگه داشته می‌شوند و دفعهٔ بعد که آنلاین وارد شوید فرستاده می‌شوند.",
+    "Keeps the vault on this device, still encrypted, so you can open it, read it and change it without the internet (for example on a phone added to the home screen). Changes are sent the next time you sign in online; if the item was changed elsewhere meanwhile, both versions are kept. It opens only with your master password, not a passkey. Do not turn it on for a shared computer.": "گاوصندوق را همچنان رمزگذاری‌شده روی این دستگاه نگه می‌دارد تا بتوانید بدون اینترنت آن را باز کنید، بخوانید و تغییر دهید (مثلاً روی تلفنی که به صفحهٔ اصلی افزوده شده). تغییرات دفعهٔ بعد که آنلاین وارد شوید فرستاده می‌شوند؛ اگر در این فاصله مورد در جای دیگری تغییر کرده باشد، هر دو نسخه نگه داشته می‌شوند. فقط با گذرواژهٔ اصلی باز می‌شود، نه با کلید عبور. آن را روی رایانهٔ مشترک روشن نکنید.",
+    "Switching…": "در حال تغییر…",
+    "Family": "خانواده",
+    "Your vault stays your own: nobody in the family can see it.": "گاوصندوق شما فقط مال خودتان است: هیچ‌کس در خانواده آن را نمی‌بیند.",
+    "That family plan has ended, so this account is on the free plan. Nothing was deleted.": "آن طرح خانوادگی پایان یافته، بنابراین این حساب روی طرح رایگان است. چیزی حذف نشده است.",
+    "Leave the family": "ترک خانواده",
+    "You left the family.": "از خانواده خارج شدید.",
+    "Leave this family? This account goes back to the free plan. Nothing is deleted.": "از این خانواده خارج می‌شوید؟ این حساب به طرح رایگان برمی‌گردد. چیزی حذف نمی‌شود.",
+    "Make a code for one person": "ساخت کد برای یک نفر",
+    "Making…": "در حال ساخت…",
+    "Each person has their own vault and their own master password. Being in the family shares nothing; use a shared vault for that.": "هر نفر گاوصندوق و گذرواژهٔ اصلی خودش را دارد. عضویت در خانواده چیزی را به اشتراک نمی‌گذارد؛ برای این کار از گاوصندوق مشترک استفاده کنید.",
+    "The family plan is not active, so the people below are on the free plan until it is.": "طرح خانوادگی فعال نیست، بنابراین افراد زیر تا زمان فعال شدن آن روی طرح رایگان هستند.",
+    "Cancel the code": "لغو کد",
+    "The code was cancelled.": "کد لغو شد.",
+    "Family code": "کد خانواده",
+    "Join": "پیوستن",
+    "Join a family plan": "پیوستن به طرح خانوادگی",
+    "If someone with the Family plan gave you a code, enter it here. Your vault stays your own.": "اگر کسی که طرح خانوادگی دارد به شما کدی داده، آن را اینجا وارد کنید. گاوصندوق شما فقط مال خودتان می‌ماند.",
+    "Joining…": "در حال پیوستن…",
+    "You joined the family plan.": "به طرح خانوادگی پیوستید.",
+    "This code is not valid, has expired or was already used.": "این کد نامعتبر است، منقضی شده یا قبلاً استفاده شده است.",
+    "Sign in with your company account first.": "ابتدا با حساب شرکت خود وارد شوید.",
+    "Your company has not given you access to this server yet. Ask your administrator.": "شرکت شما هنوز به شما اجازهٔ دسترسی به این سرور را نداده است. از مدیر خود بپرسید.",
+    "This account was turned off by your company. Ask your administrator.": "این حساب توسط شرکت شما غیرفعال شده است. از مدیر خود بپرسید.",
+    "Sign in with your company account": "ورود با حساب شرکت",
+    "Your sign-in code": "کد ورود شما",
+    "Paste this code where you started signing in. It works once, for 10 minutes.": "این کد را جایی که ورود را شروع کردید جای‌گذاری کنید. فقط یک بار و به مدت 10 دقیقه کار می‌کند.",
+    "Use this browser instead": "ورود در همین مرورگر",
+    "This server signs you in through your company. Your master password still unlocks the vault and never leaves this device.": "این سرور شما را از طریق شرکتتان وارد می‌کند. گاوصندوق همچنان با گذرواژهٔ اصلی باز می‌شود و این گذرواژه هرگز از این دستگاه خارج نمی‌شود.",
+    "The company sign-in took too long or was already used. Try again.": "ورود از طریق شرکت بیش از حد طول کشید یا قبلاً استفاده شده است. دوباره تلاش کنید.",
+    "The company sign-in was cancelled.": "ورود از طریق شرکت لغو شد.",
+    "Your company's sign-in service did not confirm your account. Try again, or ask your administrator.": "سرویس ورود شرکت شما حسابتان را تأیید نکرد. دوباره تلاش کنید یا از مدیر خود بپرسید.",
+    "Your company account was confirmed. Enter your master password to unlock. New here? Create your account below.": "حساب شرکت شما تأیید شد. برای باز کردن قفل، گذرواژهٔ اصلی را وارد کنید. تازه‌وارد هستید؟ حساب خود را در پایین بسازید.",
+    "The security check did not pass. Complete it again.": "بررسی امنیتی موفق نبود. دوباره آن را انجام دهید.",
+    "Confirm your email address first. Use the link we mailed you.": "ابتدا نشانی ایمیل خود را تأیید کنید. از پیوندی که برایتان فرستادیم استفاده کنید.",
+    "Security check": "بررسی امنیتی",
+    "Sending…": "در حال ارسال…",
+    "Sent. Check your inbox.": "فرستاده شد. صندوق ورودی خود را بررسی کنید.",
+    "Wait a minute before sending again.": "پیش از ارسال دوباره یک دقیقه صبر کنید.",
+    "Not confirmed yet.": "هنوز تأیید نشده است.",
+    "I have confirmed it": "تأیید کردم",
+    "Confirm your email address.": "نشانی ایمیل خود را تأیید کنید.",
+    "We mailed a link to": "پیوندی فرستادیم به",
+    "Until then you can keep items, but not share, use aliases or change your plan. Accounts that are not confirmed are removed 7 days after sign-up.": "تا آن زمان می‌توانید موارد را نگه دارید، اما نمی‌توانید به اشتراک بگذارید، از نام‌های مستعار ایمیل استفاده کنید یا طرح خود را تغییر دهید. حساب‌های تأییدنشده 7 روز پس از ثبت‌نام حذف می‌شوند.",
+    "Complete the security check first.": "ابتدا بررسی امنیتی را کامل کنید.",
+    "Trash": "سطل زباله",
+    "This item was changed on another device. Try again.": "این مورد در دستگاه دیگری تغییر کرده است. دوباره تلاش کنید.",
+    "Empty trash": "خالی کردن سطل زباله",
+    "The trash is empty.": "سطل زباله خالی است.",
+    "Restore": "بازیابی",
+    "Delete for good": "حذف همیشگی",
+    "Restoring…": "در حال بازیابی…",
+    "Deleted items stay here for 30 days, then they are removed for good. They are not in your offline copy.": "موارد حذف‌شده 30 روز اینجا می‌مانند و سپس برای همیشه پاک می‌شوند. آن‌ها در نسخهٔ آفلاین شما نیستند.",
+    "the trash needs a connection": "سطل زباله به اتصال نیاز دارد",
+    "Use": "استفاده",
+    "Clear history": "پاک کردن تاریخچه",
+    "The history will be removed when you save.": "تاریخچه هنگام ذخیره پاک می‌شود.",
+    "★ Favorites": "★ برگزیده‌ها",
+    "Remove from favorites": "حذف از برگزیده‌ها",
+    "Add to favorites": "افزودن به برگزیده‌ها",
+    "Favorite": "برگزیده",
+    "Folder": "پوشه",
+    "No folder": "بدون پوشه",
+    "All folders": "همهٔ پوشه‌ها",
+    "This browser is too old for the vault": "این مرورگر برای گاوصندوق بیش از حد قدیمی است",
+    "Files shared with you are not scanned for viruses (they are encrypted on the device that added them). Open them only if you trust who added them.": "فایل‌هایی که با شما به اشتراک گذاشته شده‌اند از نظر ویروس بررسی نمی‌شوند (روی دستگاهی که آن‌ها را افزوده رمزگذاری شده‌اند). فقط اگر به کسی که آن‌ها را افزوده اعتماد دارید بازشان کنید.",
+    "The page is not on a secure (HTTPS) connection.": "این صفحه روی اتصال امن (HTTPS) باز نشده است.",
+    "The browser cannot make the vault's encryption keys (X25519 in WebCrypto).": "مرورگر نمی‌تواند کلیدهای رمزگذاری گاوصندوق را بسازد (X25519 در WebCrypto).",
+    "The browser cannot run WebAssembly, needed to protect the master password.": "مرورگر نمی‌تواند WebAssembly را اجرا کند که برای محافظت از گذرواژهٔ اصلی لازم است.",
+    "Open the vault over HTTPS": "گاوصندوق را از طریق HTTPS باز کنید",
+    "Use the https:// address of this vault. The vault does not open on an insecure connection.": "از نشانی https:// این گاوصندوق استفاده کنید. گاوصندوق روی اتصال ناامن باز نمی‌شود.",
+    "This browser lacks some protections against malicious scripts": "این مرورگر برخی از محافظت‌ها در برابر اسکریپت‌های مخرب را ندارد",
+    "It does not enforce Trusted Types or the Content Security Policy.": "Trusted Types و Content Security Policy را اعمال نمی‌کند.",
+    "It does not enforce Trusted Types.": "Trusted Types را اعمال نمی‌کند.",
+    "It does not enforce the Content Security Policy.": "Content Security Policy را اعمال نمی‌کند.",
+    "Your vault still opens, but update the browser to the latest version as soon as you can.": "گاوصندوق شما همچنان باز می‌شود، اما هرچه زودتر مرورگر را به آخرین نسخه به‌روز کنید.",
+    "Update Android System WebView (and Chrome) from Google Play, then open the app again.": "Android System WebView (و Chrome) را از Google Play به‌روز کنید، سپس برنامه را دوباره باز کنید.",
+    "Update iOS in Settings > General > Software Update, then open the app again.": "iOS را از تنظیمات > عمومی > به‌روزرسانی نرم‌افزار به‌روز کنید، سپس برنامه را دوباره باز کنید.",
+    "Update your browser to the latest version, then open this page again.": "مرورگر خود را به آخرین نسخه به‌روز کنید، سپس این صفحه را دوباره باز کنید.",
+    "Waiting for an answer": "در انتظار پاسخ",
+    "Answered": "پاسخ داده شد",
+    "Closed": "بسته",
+    "Do not write passwords, recovery codes or other secrets here. Messages are read by the operator and are not end-to-end encrypted. We will never ask for your master password.": "گذرواژه‌ها، کدهای بازیابی یا دیگر اطلاعات محرمانه را اینجا ننویسید. پیام‌ها را گردانندهٔ سرویس می‌خواند و رمزگذاری سرتاسری ندارند. ما هرگز گذرواژهٔ اصلی شما را نمی‌خواهیم.",
+    "Support": "پشتیبانی",
+    "You have 5 open requests. Close one before opening another.": "شما 5 درخواست باز دارید. پیش از ثبت درخواست تازه، یکی را ببندید.",
+    "This conversation is too long. Open a new request.": "این گفتگو بیش از حد طولانی شده است. درخواست تازه‌ای باز کنید.",
+    "Send": "ارسال",
+    "New request": "درخواست تازه",
+    "Subject": "موضوع",
+    "Message": "پیام",
+    "Write a subject and a message.": "موضوع و پیام را بنویسید.",
+    "Ask the people who run this server. The answer appears here, and we email you when there is one.": "از گردانندگان این سرور بپرسید. پاسخ اینجا نمایش داده می‌شود و وقتی پاسخی برسد به شما ایمیل می‌زنیم.",
+    "Your requests": "درخواست‌های شما",
+    "No requests yet.": "هنوز درخواستی ندارید.",
+    "Close this request": "بستن این درخواست",
+    "Reply": "پاسخ",
+    "Write a message.": "پیامی بنویسید.",
+    "Closing…": "در حال بستن…",
+    "Sent. We will answer here and email you when we do.": "فرستاده شد. اینجا پاسخ می‌دهیم و به شما ایمیل هم می‌زنیم.",
+    "you@gmail.com or example.com": "you@gmail.com یا example.com",
+    "Create own alias": "ساخت نام مستعار ایمیل شخصی",
+    "Enter your email address (you@gmail.com) or a domain whose catch-all reaches you (example.com).": "نشانی ایمیل خود (you@gmail.com) یا دامنه‌ای را وارد کنید که catch-all آن به شما می‌رسد (example.com).",
+    "That domain's mail comes through us: use “Create alias for item” above instead.": "ایمیل‌های آن دامنه از طریق ما می‌آیند: به‌جای آن از «ساخت نام مستعار برای مورد» در بالا استفاده کنید.",
+    "That address cannot be used. Enter your email address (you@gmail.com) or your domain (example.com).": "از آن نشانی نمی‌توان استفاده کرد. نشانی ایمیل خود (you@gmail.com) یا دامنهٔ خود (example.com) را وارد کنید.",
+    "That alias already exists. Press Create again for a new one.": "این نام مستعار از قبل وجود دارد. برای ساخت یکی تازه، دوباره «ساخت» را بزنید.",
+    "Aliases on your own mail": "نام‌های مستعار روی ایمیل شخصی شما",
+    "Create an alias": "ساخت نام مستعار ایمیل",
+    "Your address or domain": "نشانی یا دامنهٔ شما",
+    "Own mail": "ایمیل شخصی",
+    "This is shown once. It is the only way back in if you forget your master password. Download it as a text file and keep it offline.": "این فقط یک بار نمایش داده می‌شود. اگر گذرواژهٔ اصلی را فراموش کنید، تنها راه بازگشت همین است. آن را به‌صورت فایل متنی دانلود کنید و آفلاین نگه دارید.",
+    "Download the recovery code": "دانلود کد بازیابی",
+    "Download again": "دانلود دوباره",
+    "CAP SECURITY recovery code": "کد بازیابی CAP SECURITY",
+    "Keep this file offline. Anyone who has it can reset your master password.": "این فایل را آفلاین نگه دارید. هر کسی که آن را داشته باشد می‌تواند گذرواژهٔ اصلی شما را بازنشانی کند.",
+    "Free. Uses your own mailbox: with an address like you@gmail.com the alias is you+word.word.1234@gmail.com (Gmail, iCloud, Outlook and Fastmail deliver these to you); with a domain whose catch-all reaches you, it is word.word.1234@example.com. Mail goes straight to you and never through us, so the leak check below does not see it.": "رایگان. از صندوق پستی خود شما استفاده می‌کند: با نشانی‌ای مانند you@gmail.com نام مستعار you+word.word.1234@gmail.com می‌شود (Gmail، iCloud، Outlook و Fastmail این‌ها را به شما تحویل می‌دهند)؛ با دامنه‌ای که catch-all آن به شما می‌رسد، word.word.1234@example.com می‌شود. ایمیل مستقیم به شما می‌رسد و هرگز از طریق ما نمی‌گذرد، بنابراین بررسی نشت در پایین آن را نمی‌بیند.",
+    "Open or close the menu": "باز یا بستن منو",
+    "Menu": "منو",
+    "Account": "حساب",
+    "Signed in": "وارد شده",
+    "Contact": "تماس با ما",
+    "Aliases forwarded by this server are not available here.": "نام‌های مستعاری که این سرور هدایت می‌کند اینجا در دسترس نیستند.",
+    "Your own domains are not available here.": "دامنه‌های شخصی شما اینجا در دسترس نیستند.",
+    "Forwarding address": "نشانی مقصد هدایت",
+    "Shared vaults": "گاوصندوق‌های مشترک",
+    "Security keys": "کلیدهای امنیتی",
+    "AI agent access": "دسترسی عامل هوش مصنوعی",
+    "This server has no plans.": "این سرور طرحی ندارد.",
+    "Export writes every item of every vault to a file on this device. Nothing is sent to the server.": "برون‌بری همهٔ موارد همهٔ گاوصندوق‌ها را در فایلی روی این دستگاه می‌نویسد. چیزی به سرور فرستاده نمی‌شود.",
+    "Import adds the items of a file from another password manager or a CAP SECURITY export to your personal vault.": "درون‌بری موارد فایلی از یک مدیر گذرواژهٔ دیگر یا برون‌بری CAP SECURITY را به گاوصندوق شخصی شما اضافه می‌کند.",
+    "Members": "اعضا",
+    "This shared vault is not open to you.": "این گاوصندوق مشترک برای شما باز نیست.",
+    "Shared vault created. Add members below.": "گاوصندوق مشترک ساخته شد. اعضا را در پایین اضافه کنید.",
+    "Available with Premium": "در طرح Premium در دسترس است",
+    "How mail reaches you": "ایمیل چگونه به شما می‌رسد",
+    "Forwarded by CAP SECURITY": "هدایت‌شده توسط CAP SECURITY",
+    "Every message is checked for leaks.": "هر پیام از نظر نشت بررسی می‌شود.",
+    "Your own mail address": "نشانی ایمیل شخصی شما",
+    "Free. Mail comes straight to you.": "رایگان. ایمیل مستقیم به شما می‌رسد.",
+    "Create the alias": "ساخت نام مستعار",
+    "That domain's mail comes through us: choose “Forwarded by CAP SECURITY” instead.": "ایمیل‌های آن دامنه از طریق ما می‌آیند: به‌جای آن «هدایت‌شده توسط CAP SECURITY» را انتخاب کنید.",
+    "Open items": "باز کردن موارد",
+    "Your data": "داده‌های شما",
+    "Site top": "صفحهٔ اصلی سایت",
+    "No items to link": "موردی برای پیوند دادن نیست",
+    "Enter the address to forward to.": "نشانی مقصد هدایت را وارد کنید.",
+    "Alias settings": "تنظیمات نام مستعار",
+    "Generate email": "ساخت ایمیل",
+    "Enter the website first.": "ابتدا وب‌سایت را وارد کنید.",
+    "Generating…": "در حال ساخت…",
+    "Set up email aliases first": "ابتدا نام‌های مستعار ایمیل را راه‌اندازی کنید",
+    "Choose how mail to your aliases reaches you.": "انتخاب کنید ایمیل‌های نام‌های مستعار چگونه به شما برسند.",
+    "Open settings": "باز کردن تنظیمات",
+    "Settings": "تنظیمات",
+    "Name servers": "سرورهای نام",
+    "Point the domain's name servers to CAP SECURITY. For a domain that has no other mail.": "سرورهای نام دامنه را به CAP SECURITY اشاره دهید. برای دامنه‌ای که ایمیل دیگری ندارد.",
+    "TXT record": "رکورد TXT",
+    "Keep your current mail service. Add one TXT record and forward the domain's mail to CAP SECURITY.": "سرویس ایمیل فعلی خود را نگه دارید. یک رکورد TXT اضافه کنید و ایمیل‌های دامنه را به CAP SECURITY هدایت کنید.",
+    "Domain for new aliases": "دامنه برای نام‌های مستعار تازه",
+    "Email aliases need your own domain.": "نام‌های مستعار ایمیل به دامنهٔ شخصی نیاز دارند.",
+    "Email aliases on your own domain: included": "نام‌های مستعار ایمیل روی دامنهٔ شخصی: شامل",
+    "How do you connect your domain?": "دامنهٔ خود را چگونه وصل می‌کنید؟",
+    "Your email address": "نشانی ایمیل شما",
+    "Your domain": "دامنهٔ شما",
+    "Finish the alias settings to generate an address.": "برای ساخت نشانی، تنظیمات نام مستعار را کامل کنید.",
+    "Buying a domain needs a paid plan with a stored card. See Account → Plan.": "خرید دامنه به طرح پولی با کارت ذخیره‌شده نیاز دارد. «حساب» → «طرح» را ببینید.",
+    "The payment did not go through. Check your card in Account → Plan.": "پرداخت انجام نشد. کارت خود را در «حساب» → «طرح» بررسی کنید.",
+    "Give this code to one person. They enter it in Account → Plan.": "این کد را به یک نفر بدهید. او آن را در «حساب» → «طرح» وارد می‌کند.",
+    "Active (forwarded)": "فعال (هدایت)",
+    "Waiting for TXT record": "در انتظار رکورد TXT",
+    "Forward all mail for this domain (catch-all) to": "همهٔ ایمیل‌های این دامنه (catch-all) هدایت شود به",
+    "1. At your DNS, add a TXT record": "1. در DNS خود یک رکورد TXT اضافه کنید",
+    "with the value": "با مقدار",
+    "the App Store": "App Store",
+    "Google Play": "Google Play",
+    "a month": "در ماه",
+    "a year": "در سال",
+    "Billing period": "دورهٔ پرداخت",
+    "Monthly": "ماهانه",
+    "Yearly": "سالانه",
+    "People on Business": "تعداد افراد در Business",
+    "Email aliases forwarded to your inbox, with leak alerts: included": "نام‌های مستعار ایمیل با ارسال به صندوق ورودی شما و هشدار نشت: دارد",
+    "Files in items: not included": "پرونده در موردها: ندارد",
+    "Pay monthly instead": "به‌جای آن ماهانه بپردازید",
+    "Pay yearly instead": "به‌جای آن سالانه بپردازید",
+    "The billing period stays as it is.": "دورهٔ پرداخت همان‌طور می‌ماند.",
+    "Change the number of people": "تغییر تعداد افراد",
+    "There are more people in the group than that. Remove some first.": "تعداد افراد گروه بیش از این است. ابتدا چند نفر را حذف کنید.",
+    "Keep paying monthly": "ادامهٔ پرداخت ماهانه",
+    "Keep paying yearly": "ادامهٔ پرداخت سالانه",
+    "Restore purchases": "بازیابی خریدها",
+    "Opening the store…": "در حال باز کردن فروشگاه…",
+    "There is nothing to restore in this store account.": "در این حساب فروشگاه چیزی برای بازیابی نیست.",
+    "Purchases restored.": "خریدها بازیابی شد.",
+    "Privacy": "حریم خصوصی",
+    "Terms of use": "شرایط استفاده",
+    "Terms": "شرایط",
+    "Commercial transactions notice": "اطلاعیهٔ معاملات تجاری",
+    "Legal": "اطلاعات حقوقی",
+    "Apple's terms of use": "شرایط استفادهٔ Apple",
+    "bad answer from the app": "پاسخ نادرست از برنامه",
+    "the store did not answer": "فروشگاه پاسخ نداد",
+    "Pay with bitcoin (prepaid)": "پرداخت با بیت‌کوین (پیش‌پرداخت)",
+    "Pay one month or one year ahead. Nothing renews by itself: pay again before it ends.": "یک ماه یا یک سال را از پیش بپردازید. هیچ چیز خودکار تمدید نمی‌شود: پیش از پایان دوباره بپردازید.",
+    "Testnet — test coins only.": "Testnet — فقط سکه‌های آزمایشی.",
+    "1 month": "1 ماه",
+    "1 year": "1 سال",
+    "Making the invoice…": "در حال ساخت صورت‌حساب…",
+    "Period paid in bitcoin": "دورهٔ پرداخت با بیت‌کوین",
+    "The price in bitcoin is fixed for 30 minutes at the current rate.": "قیمت به بیت‌کوین با نرخ فعلی به مدت 30 دقیقه ثابت می‌ماند.",
+    "Your plan is being extended…": "در حال تمدید طرح شما…",
+    "Your plan has been extended.": "طرح شما تمدید شد.",
+    "Done": "انجام شد",
+    "Bitcoin arrived after this invoice expired. We will contact you about a refund or adding it by hand.": "بیت‌کوین پس از منقضی شدن این صورت‌حساب رسید. دربارهٔ بازپرداخت یا افزودن دستی آن با شما تماس می‌گیریم.",
+    "This invoice has expired. Do not send to its address any more; make a new one.": "این صورت‌حساب منقضی شده است. دیگر به نشانی آن چیزی نفرستید؛ صورت‌حساب تازه‌ای بسازید.",
+    "New invoice": "صورت‌حساب جدید",
+    "Copy address": "کپی نشانی",
+    "Copy amount": "کپی مبلغ",
+    "Send exactly": "دقیقاً",
+    "to:": "را به این نشانی بفرستید:",
+    "Open in wallet": "باز کردن در کیف پول",
+    "Payment seen — waiting for one confirmation (about 10 minutes, sometimes longer).": "پرداخت دیده شد — در انتظار یک تأیید (حدود 10 دقیقه، گاهی بیشتر).",
+    "Renew automatically with a card": "تمدید خودکار با کارت",
+    "Pay with Monero (prepaid)": "پرداخت با Monero (پیش‌پرداخت)",
+    "Test network — test coins only.": "شبکهٔ آزمایشی — فقط سکه‌های آزمایشی.",
+    "Period paid in Monero": "دورهٔ پرداخت با Monero",
+    "The price in Monero is fixed for 30 minutes at the current rate.": "قیمت به Monero با نرخ فعلی به مدت 30 دقیقه ثابت می‌ماند.",
+    "Monero arrived after this invoice expired. We will contact you about a refund or adding it by hand.": "Monero پس از منقضی شدن این صورت‌حساب رسید. دربارهٔ بازپرداخت یا افزودن دستی آن با شما تماس می‌گیریم.",
+    "Payment seen — waiting for 10 confirmations (about 20 minutes).": "پرداخت دیده شد — در انتظار 10 تأیید (حدود 20 دقیقه).",
+    "Pay with Zcash (prepaid)": "پرداخت با Zcash (پیش‌پرداخت)",
+    "Period paid in Zcash": "دورهٔ پرداخت با Zcash",
+    "The price in Zcash is fixed for 30 minutes at the current rate.": "قیمت به Zcash با نرخ فعلی به مدت 30 دقیقه ثابت می‌ماند.",
+    "Zcash arrived after this invoice expired. We will contact you about a refund or adding it by hand.": "Zcash پس از منقضی شدن این صورت‌حساب رسید. دربارهٔ بازپرداخت یا افزودن دستی آن با شما تماس می‌گیریم.",
+    "Payment seen — waiting for 10 confirmations (about 15 minutes).": "پرداخت دیده شد — در انتظار 10 تأیید (حدود 15 دقیقه).",
+    "Pay with ether (prepaid)": "پرداخت با اتر (پیش‌پرداخت)",
+    "Period paid in ether": "دورهٔ پرداخت با اتر",
+    "The price in ether is fixed for 30 minutes at the current rate. Ethereum mainnet only. Send the exact amount (its last digits tell us it is yours) from an ordinary wallet address, not from an exchange or a smart-contract wallet.": "قیمت به اتر با نرخ فعلی به مدت 30 دقیقه ثابت می‌ماند. فقط شبکهٔ اصلی Ethereum. مبلغ دقیق را (رقم‌های آخر آن نشان می‌دهد که پرداخت از شماست) از یک نشانی کیف پول معمولی بفرستید، نه از صرافی یا کیف پول قرارداد هوشمند.",
+    "Ether arrived after this invoice expired. We will contact you about a refund or adding it by hand.": "اتر پس از منقضی شدن این صورت‌حساب رسید. دربارهٔ بازپرداخت یا افزودن دستی آن با شما تماس می‌گیریم.",
+    "Payment seen — waiting for 12 confirmations (about 3 minutes).": "پرداخت دیده شد — در انتظار 12 تأیید (حدود 3 دقیقه).",
+    "Address type": "نوع نشانی",
+    "Shielded (unified address)": "محافظت‌شده (نشانی یکپارچه)",
+    "Transparent address": "نشانی شفاف",
+    "Use the transparent address only if your wallet cannot send to the shielded one: a transparent payment is visible on the blockchain.": "از نشانی شفاف فقط وقتی استفاده کنید که کیف پولتان نتواند به نشانی محافظت‌شده بفرستد: پرداخت شفاف روی بلاک‌چین دیده می‌شود.",
+    "QR code": "کد QR",
+    "The payment is waiting for its first confirmation. If it does not go through, this period is taken back and we will email you.": "پرداخت در انتظار نخستین تأیید است. اگر انجام نشود، این دوره پس گرفته می‌شود و به شما ایمیل می‌زنیم.",
+    "This browser cannot use passkeys or security keys (Tor Browser turns them off). Sign in with your master password. If your account also asks for a security key, you get a link to approve the sign-in on another device.": "این مرورگر نمی‌تواند از کلید عبور یا کلید امنیتی استفاده کند (Tor Browser آن‌ها را خاموش می‌کند). با گذرواژهٔ اصلی وارد شوید. اگر حساب شما کلید امنیتی هم بخواهد، پیوندی برای تأیید ورود در دستگاهی دیگر دریافت می‌کنید.",
+    "Approve link": "پیوند تأیید",
+    "Copy link": "کپی پیوند",
+    "Approve on another device": "در دستگاهی دیگر تأیید کنید",
+    "Your account asks for its security key, and this browser cannot use one (Tor Browser turns security keys off).": "حساب شما کلید امنیتی‌اش را می‌خواهد و این مرورگر نمی‌تواند از آن استفاده کند (Tor Browser کلیدهای امنیتی را خاموش می‌کند).",
+    "Open this link on a phone or computer where your security key works, and touch the key there. This page then finishes signing in by itself.": "این پیوند را در تلفن یا رایانه‌ای باز کنید که کلید امنیتی‌تان در آن کار می‌کند و همان‌جا کلید را لمس کنید. سپس این صفحه خودش ورود را کامل می‌کند.",
+    "Waiting for approval…": "در انتظار تأیید…",
+    "Go back to where you started signing in (the command line, the browser extension or the other browser): it finishes by itself.": "به جایی برگردید که ورود را آغاز کردید (خط فرمان، افزونهٔ مرورگر یا مرورگر دیگر): ورود خودش کامل می‌شود.",
+    "Email aliases: not included": "نام‌های مستعار ایمیل: ندارد",
+    "Free plan": "طرح رایگان",
+    "Use email aliases (upgrade to Premium)": "استفاده از نام‌های مستعار ایمیل (ارتقا به Premium)",
+    "Keep your documents here too (upgrade to Premium)": "اسنادتان را هم اینجا نگه دارید (ارتقا به Premium)",
+    "Pay now instead": "به‌جای آن اکنون بپردازید",
+    "Your plan": "طرح شما",
+    "Everything in the free plan, plus the tools that keep your identity and your papers safe.": "همهٔ امکانات طرح رایگان، به‌علاوهٔ ابزارهایی که هویت و مدارک شما را ایمن نگه می‌دارند.",
+    "A different email address for every site you sign up to, made with one press in the item. Mail to it reaches your own inbox.": "یک نشانی ایمیل جداگانه برای هر سایتی که در آن ثبت‌نام می‌کنید، با یک لمس در همان مورد. نامه‌های آن به صندوق ورودی خودتان می‌رسد.",
+    "When a site leaks or sells your address, you see which one did it. Turn that alias off and the spam stops, without changing your real address.": "وقتی سایتی نشانی شما را نشت دهد یا بفروشد، می‌بینید کدام سایت بوده است. آن نام مستعار را خاموش کنید تا هرزنامه متوقف شود، بی‌آنکه نشانی واقعی‌تان را تغییر دهید.",
+    "Documents and files": "اسناد و پرونده‌ها",
+    "Your own domain": "دامنهٔ خودتان",
+    "Sharing with more people": "اشتراک‌گذاری با افراد بیشتر",
+    "What Premium adds": "Premium چه چیزی اضافه می‌کند",
+    "Premium": "Premium",
+    "Pay with WLD in World App (prepaid)": "پرداخت با WLD در World App (پیش‌پرداخت)",
+    "Period paid in WLD": "دورهٔ پرداخت با WLD",
+    "The price in WLD is fixed for 30 minutes at the current rate. You pay inside World App.": "قیمت به WLD با نرخ فعلی به مدت 30 دقیقه ثابت می‌ماند. پرداخت را درون World App انجام می‌دهید.",
+    "The WLD payment arrived after this invoice expired. We will contact you about a refund or adding it by hand.": "پرداخت WLD پس از منقضی شدن این صورت‌حساب رسید. دربارهٔ بازپرداخت یا افزودن دستی آن با شما تماس می‌گیریم.",
+    "Payment sent — waiting for World App to confirm it (usually under a minute).": "پرداخت فرستاده شد — در انتظار تأیید World App (معمولاً کمتر از یک دقیقه).",
+    "Open in World App": "باز کردن در World App",
+    "Amount:": "مبلغ:",
+    "On a computer, scan this with your phone's camera to open it in World App:": "در رایانه، این را با دوربین تلفنتان اسکن کنید تا در World App باز شود:",
+    "Someone entered your master password and is waiting for the second step. Approve only if it is you.": "کسی گذرواژهٔ اصلی شما را وارد کرده و منتظر مرحلهٔ دوم است. فقط اگر خودتان هستید تأیید کنید.",
+    "Or:": "یا:",
+    "That code is not right. Try the newest code from the app.": "این کد درست نیست. تازه‌ترین کد برنامه را امتحان کنید.",
+    "This sign-in has expired. Start signing in again.": "مهلت این ورود تمام شده است. دوباره وارد شدن را آغاز کنید.",
+    "That code is not right. Check the time on your phone and try the newest code.": "این کد درست نیست. ساعت تلفنتان را بررسی کنید و تازه‌ترین کد را امتحان کنید.",
+    "Setting up took too long. Start again.": "راه‌اندازی بیش از حد طول کشید. از نو شروع کنید.",
+    "6-digit code from your authenticator app": "کد 6 رقمی برنامهٔ احراز هویت",
+    "Backup code": "کد پشتیبان",
+    "Use a backup code": "استفاده از کد پشتیبان",
+    "Use the authenticator app": "استفاده از برنامهٔ احراز هویت",
+    "Enter the 6-digit code.": "کد 6 رقمی را وارد کنید.",
+    "Enter a backup code.": "یک کد پشتیبان وارد کنید.",
+    "Second step": "مرحلهٔ دوم",
+    "Your master password was right. Your account also asks for a second step.": "گذرواژهٔ اصلی درست بود. حساب شما مرحلهٔ دوم را هم می‌خواهد.",
+    "Your backup codes. Write them down or keep them somewhere safe now: they are shown only this once. Each works once, in place of the authenticator app or a security key.": "کدهای پشتیبان شما. همین حالا آن‌ها را یادداشت کنید یا جایی امن نگه دارید: فقط همین یک بار نشان داده می‌شوند. هر کد یک بار، به‌جای برنامهٔ احراز هویت یا کلید امنیتی، کار می‌کند.",
+    "Enter your master password first.": "ابتدا گذرواژهٔ اصلی را وارد کنید.",
+    "Authenticator app: on": "برنامهٔ احراز هویت: روشن",
+    "Authenticator app: off": "برنامهٔ احراز هویت: خاموش",
+    "Off. Signing in needs only the master password.": "خاموش. برای ورود فقط گذرواژهٔ اصلی لازم است.",
+    "Turn off the authenticator app": "خاموش کردن برنامهٔ احراز هویت",
+    "Turn off the authenticator app? Signing in will no longer ask for its code.": "برنامهٔ احراز هویت خاموش شود؟ هنگام ورود دیگر کد آن خواسته نمی‌شود.",
+    "Authenticator app": "برنامهٔ احراز هویت",
+    "Set up an authenticator app": "راه‌اندازی برنامهٔ احراز هویت",
+    "Preparing…": "در حال آماده‌سازی…",
+    "1. Add this key to an authenticator app (Google Authenticator, Microsoft Authenticator, 1Password, Aegis …). On a phone, the link opens the app.": "1. این کلید را به یک برنامهٔ احراز هویت (Google Authenticator، Microsoft Authenticator، 1Password، Aegis …) اضافه کنید. در تلفن، پیوند برنامه را باز می‌کند.",
+    "Open in the authenticator app": "باز کردن در برنامهٔ احراز هویت",
+    "2. Enter the 6-digit code the app shows. The app is turned on, and you get 10 backup codes.": "2. کد 6 رقمی‌ای را که برنامه نشان می‌دهد وارد کنید. برنامه روشن می‌شود و 10 کد پشتیبان دریافت می‌کنید.",
+    "A 6-digit code from an app on your phone as the second step, in place of a security key or next to it.": "کد 6 رقمی از برنامه‌ای در تلفنتان به‌عنوان مرحلهٔ دوم، به‌جای کلید امنیتی یا در کنار آن.",
+    "New backup codes": "کدهای پشتیبان جدید",
+    "Make 10 new backup codes? The old ones stop working.": "10 کد پشتیبان جدید ساخته شود؟ کدهای قبلی دیگر کار نمی‌کنند.",
+    "Backup codes": "کدهای پشتیبان",
+    "Turn on a security key or the authenticator app first.": "ابتدا یک کلید امنیتی یا برنامهٔ احراز هویت را روشن کنید.",
+    "Asked again to turn a second step on or off and for new backup codes.": "برای روشن یا خاموش کردن مرحلهٔ دوم و ساختن کدهای پشتیبان جدید دوباره خواسته می‌شود.",
+    "Use one when your phone or security key is out of reach. Each code works once.": "وقتی تلفن یا کلید امنیتی‌تان در دسترس نیست از آن استفاده کنید. هر کد یک بار کار می‌کند.",
+    "no expiry": "بدون انقضا",
+    "How long the token works": "مدت اعتبار توکن",
+    "7 days": "7 روز",
+    "30 days": "30 روز",
+    "90 days": "90 روز",
+    "What the token may do": "توکن چه کارهایی می‌تواند بکند",
+    "Read and create aliases": "خواندن و ساختن نام مستعار",
+    "Read only": "فقط خواندن",
+    "Enter your master password to create a token.": "برای ساختن توکن، گذرواژهٔ اصلی را وارد کنید.",
+    "A token stops working when its time is up. A read-only token cannot create aliases.": "توکن با پایان مدتش از کار می‌افتد. توکن فقط‌خواندنی نمی‌تواند نام مستعار بسازد.",
+    "Changing the master password or using the recovery code removes every token: make them again afterwards.": "تغییر گذرواژهٔ اصلی یا استفاده از کد بازیابی همهٔ توکن‌ها را حذف می‌کند: پس از آن دوباره بسازیدشان.",
+    "Turning it on or off changes the master password wrapping: your MCP tokens are removed, make them again afterwards.": "روشن یا خاموش کردن آن، شیوهٔ پوشاندن کلید با گذرواژهٔ اصلی را تغییر می‌دهد: توکن‌های MCP شما حذف می‌شوند، پس از آن دوباره بسازیدشان.",
+    "aliases": "نام‌های مستعار",
+    "expired": "منقضی",
+    "The server returned an older state. Writing is stopped.": "سرور وضعیتی قدیمی‌تر برگرداند. نوشتن متوقف شده است.",
+    "What is shown may be out of date. Do not change anything; lock the vault and tell the server's operator.": "آنچه نشان داده می‌شود ممکن است قدیمی باشد. چیزی را تغییر ندهید؛ گاوصندوق را قفل کنید و به گردانندهٔ سرور خبر دهید.",
+    "Open in a spreadsheet (Excel and the like)": "باز کردن در صفحه‌گسترده (Excel و مانند آن)",
+    "Puts ' before values that start with = + - or @ so the spreadsheet does not run them as formulas. Leave it off to import the file into another password manager.": "پیش از مقدارهایی که با = + - یا @ شروع می‌شوند ' می‌گذارد تا صفحه‌گسترده آن‌ها را به‌عنوان فرمول اجرا نکند. برای وارد کردن پرونده به مدیر گذرواژهٔ دیگر، آن را خاموش بگذارید.",
+    "On the approve page, pick this number:": "در صفحهٔ تأیید، این عدد را انتخاب کنید:",
+    "Which number does the device you are signing in on show?": "دستگاهی که در آن وارد می‌شوید کدام عدد را نشان می‌دهد؟",
+    "Did you start this sign-in yourself?": "آیا این ورود را خودتان آغاز کردید؟",
+    "If someone asked you by phone or message to press approve, do not. CAP SECURITY never asks you to approve a sign-in for someone else.": "اگر کسی تلفنی یا با پیام از شما خواسته که تأیید را بزنید، نزنید. CAP SECURITY هرگز از شما نمی‌خواهد ورود شخص دیگری را تأیید کنید.",
+    "Place": "مکان",
+    "Network": "شبکه",
+    "Pick the number shown where you are signing in.": "عددی را انتخاب کنید که در جایی که وارد می‌شوید نشان داده شده است.",
+    "That is not the number shown where you are signing in. If you did not start this sign-in, close this page.": "این عددی نیست که در جایی که وارد می‌شوید نشان داده شده است. اگر این ورود را شما آغاز نکرده‌اید، این صفحه را ببندید.",
+    "Keep a second key on this device (recommended)": "نگه‌داشتن کلید دوم در این دستگاه (توصیه‌شده)",
+    "Then a copy of the server's data is useless for guessing your master password. A new device asks for this key once; it is in the emergency kit you save next.": "آن‌گاه رونوشت داده‌های سرور برای حدس زدن گذرواژهٔ اصلی شما بی‌فایده است. دستگاه جدید یک بار این کلید را می‌خواهد؛ این کلید در کیت اضطراری‌ای است که در ادامه ذخیره می‌کنید.",
+    "I saved the recovery code and the device key somewhere I can find them": "کد بازیابی و کلید دستگاه را جایی ذخیره کردم که بتوانم پیدایشان کنم",
+    "Device key (a new device asks for it once, with the master password)": "کلید دستگاه (دستگاه جدید یک بار آن را همراه با گذرواژهٔ اصلی می‌خواهد)",
+    "Download the emergency kit": "دانلود کیت اضطراری",
+    "Your emergency kit": "کیت اضطراری شما",
+    "Your device key. This device keeps it; any other phone or computer asks for it once, together with the master password. Without it (and without the recovery code) a new device cannot open the vault.": "کلید دستگاه شما. این دستگاه آن را نگه می‌دارد؛ هر تلفن یا رایانهٔ دیگری یک بار آن را همراه با گذرواژهٔ اصلی می‌خواهد. بدون آن (و بدون کد بازیابی) دستگاه جدید نمی‌تواند گاوصندوق را باز کند.",
+    "Fill in": "پر کردن",
+    "Logins saved for ": "ورودهای ذخیره‌شده برای ",
+    "Logins saved for": "ورودهای ذخیره‌شده برای",
+    "There is no login for this site in your vault.": "برای این سایت هیچ ورودی در گاوصندوق شما نیست.",
+    "No login in your vault is saved for this site.": "هیچ ورودی در گاوصندوق شما برای این سایت ذخیره نشده است.",
+    "This login could not be filled.": "این ورود پر نشد.",
+    "This login is not saved for this site.": "این ورود برای این سایت ذخیره نشده است.",
+    "This login has no user name or password to fill.": "این ورود نام کاربری یا گذرواژه‌ای برای پر کردن ندارد.",
+    "I have neither: recover without it after 72 hours": "هیچ‌کدام را ندارم: بازیابی بدون آن پس از 72 ساعت",
+    "That code from the authenticator app (or backup code) is not right.": "کد برنامهٔ احراز هویت (یا کد پشتیبان) درست نیست.",
+    "Two-step sign-in is on for this account. Enter a code from your authenticator app or a backup code.": "ورود دومرحله‌ای برای این حساب روشن است. کدی از برنامهٔ احراز هویت یا یک کد پشتیبان وارد کنید.",
+    "Authenticator app code or backup code (only if two-step sign-in is on)": "کد برنامهٔ احراز هویت یا کد پشتیبان (فقط اگر ورود دومرحله‌ای روشن باشد)",
+    "Set up a second step": "راه‌اندازی مرحلهٔ دوم",
+    "This server asks every sign-in for a second step: a security key or a code from an authenticator app. Your account has none yet, so the vault stays closed until you add one.": "این سرور در هر ورود مرحلهٔ دوم را می‌خواهد: کلید امنیتی یا کدی از برنامهٔ احراز هویت. حساب شما هنوز هیچ‌کدام را ندارد، پس گاوصندوق تا وقتی یکی اضافه کنید بسته می‌ماند.",
+    "This server asks every sign-in for a security key (a passkey or a FIDO key you touch). Your account has none yet, so the vault stays closed until you add one.": "این سرور در هر ورود کلید امنیتی می‌خواهد (کلید عبور یا کلید FIDO که لمسش می‌کنید). حساب شما هنوز هیچ‌کدام را ندارد، پس گاوصندوق تا وقتی یکی اضافه کنید بسته می‌ماند.",
+    "When it is on, sign in again: the sign-in then asks for it. You can also sign in with a passkey.": "وقتی روشن شد، دوباره وارد شوید: آن‌گاه ورود آن را می‌خواهد. می‌توانید با کلید عبور هم وارد شوید.",
+    "Sign in again": "ورود دوباره",
+    "Set up a security key or an authenticator app first, then sign in again.": "ابتدا یک کلید امنیتی یا برنامهٔ احراز هویت راه‌اندازی کنید، سپس دوباره وارد شوید.",
+    "Not set up yet.": "هنوز راه‌اندازی نشده است.",
+    "Service accounts": "حساب‌های سرویس",
+    "Too many service accounts. Delete one first.": "حساب‌های سرویس بیش از حد است. ابتدا یکی را حذف کنید.",
+    "A vault's key changed meanwhile. Try again.": "در این میان کلید یک گاوصندوق تغییر کرد. دوباره امتحان کنید.",
+    "Name": "نام",
+    "e.g. CI, Claude Code": "مثلاً CI، Claude Code",
+    "Create service account": "ساختن حساب سرویس",
+    "You own no shared vault yet. A service account opens shared vaults only, never your personal vault.": "شما هنوز مالک هیچ گاوصندوق مشترکی نیستید. حساب سرویس فقط گاوصندوق‌های مشترک را باز می‌کند و هرگز گاوصندوق شخصی شما را باز نمی‌کند.",
+    "Vaults it may open": "گاوصندوق‌هایی که می‌تواند باز کند",
+    "Add vault": "افزودن گاوصندوق",
+    "No vault: this token opens nothing.": "گاوصندوقی نیست: این توکن چیزی را باز نمی‌کند.",
+    "No service accounts.": "حساب سرویسی وجود ندارد.",
+    "Give the service account a name.": "برای حساب سرویس نامی بگذارید.",
+    "Choose at least one vault.": "دست‌کم یک گاوصندوق انتخاب کنید.",
+    "Enter your master password to create a service account.": "برای ساختن حساب سرویس، گذرواژهٔ اصلی را وارد کنید.",
+    "Copy this token now. It is not shown again, and the server cannot make it again.": "همین حالا این توکن را کپی کنید. دوباره نشان داده نمی‌شود و سرور نمی‌تواند دوباره آن را بسازد.",
+    "Command line: put it in the environment variable CAP_SERVICE_TOKEN, then run cap ls, cap get, cap run.": "خط فرمان: آن را در متغیر محیطی CAP_SERVICE_TOKEN بگذارید، سپس cap ls، cap get، cap run را اجرا کنید.",
+    "Local MCP: set CAP_SERVICE_TOKEN in the MCP server's environment (env in the MCP settings).": "MCP محلی: CAP_SERVICE_TOKEN را در محیط سرور MCP تنظیم کنید (env در تنظیمات MCP).",
+    "Keep it like a password: anyone with the token can open these vaults.": "آن را مانند گذرواژه نگه دارید: هر کسی که توکن را داشته باشد می‌تواند این گاوصندوق‌ها را باز کند.",
+    "A service account token lets the cap command line, the local MCP (an AI assistant on your computer) or a CI job open the shared vaults you choose here, without your master password.": "توکن حساب سرویس به خط فرمان cap، MCP محلی (دستیار هوش مصنوعی روی رایانهٔ شما) یا یک کار CI اجازه می‌دهد گاوصندوق‌های مشترکی را که اینجا انتخاب می‌کنید بدون گذرواژهٔ اصلی شما باز کنند.",
+    "The items are decrypted on the computer that holds the token. The server cannot read them, and a token never opens your personal vault.": "موردها روی رایانه‌ای که توکن را نگه می‌دارد رمزگشایی می‌شوند. سرور نمی‌تواند آن‌ها را بخواند و توکن هرگز گاوصندوق شخصی شما را باز نمی‌کند.",
+    "Removing a vault from a service account, or deleting it, gives that vault a new key.": "برداشتن یک گاوصندوق از حساب سرویس، یا حذف آن حساب، به آن گاوصندوق کلید تازه‌ای می‌دهد.",
+    "New service account": "حساب سرویس جدید",
+    "Confirm it is you": "تأیید کنید که خودتان هستید",
+    "You are signed in from a different place or browser than before. Enter your master password to continue.": "شما از مکان یا مرورگری متفاوت با قبل وارد شده‌اید. برای ادامه، گذرواژهٔ اصلی را وارد کنید.",
+    "Master password (asked to sign a device out)": "گذرواژهٔ اصلی (برای خارج کردن یک دستگاه خواسته می‌شود)",
+    "Update the app to open your vault": "برای باز کردن گاوصندوق، برنامه را به‌روز کنید",
+    "This version of the app is no longer supported: newer versions fix security problems in it. Your vault and its items are safe on the server.": "این نسخهٔ برنامه دیگر پشتیبانی نمی‌شود: نسخه‌های جدیدتر مشکلات امنیتی آن را رفع کرده‌اند. گاوصندوق شما و موردهای آن روی سرور در امان‌اند.",
+    "Update CAP SECURITY from Google Play, then open the app again.": "CAP SECURITY را از Google Play به‌روز کنید، سپس برنامه را دوباره باز کنید.",
+    "Update CAP SECURITY from the App Store, then open the app again.": "CAP SECURITY را از App Store به‌روز کنید، سپس برنامه را دوباره باز کنید.",
+    "Open Google Play": "باز کردن Google Play",
+    "Open the App Store": "باز کردن App Store",
+    "If you have just created the account, open the link in the confirmation email first, then sign in.": "اگر تازه حساب ساخته‌اید، ابتدا پیوند ایمیل تأیید را باز کنید، سپس وارد شوید.",
+    "Send the confirmation link again": "ارسال دوبارهٔ پیوند تأیید",
+    "If this address has an account that is not confirmed yet, a new link is on its way. It can be sent once a minute.": "اگر این نشانی حسابی دارد که هنوز تأیید نشده، پیوند تازه‌ای در راه است. ارسال هر دقیقه یک بار ممکن است.",
+    "Have a code?": "کد دارید؟",
+    "Code": "کد",
+    "Use code": "استفاده از کد",
+    "Enter the code.": "کد را وارد کنید.",
+    "Too many wrong codes. Try again later.": "کدهای نادرست زیادی وارد شد. بعداً دوباره امتحان کنید.",
+    "This code is not valid or has expired.": "این کد معتبر نیست یا منقضی شده است.",
+    "This code cannot be used on this account.": "این کد برای این حساب قابل استفاده نیست.",
+    "With a code from a support group, you can use the paid features for free.": "با کدی که از یک گروه حمایتی دریافت کرده‌اید، می‌توانید از امکانات پولی رایگان استفاده کنید.",
+    "⚠ Key changed since it was checked": "⚠ کلید پس از بررسی تغییر کرده است",
+    "Key not checked": "کلید بررسی نشده",
+    "Compare fingerprint": "مقایسهٔ اثر انگشت",
+    "Confirm key": "تأیید کلید",
+    "Compare each member's fingerprint once more and confirm it. From then on every member's device notices if the server ever changes their key.": "اثر انگشت هر عضو را یک بار دیگر مقایسه و تأیید کنید. از آن پس اگر سرور کلید کسی را عوض کند، دستگاه همهٔ اعضا متوجه می‌شود.",
+    "machine key · read only": "کلید ماشین · فقط خواندنی",
+    "old key (not post-quantum): make a new one and delete this": "کلید قدیمی (پساکوانتومی نیست): یک کلید تازه بسازید و این را حذف کنید",
+    "No security keys yet.": "هنوز کلید امنیتی ندارید.",
+    "When the key was held to the phone (NFC), lock the vault after": "وقتی کلید کنار گوشی نگه داشته شد (NFC)، گاوصندوق پس از این مدت قفل شود",
+    "Hold the key to the phone again to open it.": "برای باز کردن، دوباره کلید را کنار گوشی نگه دارید.",
+    "Lock after (NFC)": "قفل پس از (NFC)",
+    "5 minutes": "5 دقیقه",
+    "15 minutes": "15 دقیقه",
+    "60 minutes": "60 دقیقه",
+    "Lock the vault when the security key is pulled out": "قفل کردن گاوصندوق هنگام بیرون کشیدن کلید امنیتی",
+    "When the vault was opened with a security key over USB, it locks as soon as no key is plugged in.": "اگر گاوصندوق با کلید امنیتی USB باز شده باشد، به محض اینکه هیچ کلیدی وصل نباشد قفل می‌شود.",
+    "Add a security key (YubiKey)": "افزودن کلید امنیتی (YubiKey)",
+    "Enter your master password to add a security key.": "برای افزودن کلید امنیتی، گذرواژهٔ اصلی را وارد کنید.",
+    "Touch your security key…": "کلید امنیتی خود را لمس کنید…",
+    "This key cannot unlock the vault, so it was not added. It needs FIDO2 with the hmac-secret extension and a PIN set on the key (a YubiKey 5 with a FIDO2 PIN works).": "این کلید نمی‌تواند گاوصندوق را باز کند، پس افزوده نشد. به FIDO2 با افزونهٔ hmac-secret و یک PIN تنظیم‌شده روی کلید نیاز است (YubiKey 5 با PIN FIDO2 کار می‌کند).",
+    "This device (Windows Hello and the like)": "این دستگاه (Windows Hello و مانند آن)",
+    "A security key such as a YubiKey, over USB or NFC. Register a spare key too: either one opens the vault, and it is the only place you need to register them.": "کلید امنیتی مانند YubiKey، از راه USB یا NFC. یک کلید یدکی هم ثبت کنید: هر کدام گاوصندوق را باز می‌کند و فقط همین‌جا باید آن‌ها را ثبت کنید.",
+    "Credential Exchange (CXF, with passkeys) — in clear": "Credential Exchange (CXF، همراه با کلیدهای عبور) — بدون رمزگذاری",
+    "This file will hold every password and every passkey's private key in clear. Anyone who gets it can read them all and sign in with the passkeys. Store it offline and delete it when you no longer need it.": "این فایل همهٔ گذرواژه‌ها و کلید خصوصی همهٔ کلیدهای عبور را بدون رمزگذاری نگه می‌دارد. هر کسی که آن را به دست آورد می‌تواند همه را بخواند و با کلیدهای عبور وارد شود. آن را آفلاین نگه دارید و وقتی دیگر لازم نیست پاکش کنید.",
+    "From Bitwarden (JSON or CSV), 1Password (1PUX or CSV), Chrome, Edge, Firefox, Safari (CSV), a Credential Exchange (CXF) file or a CAP SECURITY export. The file is read on this device; delete a file in clear when you are done.": "از Bitwarden (JSON یا CSV)، 1Password (1PUX یا CSV)، Chrome، Edge، Firefox، Safari (CSV)، فایل Credential Exchange (CXF) یا خروجی CAP SECURITY. فایل روی همین دستگاه خوانده می‌شود؛ فایل رمزنگاری‌نشده را پس از پایان کار پاک کنید.",
+    "unrecognised JSON file: export from Bitwarden (JSON, not encrypted), 1Password (1PUX), a Credential Exchange (CXF) file or CAP SECURITY": "فایل JSON شناخته نشد: از Bitwarden (JSON بدون رمزگذاری)، 1Password (1PUX)، قالب Credential Exchange (CXF) یا CAP SECURITY خروجی بگیرید",
+    "the passkey stays in Bitwarden (its private key is not in this export); sign in with the password, then add a new passkey": "کلید عبور در Bitwarden می‌ماند (کلید خصوصی آن در این خروجی نیست)؛ با گذرواژه وارد شوید و سپس یک کلید عبور تازه بسازید",
+    "the passkey has no usable credential id": "کلید عبور شناسهٔ قابل استفاده ندارد",
+    "the passkey names no site (rpId)": "کلید عبور هیچ سایتی (rpId) را نام نمی‌برد",
+    "the passkey's private key is missing": "کلید خصوصی کلید عبور موجود نیست",
+    "the passkey's user handle is malformed": "شناسهٔ کاربر کلید عبور نادرست است",
+    "the passkey's key is not an ES256 (ECDSA P-256) key, the only kind the vault can sign with; sign in with the password and add a new passkey": "کلیدِ این کلید عبور از نوع ES256 (ECDSA P-256) نیست، تنها نوعی که گاوصندوق با آن امضا می‌کند؛ با گذرواژه وارد شوید و کلید عبور تازه بسازید",
+    "the passkey's PRF (hmac-secret) values are in a form the vault cannot use; a site that relies on them will not get the same values": "مقادیر PRF (hmac-secret) کلید عبور به شکلی است که گاوصندوق نمی‌تواند به کار ببرد؛ سایتی که به آن‌ها متکی است همان مقادیر را نمی‌گیرد",
+    "the passkey's large blob could not be read and was left out": "large blob کلید عبور خوانده نشد و کنار گذاشته شد",
+    "the passkey's credBlob is not supported and was left out": "credBlob کلید عبور پشتیبانی نمی‌شود و کنار گذاشته شد",
+    "nothing in the item could be imported": "چیزی از این مورد قابل وارد کردن نبود",
+    "Can switch to a passkey": "می‌توانید به کلید عبور تغییر دهید",
+    "These sites accept passkeys, but your item still uses a password. A passkey cannot be phished or leaked from the site. The list of sites is downloaded whole; your items are compared with it on this device only.": "این سایت‌ها کلید عبور را می‌پذیرند، اما مورد شما هنوز گذرواژه دارد. کلید عبور با فیشینگ ربوده نمی‌شود و از سایت نشت نمی‌کند. فهرست سایت‌ها کامل دریافت می‌شود و مقایسه با موردهای شما فقط روی همین دستگاه انجام می‌شود.",
+    "The list of sites could not be loaded. Try again later.": "فهرست سایت‌ها بارگیری نشد. بعداً دوباره امتحان کنید.",
+    "No item found that could switch to a passkey.": "موردی که بتوان به کلید عبور تغییر داد پیدا نشد.",
+    "Passkey sign-in": "ورود با کلید عبور",
+    "Passkey as second step": "کلید عبور به‌عنوان مرحلهٔ دوم",
+    "How to add a passkey on this site": "چگونه در این سایت کلید عبور بسازید",
+    "1 item can use a passkey instead of the password.": "۱ مورد می‌تواند به‌جای گذرواژه از کلید عبور استفاده کند.",
+    "From Bitwarden (JSON or CSV), 1Password (1PUX or CSV), Chrome, Edge, Firefox, Safari (CSV) or a CAP SECURITY export. The file is read on this device; delete a file in clear when you are done.": "از Bitwarden (JSON یا CSV)، 1Password (1PUX یا CSV)، Chrome، Edge، Firefox، Safari (CSV) یا خروجی CAP SECURITY. فایل روی این دستگاه خوانده می‌شود؛ پس از پایان کار، فایل رمزگذاری‌نشده را حذف کنید.",
+    "the passkey stays in Bitwarden (passkeys are not part of its export); sign in with the password, then add a new passkey": "کلید عبور در Bitwarden می‌ماند (کلیدهای عبور جزو برون‌بری آن نیستند)؛ با گذرواژه وارد شوید و سپس یک کلید عبور جدید اضافه کنید",
+    "unrecognised JSON file: export from Bitwarden (JSON, not encrypted), 1Password (1PUX) or CAP SECURITY": "فایل JSON شناخته نشد: از Bitwarden (JSON بدون رمزگذاری)، 1Password (1PUX) یا CAP SECURITY برون‌بری کنید",
+    "This account opens only with a security key. Sign in with a passkey using your key, or use the recovery code.": "این حساب فقط با کلید امنیتی باز می‌شود. با کلید خود «ورود با کلید عبور» را بزنید یا از کد بازیابی استفاده کنید.",
+    "Open with a security key": "باز کردن با کلید امنیتی",
+    "Lost every key? Use the recovery code": "همهٔ کلیدها گم شده؟ از کد بازیابی استفاده کنید",
+    "This vault opens only with a security key.": "این گاوصندوق فقط با کلید امنیتی باز می‌شود.",
+    "Key-only mode needs two security keys. Add another key first, then remove this one.": "حالت «فقط کلید» به دو کلید امنیتی نیاز دارد. نخست کلید دیگری بیفزایید، سپس این یکی را بردارید.",
+    "The recovery code is not right. Type it exactly as written on your paper.": "کد بازیابی درست نیست. آن را دقیقاً همان‌طور که روی کاغذ نوشته‌اید وارد کنید.",
+    "Register two security keys first.": "نخست دو کلید امنیتی ثبت کنید.",
+    "This account has no recovery code. Make one first.": "این حساب کد بازیابی ندارد. نخست یکی بسازید.",
+    "Register a first security key": "ثبت نخستین کلید امنیتی",
+    "Register a spare security key (a second one)": "ثبت کلید امنیتی یدکی (دومی)",
+    "Write the recovery code on paper and type it here": "کد بازیابی را روی کاغذ بنویسید و اینجا وارد کنید",
+    "Turn on": "روشن کردن",
+    "Turn off and use the master password again": "خاموش کردن و استفادهٔ دوباره از گذرواژهٔ اصلی",
+    "Lost a key? Add a new key first, then remove the lost one.": "کلیدی گم شده؟ نخست کلید تازه‌ای بیفزایید، سپس کلید گم‌شده را بردارید.",
+    "On. This vault opens only with a security key or the recovery code.": "روشن. این گاوصندوق فقط با کلید امنیتی یا کد بازیابی باز می‌شود.",
+    "Off. The master password also opens this vault.": "خاموش. گذرواژهٔ اصلی هم این گاوصندوق را باز می‌کند.",
+    "Enter your master password to turn on key-only mode.": "برای روشن کردن حالت «فقط کلید»، گذرواژهٔ اصلی را وارد کنید.",
+    "Turn on key-only mode? From now on the master password alone does not open this vault. Keep both keys and the paper with the recovery code.": "حالت «فقط کلید» روشن شود؟ از این پس گذرواژهٔ اصلی به‌تنهایی گاوصندوق را باز نمی‌کند. هر دو کلید و کاغذ کد بازیابی را نگه دارید.",
+    "Enter your master password to turn off key-only mode.": "برای خاموش کردن حالت «فقط کلید»، گذرواژهٔ اصلی را وارد کنید.",
+    "Open only with a security key": "باز شدن فقط با کلید امنیتی",
+    "Then the master password alone opens nothing, even with a copy of the server's data. The vault opens with one of your security keys; if you lose every key, the paper recovery code resets the account.": "آنگاه گذرواژهٔ اصلی به‌تنهایی چیزی را باز نمی‌کند، حتی با رونوشتی از داده‌های سرور. گاوصندوق با یکی از کلیدهای امنیتی شما باز می‌شود؛ اگر همهٔ کلیدها را گم کنید، کد بازیابی کاغذی حساب را بازنشانی می‌کند.",
+    "Keep at least two keys, the spare included.": "دست‌کم دو کلید، از جمله کلید یدکی، نگه دارید.",
+    "Asked by the app ": "درخواست از برنامهٔ ",
+    "Save a passkey": "ذخیرهٔ کلید عبور",
+    "Your vault already has a passkey for this account.": "گاوصندوق شما از قبل یک کلید عبور برای این حساب دارد.",
+    "Save passkey": "ذخیرهٔ کلید عبور",
+    "The passkey could not be saved.": "کلید عبور ذخیره نشد.",
+    "A new passkey for ": "کلید عبور تازه برای ",
+    "This passkey could not be used.": "از این کلید عبور نمی‌شد استفاده کرد.",
+    "Passkeys saved for ": "کلیدهای عبور ذخیره‌شده برای ",
+    "No passkey in your vault is saved for this site.": "هیچ کلید عبوری برای این سایت در گاوصندوق شما نیست.",
+    "This contact uses an old key. Ask them to update the app.": "این مخاطب از کلید قدیمی استفاده می‌کند. از او بخواهید برنامه را به‌روز کند.",
+    "This vault takes only new keys. Nothing was sent. Ask them to update the app, then add them with their new contact code.": "این گاوصندوق فقط کلیدهای جدید را می‌پذیرد. چیزی ارسال نشد. از او بخواهید برنامه را به‌روز کند، سپس با کد تماس جدیدش اضافه کنید.",
+    "The server answered with a key that does not match this contact code. Nothing was sent. Ask them to read their contact code to you and try again; if it happens again, the server may be trying to read your vault.": "سرور کلیدی برگرداند که با این کد مخاطب جور نیست. چیزی ارسال نشد. از او بخواهید کد مخاطبش را برایتان بخواند و دوباره امتحان کنید؛ اگر باز هم رخ داد، ممکن است سرور در تلاش برای خواندن گاوصندوق شما باشد.",
+    "Show QR code": "نمایش کد QR",
+    "Hide QR code": "پنهان کردن کد QR",
+    "QR code of your contact code": "کد QR کد مخاطب شما",
+    "Old key": "کلید قدیمی",
+    "Passkey support data: 2factorauth/passkeys": "داده‌های پشتیبانی از کلید عبور: 2factorauth/passkeys",
+    "XXXX-XXXX-…": "XXXX-XXXX-…",
+    "New key offered": "کلید جدید پیشنهاد شده",
+    "Seal to their new keys": "مهر با کلیدهای جدیدشان",
+    "Sealing…": "در حال مهر کردن…",
+    "Some trusted contacts offered a post-quantum key. It is checked against the key you named them with before your vault key is sealed to it.": "برخی مخاطبان مورد اعتماد کلید مقاوم در برابر کوانتوم پیشنهاد داده‌اند. پیش از مهر کردن کلید گاوصندوق با آن، با کلیدی که با آن معرفی‌شان کردید مقایسه می‌شود.",
+    "Re-protect with the new keys": "محافظت دوباره با کلیدهای جدید",
+    "Some members now have a post-quantum key. Re-protect this vault: a new vault key is made and sealed to those keys, so what is written from now on stays safe even from a future quantum computer. Items written before stay under the old key.": "برخی اعضا اکنون کلید مقاوم در برابر کوانتوم دارند. این گاوصندوق را دوباره محافظت کنید: کلید جدیدی ساخته و با آن کلیدها مهر می‌شود تا آنچه از این پس نوشته می‌شود حتی در برابر رایانهٔ کوانتومی آینده امن بماند. موارد قبلی زیر کلید قدیمی می‌مانند."
+  },
+  "patterns": [
+    [
+      "^Remove the passkey for (.+)\\? The item and its password stay\\. Make sure you can sign in to this site another way first \\(a password or another passkey\\)\\.$",
+      "کلید عبور $1 حذف شود؟ مورد و گذرواژه‌اش می‌مانند. ابتدا مطمئن شوید که می‌توانید به روش دیگری (گذرواژه یا کلید عبور دیگر) وارد این سایت شوید."
+    ],
+    [
+      "^Nothing was changed: the key of (.+) changed on the server since it was checked\\. Compare fingerprints again \\(Sharing → the vault's members\\) before continuing\\.$",
+      "چیزی تغییر نکرد: کلید $1 پس از بررسی روی سرور تغییر کرده است. پیش از ادامه، اثر انگشت‌ها را دوباره مقایسه کنید (اشتراک‌گذاری ← اعضای گاوصندوق)."
+    ],
+    [
+      "^Nothing was changed: (.+) still uses an old key, and this vault takes only new keys\\. Ask them to update the app and open it once\\.$",
+      "چیزی تغییر نکرد: $1 هنوز از کلید قدیمی استفاده می‌کند و این گاوصندوق فقط کلیدهای جدید را می‌پذیرد. از او بخواهید برنامه را به‌روز کند و یک بار باز کند."
+    ],
+    [
+      "^Nothing was changed: nobody has checked the key of (.+) yet\\. Compare fingerprints in the vault's member list first\\.$",
+      "چیزی تغییر نکرد: هنوز کسی کلید $1 را بررسی نکرده است. ابتدا اثر انگشت‌ها را در فهرست اعضای گاوصندوق مقایسه کنید."
+    ],
+    [
+      "^Nobody has checked the key of (.+) yet\\. The new vault key would be encrypted to the key the server lists for them now\\. Continue without checking\\?$",
+      "هنوز کسی کلید $1 را بررسی نکرده است. کلید جدید گاوصندوق برای کلیدی رمز می‌شود که سرور اکنون نشان می‌دهد. بدون بررسی ادامه می‌دهید؟"
+    ],
+    [
+      "^✔ Checked by you on (.+)$",
+      "✔ بررسی‌شده توسط شما در $1"
+    ],
+    [
+      "^✔ Checked by a former member on (.+)$",
+      "✔ بررسی‌شده توسط یک عضو پیشین در $1"
+    ],
+    [
+      "^✔ Checked by (.+) on (.+)$",
+      "✔ بررسی‌شده توسط $1 در $2"
+    ],
+    [
+      "^The server now lists another key for (.+) than the one that was checked\\. If they did not reset their account, someone may be trying to read this vault\\. Its fingerprint is:$",
+      "سرور اکنون برای $1 کلیدی غیر از کلید بررسی‌شده نشان می‌دهد. اگر او حسابش را بازنشانی نکرده، ممکن است کسی بخواهد این گاوصندوق را بخواند. اثر انگشت کلید:"
+    ],
+    [
+      "^Nobody has checked (.+)'s key in this vault yet\\. Its fingerprint is:$",
+      "هنوز کسی کلید $1 را در این گاوصندوق بررسی نکرده است. اثر انگشت کلید:"
+    ],
+    [
+      "^Ask (.+) to read the fingerprint on their own Sharing screen — in person, by phone or by video, not by a message sent through this server\\. Confirm only if every digit matches\\.$",
+      "از $1 بخواهید اثر انگشت را از صفحهٔ «اشتراک‌گذاری» خودش بخواند — حضوری، تلفنی یا تصویری، نه با پیامی که از این سرور می‌گذرد. فقط اگر همهٔ رقم‌ها یکسان بود تأیید کنید."
+    ],
+    [
+      "^(.+) was added, but the checked key could not be saved\\. Use \"Compare fingerprint\" in the member list to try again\\.$",
+      "$1 اضافه شد، اما کلید بررسی‌شده ذخیره نشد. با «مقایسهٔ اثر انگشت» در فهرست اعضا دوباره تلاش کنید."
+    ],
+    [
+      "^⚠ The key of (.+) changed since it was checked\\. Do not remove members or add secrets until the fingerprint was compared again\\.$",
+      "⚠ کلید $1 پس از بررسی تغییر کرده است. تا اثر انگشت دوباره مقایسه نشده، عضوی را حذف نکنید و رازی اضافه نکنید."
+    ],
+    [
+      "^(\\d+) items$",
+      "$1 مورد"
+    ],
+    [
+      "^Role in (.+)$",
+      "نقش در $t1"
+    ],
+    [
+      "^Role of (.+) in (.+)$",
+      "نقش $1 در $t2"
+    ],
+    [
+      "^Vault to give (.+)$",
+      "گاوصندوقی که به $1 داده می‌شود"
+    ],
+    [
+      "^Role for (.+)$",
+      "نقش برای $1"
+    ],
+    [
+      "^Take (.+) away from “(.+)”\\? The vault gets a new key; the token can no longer open it\\.$",
+      "$t1 از «$2» برداشته شود؟ گاوصندوق کلید تازه‌ای می‌گیرد و این توکن دیگر نمی‌تواند آن را باز کند."
+    ],
+    [
+      "^Delete “(.+)”\\? Its token stops working at once, and the vaults it could open get new keys\\.$",
+      "«$1» حذف شود؟ توکن آن بی‌درنگ از کار می‌افتد و گاوصندوق‌هایی که می‌توانست باز کند کلیدهای تازه می‌گیرند."
+    ],
+    [
+      "^The payment for (.+) did not go through, so the period it added was taken back\\. Make a new invoice and pay again\\. If the first payment confirms later after all, the period comes back by itself\\.$",
+      "پرداخت برای $t1 انجام نشد، بنابراین دوره‌ای که اضافه شده بود پس گرفته شد. صورت‌حساب تازه‌ای بسازید و دوباره پرداخت کنید. اگر پرداخت اول بعداً تأیید شود، دوره خودبه‌خود برمی‌گردد."
+    ],
+    [
+      "^Received (\\S+) (\\S+) — not enough\\. Send (\\S+) (\\S+) more to the same address \\(exactly this amount: its last digits tell us it is yours\\)\\.$",
+      "$1 $2 دریافت شد — کافی نیست. $3 $4 دیگر به همان نشانی بفرستید (دقیقاً همین مبلغ: از رقم‌های آخر آن می‌فهمیم که از شماست)."
+    ],
+    [
+      "^Received (\\S+) (\\S+) — (\\S+) (\\S+) short\\. Send the rest to the same address\\.$",
+      "$1 $2 دریافت شد — $3 $4 کم است. باقی‌مانده را به همان نشانی بفرستید."
+    ],
+    [
+      "^Upgrade to (.+)$",
+      "ارتقا به $t1"
+    ],
+    [
+      "^You are on (.+)\\. These features are on\\.$",
+      "طرح شما $t1 است. این امکانات فعال‌اند."
+    ],
+    [
+      "^Keep scans of your passport, insurance cards, contracts and certificates inside the items they belong to(?:, up to (\\d+) files)?\\. They are encrypted on your device before they are uploaded, like your passwords\\.$",
+      "اسکن گذرنامه، کارت بیمه، قراردادها و گواهی‌ها را درون موردهای مربوط نگه دارید (حداکثر $1 فایل). این فایل‌ها هم مانند گذرواژه‌هایتان پیش از بارگذاری روی دستگاه شما رمزگذاری می‌شوند."
+    ],
+    [
+      "^Make aliases on a domain of your own \\(up to (\\d+)\\), so they stay yours even if you leave\\.$",
+      "نام‌های مستعار ایمیل را روی دامنهٔ خودتان بسازید (حداکثر $1)، تا حتی اگر سرویس را ترک کنید، از آنِ شما بمانند."
+    ],
+    [
+      "^Shared vaults for up to (\\d+) people\\.$",
+      "گاوصندوق‌های مشترک برای حداکثر $1 نفر."
+    ],
+    [
+      "^The first (\\d+) days are free\\. Switching needs no card; nothing is charged unless you add one to keep (.+)\\.$",
+      "$1 روز نخست رایگان است. برای تغییر به کارت نیازی نیست؛ تا وقتی برای ادامهٔ $t2 کارتی اضافه نکنید، هزینه‌ای گرفته نمی‌شود."
+    ],
+    [
+      "^Switch to Premium — free for (\\d+) days$",
+      "تغییر به Premium — $1 روز رایگان"
+    ],
+    [
+      "^Switched to Premium\\. Free until (.+)\\. Nothing is charged unless you add a card\\.$",
+      "به Premium تغییر کردید. تا $1 رایگان است. تا کارتی اضافه نکنید، هزینه‌ای گرفته نمی‌شود."
+    ],
+    [
+      "^(.+): ¥([\\d,]+) a month, or ¥([\\d,]+) a year$",
+      "$t1: ماهانه ¥$2، یا سالانه ¥$3"
+    ],
+    [
+      "^(.+): the TXT record is not visible yet\\. DNS changes can take up to an hour\\.$",
+      "$1: رکورد TXT هنوز دیده نمی‌شود. اعمال تغییرات DNS ممکن است تا یک ساعت طول بکشد."
+    ],
+    [
+      "^Remove (.+)\\? Mail forwarded from it is no longer accepted\\.$",
+      "$1 حذف شود؟ ایمیل‌هایی که از آن بازارسال شوند دیگر پذیرفته نمی‌شوند."
+    ],
+    [
+      "^(.+) added\\. Add the TXT record and the forwarding rule shown below, then press Check now\\.$",
+      "$1 اضافه شد. رکورد TXT و قاعدهٔ بازارسالِ زیر را اضافه کنید، سپس «اکنون بررسی کن» را بزنید."
+    ],
+    [
+      "^From (\\d+) people\\. Each person has their own vault; shared vaults for the team\\.$",
+      "از $1 نفر. هر نفر گاوصندوق خودش را دارد؛ گاوصندوق‌های مشترک برای تیم."
+    ],
+    [
+      "^Forwarded email aliases, files in items \\(up to (\\d+)\\), (\\d+) own domains\\.$",
+      "نام‌های مستعار ایمیل با بازارسال، فایل در موردها (حداکثر $1)، $2 دامنهٔ اختصاصی."
+    ],
+    [
+      "^Paid in (.+)\\. Change or stop it there\\. Renews on (.+)\\.$",
+      "پرداخت از طریق $t1. تغییر یا لغو را در $t1 انجام دهید. تمدید در $2."
+    ],
+    [
+      "^Free trial until (.+)\\. Nothing is charged unless you add a card\\.$",
+      "دورهٔ آزمایشی رایگان تا $1. تا کارتی اضافه نکنید، هزینه‌ای گرفته نمی‌شود."
+    ],
+    [
+      "^(\\d+) people from (.+)\\.$",
+      "$1 نفر از $2."
+    ],
+    [
+      "^Files in items: up to (\\d+)$",
+      "فایل در موردها: حداکثر $1"
+    ],
+    [
+      "^Pay monthly from (.+)\\? Your plan stays as it is until then\\.$",
+      "از $1 پرداخت ماهانه شود؟ تا آن زمان طرح شما همین‌طور می‌ماند."
+    ],
+    [
+      "^Pay yearly from (.+)\\? Your plan stays as it is until then\\.$",
+      "از $1 پرداخت سالانه شود؟ تا آن زمان طرح شما همین‌طور می‌ماند."
+    ],
+    [
+      "^Paid monthly from (.+)\\.$",
+      "پرداخت ماهانه از $1."
+    ],
+    [
+      "^Paid yearly from (.+)\\.$",
+      "پرداخت سالانه از $1."
+    ],
+    [
+      "^Enter a number of people from (\\d+) to (\\d+)\\.$",
+      "تعداد افراد را از $1 تا $2 وارد کنید."
+    ],
+    [
+      "^Add (\\d+) people now\\? The difference for the rest of this month is charged to your card now\\.$",
+      "اکنون $1 نفر اضافه شود؟ مابه‌التفاوت باقی‌ماندهٔ این ماه هم‌اکنون از کارت شما گرفته می‌شود."
+    ],
+    [
+      "^Add (\\d+) people now\\? The difference for the rest of this year is charged to your card now\\.$",
+      "اکنون $1 نفر اضافه شود؟ مابه‌التفاوت باقی‌ماندهٔ امسال هم‌اکنون از کارت شما گرفته می‌شود."
+    ],
+    [
+      "^Change to (\\d+) people on (.+)\\? It stays at (\\d+) until then\\.$",
+      "از $2 به $1 نفر تغییر کند؟ تا آن زمان $3 نفر می‌ماند."
+    ],
+    [
+      "^(\\d+) people from now\\.$",
+      "از اکنون $1 نفر."
+    ],
+    [
+      "^(\\d+) people\\.$",
+      "$1 نفر."
+    ],
+    [
+      "^(.+): ¥([\\d,]+) a month for (\\d+) people$",
+      "$t1: ماهانه ¥$2 برای $3 نفر"
+    ],
+    [
+      "^(.+): ¥([\\d,]+) a year for (\\d+) people$",
+      "$t1: سالانه ¥$2 برای $3 نفر"
+    ],
+    [
+      "^(.+): ¥([\\d,]+) a month$",
+      "$t1: ماهانه ¥$2"
+    ],
+    [
+      "^(.+): ¥([\\d,]+) a year$",
+      "$t1: سالانه ¥$2"
+    ],
+    [
+      "^— ¥([\\d,]+) a month$",
+      "— ماهانه ¥$1"
+    ],
+    [
+      "^— ¥([\\d,]+) a year$",
+      "— سالانه ¥$1"
+    ],
+    [
+      "^· (\\d+) people$",
+      "· $1 نفر"
+    ],
+    [
+      "^Keep (.+) after the trial$",
+      "ادامهٔ $t1 پس از دورهٔ آزمایشی"
+    ],
+    [
+      "^Switch to (.+) now\\? The difference for the rest of this year is charged to your card now; from (.+) it renews at ¥([\\d,]+) a year\\.$",
+      "اکنون به $t1 تغییر کنید؟ مابه‌التفاوت باقی‌ماندهٔ امسال هم‌اکنون از کارت شما گرفته می‌شود؛ از $2 تمدید سالانه ¥$3 است."
+    ],
+    [
+      "^(.+): (.+) \\(personal vault\\)\\.$",
+      "$1: $l2 (گاوصندوق شخصی)."
+    ],
+    [
+      "^(\\d+) added$",
+      "$1 مورد اضافه شد"
+    ],
+    [
+      "^(\\d+) replaced$",
+      "$1 مورد جایگزین شد"
+    ],
+    [
+      "^(\\d+) duplicates skipped$",
+      "$1 مورد تکراری رد شد"
+    ],
+    [
+      "^(\\d+) duplicates merged$",
+      "$1 مورد تکراری ادغام شد"
+    ],
+    [
+      "^(\\d+) not imported$",
+      "$1 مورد وارد نشد"
+    ],
+    [
+      "^(\\d+) things? left out of imported items$",
+      "$1 چیز از موردهای واردشده جا ماند"
+    ],
+    [
+      "^(\\d+) left out$",
+      "$1 چیز جا ماند"
+    ],
+    [
+      "^(.+) — why$",
+      "$l1 — چرا"
+    ],
+    [
+      "^(\\d+) of (\\d+) files included in your plan are in use; (\\d+) extra at ¥([\\d,]+) each a month\\.$",
+      "$1 از $2 فایلِ گنجانده‌شده در طرح شما در حال استفاده است؛ $3 فایل اضافه، هر کدام ماهانه ¥$4."
+    ],
+    [
+      "^(\\d+) of (\\d+) files included in your plan are in use\\.$",
+      "$1 از $2 فایلِ گنجانده‌شده در طرح شما در حال استفاده است."
+    ],
+    [
+      "^(.+) is renewed until (\\S+)\\.$",
+      "$1 تا $2 تمدید شد."
+    ],
+    [
+      "^(\\d+)-day wait$",
+      "$1 روز انتظار"
+    ],
+    [
+      "^(.+) read me the same fingerprint$",
+      "$1 همان اثر انگشت را برایم خواند"
+    ],
+    [
+      "^(.+): ¥([\\d,]+) a month — up to (\\d+) people per shared vault, (\\d+) own domains\\.$",
+      "$1: ماهانه ¥$2 — حداکثر $3 نفر در هر گاوصندوق مشترک، $4 دامنهٔ اختصاصی."
+    ],
+    [
+      "^(.+) is not available\\. Try another name\\.$",
+      "$1 در دسترس نیست. نام دیگری را امتحان کنید."
+    ],
+    [
+      "^(.+) is yours\\. Mail routing is being set up; it becomes active within a day\\.$",
+      "$1 از آنِ شماست. مسیریابی ایمیل در حال راه‌اندازی است؛ ظرف یک روز فعال می‌شود."
+    ],
+    [
+      "^(.+) added\\. Set the two name servers shown below at your registrar, then press Check now\\.$",
+      "$1 اضافه شد. دو نام‌سرور زیر را نزد ثبت‌کنندهٔ دامنه تنظیم کنید، سپس «اکنون بررسی کن» را بزنید."
+    ],
+    [
+      "^(.+) is active\\. You can create aliases on it\\.$",
+      "$1 فعال است. می‌توانید روی آن نام مستعار ایمیل بسازید."
+    ],
+    [
+      "^(.+): the name servers are not pointing here yet\\. This can take up to a day after you change them\\.$",
+      "$1: نام‌سرورها هنوز به اینجا اشاره نمی‌کنند. پس از تغییر، ممکن است تا یک روز طول بکشد."
+    ],
+    [
+      "^(\\d+) passwords$",
+      "$1 گذرواژه"
+    ],
+    [
+      "^(\\d+) leaked$",
+      "$1 لورفته"
+    ],
+    [
+      "^(\\d+) reused$",
+      "$1 تکراری"
+    ],
+    [
+      "^(\\d+) weak$",
+      "$1 ضعیف"
+    ],
+    [
+      "^(\\d+) not checked for leaks \\(lookup failed\\)$",
+      "$1 مورد از نظر نشت بررسی نشد (جست‌وجو ناموفق بود)"
+    ],
+    [
+      "^leaked \\(([\\d,]+) times\\)$",
+      "لورفته ($1 بار)"
+    ],
+    [
+      "^reused \\((\\d+) items\\)$",
+      "تکراری ($1 مورد)"
+    ],
+    [
+      "^(.+) needs the (.+) plan \\(from ¥([\\d,]+) a month\\), or remove one first\\. See Account → Plan\\.$",
+      "$t1 به طرح $2 نیاز دارد (از ماهانه ¥$3)، یا ابتدا یکی را حذف کنید. «حساب» → «طرح» را ببینید."
+    ],
+    [
+      "^Your plan does not allow more (.+)\\.$",
+      "طرح شما اجازهٔ $t1 بیشتر را نمی‌دهد."
+    ],
+    [
+      "^own domains$",
+      "دامنه‌های اختصاصی"
+    ],
+    [
+      "^Ask (.+) to read the fingerprint on their own Sharing screen — in person, by phone or by video, not by a message sent through this server\\. Add them only if every digit matches\\.$",
+      "از $1 بخواهید اثر انگشت را از صفحهٔ «اشتراک‌گذاری» خودش بخواند — حضوری، تلفنی یا تصویری، نه با پیامی که از این سرور فرستاده می‌شود. فقط اگر همهٔ رقم‌ها یکسان بودند او را اضافه کنید."
+    ],
+    [
+      "^An agent with a token can call (\\S+) to list and create email aliases and read leak reports and vault counts\\. It can never read passwords, notes, titles or URLs: the server cannot decrypt them either\\.$",
+      "عاملی که توکن دارد می‌تواند $1 را فراخوانی کند تا نام‌های مستعار ایمیل را فهرست کند و بسازد و گزارش‌های نشت و شمار موردهای گاوصندوق را بخواند. هرگز نمی‌تواند گذرواژه‌ها، یادداشت‌ها، عنوان‌ها یا URLها را بخواند: سرور هم نمی‌تواند آن‌ها را رمزگشایی کند."
+    ],
+    [
+      "^Ask for access to (.+)'s vault\\? They are told, and can reject it during the (\\d+)-day wait\\.$",
+      "درخواست دسترسی به گاوصندوق $1 داده شود؟ به او اطلاع داده می‌شود و می‌تواند در دورهٔ انتظار $2 روزه آن را رد کند."
+    ],
+    [
+      "^Buy (.+) for one year\\? ¥([\\d,]+) is charged now to the card stored for your plan\\.$",
+      "$1 برای یک سال خریده شود؟ ¥$2 هم‌اکنون از کارت ثبت‌شده برای طرح شما گرفته می‌شود."
+    ],
+    [
+      "^Delete “(.+)”\\? This cannot be undone\\.$",
+      "«$1» حذف شود؟ این کار برگشت‌پذیر نیست."
+    ],
+    [
+      "^Disable (.+)\\? Mail to it will be rejected\\.$",
+      "$1 غیرفعال شود؟ ایمیل‌های ارسالی به آن رد می‌شوند."
+    ],
+    [
+      "^Email alias: (.+) \\(manage it under Aliases\\)$",
+      "نام مستعار ایمیل: $1 (در بخش «نام‌های مستعار» مدیریت کنید)"
+    ],
+    [
+      "^Expired on (\\S+)\\. Mail to its aliases no longer arrives\\.$",
+      "در $1 منقضی شد. ایمیل‌های ارسالی به نام‌های مستعار آن دیگر نمی‌رسند."
+    ],
+    [
+      "^Export every password IN CLEAR as (\\S+)\\? Anyone who gets the file can read them all\\.$",
+      "همهٔ گذرواژه‌ها بدون رمزگذاری به‌صورت $1 صادر شوند؟ هر کس فایل را به دست آورد می‌تواند همه را بخواند."
+    ],
+    [
+      "^Exported (\\d+) items to (.+)\\.$",
+      "$1 مورد به $2 صادر شد."
+    ],
+    [
+      "^Give (.+) access now, without waiting\\?$",
+      "اکنون، بدون انتظار، به $1 دسترسی داده شود؟"
+    ],
+    [
+      "^Give each site its own address on (\\S+)\\. Mail is forwarded to you\\. If a site's alias starts getting authenticated mail from another company, the address was passed on\\.$",
+      "برای هر سایت نشانی جداگانه‌ای روی $1 بسازید. ایمیل‌ها به شما بازارسال می‌شوند. اگر به نام مستعار یک سایت ایمیل احرازشده از شرکت دیگری برسد، یعنی نشانی به دیگران داده شده است."
+    ],
+    [
+      "^Off for this account \\(this device keeps another account's copy: (.+)\\)\\.$",
+      "برای این حساب خاموش است (این دستگاه نسخهٔ حساب دیگری را نگه می‌دارد: $1)."
+    ],
+    [
+      "^On\\. Saved (.+); refreshed every time the vault syncs\\.$",
+      "روشن. در $1 ذخیره شد؛ با هر همگام‌سازی گاوصندوق تازه می‌شود."
+    ],
+    [
+      "^One year, charged to the card stored for your plan: (.+)\\. Renewed automatically each year\\.$",
+      "یک سال، از کارت ثبت‌شده برای طرح شما: $1. هر سال خودکار تمدید می‌شود."
+    ],
+    [
+      "^One year, charged to the card stored for your plan: (.+)\\. We remind you 30 and 7 days before it expires; renew here\\.$",
+      "یک سال، از کارت ثبت‌شده برای طرح شما: $1. 30 و 7 روز پیش از انقضا یادآوری می‌کنیم؛ تمدید را از اینجا انجام دهید."
+    ],
+    [
+      "^Own alias domains: up to (\\d+)$",
+      "دامنه‌های اختصاصی برای نام مستعار: حداکثر $1"
+    ],
+    [
+      "^Paid\\. (.+) is being renewed; this page will show the new date\\.$",
+      "پرداخت شد. $1 در حال تمدید است؛ تاریخ تازه در این صفحه نمایش داده می‌شود."
+    ],
+    [
+      "^Paid\\. (.+) is being registered; it shows up below when done\\.$",
+      "پرداخت شد. $1 در حال ثبت است؛ پس از پایان، پایین‌تر نمایش داده می‌شود."
+    ],
+    [
+      "^Passkey added (.+)$",
+      "کلید عبور افزوده‌شده در $1"
+    ],
+    [
+      "^Security key added (.+)$",
+      "کلید امنیتی افزوده‌شده در $1"
+    ],
+    [
+      "^People in one shared vault: up to (\\d+)$",
+      "افراد در یک گاوصندوق مشترک: حداکثر $1"
+    ],
+    [
+      "^Registered through us until (\\S+) \\((\\d+) days\\)\\.$",
+      "از طریق ما تا $1 ثبت شده است ($2 روز)."
+    ],
+    [
+      "^Remove (.+) as a trusted contact\\?$",
+      "$1 از مخاطبان مورد اعتماد حذف شود؟"
+    ],
+    [
+      "^Remove (.+) from this vault\\? A new vault key is made and every item key is re-encrypted on this device, so .+ cannot open anything written from now on\\. They may still remember what they already saw: change those passwords if that matters\\.$",
+      "$1 از این گاوصندوق حذف شود؟ کلید تازه‌ای برای گاوصندوق ساخته می‌شود و کلید همهٔ موردها روی این دستگاه دوباره رمزگذاری می‌شود، بنابراین $1 نمی‌تواند چیزی را که از این پس نوشته می‌شود باز کند. ممکن است آنچه را پیش‌تر دیده به یاد داشته باشد: اگر مهم است، آن گذرواژه‌ها را تغییر دهید."
+    ],
+    [
+      "^Remove “(.+)” from this item\\? It is deleted when you save\\.$",
+      "«$1» از این مورد برداشته شود؟ هنگام ذخیره حذف می‌شود."
+    ],
+    [
+      "^Renew (.+) for one year\\? ¥([\\d,]+) is charged to the card stored for your plan\\.$",
+      "$1 برای یک سال تمدید شود؟ ¥$2 از کارت ثبت‌شده برای طرح شما گرفته می‌شود."
+    ],
+    [
+      "^Renewal stopped\\. (.+) stays until (.+)\\.$",
+      "تمدید متوقف شد. $1 تا $2 باقی می‌ماند."
+    ],
+    [
+      "^Renews automatically on (.+)$",
+      "تمدید خودکار در $1"
+    ],
+    [
+      "^Revoke “(.+)”\\? Agents using it stop working at once\\.$",
+      "«$1» لغو شود؟ عامل‌هایی که از آن استفاده می‌کنند بلافاصله از کار می‌افتند."
+    ],
+    [
+      "^Role of (.+)$",
+      "نقش $1"
+    ],
+    [
+      "^Saved\\. Mail only arrives once this address is verified as a destination in Email Routing\\. Forwarded mail can land in spam: add a filter for \"(.+)\" in that mailbox that never sends it to spam\\.$",
+      "ذخیره شد. ایمیل فقط پس از تأیید این نشانی به‌عنوان مقصد در Email Routing دریافت می‌شود. ایمیل‌های بازارسال‌شده ممکن است به هرزنامه بروند: در آن صندوق پستی فیلتری برای «$1» اضافه کنید که هرگز آن را به هرزنامه نفرستد."
+    ],
+    [
+      "^Server error \\((\\d+)\\)\\.$",
+      "خطای سرور ($1)."
+    ],
+    [
+      "^Shared vault (\\S+)$",
+      "گاوصندوق مشترک $1"
+    ],
+    [
+      "^Stop being (.+)'s trusted contact\\?$",
+      "دیگر مخاطب مورد اعتماد $1 نباشید؟"
+    ],
+    [
+      "^Stop renewing (.+)\\? It stays until (.+); after that the vault goes back to the free plan\\. Nothing is deleted\\.$",
+      "تمدید $1 متوقف شود؟ تا $2 فعال می‌ماند؛ پس از آن گاوصندوق به طرح رایگان برمی‌گردد. چیزی حذف نمی‌شود."
+    ],
+    [
+      "^Subscribe to (.+)$",
+      "اشتراک $1"
+    ],
+    [
+      "^Subscribed\\. Paid until (.+)\\.$",
+      "مشترک شدید. پرداخت تا $1 انجام شده است."
+    ],
+    [
+      "^The last payment failed\\. (.+) stays until (.+)\\.$",
+      "آخرین پرداخت ناموفق بود. $1 تا $2 فعال می‌ماند."
+    ],
+    [
+      "^This device keeps an offline copy for (.+)\\. Replace it with this account's\\?$",
+      "این دستگاه یک نسخهٔ آفلاین برای $1 نگه می‌دارد. با نسخهٔ این حساب جایگزین شود؟"
+    ],
+    [
+      "^Two-step code: (.+)$",
+      "کد ورود دومرحله‌ای: $t1"
+    ],
+    [
+      "^Use at least (\\d+) characters for the export password\\.$",
+      "برای گذرواژهٔ برون‌بُرد دست‌کم $1 نویسه به کار ببرید."
+    ],
+    [
+      "^Use at least (\\d+) characters\\.$",
+      "دست‌کم $1 نویسه به کار ببرید."
+    ],
+    [
+      "^You are the only owner of (\\d+) shared vaults? that other people use\\. Make one of them an owner \\(Sharing\\), or remove them, first\\.$",
+      "شما تنها مالکِ $1 گاوصندوق مشترکی هستید که دیگران از آن استفاده می‌کنند. ابتدا یکی از آن‌ها را مالک کنید (اشتراک‌گذاری) یا آن‌ها را حذف کنید."
+    ],
+    [
+      "^Your plan includes (\\d+) files\\. This file adds ¥([\\d,]+) a month while you keep it\\. Add it\\?$",
+      "طرح شما شامل $1 فایل است. این فایل تا زمانی که نگهش دارید ماهانه ¥$2 اضافه می‌کند. اضافه شود؟"
+    ],
+    [
+      "^Your purchased domains? (.+) (?:is|are) still running\\. Contact the operator to move (?:it|them) first\\.$",
+      "دامنهٔ خریداری‌شدهٔ شما ($1) هنوز فعال است. ابتدا برای انتقال آن با اپراتور تماس بگیرید."
+    ],
+    [
+      "^created (.+)$",
+      "ایجاد: $1"
+    ],
+    [
+      "^last used (.+) from (.+)$",
+      "آخرین استفاده: $1 از $2"
+    ],
+    [
+      "^last used (.+)$",
+      "آخرین استفاده: $1"
+    ],
+    [
+      "^left out — (.+): (.+)$",
+      "کنار گذاشته شد — $1: $t2"
+    ],
+    [
+      "^not imported — (.+): (.+)$",
+      "وارد نشد — $1: $t2"
+    ],
+    [
+      "^requested access — opens in (\\d+) day\\(s\\) unless you reject$",
+      "درخواست دسترسی — اگر رد نکنید، پس از $1 روز باز می‌شود"
+    ],
+    [
+      "^requested — opens in (\\d+) day\\(s\\) unless rejected$",
+      "درخواست شد — اگر رد نشود، پس از $1 روز باز می‌شود"
+    ],
+    [
+      "^the (.+) is not valid JSON$",
+      "$1 یک JSON معتبر نیست"
+    ],
+    [
+      "^the attached file \"(.+)\" is not in the 1PUX data; download it from 1Password and attach it again$",
+      "فایل پیوست «$1» در داده‌های 1PUX نیست؛ آن را از 1Password دانلود کنید و دوباره پیوست کنید"
+    ],
+    [
+      "^the one-time code is not a time-based \\(TOTP\\) code that can be generated here \\((.+)\\); it is kept in the notes$",
+      "کد یک‌بارمصرف از نوع زمان‌محور (TOTP) قابل تولید در اینجا نیست ($1)؛ در یادداشت‌ها نگه داشته شد"
+    ],
+    [
+      "^zip compression method (\\d+) is not supported$",
+      "روش فشرده‌سازی zip شمارهٔ $1 پشتیبانی نمی‌شود"
+    ],
+    [
+      "^Bitwarden item type \"(.+)\" is not supported yet$",
+      "نوع مورد Bitwarden «$1» هنوز پشتیبانی نمی‌شود"
+    ],
+    [
+      "^Bitwarden's CSV export has no (\\S+) fields; export as \"\\.json\" to bring (?:cards|identities) along$",
+      "خروجی CSV در Bitwarden فیلدهای $1 ندارد؛ برای انتقال کارت‌ها و هویت‌ها با «.json» برون‌بُرد کنید"
+    ],
+    [
+      "^(.+) items are not supported yet$",
+      "موردهای $1 هنوز پشتیبانی نمی‌شوند"
+    ],
+    [
+      "^(\\d+) messages?$",
+      "$1 پیام"
+    ],
+    [
+      "^For (.+)$",
+      "برای $1"
+    ],
+    [
+      "^(\\d+) day\\(s\\)$",
+      "$1 روز"
+    ],
+    [
+      "^(\\d+) of (\\d+) items$",
+      "$1 از $2 مورد"
+    ],
+    [
+      "^(\\d+) could not be decrypted on this device$",
+      "$1 مورد در این دستگاه رمزگشایی نشد"
+    ],
+    [
+      "^Type (.+) to confirm\\.?$",
+      "برای تأیید، $1 را وارد کنید"
+    ],
+    [
+      "^(Chrome|Edge|Firefox|Safari|Opera|Samsung Internet) on (\\S+)$",
+      "$1 روی $2"
+    ],
+    [
+      "^added (.+)$",
+      "افزوده‌شده: $1"
+    ],
+    [
+      "^Private key: (.+)$",
+      "کلید خصوصی: $t1"
+    ],
+    [
+      "^Public key: (.+)$",
+      "کلید عمومی: $t1"
+    ],
+    [
+      "^(.+) keys are not supported \\(Ed25519, RSA and ECDSA are\\)$",
+      "کلیدهای $1 پشتیبانی نمی‌شوند (Ed25519، RSA و ECDSA پشتیبانی می‌شوند)"
+    ],
+    [
+      "^Variables \\(\\.env\\): line (\\d+): (.+)$",
+      "متغیرها (.env): خط $1: $t2"
+    ],
+    [
+      "^\"(.+)\" is not a variable name \\(letters, digits and _, not starting with a digit\\)$",
+      "«$1» نام متغیر معتبری نیست (حروف، ارقام و _، بدون شروع با رقم)"
+    ],
+    [
+      "^Offline copy saved (.+)\\.$",
+      "نسخهٔ آفلاین ذخیره‌شده در $1."
+    ],
+    [
+      "^(\\d+) changes are kept on this device and sent when you sign in online\\.$",
+      "$1 تغییر در این دستگاه نگه داشته شده و هنگام ورود آنلاین ارسال می‌شود."
+    ],
+    [
+      "^(\\d+) changes made offline have not been sent yet\\.$",
+      "$1 تغییرِ آفلاین هنوز ارسال نشده است."
+    ],
+    [
+      "^(.+) Delete the offline copy anyway\\? Those changes are lost\\.$",
+      "$t1 با این حال نسخهٔ آفلاین حذف شود؟ آن تغییرات از دست می‌روند."
+    ],
+    [
+      "^(\\d+) changes made offline were sent\\.$",
+      "$1 تغییرِ آفلاین ارسال شد."
+    ],
+    [
+      "^(\\d+) items had been changed on another device: your version was saved as a second item next to it\\.$",
+      "$1 مورد در دستگاه دیگری تغییر کرده بود: نسخهٔ شما به‌صورت مورد دومی کنار آن ذخیره شد."
+    ],
+    [
+      "^(\\d+) items you deleted offline had been changed on another device and were kept\\.$",
+      "$1 موردی که آفلاین حذف کردید در دستگاه دیگری تغییر کرده بود و نگه داشته شد."
+    ],
+    [
+      "^(\\d+) changes could not be saved \\(the vault is no longer open to you for editing\\)\\.$",
+      "$1 تغییر ذخیره نشد (دیگر اجازهٔ ویرایش آن گاوصندوق را ندارید)."
+    ],
+    [
+      "^(\\d+) changes could not be sent yet and stay on this device\\.$",
+      "$1 تغییر هنوز ارسال نشد و در این دستگاه می‌ماند."
+    ],
+    [
+      "^Moves to (.+) on (.+)\\.$",
+      "در $2 به $t1 منتقل می‌شود."
+    ],
+    [
+      "^Up to (\\d+) people, each with their own vault\\.$",
+      "حداکثر $1 نفر، هر کدام با گاوصندوق خودش."
+    ],
+    [
+      "^Switch to (.+) now\\? The difference for the rest of this month is charged to your card now; from (.+) it renews at ¥([\\d,]+) a month\\.$",
+      "اکنون به $t1 تغییر دهید؟ مابه‌التفاوت باقی‌ماندهٔ این ماه هم‌اکنون از کارت شما کسر می‌شود؛ از $2 با ماهی ¥$3 تمدید می‌شود."
+    ],
+    [
+      "^Switch to (.+) on (.+)\\? Your plan stays as it is until then\\.$",
+      "در $2 به $t1 تغییر دهید؟ تا آن زمان طرح شما همان‌طور می‌ماند."
+    ],
+    [
+      "^Switch to (.+)$",
+      "تغییر به $t1"
+    ],
+    [
+      "^Switched to (.+)\\.$",
+      "به $t1 تغییر یافت."
+    ],
+    [
+      "^(.+) starts on (.+)\\.$",
+      "$t1 از $2 شروع می‌شود."
+    ],
+    [
+      "^Keep (.+)$",
+      "حفظ $t1"
+    ],
+    [
+      "^(.+) continues\\.$",
+      "$t1 ادامه می‌یابد."
+    ],
+    [
+      "^You are in the family plan of (.+)\\.$",
+      "شما در طرح خانوادگی $1 هستید."
+    ],
+    [
+      "^It works once, until (.+), and is not shown again\\.$",
+      "فقط یک بار و تا $1 کار می‌کند و دوباره نمایش داده نمی‌شود."
+    ],
+    [
+      "^(\\d+) of (\\d+) people \\(you included\\)\\.$",
+      "$1 از $2 نفر (از جمله شما)."
+    ],
+    [
+      "^Remove (.+) from the family\\? Their account goes back to the free plan\\. Nothing of theirs is deleted\\.$",
+      "$1 از خانواده حذف شود؟ حساب او به طرح رایگان برمی‌گردد. هیچ‌چیز از داده‌های او حذف نمی‌شود."
+    ],
+    [
+      "^(.+) was removed from the family\\.$",
+      "$1 از خانواده حذف شد."
+    ],
+    [
+      "^A code not used yet, valid until (.+)$",
+      "کدی که هنوز استفاده نشده، معتبر تا $1"
+    ],
+    [
+      "^joined (.+)$",
+      "پیوستن: $1"
+    ],
+    [
+      "^Restore the version from (.+)\\? The current one is kept in the history\\.$",
+      "نسخهٔ $1 بازیابی شود؟ نسخهٔ فعلی در تاریخچه نگه داشته می‌شود."
+    ],
+    [
+      "^Move “(.+)” to the trash\\? You can restore it for 30 days\\.$",
+      "«$1» به سطل زباله منتقل شود؟ تا 30 روز می‌توانید آن را بازیابی کنید."
+    ],
+    [
+      "^Delete (\\d+) item\\(s\\) in the trash for good\\? This cannot be undone\\.$",
+      "$1 مورد در سطل زباله برای همیشه حذف شود؟ این کار قابل بازگشت نیست."
+    ],
+    [
+      "^Delete “(.+)” for good\\? This cannot be undone\\.$",
+      "«$1» برای همیشه حذف شود؟ این کار قابل بازگشت نیست."
+    ],
+    [
+      "^deleted (.+)$",
+      "حذف‌شده: $1"
+    ],
+    [
+      "^removed for good on (.+)$",
+      "در $1 برای همیشه حذف می‌شود"
+    ],
+    [
+      "^Password history \\((\\d+)\\)$",
+      "تاریخچهٔ گذرواژه ($1)"
+    ],
+    [
+      "^Aliases on (.+) that we forward for you, with the leak check on every message, and your own domains come with Premium\\. See Account → Plan\\.$",
+      "نام‌های مستعار ایمیل روی $1 که برایتان بازارسال می‌کنیم، همراه با بررسی نشت برای هر پیام، و دامنه‌های شخصی شما با Premium ارائه می‌شوند. به «حساب» → «طرح» بروید."
+    ],
+    [
+      "^Hide (.+)\\? Your mail service still delivers it; filter it there to stop it\\.$",
+      "$1 پنهان شود؟ سرویس ایمیل شما همچنان آن را تحویل می‌دهد؛ برای توقف، آنجا فیلترش کنید."
+    ],
+    [
+      "^(\\d+) of (\\d+) files in use\\.$",
+      "$1 از $2 فایل در حال استفاده است."
+    ],
+    [
+      "^This plan keeps up to (\\d+) files\\. Remove one first\\.$",
+      "این طرح حداکثر $1 فایل نگه می‌دارد. ابتدا یکی را حذف کنید."
+    ],
+    [
+      "^Aliases on (\\S+) that we forward for you, with the leak check on every message, and your own domains come with Premium\\. ?$",
+      "نام‌های مستعار ایمیل روی $1 که برایتان بازارسال می‌کنیم، همراه با بررسی نشت برای هر پیام، و دامنه‌های شخصی شما با Premium ارائه می‌شوند."
+    ],
+    [
+      "^Aliases on (\\S+)$",
+      "نام‌های مستعار ایمیل روی $1"
+    ],
+    [
+      "^Mail to your aliases on (\\S+) is forwarded to this address\\.$",
+      "ایمیل‌های نام‌های مستعار شما روی $1 به این نشانی بازارسال می‌شوند."
+    ],
+    [
+      "^Free trial until (.+)\\.$",
+      "دورهٔ آزمایشی رایگان تا $1."
+    ],
+    [
+      "^Subscribed to (.+)\\.$",
+      "مشترک $t1 شدید."
+    ],
+    [
+      "^(.+): (\\S+) a month$",
+      "$t1: ماهانه $2"
+    ],
+    [
+      "^(.+): (\\S+) a year$",
+      "$t1: سالانه $2"
+    ],
+    [
+      "^Paid through (.+)\\. It renews automatically until you stop it there\\.$",
+      "پرداخت از طریق $t1. تا زمانی که آن را در $t1 متوقف نکنید، به‌طور خودکار تمدید می‌شود."
+    ],
+    [
+      "^(.+) needs the (.+) plan, or remove one first\\. See Account → Plan\\.$",
+      "$t1 به طرح $2 نیاز دارد، یا ابتدا یکی را حذف کنید. به «حساب» → «طرح» بروید."
+    ],
+    [
+      "^Received ([0-9.]+) (BTC|XMR) — ([0-9.]+) (?:BTC|XMR) short\\. Send the rest to the same address\\.$",
+      "$1 $2 دریافت شد — $3 $2 کم است. باقی‌مانده را به همان نشانی بفرستید."
+    ],
+    [
+      "^Waiting for the payment\\. Send by (.+)\\.$",
+      "در انتظار پرداخت. تا $1 ارسال کنید."
+    ],
+    [
+      "^Rate: (.+) per (BTC|XMR|ZEC|ETH|WLD)\\.$",
+      "نرخ: $1 برای هر $2."
+    ],
+    [
+      "^(.+), (1 month|1 year): (¥[\\d,]+)$",
+      "$1، $t2: $3"
+    ],
+    [
+      "^(.+), (1 month|1 year) \\((¥[\\d,]+)\\)$",
+      "$1، $t2 ($3)"
+    ],
+    [
+      "^Paid: (.+), (1 month|1 year) \\((¥[\\d,]+)\\)\\. (Your plan is being extended…|Your plan has been extended\\.)$",
+      "پرداخت شد: $1، $t2 ($3). $t4"
+    ],
+    [
+      "^Paid ahead until (.+)\\. Pay again before then, or add a card, to keep (.+)\\.$",
+      "پیش‌پرداخت تا $1. برای حفظ $2، پیش از آن دوباره پرداخت کنید یا کارتی اضافه کنید."
+    ],
+    [
+      "^The payment for (.+), (1 month|1 year) \\((¥[\\d,]+)\\) did not go through, so the period it added was taken back\\. Make a new invoice and pay again\\. If the first payment confirms later after all, the period comes back by itself\\.$",
+      "پرداخت برای $1، $t2 ($3) انجام نشد، بنابراین دوره‌ای که اضافه کرده بود پس گرفته شد. صورت‌حساب جدیدی بسازید و دوباره پرداخت کنید. اگر پرداخت اول بعداً تأیید شود، دوره خودبه‌خود برمی‌گردد."
+    ],
+    [
+      "^Waiting for the payment\\. Pay by (.+)\\.$",
+      "در انتظار پرداخت. تا $1 پرداخت کنید."
+    ],
+    [
+      "^Received (\\S+) (\\S+), less than (\\S+) (\\S+)\\. We will contact you about it\\.$",
+      "$1 $2 دریافت شد، کمتر از $3 $4. در این باره با شما تماس می‌گیریم."
+    ],
+    [
+      "^Security keys: (\\d+)$",
+      "کلیدهای امنیتی: $1"
+    ],
+    [
+      "^Backup codes left: (\\d+)$",
+      "کدهای پشتیبان باقی‌مانده: $1"
+    ],
+    [
+      "^On since (.+)$",
+      "فعال از $1"
+    ],
+    [
+      "^expires (.+)$",
+      "انقضا: $1"
+    ],
+    [
+      "^Received (\\S+) (\\S+) — not enough\\. Send (\\S+) (\\S+) more to the same address \\(exactly this amount: its last digits tell us it is yours\\)\\.$",
+      "$1 $2 دریافت شد — کافی نیست. $3 $4 دیگر به همان نشانی بفرستید (دقیقاً همین مبلغ: از رقم‌های آخر آن می‌فهمیم که پرداخت از شماست)."
+    ],
+    [
+      "^Recovery without two-step sign-in opens at (.+)\\. A mail with a link to cancel it went to the account's address\\. Come back then with the same recovery code\\.$",
+      "بازیابی بدون ورود دومرحله‌ای در $1 باز می‌شود. ایمیلی با پیوند لغو آن به نشانی حساب ارسال شد. در آن زمان با همان کد بازیابی برگردید."
+    ],
+    [
+      "^Code accepted\\. Premium until (.+)\\. Nothing is charged\\.$",
+      "کد پذیرفته شد. پریمیوم تا $1. هزینه‌ای دریافت نمی‌شود."
+    ],
+    [
+      "^the passkey\\'s key is (.+), not ES256 \\(ECDSA P-256\\); sign in with the password, then add a new passkey$",
+      "کلیدِ کلید عبور از نوع $1 است، نه ES256 (ECDSA P-256)؛ با گذرواژه وارد شوید و سپس کلید عبور تازه بسازید"
+    ],
+    [
+      "^the one-time code uses an unknown algorithm \\((.*)\\) and was ignored$",
+      "کد یک‌بارمصرف از الگوریتم ناشناخته ($1) استفاده می‌کند و نادیده گرفته شد"
+    ],
+    [
+      "^the one-time code cannot be generated here \\((.+)\\)$",
+      "این کد یک‌بارمصرف اینجا ساخته نمی‌شود ($1)"
+    ],
+    [
+      "^this Credential Exchange file is version (.+)\\.(.+); only (.+)\\.x can be read$",
+      "این فایل Credential Exchange نسخهٔ $1.$2 است؛ فقط $3.x خوانده می‌شود"
+    ],
+    [
+      "^the passkey\\'s large blob is larger than (\\d+) bytes and was left out$",
+      "large blob کلید عبور بزرگ‌تر از $1 بایت است و کنار گذاشته شد"
+    ],
+    [
+      "^this item\\'s \"(.+)\" part is not imported \\(not supported from Credential Exchange files yet\\)$",
+      "بخش «$1» این مورد وارد نشد (از فایل‌های Credential Exchange هنوز پشتیبانی نمی‌شود)"
+    ],
+    [
+      "^(\\d+) items? can use a passkey instead of the password\\.$",
+      "$1 مورد می‌توانند به‌جای گذرواژه از کلید عبور استفاده کنند."
+    ],
+    [
+      "^Sealed to the new key of (.+)\\.$",
+      "با کلید جدید $1 مهر شد."
+    ],
+    [
+      "^The new key of (.+) could not be verified, so nothing was sealed to it\\. Ask them for a new contact code\\.$",
+      "کلید جدید $1 تأیید نشد، پس چیزی با آن مهر نشد. یک کد مخاطب جدید از او بخواهید."
+    ],
+    [
+      "^(.+) was named before keys could be checked\\. Ask them for a new contact code, remove them and add them again\\.$",
+      "$1 پیش از امکان بررسی کلیدها معرفی شده است. یک کد مخاطب جدید بخواهید، او را حذف و دوباره اضافه کنید."
+    ]
+  ]
+}

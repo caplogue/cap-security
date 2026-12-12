@@ -26,6 +26,8 @@ jobs:
         run: node apps/ios/scripts/copy-web.mjs
         env:
           CAP_VAULT_ORIGIN: https://vault.example.com
+          # MASVS-NETWORK-2: ISRG Root X1 and X2 (any two CA keys; the check below wants them in the app)
+          CAP_VAULT_PINS: C5+lpZ7tcVwmwQIMcRtPbsQtWLABXhQzejna0wHFr8M=,diGVwiVYbubAI3RW4hB9xU8e/CH2GnkuvVFZE8zmgzI=
       - name: Swift tests (the app's check of its own files)
         working-directory: apps/ios
         run: swift test
@@ -49,4 +51,17 @@ jobs:
           test -f "$app/web/app.json"
           test -f "$app/web/vault.html"
           diff "$app/web/app.json" App/web/app.json
+          # MASVS-NETWORK-1: the release build has no ATS exception (no plain http to localhost)
+          for k in NSAllowsLocalNetworking NSAllowsArbitraryLoads NSAllowsArbitraryLoadsInWebContent NSExceptionDomains; do
+            if /usr/libexec/PlistBuddy -c "Print :NSAppTransportSecurity:$k" "$app/Info.plist"; then echo "release Info.plist has the ATS exception $k"; exit 1; fi
+          done
+          # MASVS-NETWORK-2: the app and its AutoFill extension pin the server
+          for p in "$app/Info.plist" "$app/PlugIns/CAPSecurityAutoFill.appex/Info.plist"; do
+            /usr/libexec/PlistBuddy -c 'Print :NSAppTransportSecurity:NSPinnedDomains:vault.example.com:NSPinnedCAIdentities:1' "$p"
+          done
+          # The app's own words (lock screen, Face ID) come in en, ja, ru and fa
+          for l in en ja ru fa; do
+            plutil -lint "$app/$l.lproj/Localizable.strings" "$app/$l.lproj/InfoPlist.strings"
+            /usr/libexec/PlistBuddy -c "Print :CFBundleLocalizations" "$app/Info.plist" | grep -qx "    $l"
+          done
           ls -la "$app"

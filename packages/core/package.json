@@ -9,16 +9,22 @@
     "./encoding": "./src/encoding.ts",
     "./alias": "./src/alias.ts",
     "./leak": "./src/leak.ts",
-    "./tor": "./src/tor.ts"
+    "./tor": "./src/tor.ts",
+    "./proof": "./src/proof.ts",
+    "./securestore": "./src/securestore.ts",
+    "./passkeysites": "./src/passkeysites.ts"
   },
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@napi-rs/keyring": "2.1.2",
+    "@noble/post-quantum": "0.7.1",
     "hash-wasm": "4.13.0"
   },
   "devDependencies": {
+    "@hpke/hybridkem-x-wing": "0.7.1",
     "@simplewebauthn/server": "14.1.0"
   }
 }

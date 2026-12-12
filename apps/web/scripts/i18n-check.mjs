@@ -24,6 +24,7 @@ const files = [
   join(web, "src/webauthn.ts"),
   join(repo, "packages/core/src/kinds.ts"),
   join(repo, "packages/core/src/importers.ts"),
+  join(repo, "packages/core/src/cxf.ts"),
   join(repo, "packages/core/src/audit.ts"),
 ];
 

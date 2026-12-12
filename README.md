@@ -170,6 +170,8 @@ npx wrangler deploy
 All deployment-specific settings live in `apps/server/wrangler.jsonc` `vars`
 (`APP_NAME`, `PUBLIC_ORIGIN`, `ALIAS_DOMAIN`, `CENTER_URL`, `SIGNUP`) plus the
 secret `PEPPER` and the optional secret `ADMIN_TOKEN`. `apps/server/src/config.ts` is the only code that reads them.
+To replace the pepper later, or give the authenticator-app seals their own key, see `PEPPER_NEXT` and
+`TOTP_SEAL_KEY` in docs/THREAT_MODEL.md ("Replacing PEPPER").
 
 **Keep the pepper.** Losing it locks every account out (logins can no longer be
 verified). It is not needed to decrypt anything, so a backup of it alone is harmless.
@@ -245,17 +247,45 @@ npx wrangler secret put SSO_CLIENT_SECRET
 ```
 
 The issuer in the provider's metadata must equal `SSO_ISSUER`; ID tokens signed with
-RS256 or ES256 are checked for signature, issuer, audience, expiry and nonce, and an
-email the provider marks as unverified is refused. The browser comes back with a
+RS256 or ES256 are checked for signature, issuer, audience, expiry and nonce. Only the
+`email` claim is used, and only when the token says `email_verified: true` (or `"true"`);
+`preferred_username` and `upn` are never used — they are names a tenant user or
+administrator can set, not addresses the provider checked. The browser comes back with a
 single-use ticket valid for 10 minutes. On the command line, `cap login <email> --sso`
 prints a link that shows a code to paste.
+
+**Microsoft Entra ID** never sends `email_verified`. To use it: in the app registration,
+under *Token configuration*, add the optional claim `email` to the ID token (the user's
+mail attribute, set by the tenant's administrator), and set the var `"SSO_TRUST_EMAIL": "1"`.
+With it, a token without `email_verified` is accepted (one that says `false` is still
+refused, and a token without `email` still is). Turn it on only for a provider whose
+`email` claim users cannot change themselves.
+
+**Re-authentication and sessions** (ASVS V6.8.4・V7.1.3・V7.6.1). Every sign-in asks the
+provider for `max_age=600` (`SSO_MAX_AGE_SECONDS` in `apps/server/src/sso.ts`): if the person's
+session at the provider is older than 10 minutes, the provider asks them again. The ID token must
+then carry `auth_time` no older than that (plus 60 s clock skew); a token without `auth_time` is
+refused, because we cannot tell when the person last proved who they are (OIDC requires it with
+`max_age`). `acr` and `amr` are not read: which factors the provider asks for is the company's
+policy, and whatever they were, the vault is opened only with the master password and, when the
+person turned one on, the vault's own second step.
+
+The provider's session and the vault's session are separate. The provider is used only at sign-in;
+the vault session that follows lasts at most 12 hours without use and 7 days in all
+(`POLICY.sessionIdleMs` / `sessionAbsoluteMs` in `apps/server/src/config.ts`), and signing out of
+the provider does not sign out of the vault (there is no back-channel logout). To end vault access
+when someone leaves, use SCIM: setting the person inactive or deleting them deletes all their vault
+sessions at once and blocks new sign-ins (`apps/server/src/routes/scim.ts`). Without SCIM, an
+administrator ends them with `DELETE /api/admin/accounts/<id>` or the person signs out their
+devices under Security → Signed-in devices.
 
 SCIM 2.0 (`/api/scim/v2/Users`) is switched on by the secret `SCIM_TOKEN` (at least
 32 characters; the provider sends it as a bearer token). While it is on, only people
 the directory lists can create an account; setting a person inactive or deleting them
 ends their sessions and stops them from signing in, and setting them active again lets
 them back. Accounts made before SCIM was turned on are not changed.
-`ttl_seconds` can be at most one year; without it the code does not expire.
+`ttl_seconds` can be at most 30 days; without it the code expires after 7 days
+(codes stored without an expiry by older versions lapse 30 days after they were made).
 Wrong admin tokens are rate limited per IP like failed logins.
 
 ### KDF parameters
@@ -386,6 +416,9 @@ build is deterministic: `apps/web/dist/build.json` lists the SHA-256 of each
 file so you can compare a running instance with your own build.
 `npm run deploy` (in `apps/server`) builds it first.
 
+Which browser features the vault needs, and what it does when one is missing
+(blocks, or opens with a warning), is in [docs/BROWSER.md](docs/BROWSER.md).
+
 ### Check a running instance against a signed release
 
 Every release tag `vX.Y.Z` is built by `.github/workflows/release.yml` on
@@ -450,8 +483,8 @@ Signing in with the master password can ask for a second step (Security › Seco
 security key (WebAuthn, v0.19), a 6-digit code from an authenticator app (TOTP, RFC 6238: SHA-1,
 30 s, ±1 step, a code is never accepted twice) or one of 10 backup codes (shown once, stored only
 as SHA-256, each used once). Turning one on or off and new backup codes ask for the master
-password again. None of them takes part in encryption; the TOTP secret is sealed with a key
-derived from `PEPPER`. `POST /api/login` then answers `{ second_factor: { challenge_id, kinds,
+password again. None of them takes part in encryption; the TOTP secret is sealed with `TOTP_SEAL_KEY`
+(or, without it, a key derived from `PEPPER`). `POST /api/login` then answers `{ second_factor: { challenge_id, kinds,
 options?, approve_url } }`, finished with `POST /api/login/2fa` (`credential`, or `kind` +
 `code`). The CLI asks for the code in the terminal; the CLI and the extension can also send you to
 `approve_url`, which takes the key or a code. Signing in with a passkey does not ask (it is
@@ -517,10 +550,60 @@ node src/cap.ts get GitHub --show
 node src/cap.ts logout
 ```
 
-The CLI saves only `{server, email, token}` to `~/.cap/session.json`. The master
+The CLI saves only `{server, email, tor}` to `~/.cap/session.json`; the session
+token and device keys go to the OS credential store (Windows Credential Manager,
+macOS Keychain, Linux Secret Service — audit T-32). Without a credential store
+`cap login` refuses instead of writing them to a file; tokens and device keys
+written by older versions are moved there on the next command. The master
 password is asked for on every command that decrypts, and keys exist only in
 memory for that command. `CAP_PASSWORD` can supply the password for scripting;
 avoid it on shared machines.
+
+### Service accounts (`CAP_SERVICE_TOKEN`)
+
+For CI and AI assistants, make a service account in the web vault (Security →
+Service accounts): choose the shared vaults it may open, read only or can edit,
+and how long the token works. The token is shown once.
+
+```sh
+export CAP_SERVICE_TOKEN=capsa_...        # no `cap login`, no master password
+node src/cap.ts vaults                    # the vaults it was given, with its role
+node src/cap.ts ls
+node src/cap.ts get "Prod DB" --show
+node src/cap.ts add "Deploy key" --password -    # into the first vault it may edit (or --vault ID)
+node src/cap.ts edit "Deploy key" --generate 32  # the old password goes to the item's history
+node src/cap.ts rm "Deploy key"
+node src/cap.ts run -- ./deploy.sh        # cap:// references, as for a person
+```
+
+The token holds a secret the server never sees: the vaults are decrypted on the
+machine that holds it, never by the server, and it never opens your personal
+vault. Taking a vault away from it, or deleting it, gives that vault a new key.
+The owner manages them from the CLI too (`cap service ls|create|grant|revoke|rm`).
+
+### Machine keys (`cap machine`, `CAP_MACHINE_TOKEN`)
+
+A machine key lets one computer (or one cloud job) read one shared vault without
+a master password — what a 1Password service account does for a single machine.
+It is a service account that opens exactly one vault, read only: the server
+refuses every write from it (403), and it cannot be given a second vault.
+
+```sh
+node src/cap.ts machine add <vault id> "office pc"   # signed in as the vault's owner; asks the password once
+node src/cap.ts read cap://smtp/password              # from now on on this computer: no password
+node src/cap.ts run -- ./deploy.sh                    # cap run and cap inject too
+node src/cap.ts machine ls                            # vault, last used (when and from which IP)
+node src/cap.ts machine export <id>                   # one line for CAP_MACHINE_TOKEN in a cloud job's secrets
+node src/cap.ts machine rm <id>                       # revoked: its next request is 401; the vault gets a new key
+```
+
+`cap machine add` puts the key's token in the OS credential store and writes
+`~/.cap/machine.json` with only the vault id and the machine id (no secret).
+With that file, `cap read`, `cap run` and `cap inject` sign in with the machine
+key; other commands stay yours. `CAP_MACHINE_TOKEN` (from `cap machine export`)
+does the same where there is no credential store, for every command. The owner
+also sees machine keys in the web vault (Security → Service accounts, marked
+"machine key · read only") and can revoke them there.
 
 ### Through Tor (`--tor`)
 
@@ -608,10 +691,32 @@ What it can and cannot see:
   `chrome-extension://` / `moz-extension://` / `safari-web-extension://` origin, so the browser will not
   use the instance's passkey there. Use the master password.
 
+### Checking the vault page's code (監査 T-13)
+
+The web vault's script comes from the server each time it opens. When a tab of
+your instance finishes loading, the extension downloads its `index.html` and
+`app.js`, hashes them, and looks the hashes up in the signed releases it carries
+(`src/release-hashes.json`, written at build time by
+`node apps/extension/scripts/release-hashes.mjs <release dir> <tag>`, which first
+checks each list's Sigstore signature). With "Vault code check" on in the
+options it also reads the newest releases from GitHub (it asks for access to
+`api.github.com` and GitHub's download hosts). When no release matches, the
+toolbar button shows a red `!` and the popup says not to enter the master
+password on that page. Nothing is blocked, and an instance that matches no
+known release yet (no list) is not reported.
+
 ## Desktop app
 
 `apps/desktop` is the web vault in its own window (Electron 45), for Windows,
 macOS and Linux.
+
+An app built from a signed release (`CAP_RELEASE_DIR=<release files and
+trusted_root.json> npm run web -w @cap/desktop`) also carries the Sigstore bundle
+of its `build.json`, and checks it at every start with no network
+(`src/sigstore.mjs`: certificate chain to Sigstore's authority, the release
+workflow of the repository, the signature, the transparency log's signed entry
+timestamp). If it does not verify, the app does not start. A build of your own
+without `CAP_RELEASE_DIR` carries no signature and starts as before.
 
 ```sh
 npm run build -w @cap/web
@@ -690,15 +795,33 @@ warn on first start. macOS builds must be made on a Mac. The build tool
 (electron-builder) pulls `tar` and `minimatch` versions that `npm audit`
 reports; they run only while building, not in the app.
 
+## Pinning your server (Android and iOS)
+
+The mobile apps pin your instance (OWASP MASVS-NETWORK-2): they accept its
+certificate only when the chain contains one of the public keys you give at
+build time, so a proxy whose CA was installed on the phone cannot read the
+traffic. Pin the root keys of every CA your host may issue from (not the
+leaf, which changes at each renewal), at least two. `pins.txt` has one base64
+SHA-256 per line; print them from the CA certificates with
+
+```sh
+node scripts/vault-pins.mjs /etc/ssl/certs/ISRG_Root_X1.pem /etc/ssl/certs/ISRG_Root_X2.pem > pins.txt
+```
+
+`CAP_VAULT_PINS` also takes the hashes comma-separated, or `none` to build
+without pinning. Android stops enforcing the pins after
+`CAP_VAULT_PIN_EXPIRES` (default: one year after the build), so an old app
+never locks itself out; ship a new build before then.
+
 ## Android app
 
 `apps/android` is the web vault in an Android app (plain Java and the system
-WebView, no extra libraries; Android 8.0 and later).
+WebView, no extra libraries; Android 13 and later).
 
 ```sh
 npm run build -w @cap/web
 cd apps/android
-CAP_VAULT_ORIGIN=https://vault.example.com node scripts/copy-web.mjs
+CAP_VAULT_ORIGIN=https://vault.example.com CAP_VAULT_PINS=@pins.txt node scripts/copy-web.mjs
 gradle assembleRelease          # app/build/outputs/apk/release/ (unsigned: sign it with your own key)
 node test/bundle-test.mjs       # the bundle check, with a JDK only
 ```
@@ -730,12 +853,12 @@ are not done yet.
 ## iOS app
 
 `apps/ios` is the web vault in an iOS app (Swift, UIKit and WKWebView, no extra
-libraries; iOS 17 and later). Building it needs a Mac with Xcode and
+libraries; iOS 18 and later). Building it needs a Mac with Xcode and
 [XcodeGen](https://github.com/yonaskolb/XcodeGen):
 
 ```sh
 npm run build -w @cap/web
-CAP_VAULT_ORIGIN=https://vault.example.com node apps/ios/scripts/copy-web.mjs
+CAP_VAULT_ORIGIN=https://vault.example.com CAP_VAULT_PINS=@pins.txt node apps/ios/scripts/copy-web.mjs
 cd apps/ios
 swift test                      # the app's check of its own files (also runs on Linux)
 xcodegen && open CAPSecurity.xcodeproj
@@ -818,12 +941,23 @@ Tools:
 | `status` | locked/unlocked, account, seconds until auto-lock, pending confirmations |
 | `unlock` | asks **you** to unlock (see below); takes no password |
 | `lock` | locks now |
-| `search` | id, title, username, url, updated — metadata only |
-| `get_meta` | title, username, url, updated, has_password, tags |
+| `search` | id, title, username, url, updated — metadata only, marked `untrusted_data` and cut at 200 characters |
+| `get_meta` | title, username, url, updated, has_password, tags (as `item`, marked `untrusted_data`) |
 | `generate_password` | a new random password (not stored) |
-| `add_item` | creates an item with a password generated in the MCP process; the password is returned only with `return_password: true` |
-| `fill` | copies password (or username / notes / totp) to the OS clipboard, clears it after 30 s; returns only `copied` |
-| `reveal` | a secret field, only after you approve that exact item |
+| `add_item` | after you approve its title, username and URL, creates an item with a password generated in the MCP process (or the `password` you pass); the password is returned only with `return_password: true` |
+| `update_item` | after you approve that item and the fields that change, changes its title, username, URL, tags, notes or password (the old password goes to the history) |
+| `delete_item` | after you approve, moves the item to the trash |
+| `fill` | after you approve that exact item and field, copies password (or username / notes / totp) to the OS clipboard, clears it after 30 s (and on `lock`); returns only `copied` |
+| `reveal` | a secret field (`{ value }` only), only after you approve that exact item |
+
+With a service account, put its token in the MCP server's environment instead of
+logging in: the assistant then opens only the vaults that token was given, with no
+confirmation page (your choice of vaults and role is the approval), and every
+reveal, fill, change and delete still goes to `~/.cap/audit.log`.
+
+```sh
+claude mcp add --transport stdio cap --env CAP_SERVICE_TOKEN=capsa_... -- node <path>/apps/mcp-local/src/index.ts
+```
 
 Security model:
 

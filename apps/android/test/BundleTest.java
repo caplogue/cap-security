@@ -47,6 +47,24 @@ public class BundleTest {
         ok(b.route(o, "https://vault.example.com.evil.com/app.js", "GET", false) == null, "a look-alike origin is not either");
         ok(b.route(o, "http://vault.example.com/app.js", "GET", false) == null, "nor plain http");
 
+        // MASVS-PLATFORM-2: the server's own pages never load in the vault's origin inside the app
+        for (String p : new String[] {"/turnstile", "/verify-email?t=1", "/verify-destination", "/.well-known/security.txt", "/security.txt", "/mcp"}) {
+            ok(Bundle.isServerPage(o, o + p), p + " is a server page the app never loads in the vault's origin");
+        }
+        ok(!Bundle.isServerPage(o, o + "/api/sync") && !Bundle.isServerPage(o, o + "/api"), "the API is not a page (it goes to the server)");
+        ok(!Bundle.isServerPage(o, o + "/") && !Bundle.isServerPage(o, o + "/emergency") && !Bundle.isServerPage(o, o + "/app.js"), "the vault's own pages are the app's");
+        ok(!Bundle.isServerPage(o, "https://check.example.com/turnstile"), "the check on its own origin is not the vault's");
+        String t = "https://check.example.com";
+        ok(t.equals(Bundle.turnstileOriginOf(t + "\n", o)), "turnstile.txt names the check's origin");
+        ok("".equals(Bundle.turnstileOriginOf(null, o)) && "".equals(Bundle.turnstileOriginOf("", o)), "no turnstile.txt = no frame");
+        for (String bad : new String[] {o, "http://check.example.com", t + "/turnstile", "https://*.example.com", "javascript:alert(1)"}) {
+            ok("".equals(Bundle.turnstileOriginOf(bad, o)), "turnstile.txt " + bad + " is refused");
+        }
+        // every file of the vault in the app frames that origin only (none when there is none)
+        ok(Bundle.headers(t).get("Content-Security-Policy").contains("frame-src " + t + ";"), "the policy frames the check's origin only");
+        ok(Bundle.headers("").get("Content-Security-Policy").contains("frame-src 'none';") && !Bundle.CSP_WEB.contains("'self'; frame-ancestors"), "without it, no frame at all (not 'self')");
+        ok(!Bundle.headers(t).get("Content-Security-Policy").matches(".*frame-src[^;]*'self'.*"), "the vault's origin is never framed");
+
         Map<String, byte[]> changed = new HashMap<>(real);
         byte[] js = changed.get("app.js").clone();
         js[0] ^= 1;

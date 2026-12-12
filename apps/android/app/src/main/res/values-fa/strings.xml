@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Machine draft translation, awaiting review by Localization Lab (see docs/I18N.md). -->
+<resources>
+    <string name="app_name">CAP SECURITY</string>
+    <string name="broken">این نسخهٔ CAP SECURITY آسیب دیده است، بنابراین گاوصندوق را باز نمی‌کند. برنامه را دوباره از همان جایی که دریافت کرده‌اید نصب کنید.</string>
+    <string name="gate_locked">گاوصندوق قفل است. با اثر انگشت یا PIN این دستگاه هویت خود را تأیید کنید.</string>
+    <string name="gate_open">باز کردن</string>
+    <string name="gate_prompt">باز کردن CAP SECURITY</string>
+    <string name="gate_needs_lock">ابتدا برای این دستگاه قفل صفحه (PIN، الگو یا گذرواژه) تنظیم کنید. CAP SECURITY گاوصندوق و کلید دستگاه را با قفل صفحه محافظت می‌کند.</string>
+    <string name="gate_settings">باز کردن تنظیمات</string>
+    <string name="fill_with">پر کردن با CAP SECURITY</string>
+    <string name="integrity_head">هشدار: ممکن است این دستگاه یا این برنامه امن نباشد. تا وقتی گاوصندوق باز است، ممکن است محتوای آن خوانده شود.</string>
+    <string name="integrity_root">این دستگاه روت شده است (su یا برنامهٔ مدیریت روت پیدا شد).</string>
+    <string name="integrity_debugger">یک اشکال‌زدا به برنامه وصل است.</string>
+    <string name="integrity_hook">ابزاری که رفتار برنامه را تغییر می‌دهد (Frida، Xposed و مانند آن) درون برنامه اجرا می‌شود.</string>
+    <string name="integrity_resigned">این برنامه با امضای CAP SECURITY نیست. آن را دوباره از Google Play نصب کنید.</string>
+    <string name="key_title">کلید امنیتی</string>
+    <string name="key_prompt">پین کلید امنیتی را وارد کنید، سپس کلید را پشت گوشی نگه دارید یا آن را وصل کنید.</string>
+    <string name="key_pin">پین کلید امنیتی</string>
+    <string name="key_use">ادامه</string>
+    <string name="key_cancel">لغو</string>
+    <string name="key_tap">کلید امنیتی را پشت گوشی نگه دارید یا آن را وصل کنید.</string>
+    <string name="key_pin_first">ابتدا پین کلید امنیتی را وارد کنید.</string>
+    <string name="key_touch">کلید امنیتی را لمس کنید.</string>
+    <string name="key_hold">کلید امنیتی را کنار گوشی نگه دارید.</string>
+    <string name="key_pin_wrong">پین اشتباه است. %1$d تلاش دیگر تا قفل شدن کلید باقی است.</string>
+    <string name="key_failed">کلید امنیتی پاسخ نداد. دوباره امتحان کنید.</string>
+    <string name="passkey_entry">کلید عبور از CAP SECURITY</string>
+    <string name="passkey_entry_sub">گاوصندوق را باز کنید و یکی را انتخاب کنید</string>
+    <string name="passkey_save_to">گاوصندوق CAP SECURITY</string>
+    <string name="passkey_save_desc">کلید عبور به‌صورت رمزگذاری‌شده در گاوصندوق شما ذخیره می‌شود.</string>
+</resources>

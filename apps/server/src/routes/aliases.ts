@@ -13,7 +13,7 @@ import { aliasBases, isServerAliasDomain, onServerAliasDomain, pickAliasDomain }
 import { normEmail } from "../util.ts";
 import { edition } from "../edition.ts";
 import { sendDestLink } from "../destcheck.ts";
-import { type App, audit, type C, idParam, json, overLimit, requireSession } from "../http.ts";
+import { type App, audit, type C, idParam, json, overLimit, requireSession, stepUp, tooFast } from "../http.ts";
 
 const requireAliases: MiddlewareHandler<App> = async (c, next) => {
   // An edition that adds users' own domains turns aliases on even without a server alias domain.
@@ -47,6 +47,8 @@ export function aliasRoutes(app: Hono<App>) {
 
   app.put("/api/aliases/settings", requireAliases, requireSession, async (c) => {
     const s = c.get("session");
+    const up = await stepUp(c, "alias_destination");
+    if (up) return up;
     const b = await json(c);
     const destination = b?.destination === null ? null : normEmail(b?.destination);
     if (destination === null && b?.destination !== null) return c.json({ error: "invalid destination" }, 400);
@@ -97,7 +99,7 @@ export function aliasRoutes(app: Hono<App>) {
     // a refused request puts the address back.
     const fast = ours && (b?.commitment === undefined || b?.commitment === null);
     const [limited, over, stock] = await Promise.all([
-      overLimit(c, `alias:${s.accountId}`, POLICY.aliasCreateMaxPerWindow),
+      Promise.all([tooFast(c, "alias", s.accountId, POLICY.humanBurstMax), overLimit(c, `alias:${s.accountId}`, POLICY.aliasCreateMaxPerWindow)]).then(([a, b]) => a || b),
       relayCount(c.env.DB, s.accountId).then((n) => edition.overLimit(c.env.DB, cfg, s.accountId, "relayAliases", n)),
       fast ? takeStock(c.env.DB, cfg) : Promise.resolve(null),
     ]);
@@ -128,6 +130,7 @@ export function aliasRoutes(app: Hono<App>) {
   // Nothing is routed; the server only remembers it so the list and the site link work.
   app.post("/api/aliases/own", requireSession, async (c) => {
     const s = c.get("session");
+    if (await tooFast(c, "alias", s.accountId, POLICY.humanBurstMax)) return c.json({ error: "too many requests" }, 429);
     if (await overLimit(c, `alias:${s.accountId}`, POLICY.aliasCreateMaxPerWindow)) return c.json({ error: "too many requests" }, 429);
     const cfg = c.get("cfg");
     // Aliases of every kind belong to the paid plans where an edition sells plans (the open edition: no limit).

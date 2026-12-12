@@ -21,6 +21,8 @@
     // Encrypted reports (security.txt "Encryption:"): the URL of your OpenPGP public key, and the armored key
     // itself if this server should serve it at /.well-known/pgp-key.txt. Keep the private key off the server.
     "SECURITY_ENCRYPTION": "",
+    // security.txt "Acknowledgments:": the page that thanks reporters (yours, or remove it).
+    "SECURITY_ACKNOWLEDGMENTS": "",
     "SECURITY_PGP_KEY": "",
     // Domain for per-site email aliases (empty = feature off, v0.3). Several: comma-separated,
     // with one ALIAS_ROUTE_ZONE_ID per domain in the same order.
@@ -31,11 +33,29 @@
     // "ONION_ORIGIN": "http://<56 letters>.onion" here. Needs the secret ONION_RELAY_KEY first.
     // "open" | "invite" | "closed". Set to "closed" after creating your account,
     // or to "invite" and hand out one-time codes (needs the ADMIN_TOKEN secret).
-    "SIGNUP": "invite"
+    "SIGNUP": "invite",
+    // Sessions bound to the device (audit T-59): "optional" = a client that sends a key gets a bound session,
+    // others as before. "required" = sign-in without a key is refused; set it once every app sends one.
+    "SESSION_BINDING": "optional",
+    // A second step on every master-password sign-in (ASVS V6.3.3, docs/THREAT_MODEL.md): "0" = only if the owner
+    // turned one on, "1" = a security key or an authenticator app, "hardware" = a security key. Accounts without
+    // one get an enroll-only session and set one up first. A passkey sign-in is not affected.
+    "REQUIRE_SECOND_FACTOR": "0"
   },
+  // Workers Logs (kept 7 days, read later in the dashboard / API; incident response 10-incident 3-3).
+  // invocation_logs off: Cloudflare's own request line carries the full URL, and the confirmation links put a
+  // one-time token in the query (?t=, SSO ?code=). src/index.ts logs one line per request without the query.
+  // redact_query_string: even with invocation_logs off, Cloudflare attaches the request URL to every console
+  // line ($workers.event.request.url); this strips its query (seen in production 2026-12-12, #1777).
+  "observability": { "enabled": true, "head_sampling_rate": 1, "redact_query_string": true, "logs": { "invocation_logs": false } },
+  // The running version's id and tag (`npm run deploy` tags each version with its git sha); the hosted
+  // service checks every hour that the version carries a mark (src/cloud/versionwatch.ts).
+  "version_metadata": { "binding": "CF_VERSION_METADATA" },
   // Secret, set once: `npx wrangler secret put PEPPER` (32+ random characters).
   // Optional secret: `npx wrangler secret put ADMIN_TOKEN` (32+ characters) turns on
   // /api/admin/invites (see README, "Invite-only signup"). Unset = admin API off.
+  // Optional secret ADMIN_TOKENS: scoped, expiring admin tokens (docs/THREAT_MODEL.md, "Admin tokens").
+  // Optional vars ADMIN_ACCESS_AUD + ADMIN_ACCESS_TEAM: require Cloudflare Access on /api/admin/*.
   // Daily 03:00 JST: housekeeping of the edition in use (src/edition.ts).
   "triggers": { "crons": ["0 18 * * *"] },
 

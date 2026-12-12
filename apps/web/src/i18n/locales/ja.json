@@ -2,6 +2,18 @@
   "name": "日本語",
   "listSep": "、",
   "strings": {
+    "Before you delete it, make sure you can sign in to this site another way (a password or another passkey).": "消す前に、このサイトに別の方法（パスワードや別のパスキー）でログインできるようにしてください。",
+    "Remove passkey only": "パスキーだけを消す",
+    "Site stopped accepting it": "サイトが受け付けなくなった日",
+    "This site says it no longer accepts this passkey. It was not deleted: once you are sure you can sign in another way, remove it with “Remove passkey only”.": "このサイトは、このパスキーをもう受け付けないと知らせてきました。パスキーは消していません。別の方法でログインできることを確かめてから、「パスキーだけを消す」で消してください。",
+    "Removing…": "消しています…",
+    "Passkey": "パスキー",
+    "User": "ユーザー",
+    "Created": "作った日",
+    "Last used": "最後に使った日",
+    "Not recorded yet": "まだ記録がありません",
+    "Made by the CAP SECURITY browser extension. Its private key stays encrypted in this item and is never shown.": "CAP SECURITY のブラウザ拡張で作ったパスキーです。秘密鍵はこのアイテムの中で暗号化されたままで、画面には出しません。",
+    "Has passkey": "パスキーあり",
     "(you)": "（あなた）",
     "(untitled)": "（題なし）",
     "Renewed automatically.": "自動で更新されます。",
@@ -117,7 +129,6 @@
     "Forgot your master password?": "マスターパスワードを忘れたとき",
     "Format": "形式",
     "Forward to": "転送先",
-    "From Bitwarden (JSON or CSV), 1Password (1PUX or CSV), Chrome, Edge, Firefox, Safari (CSV) or a CAP SECURITY export. The file is read on this device; delete a file in clear when you are done.": "Bitwarden（JSON・CSV）、1Password（1PUX・CSV）、Chrome・Edge・Firefox・Safari（CSV）、CAP SECURITY の書き出しから取り込めます。ファイルはこの端末で読みます。暗号化していないファイルは、済んだら消してください。",
     "From QR image": "QR の画像から",
     "Full name": "氏名",
     "Generate": "作る",
@@ -164,6 +175,8 @@
     "No passkeys yet.": "パスキーはまだありません。",
     "No tokens.": "トークンはありません。",
     "No trusted contacts.": "信頼できる連絡先はありません。",
+    "Your account was recovered since. Remove this contact and add them again to give them the new key.": "このあと回復コードでアカウントを回復したため、この連絡先が持つ鍵は古いものです。新しい鍵を渡すには、いったん削除してから追加し直してください。",
+    "This account was recovered since. Its owner has to name you as a trusted contact again.": "このアカウントはその後回復コードで回復されました。持ち主があなたを信頼できる連絡先として登録し直す必要があります。",
     "Nobody has named you as a trusted contact.": "あなたを信頼できる連絡先にした人はいません。",
     "Not linked to an item": "アイテムにつないでいません",
     "Note": "メモ",
@@ -239,7 +252,7 @@
     "Previous versions": "以前の版",
     "Restore this version": "この版に戻す",
     "No earlier versions. Versions are kept for 30 days (up to 10).": "以前の版はありません。版は 30 日（10 版まで）残ります。",
-    "We sent you a confirmation email. Sign in with your new master password.": "確認のメールを送りました。新しいマスターパスワードでサインインしてください。",
+    "We sent you a confirmation email. Open the link in it, then sign in with your new master password.": "確認のメールを送りました。メールのリンクを開いてから、新しいマスターパスワードでサインインしてください。",
     "We sent a confirmation email. Open the link in it to confirm your address.": "確認のメールを送りました。メールのリンクを開いて、アドレスを確認してください。",
     "Sign in": "サインイン",
     "Sign out all other devices": "ほかの端末をすべてサインアウト",
@@ -267,6 +280,17 @@
     "The file was not added.": "ファイルは追加されませんでした。",
     "The offline copy was deleted from this device.": "この端末のオフラインの写しを消しました。",
     "The passkey request was cancelled or timed out.": "パスキーの操作が取り消されたか、時間切れになりました。",
+    "This password is on the list of the most common passwords. Choose another one.": "よく使われるパスワードの一覧に入っています。別のものにしてください。",
+    "This password is built from easy-to-guess words (the service name or your email). Choose another one.": "推測されやすい語（サービスの名前やメールアドレス）でできています。別のものにしてください。",
+    "This password has appeared in a data breach. Choose another one.": "このパスワードは過去の漏えいで出回っています。別のものにしてください。",
+    "Lock the vault and unlock it with your master password to change the master password.": "マスターパスワードを変えるには、金庫を閉じてマスターパスワードで開き直してください。",
+    "Change master password": "マスターパスワードを変える",
+    "The new master password is the same as the current one.": "新しいマスターパスワードが今のものと同じです。",
+    "Changing…": "変えています…",
+    "Your master password was changed. Your other devices were signed out and your AI agent tokens were removed.": "マスターパスワードを変えました。ほかの端末はサインアウトし、AI エージェントのトークンは消しました。",
+    "Current master password": "今のマスターパスワード",
+    "Use at least 12 characters. A common password, the service name or your email, or a password found in a data breach is refused.": "12 文字以上にしてください。よく使われるパスワード、サービスの名前やメールアドレスでできたもの、過去の漏えいで出回っているものは使えません。",
+    "After the change, every other device is signed out and your AI agent tokens are removed. Passkeys, your recovery code and the device key keep working.": "変えると、ほかの端末はすべてサインアウトし、AI エージェントのトークンは消えます。パスキー・復旧コード・端末キーはそのまま使えます。",
     "The two passwords do not match.": "2 つのパスワードが合いません。",
     "The waiting period is 1 to 90 days.": "待つ期間は 1〜90 日です。",
     "Their contact code": "相手の連絡先コード",
@@ -362,7 +386,6 @@
     "the item is empty": "アイテムが空です",
     "the item is in 1Password's trash": "1Password のごみ箱にあるアイテムです",
     "the passkey stays in 1Password (passkeys are not part of its export); sign in with the password, then add a new passkey": "パスキーは 1Password に残ります（書き出しに含まれません）。パスワードでサインインしてから、新しいパスキーを足してください",
-    "the passkey stays in Bitwarden (passkeys are not part of its export); sign in with the password, then add a new passkey": "パスキーは Bitwarden に残ります（書き出しに含まれません）。パスワードでサインインしてから、新しいパスキーを足してください",
     "the row is empty": "行が空です",
     "the zip entry is larger than it claims": "zip の中身が申告より大きいです",
     "the zip file is damaged (no central directory)": "zip ファイルが壊れています（目次がありません）",
@@ -373,7 +396,6 @@
     "unrecognised 1Password file (no accounts)": "1Password のファイルとして読めません（アカウントがありません）",
     "unrecognised Bitwarden file (no items)": "Bitwarden のファイルとして読めません（アイテムがありません）",
     "unrecognised CSV columns: export from Bitwarden, 1Password, Chrome, Edge, Firefox or Safari (Passwords → Export)": "CSV の列を読めません。Bitwarden・1Password・Chrome・Edge・Firefox・Safari（パスワード → 書き出し）から書き出してください",
-    "unrecognised JSON file: export from Bitwarden (JSON, not encrypted), 1Password (1PUX) or CAP SECURITY": "JSON ファイルを読めません。Bitwarden（暗号化しない JSON）・1Password（1PUX）・CAP SECURITY から書き出してください",
     "use MM/YY, e.g. 08/29": "MM/YY の形で入れてください（例：08/29）",
     "view only": "閲覧のみ",
     "weak": "弱い",
@@ -452,6 +474,11 @@
     "Turning on…": "オンにしています…",
     "Turn off the device key? The master password alone will open the vault again.": "デバイスキーをオフにしますか？ マスターパスワードだけで保管庫が開くようになります。",
     "This device does not keep the device key.": "この端末にはデバイスキーが保存されていません。",
+    "The device key store is in use by another tab. Close the other tabs and try again.": "デバイスキーの保管場所をほかのタブが使っています。ほかのタブを閉じてからやり直してください。",
+    "This browser could not keep the device key safely.": "このブラウザではデバイスキーを安全に保存できませんでした。",
+    "Confirm with your fingerprint or PIN to use the device key.": "デバイスキーを使うには、指紋か端末の PIN で確かめてください。",
+    "This phone could not use its key store.": "この端末の鍵の保管庫を使えませんでした。",
+    "the app did not answer": "アプリが応答しませんでした",
     "Show the device key": "デバイスキーを表示する",
     "Adds a second secret, kept only on your devices, to the master password. Even someone with a copy of the server's data cannot try passwords without it. Your recovery code still works without it, and turns it off.": "マスターパスワードに、あなたの端末だけが持つ2つ目の鍵を混ぜます。サーバーのデータを丸ごと持ち出されても、この鍵が無ければパスワードを試すことすらできません。回復コードはこの鍵なしでも使え、使うとデバイスキーはオフになります。",
     "On: this device has the device key.": "オン：この端末はデバイスキーを持っています。",
@@ -528,6 +555,17 @@
     "No folder": "フォルダなし",
     "All folders": "すべてのフォルダ",
     "This browser is too old for the vault": "このブラウザは古く、保管庫を開けません",
+    "Files shared with you are not scanned for viruses (they are encrypted on the device that added them). Open them only if you trust who added them.": "共有されたファイルはウイルス検査されていません（追加した人の端末で暗号化されているため）。追加した人を信頼できるときだけ開いてください。",
+    "The page is not on a secure (HTTPS) connection.": "安全な接続（HTTPS）で開かれていません。",
+    "The browser cannot make the vault's encryption keys (X25519 in WebCrypto).": "このブラウザは保管庫の暗号鍵（WebCrypto の X25519）を作れません。",
+    "The browser cannot run WebAssembly, needed to protect the master password.": "マスターパスワードを守るのに要る WebAssembly をこのブラウザで動かせません。",
+    "Open the vault over HTTPS": "保管庫は HTTPS で開いてください",
+    "Use the https:// address of this vault. The vault does not open on an insecure connection.": "この保管庫の https:// のアドレスで開いてください。安全でない接続では保管庫は開きません。",
+    "This browser lacks some protections against malicious scripts": "このブラウザには、悪意のあるスクリプトを防ぐ仕組みの一部がありません",
+    "It does not enforce Trusted Types or the Content Security Policy.": "Trusted Types とコンテンツ セキュリティ ポリシー（CSP）が効きません。",
+    "It does not enforce Trusted Types.": "Trusted Types が効きません。",
+    "It does not enforce the Content Security Policy.": "コンテンツ セキュリティ ポリシー（CSP）が効きません。",
+    "Your vault still opens, but update the browser to the latest version as soon as you can.": "保管庫はこのまま開けますが、できるだけ早くブラウザを最新版に更新してください。",
     "Update Android System WebView (and Chrome) from Google Play, then open the app again.": "Google Play で「Android System WebView」（と Chrome）を更新してから、アプリを開き直してください。",
     "Update iOS in Settings > General > Software Update, then open the app again.": "「設定」→「一般」→「ソフトウェアアップデート」で iOS を更新してから、アプリを開き直してください。",
     "Update your browser to the latest version, then open this page again.": "ブラウザを最新の版に更新してから、このページを開き直してください。",
@@ -649,6 +687,7 @@
     "Terms of use": "利用規約",
     "Terms": "利用規約",
     "Commercial transactions notice": "特定商取引法に基づく表記",
+    "Legal": "法的な表記",
     "Apple's terms of use": "Apple の利用規約",
     "bad answer from the app": "アプリから正しい返事がありませんでした。",
     "the store did not answer": "ストアから返事がありませんでした。",
@@ -774,9 +813,260 @@
     "aliases": "別名",
     "expired": "期限切れ",
     "The server returned an older state. Writing is stopped.": "サーバーが古い状態を返しました。書き込みを止めています。",
-    "What is shown may be out of date. Do not change anything; lock the vault and tell the server's operator.": "表示されている内容は古い可能性があります。何も変更せず、金庫をロックしてサーバーの運営者に知らせてください。"
+    "What is shown may be out of date. Do not change anything; lock the vault and tell the server's operator.": "表示されている内容は古い可能性があります。何も変更せず、金庫をロックしてサーバーの運営者に知らせてください。",
+    "Open in a spreadsheet (Excel and the like)": "表計算ソフト（Excel など）で開く",
+    "Puts ' before values that start with = + - or @ so the spreadsheet does not run them as formulas. Leave it off to import the file into another password manager.": "= + - @ で始まる値の前に ' を付け、表計算ソフトが数式として動かさないようにします。ほかのパスワード管理ツールに取り込むときはオフのままにしてください。",
+    "On the approve page, pick this number:": "承認のページで、この番号を選んでください：",
+    "Which number does the device you are signing in on show?": "サインインしようとしている端末に出ている番号はどれですか？",
+    "Did you start this sign-in yourself?": "このサインインは、ご自分で始めたものですか？",
+    "If someone asked you by phone or message to press approve, do not. CAP SECURITY never asks you to approve a sign-in for someone else.": "電話やメッセージで「承認を押して」と頼まれたのなら、押さないでください。CAP SECURITY が、ほかの人のサインインの承認をお願いすることはありません。",
+    "Place": "場所",
+    "Network": "ネットワーク",
+    "Pick the number shown where you are signing in.": "サインインしようとしている端末に出ている番号を選んでください。",
+    "That is not the number shown where you are signing in. If you did not start this sign-in, close this page.": "サインインしようとしている端末に出ている番号ではありません。ご自分で始めたサインインでなければ、このページを閉じてください。",
+    "Keep a second key on this device (recommended)": "この端末に第 2 の鍵を置く（おすすめ）",
+    "Then a copy of the server's data is useless for guessing your master password. A new device asks for this key once; it is in the emergency kit you save next.": "サーバーのデータを写し取られても、マスターパスワードを当てる手がかりになりません。新しい端末では一度だけこの鍵を聞きます。鍵は次に保存する緊急キットに入っています。",
+    "I saved the recovery code and the device key somewhere I can find them": "回復コードと端末キーを、あとで見つけられる場所に保存しました",
+    "Device key (a new device asks for it once, with the master password)": "端末キー（新しい端末で、マスターパスワードと一緒に一度だけ聞かれます）",
+    "Download the emergency kit": "緊急キットをダウンロード",
+    "Your emergency kit": "緊急キット",
+    "Your device key. This device keeps it; any other phone or computer asks for it once, together with the master password. Without it (and without the recovery code) a new device cannot open the vault.": "端末キーです。この端末は覚えています。ほかのスマホやパソコンでは、マスターパスワードと一緒に一度だけ聞かれます。端末キーも回復コードも無いと、新しい端末では保管庫を開けません。",
+    "Fill in": "入力",
+    "Logins saved for ": "保存してあるログイン：",
+    "Logins saved for": "保存してあるログイン：",
+    "There is no login for this site in your vault.": "このサイトのログインはありません。",
+    "No login in your vault is saved for this site.": "このサイトのログインは保管庫に保存されていません。",
+    "This login could not be filled.": "このログインを入力できませんでした。",
+    "This login is not saved for this site.": "このログインはこのサイトのものではありません。",
+    "This login has no user name or password to fill.": "このログインには入力するユーザー名もパスワードもありません。",
+    "I have neither: recover without it after 72 hours": "どちらも無い：72 時間後に 2 段階目なしで取り戻す",
+    "That code from the authenticator app (or backup code) is not right.": "認証アプリのコード（または回復用コード）が違います。",
+    "Two-step sign-in is on for this account. Enter a code from your authenticator app or a backup code.": "このアカウントは 2 段階目のサインインが有効です。認証アプリのコードか回復用コードを入れてください。",
+    "Authenticator app code or backup code (only if two-step sign-in is on)": "認証アプリのコードか回復用コード（2 段階目が有効なときだけ）",
+    "Set up a second step": "2 段目を設定する",
+    "This server asks every sign-in for a second step: a security key or a code from an authenticator app. Your account has none yet, so the vault stays closed until you add one.": "このサーバーは、サインインのたびに 2 段目（セキュリティキーか認証アプリのコード）を求めます。このアカウントにはまだ無いため、設定するまで金庫は開きません。",
+    "This server asks every sign-in for a security key (a passkey or a FIDO key you touch). Your account has none yet, so the vault stays closed until you add one.": "このサーバーは、サインインのたびにセキュリティキー（パスキーや、触れて使う FIDO のキー）を求めます。このアカウントにはまだ無いため、設定するまで金庫は開きません。",
+    "When it is on, sign in again: the sign-in then asks for it. You can also sign in with a passkey.": "設定できたら、もう一度サインインしてください。そのときに 2 段目を求められます。パスキーでのサインインもできます。",
+    "Sign in again": "もう一度サインインする",
+    "Set up a security key or an authenticator app first, then sign in again.": "先にセキュリティキーか認証アプリを設定し、もう一度サインインしてください。",
+    "Not set up yet.": "まだ設定していません。",
+    "Service accounts": "サービスアカウント",
+    "Too many service accounts. Delete one first.": "サービスアカウントが上限に達しています。先にどれかを削除してください。",
+    "A vault's key changed meanwhile. Try again.": "そのあいだに保管庫の鍵が変わりました。もう一度お試しください。",
+    "Name": "名前",
+    "e.g. CI, Claude Code": "例：CI、Claude Code",
+    "Create service account": "サービスアカウントを作る",
+    "You own no shared vault yet. A service account opens shared vaults only, never your personal vault.": "あなたが持ち主の共有の保管庫がまだありません。サービスアカウントが開けるのは共有の保管庫だけで、個人の保管庫は開けません。",
+    "Vaults it may open": "開ける保管庫",
+    "Add vault": "保管庫を足す",
+    "No vault: this token opens nothing.": "保管庫がありません。このトークンでは何も開けません。",
+    "No service accounts.": "サービスアカウントはありません。",
+    "Give the service account a name.": "サービスアカウントの名前を入れてください。",
+    "Choose at least one vault.": "保管庫を 1 つ以上選んでください。",
+    "Enter your master password to create a service account.": "サービスアカウントを作るには、マスターパスワードを入れてください。",
+    "Copy this token now. It is not shown again, and the server cannot make it again.": "このトークンをいまコピーしてください。二度と表示されず、サーバーでも作り直せません。",
+    "Command line: put it in the environment variable CAP_SERVICE_TOKEN, then run cap ls, cap get, cap run.": "コマンドライン：環境変数 CAP_SERVICE_TOKEN に入れて、cap ls・cap get・cap run を使います。",
+    "Local MCP: set CAP_SERVICE_TOKEN in the MCP server's environment (env in the MCP settings).": "ローカル MCP：MCP の設定の env に CAP_SERVICE_TOKEN を入れます。",
+    "Keep it like a password: anyone with the token can open these vaults.": "パスワードと同じように扱ってください。トークンを持つ人は誰でもこれらの保管庫を開けます。",
+    "A service account token lets the cap command line, the local MCP (an AI assistant on your computer) or a CI job open the shared vaults you choose here, without your master password.": "サービスアカウントのトークンがあれば、cap コマンド・ローカル MCP（あなたのパソコンの AI アシスタント）・CI の処理が、ここで選んだ共有の保管庫をマスターパスワードなしで開けます。",
+    "The items are decrypted on the computer that holds the token. The server cannot read them, and a token never opens your personal vault.": "中身はトークンを持つパソコンの上で開かれます。サーバーは読めず、トークンで個人の保管庫が開くこともありません。",
+    "Removing a vault from a service account, or deleting it, gives that vault a new key.": "サービスアカウントから保管庫を外すか、サービスアカウントを削除すると、その保管庫の鍵が新しくなります。",
+    "New service account": "新しいサービスアカウント",
+    "Confirm it is you": "ご本人の確認",
+    "You are signed in from a different place or browser than before. Enter your master password to continue.": "ログインしたときと違う場所かブラウザからの操作です。続けるにはマスターパスワードを入力してください。",
+    "Master password (asked to sign a device out)": "マスターパスワード（端末をサインアウトするときに聞きます）",
+    "Update the app to open your vault": "保管庫を開くにはアプリを更新してください",
+    "This version of the app is no longer supported: newer versions fix security problems in it. Your vault and its items are safe on the server.": "この版のアプリはサポートを終えました。新しい版でセキュリティの問題を直しています。保管庫と中の項目はサーバーに安全に残っています。",
+    "Update CAP SECURITY from Google Play, then open the app again.": "Google Play で CAP SECURITY を更新してから、アプリを開き直してください。",
+    "Update CAP SECURITY from the App Store, then open the app again.": "App Store で CAP SECURITY を更新してから、アプリを開き直してください。",
+    "Open Google Play": "Google Play を開く",
+    "Open the App Store": "App Store を開く",
+    "If you have just created the account, open the link in the confirmation email first, then sign in.": "アカウントを作ったばかりなら、先に確認のメールのリンクを開いてから、サインインしてください。",
+    "Send the confirmation link again": "確認のリンクを送り直す",
+    "If this address has an account that is not confirmed yet, a new link is on its way. It can be sent once a minute.": "このアドレスに確認がまだのアカウントがあれば、新しいリンクを送りました。送り直しは 1 分に 1 回です。",
+    "Have a code?": "コードをお持ちの方",
+    "Code": "コード",
+    "Use code": "コードを使う",
+    "Enter the code.": "コードを入れてください。",
+    "Too many wrong codes. Try again later.": "違うコードが続いたため、しばらく使えません。時間をおいてお試しください。",
+    "This code is not valid or has expired.": "このコードは正しくないか、期限が切れています。",
+    "This code cannot be used on this account.": "このコードはこのアカウントでは使えません。",
+    "With a code from a support group, you can use the paid features for free.": "支援団体から受け取ったコードで、有料の機能を無料で使えます。",
+    "⚠ Key changed since it was checked": "⚠ 確かめた後に鍵が変わりました",
+    "Key not checked": "鍵は未確認",
+    "Compare fingerprint": "指紋を確かめる",
+    "Confirm key": "この鍵で確定",
+    "Compare each member's fingerprint once more and confirm it. From then on every member's device notices if the server ever changes their key.": "メンバーそれぞれの指紋をもう一度読み合わせて確定してください。以後、サーバーが誰かの鍵をすり替えると、メンバー全員の端末が気づきます。",
+    "machine key · read only": "機械用の鍵・読むだけ",
+    "old key (not post-quantum): make a new one and delete this": "古い鍵（耐量子ではありません）：新しく作り直して、これは削除してください",
+    "No security keys yet.": "セキュリティキーはまだありません。",
+    "When the key was held to the phone (NFC), lock the vault after": "キーをスマホにかざして（NFC）開いたときは、この時間で閉じる",
+    "Hold the key to the phone again to open it.": "もう一度キーをかざすと開きます。",
+    "Lock after (NFC)": "閉じるまでの時間（NFC）",
+    "5 minutes": "5 分",
+    "15 minutes": "15 分",
+    "60 minutes": "60 分",
+    "Lock the vault when the security key is pulled out": "セキュリティキーを抜いたら保管庫を閉じる",
+    "When the vault was opened with a security key over USB, it locks as soon as no key is plugged in.": "USB のセキュリティキーで保管庫を開いたとき、キーが 1 本も挿さっていなくなったらすぐに閉じます。",
+    "Add a security key (YubiKey)": "セキュリティキー（YubiKey）を追加",
+    "Enter your master password to add a security key.": "セキュリティキーを追加するには、マスターパスワードを入力してください。",
+    "Touch your security key…": "セキュリティキーに触れてください…",
+    "This key cannot unlock the vault, so it was not added. It needs FIDO2 with the hmac-secret extension and a PIN set on the key (a YubiKey 5 with a FIDO2 PIN works).": "このキーでは保管庫を開けません。追加しませんでした。FIDO2 の hmac-secret 拡張に対応し、キーに PIN を設定してある必要があります（FIDO2 の PIN を設定した YubiKey 5 で使えます）。",
+    "This device (Windows Hello and the like)": "この端末（Windows Hello など）",
+    "A security key such as a YubiKey, over USB or NFC. Register a spare key too: either one opens the vault, and it is the only place you need to register them.": "YubiKey などのセキュリティキー（USB・NFC）。予備のキーも登録してください。どちらでも保管庫を開けます。キーを登録するのはここ 1 か所だけです。",
+    "Credential Exchange (CXF, with passkeys) — in clear": "Credential Exchange（CXF・パスキー入り）・暗号化なし",
+    "This file will hold every password and every passkey's private key in clear. Anyone who gets it can read them all and sign in with the passkeys. Store it offline and delete it when you no longer need it.": "このファイルには、すべてのパスワードとパスキーの秘密鍵が暗号化されずに入ります。手に入れた人はすべてを読め、パスキーでログインもできます。オフラインに保管し、要らなくなったら消してください。",
+    "From Bitwarden (JSON or CSV), 1Password (1PUX or CSV), Chrome, Edge, Firefox, Safari (CSV), a Credential Exchange (CXF) file or a CAP SECURITY export. The file is read on this device; delete a file in clear when you are done.": "Bitwarden（JSON・CSV）、1Password（1PUX・CSV）、Chrome、Edge、Firefox、Safari（CSV）、Credential Exchange（CXF）のファイル、CAP SECURITY の書き出しから取り込めます。ファイルはこの端末の中で読みます。暗号化されていないファイルは、終わったら消してください。",
+    "unrecognised JSON file: export from Bitwarden (JSON, not encrypted), 1Password (1PUX), a Credential Exchange (CXF) file or CAP SECURITY": "JSON ファイルを読めません。Bitwarden（暗号化しない JSON）・1Password（1PUX）・Credential Exchange（CXF）・CAP SECURITY から書き出してください",
+    "the passkey stays in Bitwarden (its private key is not in this export); sign in with the password, then add a new passkey": "パスキーは Bitwarden に残ります（この書き出しに秘密鍵が入っていません）。パスワードでサインインしてから、新しいパスキーを足してください",
+    "the passkey has no usable credential id": "パスキーに使える credential id がありません",
+    "the passkey names no site (rpId)": "パスキーにサイト（rpId）がありません",
+    "the passkey's private key is missing": "パスキーの秘密鍵が入っていません",
+    "the passkey's user handle is malformed": "パスキーの user handle の形が正しくありません",
+    "the passkey's key is not an ES256 (ECDSA P-256) key, the only kind the vault can sign with; sign in with the password and add a new passkey": "パスキーの鍵が ES256（ECDSA P-256）ではありません。保管庫が署名できるのはこの種類だけです。パスワードでサインインして、新しいパスキーを足してください",
+    "the passkey's PRF (hmac-secret) values are in a form the vault cannot use; a site that relies on them will not get the same values": "パスキーの PRF（hmac-secret）の値は保管庫で使えない形です。それに頼るサイトには同じ値が返りません",
+    "the passkey's large blob could not be read and was left out": "パスキーの large blob を読めなかったので、入れていません",
+    "the passkey's credBlob is not supported and was left out": "パスキーの credBlob には対応していないので、入れていません",
+    "nothing in the item could be imported": "この項目には取り込めるものがありません",
+    "Can switch to a passkey": "パスキーに変えられます",
+    "These sites accept passkeys, but your item still uses a password. A passkey cannot be phished or leaked from the site. The list of sites is downloaded whole; your items are compared with it on this device only.": "これらのサイトはパスキーに対応していますが、項目はまだパスワードです。パスキーは偽サイトにだまし取られず、サイトから漏れることもありません。サイトの一覧は丸ごと取り寄せ、項目との照らし合わせはこの端末の中だけで行います。",
+    "The list of sites could not be loaded. Try again later.": "サイトの一覧を読み込めませんでした。あとでもう一度お試しください。",
+    "No item found that could switch to a passkey.": "パスキーに変えられる項目はありません。",
+    "Passkey sign-in": "パスキーでログイン",
+    "Passkey as second step": "2 段階目にパスキー",
+    "How to add a passkey on this site": "このサイトでパスキーを足す方法",
+    "1 item can use a passkey instead of the password.": "1 件の項目で、パスワードの代わりにパスキーを使えます。",
+    "From Bitwarden (JSON or CSV), 1Password (1PUX or CSV), Chrome, Edge, Firefox, Safari (CSV) or a CAP SECURITY export. The file is read on this device; delete a file in clear when you are done.": "Bitwarden（JSON・CSV）、1Password（1PUX・CSV）、Chrome・Edge・Firefox・Safari（CSV）、CAP SECURITY の書き出しから取り込めます。ファイルはこの端末で読みます。暗号化していないファイルは、済んだら消してください。",
+    "the passkey stays in Bitwarden (passkeys are not part of its export); sign in with the password, then add a new passkey": "パスキーは Bitwarden に残ります（書き出しに含まれません）。パスワードでサインインしてから、新しいパスキーを足してください",
+    "unrecognised JSON file: export from Bitwarden (JSON, not encrypted), 1Password (1PUX) or CAP SECURITY": "JSON ファイルを読めません。Bitwarden（暗号化しない JSON）・1Password（1PUX）・CAP SECURITY から書き出してください",
+    "This account opens only with a security key. Sign in with a passkey using your key, or use the recovery code.": "このアカウントはセキュリティキーでしか開けません。キーを使って「パスキーでサインイン」するか、回復コードをお使いください。",
+    "Open with a security key": "セキュリティキーで開く",
+    "Lost every key? Use the recovery code": "キーを全部なくしたとき：回復コード",
+    "This vault opens only with a security key.": "この保管庫はセキュリティキーでしか開けません。",
+    "Key-only mode needs two security keys. Add another key first, then remove this one.": "キー必須モードではセキュリティキーが 2 本必要です。先に別のキーを追加してから、このキーを外してください。",
+    "The recovery code is not right. Type it exactly as written on your paper.": "回復コードが違います。紙に控えたとおりに入力してください。",
+    "Register two security keys first.": "先にセキュリティキーを 2 本登録してください。",
+    "This account has no recovery code. Make one first.": "このアカウントには回復コードがありません。先に作ってください。",
+    "Register a first security key": "1 本目のセキュリティキーを登録",
+    "Register a spare security key (a second one)": "予備のセキュリティキー（2 本目）を登録",
+    "Write the recovery code on paper and type it here": "回復コードを紙に控え、ここに入力して確かめる",
+    "Turn on": "有効にする",
+    "Turn off and use the master password again": "無効にしてマスターパスワードでも開けるようにする",
+    "Lost a key? Add a new key first, then remove the lost one.": "キーを 1 本なくしたら：新しいキーを追加してから、なくしたキーを外してください。",
+    "On. This vault opens only with a security key or the recovery code.": "有効。この保管庫はセキュリティキーか回復コードでしか開けません。",
+    "Off. The master password also opens this vault.": "無効。マスターパスワードでもこの保管庫を開けます。",
+    "Enter your master password to turn on key-only mode.": "キー必須モードを有効にするには、マスターパスワードを入力してください。",
+    "Turn on key-only mode? From now on the master password alone does not open this vault. Keep both keys and the paper with the recovery code.": "キー必須モードを有効にしますか？これからはマスターパスワードだけでは保管庫を開けません。キー 2 本と回復コードの紙を大切に保管してください。",
+    "Enter your master password to turn off key-only mode.": "キー必須モードを無効にするには、マスターパスワードを入力してください。",
+    "Open only with a security key": "セキュリティキーでしか開けないようにする",
+    "Then the master password alone opens nothing, even with a copy of the server's data. The vault opens with one of your security keys; if you lose every key, the paper recovery code resets the account.": "こうすると、サーバーのデータを写されても、マスターパスワードだけでは何も開けません。保管庫はお持ちのセキュリティキーのどれかで開きます。キーを全部なくしたときは、紙の回復コードでアカウントを作り直せます。",
+    "Keep at least two keys, the spare included.": "予備を含めて 2 本以上のキーを残してください。",
+    "Asked by the app ": "依頼したアプリ：",
+    "Save a passkey": "パスキーを保存",
+    "Your vault already has a passkey for this account.": "このアカウントのパスキーは、もう保管庫にあります。",
+    "Save passkey": "パスキーを保存",
+    "The passkey could not be saved.": "パスキーを保存できませんでした。",
+    "A new passkey for ": "新しいパスキー：",
+    "This passkey could not be used.": "このパスキーは使えませんでした。",
+    "Passkeys saved for ": "保存してあるパスキー：",
+    "No passkey in your vault is saved for this site.": "このサイトのパスキーは保管庫にありません。",
+    "This contact uses an old key. Ask them to update the app.": "この連絡先は古い鍵です。アプリを新しくしてもらってください。",
+    "This vault takes only new keys. Nothing was sent. Ask them to update the app, then add them with their new contact code.": "この保管庫は新しい鍵だけを受け付けます。何も送っていません。相手にアプリを新しくしてもらい、新しい連絡先コードで追加してください。",
+    "The server answered with a key that does not match this contact code. Nothing was sent. Ask them to read their contact code to you and try again; if it happens again, the server may be trying to read your vault.": "サーバーが、この連絡先コードと合わない鍵を返しました。何も送っていません。相手に連絡先コードを読み上げてもらってやり直してください。また起きるなら、サーバーが保管庫を読もうとしているおそれがあります。",
+    "Show QR code": "QR コードを表示",
+    "Hide QR code": "QR コードを隠す",
+    "QR code of your contact code": "あなたの連絡先コードの QR コード",
+    "Old key": "古い鍵",
+    "Passkey support data: 2factorauth/passkeys": "パスキー対応のデータ：2factorauth/passkeys",
+    "XXXX-XXXX-…": "XXXX-XXXX-…",
+    "New key offered": "新しい鍵の申し出あり",
+    "Seal to their new keys": "新しい鍵に封じ直す",
+    "Sealing…": "封じ直しています…",
+    "Some trusted contacts offered a post-quantum key. It is checked against the key you named them with before your vault key is sealed to it.": "信頼できる連絡先から、量子計算機に強い鍵の申し出があります。登録したときの鍵と照らし合わせてから、保管庫の鍵をその鍵に封じます。",
+    "Re-protect with the new keys": "新しい鍵で守り直す",
+    "Some members now have a post-quantum key. Re-protect this vault: a new vault key is made and sealed to those keys, so what is written from now on stays safe even from a future quantum computer. Items written before stay under the old key.": "量子計算機に強い鍵を持ったメンバーがいます。この保管庫を守り直してください。新しい保管庫の鍵を作ってその鍵に封じるので、これから書くものは将来の量子計算機からも守られます。これまでの項目は前の鍵のままです。"
   },
   "patterns": [
+    [
+      "^Remove the passkey for (.+)\\? The item and its password stay\\. Make sure you can sign in to this site another way first \\(a password or another passkey\\)\\.$",
+      "$1 のパスキーを消しますか？アイテムとパスワードは残ります。先に、このサイトに別の方法（パスワードや別のパスキー）でログインできるようにしてください。"
+    ],
+    [
+      "^Nothing was changed: the key of (.+) changed on the server since it was checked\\. Compare fingerprints again \\(Sharing → the vault's members\\) before continuing\\.$",
+      "何も変えていません：$1 の鍵が、確かめた後にサーバー上で変わりました。続ける前に指紋を読み合わせ直してください（共有 → 保管庫のメンバー）。"
+    ],
+    [
+      "^Nothing was changed: (.+) still uses an old key, and this vault takes only new keys\\. Ask them to update the app and open it once\\.$",
+      "何も変えていません：$1 はまだ古い鍵で、この保管庫は新しい鍵だけを受け付けます。相手にアプリを新しくして一度開いてもらってください。"
+    ],
+    [
+      "^Nothing was changed: nobody has checked the key of (.+) yet\\. Compare fingerprints in the vault's member list first\\.$",
+      "何も変えていません：$1 の鍵はまだ誰も確かめていません。先に保管庫のメンバー一覧で指紋を読み合わせてください。"
+    ],
+    [
+      "^Nobody has checked the key of (.+) yet\\. The new vault key would be encrypted to the key the server lists for them now\\. Continue without checking\\?$",
+      "$1 の鍵はまだ誰も確かめていません。新しい保管庫の鍵は、サーバーがいま示すその人の鍵に合わせて暗号化されます。確かめずに続けますか？"
+    ],
+    [
+      "^✔ Checked by you on (.+)$",
+      "✔ $1 にあなたが確認"
+    ],
+    [
+      "^✔ Checked by a former member on (.+)$",
+      "✔ $1 に元メンバーが確認"
+    ],
+    [
+      "^✔ Checked by (.+) on (.+)$",
+      "✔ $2 に $1 が確認"
+    ],
+    [
+      "^The server now lists another key for (.+) than the one that was checked\\. If they did not reset their account, someone may be trying to read this vault\\. Its fingerprint is:$",
+      "サーバーが示す $1 の鍵が、確かめた鍵と違います。本人がアカウントを作り直していないなら、誰かがこの保管庫を読もうとしているおそれがあります。いまの鍵の指紋は次のとおりです："
+    ],
+    [
+      "^Nobody has checked (.+)'s key in this vault yet\\. Its fingerprint is:$",
+      "この保管庫では、まだ誰も $1 の鍵を確かめていません。鍵の指紋は次のとおりです："
+    ],
+    [
+      "^Ask (.+) to read the fingerprint on their own Sharing screen — in person, by phone or by video, not by a message sent through this server\\. Confirm only if every digit matches\\.$",
+      "$1 に、自分の「共有」画面の指紋を読み上げてもらってください（会って・電話・ビデオで。このサーバーを通るメッセージは使わない）。すべての数字が合ったときだけ確定します。"
+    ],
+    [
+      "^(.+) was added, but the checked key could not be saved\\. Use \"Compare fingerprint\" in the member list to try again\\.$",
+      "$1 を追加しましたが、確かめた鍵を記録できませんでした。メンバー一覧の「指紋を確かめる」でやり直してください。"
+    ],
+    [
+      "^⚠ The key of (.+) changed since it was checked\\. Do not remove members or add secrets until the fingerprint was compared again\\.$",
+      "⚠ $1 の鍵が、確かめた後に変わりました。指紋を読み合わせ直すまで、メンバーを外したり秘密を足したりしないでください。"
+    ],
+    [
+      "^(\\d+) items$",
+      "$1 件"
+    ],
+    [
+      "^Role in (.+)$",
+      "$t1 での役割"
+    ],
+    [
+      "^Role of (.+) in (.+)$",
+      "$1 の $t2 での役割"
+    ],
+    [
+      "^Vault to give (.+)$",
+      "$1 に足す保管庫"
+    ],
+    [
+      "^Role for (.+)$",
+      "$1 の役割"
+    ],
+    [
+      "^Take (.+) away from “(.+)”\\? The vault gets a new key; the token can no longer open it\\.$",
+      "$t1 を「$2」から外しますか？ 保管庫の鍵が新しくなり、このトークンでは開けなくなります。"
+    ],
+    [
+      "^Delete “(.+)”\\? Its token stops working at once, and the vaults it could open get new keys\\.$",
+      "「$1」を削除しますか？ トークンはすぐに使えなくなり、開けていた保管庫の鍵は新しくなります。"
+    ],
     [
       "^The payment for (.+) did not go through, so the period it added was taken back\\. Make a new invoice and pay again\\. If the first payment confirms later after all, the period comes back by itself\\.$",
       "$t1 の支払いが確定しなかったため、追加した期間を取り消しました。新しい請求書を作って支払い直してください。あとで最初の支払いが確定した場合は、期間は自動で戻ります。"
@@ -1138,6 +1428,10 @@
       "$1 に追加したパスキー"
     ],
     [
+      "^Security key added (.+)$",
+      "$1 に追加したセキュリティキー"
+    ],
+    [
       "^People in one shared vault: up to (\\d+)$",
       "共有の保管庫 1 つの人数：$1 人まで"
     ],
@@ -1240,6 +1534,10 @@
     [
       "^created (.+)$",
       "$1 に作成"
+    ],
+    [
+      "^last used (.+) from (.+)$",
+      "$1 に $2 から使用"
     ],
     [
       "^last used (.+)$",
@@ -1580,6 +1878,54 @@
     [
       "^Received (\\S+) (\\S+) — not enough\\. Send (\\S+) (\\S+) more to the same address \\(exactly this amount: its last digits tell us it is yours\\)\\.$",
       "$1 $2 を受け取りましたが足りません。同じアドレスにあと $3 $4 を送ってください（ちょうどこの金額で。下の桁でお客さまの入金と分かります）。"
+    ],
+    [
+      "^Recovery without two-step sign-in opens at (.+)\\. A mail with a link to cancel it went to the account's address\\. Come back then with the same recovery code\\.$",
+      "2 段階目なしの取り戻しは $1 から使えます。取り消しのリンクを書いたメールをアカウントのアドレスに送りました。そのころに同じ回復コードでもう一度お試しください。"
+    ],
+    [
+      "^Code accepted\\. Premium until (.+)\\. Nothing is charged\\.$",
+      "コードを受け付けました。$1 までプレミアムです。料金はかかりません。"
+    ],
+    [
+      "^the passkey\\'s key is (.+), not ES256 \\(ECDSA P-256\\); sign in with the password, then add a new passkey$",
+      "パスキーの鍵が $1 で、ES256（ECDSA P-256）ではありません。パスワードでサインインしてから、新しいパスキーを足してください"
+    ],
+    [
+      "^the one-time code uses an unknown algorithm \\((.*)\\) and was ignored$",
+      "ワンタイムコードの方式（$1）が分からないので、入れていません"
+    ],
+    [
+      "^the one-time code cannot be generated here \\((.+)\\)$",
+      "このワンタイムコードはここでは作れません（$1）"
+    ],
+    [
+      "^this Credential Exchange file is version (.+)\\.(.+); only (.+)\\.x can be read$",
+      "この Credential Exchange のファイルは版 $1.$2 です。読めるのは $3.x だけです"
+    ],
+    [
+      "^the passkey\\'s large blob is larger than (\\d+) bytes and was left out$",
+      "パスキーの large blob が $1 バイトより大きいので、入れていません"
+    ],
+    [
+      "^this item\\'s \"(.+)\" part is not imported \\(not supported from Credential Exchange files yet\\)$",
+      "この項目の「$1」の部分は取り込んでいません（Credential Exchange のファイルからはまだ対応していません）"
+    ],
+    [
+      "^(\\d+) items? can use a passkey instead of the password\\.$",
+      "$1 件の項目で、パスワードの代わりにパスキーを使えます。"
+    ],
+    [
+      "^Sealed to the new key of (.+)\\.$",
+      "$1 の新しい鍵に封じ直しました。"
+    ],
+    [
+      "^The new key of (.+) could not be verified, so nothing was sealed to it\\. Ask them for a new contact code\\.$",
+      "$1 の新しい鍵を確かめられなかったので、何も封じていません。新しい連絡先コードをもらってください。"
+    ],
+    [
+      "^(.+) was named before keys could be checked\\. Ask them for a new contact code, remove them and add them again\\.$",
+      "$1 は鍵を確かめられるようになる前に登録されています。新しい連絡先コードをもらい、いったん外してから登録し直してください。"
     ]
   ]
 }

@@ -1,0 +1,398 @@
+{
+  "about": "Risky components (ASVS V15.1.4) and dangerous functionality (V15.1.5) with the guard around each (V15.2.5). docs/DANGEROUS.md explains them; scripts/danger-inventory.mjs checks that every file using a dangerous API is listed here and that every guard still holds (each 'must' pattern is found, each 'mustNot' pattern is not).",
+  "components": [
+    {
+      "id": "R1",
+      "name": "hono",
+      "package": "apps/server/package.json",
+      "version": "4.13.23",
+      "why": "parses every HTTP request of the server",
+      "guards": [
+        {
+          "file": "apps/server/package.json",
+          "must": "\"hono\": \"\\d+\\.\\d+\\.\\d+\"",
+          "why": "exact version (no range)"
+        },
+        {
+          "file": "apps/server/src/outbound.ts",
+          "must": "hosts: \\[",
+          "why": "the Worker reaches only the allowlisted hosts (docs/OUTBOUND.md)"
+        }
+      ]
+    },
+    {
+      "id": "R2",
+      "name": "@modelcontextprotocol/sdk",
+      "package": "apps/mcp-local/package.json",
+      "version": "1.32.2",
+      "why": "parses requests written by an AI assistant",
+      "guards": [
+        {
+          "file": "apps/mcp-local/package.json",
+          "must": "\"@modelcontextprotocol/sdk\": \"\\d+\\.\\d+\\.\\d+\"",
+          "why": "exact version"
+        },
+        {
+          "file": "apps/mcp-local/src/index.ts",
+          "must": "StdioServerTransport",
+          "why": "stdio only, no network listener for MCP"
+        },
+        {
+          "file": "apps/mcp-local/src/confirm.ts",
+          "must": "listen\\(0, \"127\\.0\\.0\\.1\"",
+          "why": "secrets need the master password on a loopback page the AI cannot type into"
+        }
+      ]
+    },
+    {
+      "id": "R3",
+      "name": "electron",
+      "package": "apps/desktop/package.json",
+      "version": "45.6.0",
+      "why": "a full browser plus Node.js in one process",
+      "guards": [
+        {
+          "file": "apps/desktop/package.json",
+          "must": "\"electron\": \"\\d+\\.\\d+\\.\\d+\"",
+          "why": "exact version"
+        },
+        {
+          "file": "apps/desktop/src/main.mjs",
+          "must": "sandbox: true",
+          "why": "renderer sandboxed"
+        },
+        {
+          "file": "apps/desktop/src/main.mjs",
+          "must": "contextIsolation: true",
+          "why": "context isolation"
+        },
+        {
+          "file": "apps/desktop/src/main.mjs",
+          "must": "nodeIntegration: false",
+          "why": "no Node.js in the page"
+        },
+        {
+          "file": "apps/desktop/src/main.mjs",
+          "must": "will-attach-webview",
+          "why": "no <webview>"
+        },
+        {
+          "file": "apps/desktop/src/main.mjs",
+          "must": "setPermissionRequestHandler",
+          "why": "only clipboard write, only for the vault origin"
+        }
+      ]
+    },
+    {
+      "id": "R4",
+      "name": "hash-wasm",
+      "package": "packages/core/package.json",
+      "version": "4.13.0",
+      "why": "runs Argon2id on the master password (WebAssembly)",
+      "guards": [
+        {
+          "file": "packages/core/package.json",
+          "must": "\"hash-wasm\": \"\\d+\\.\\d+\\.\\d+\"",
+          "why": "exact version"
+        },
+        {
+          "file": "packages/core/src/params.ts",
+          "must": "isKdfAcceptable",
+          "why": "KDF parameters checked, the output is only a key-wrapping input"
+        }
+      ]
+    },
+    {
+      "id": "R5",
+      "name": "Google Play Billing (com.android.billingclient)",
+      "package": "apps/android/app/build.gradle",
+      "version": "8.0.0",
+      "why": "Google's code inside the app process",
+      "guards": [
+        {
+          "file": "apps/android/app/build.gradle",
+          "must": "com\\.android\\.billingclient:billing:\\d+\\.\\d+\\.\\d+\"",
+          "why": "exact version"
+        },
+        {
+          "file": "apps/android/app/src/main/java/com/caplogue/capsecurity/StoreBridge.java",
+          "must": "!isMainFrame \\|\\| sourceOrigin == null",
+          "why": "only the vault origin's top frame reaches it"
+        }
+      ]
+    },
+    {
+      "id": "R6",
+      "name": "@noble/post-quantum (X-Wing)",
+      "package": "packages/core/package.json",
+      "version": "0.7.1",
+      "why": "pure-JS ML-KEM-768 + X25519 that sees the X-Wing private seed (v2 seals, docs/PQ_SHARING.md); self-audited only, JS gives no hard constant-time guarantee",
+      "guards": [
+        {
+          "file": "packages/core/package.json",
+          "must": "\"@noble/post-quantum\": \"\\d+\\.\\d+\\.\\d+\"",
+          "why": "exact version"
+        },
+        {
+          "file": "packages/core/test/xwing.test.ts",
+          "must": "@hpke/hybridkem-x-wing",
+          "why": "checked against the draft's vectors and an independent implementation on every test run"
+        },
+        {
+          "file": "packages/core/src/keys.ts",
+          "must": "SHA-256\\(pk_recipient\\)",
+          "why": "the KEM output only feeds HKDF -> AES-256-GCM with v2 AAD labels; a wrong secret fails the unwrap"
+        }
+      ]
+    }
+  ],
+  "functions": [
+    {
+      "id": "D1",
+      "name": "cap run / cap env: starts a program with secrets in its environment",
+      "files": [
+        "apps/cli/src/envcmd.ts"
+      ],
+      "guards": [
+        {
+          "file": "apps/cli/src/envcmd.ts",
+          "mustNot": "shell:\\s*true",
+          "why": "never through a shell (audit T-33)"
+        },
+        {
+          "file": "apps/cli/src/envcmd.ts",
+          "must": "CMD_SPECIAL",
+          "why": "a .cmd/.bat with cmd.exe metacharacters is refused"
+        }
+      ]
+    },
+    {
+      "id": "D2",
+      "name": "SSH agent: signs with vault keys for any local process",
+      "files": [
+        "apps/cli/src/sshagent.ts"
+      ],
+      "guards": [
+        {
+          "file": "apps/cli/src/sshagent.ts",
+          "must": "chmodSync\\(path, 0o600\\)",
+          "why": "socket readable only by the user"
+        },
+        {
+          "file": "apps/cli/src/sshagent.ts",
+          "must": "await confirm\\(",
+          "why": "every signature confirmed (audit T-34)"
+        },
+        {
+          "file": "apps/cli/src/sshagent.ts",
+          "must": "randomBytes",
+          "why": "unguessable pipe / socket name"
+        }
+      ]
+    },
+    {
+      "id": "D3",
+      "name": "MCP fill / reveal: secrets leave toward an AI assistant or the clipboard",
+      "files": [
+        "apps/mcp-local/src/confirm.ts",
+        "apps/mcp-local/src/clipboard.ts"
+      ],
+      "guards": [
+        {
+          "file": "apps/mcp-local/src/confirm.ts",
+          "must": "randomBytes\\(32\\)",
+          "why": "one-time 256-bit page path"
+        },
+        {
+          "file": "apps/mcp-local/src/confirm.ts",
+          "must": "Misdirected request",
+          "why": "Host header pinned (DNS rebinding)"
+        },
+        {
+          "file": "apps/mcp-local/src/clipboard.ts",
+          "mustNot": "shell:\\s*true",
+          "why": "clipboard tool started without a shell; value on stdin"
+        },
+        {
+          "file": "apps/mcp-local/src/server.ts",
+          "must": "Clipboard is cleared",
+          "why": "the clipboard is cleared after fill"
+        }
+      ]
+    },
+    {
+      "id": "D4",
+      "name": "Android JavaScript bridges (CAPStore, CAPKeys, CAPFill, CAPClip, CAPYubiKey, CAPPasskey)",
+      "files": [
+        "apps/android/app/src/main/java/com/caplogue/capsecurity/MainActivity.java",
+        "apps/android/app/src/main/java/com/caplogue/capsecurity/StoreBridge.java",
+        "apps/android/app/src/main/java/com/caplogue/capsecurity/DeviceKeyBridge.java",
+        "apps/android/app/src/main/java/com/caplogue/capsecurity/AutofillPickActivity.java",
+        "apps/android/app/src/main/java/com/caplogue/capsecurity/ClipBridge.java",
+        "apps/android/app/src/main/java/com/caplogue/capsecurity/YubiKeyBridge.java",
+        "apps/android/app/src/main/java/com/caplogue/capsecurity/PasskeyActivity.java",
+        "apps/web/src/ui/appfill.ts",
+        "apps/web/src/ui/apppasskey.ts",
+        "apps/web/src/appkey.ts"
+      ],
+      "guards": [
+        {
+          "file": "apps/android/app/src/main/java/com/caplogue/capsecurity/MainActivity.java",
+          "mustNot": "addJavascriptInterface",
+          "why": "no JavascriptInterface, which every frame reaches (audit T-37)"
+        },
+        {
+          "file": "apps/android/app/src/main/java/com/caplogue/capsecurity/MainActivity.java",
+          "must": "setAllowFileAccess\\(false\\)",
+          "why": "no file:// access"
+        },
+        {
+          "file": "apps/android/app/src/main/java/com/caplogue/capsecurity/MainActivity.java",
+          "must": "Collections\\.singleton\\(origin\\)",
+          "why": "listeners added for the vault origin only"
+        },
+        {
+          "file": "apps/android/app/src/main/java/com/caplogue/capsecurity/DeviceKeyBridge.java",
+          "must": "!isMainFrame \\|\\| sourceOrigin == null",
+          "why": "top frame of the vault origin only"
+        },
+        {
+          "file": "apps/android/app/src/main/java/com/caplogue/capsecurity/AutofillPickActivity.java",
+          "must": "!isMainFrame \\|\\| source == null",
+          "why": "top frame of the vault origin only"
+        },
+        {
+          "file": "apps/android/app/src/main/java/com/caplogue/capsecurity/ClipBridge.java",
+          "must": "!isMainFrame \\|\\| sourceOrigin == null",
+          "why": "top frame of the vault origin only"
+        },
+        {
+          "file": "apps/android/app/src/main/java/com/caplogue/capsecurity/YubiKeyBridge.java",
+          "must": "!isMainFrame \\|\\| sourceOrigin == null",
+          "why": "top frame of the vault origin only (#1659)"
+        },
+        {
+          "file": "apps/android/app/src/main/java/com/caplogue/capsecurity/YubiKeyBridge.java",
+          "must": "Ctap\\.clientDataJson\\(",
+          "why": "the clientDataJSON names the vault's own origin and a base64url challenge only (no JSON injection from the page)"
+        },
+        {
+          "file": "apps/android/app/src/main/java/com/caplogue/capsecurity/MainActivity.java",
+          "must": "test && getIntent\\(\\)\\.getBooleanExtra\\(\"cap\\.test\\.fakekey\"",
+          "why": "the fake key exists only in the debug build started by the test"
+        },
+        {
+          "file": "apps/android/app/src/main/java/com/caplogue/capsecurity/PasskeyActivity.java",
+          "must": "!isMainFrame \\|\\| source == null",
+          "why": "top frame of the vault origin only (#1660)"
+        },
+        {
+          "file": "apps/android/app/src/main/java/com/caplogue/capsecurity/PasskeyActivity.java",
+          "must": "Passkey\\.assertion\\(p, get, who\\.rpId, who\\.origin",
+          "why": "the origin and rpId signed are the ones Caller worked out from the calling browser or app, never the page's (#1660)"
+        }
+      ]
+    },
+    {
+      "id": "D5",
+      "name": "iOS script message handlers (capStore, capKeys, capAutoFill, capClip)",
+      "files": [
+        "apps/ios/App/Sources/VaultViewController.swift",
+        "apps/ios/App/Sources/StoreBridge.swift",
+        "apps/ios/Shared/DeviceKeyBridge.swift",
+        "apps/ios/App/Sources/ClipBridge.swift",
+        "apps/ios/AutoFill/CredentialProviderViewController.swift"
+      ],
+      "guards": [
+        {
+          "file": "apps/ios/App/Sources/StoreBridge.swift",
+          "must": "message\\.frameInfo\\.isMainFrame",
+          "why": "top frame of the vault origin only"
+        },
+        {
+          "file": "apps/ios/Shared/DeviceKeyBridge.swift",
+          "must": "message\\.frameInfo\\.isMainFrame",
+          "why": "top frame of the vault origin only"
+        },
+        {
+          "file": "apps/ios/App/Sources/ClipBridge.swift",
+          "must": "message\\.frameInfo\\.isMainFrame",
+          "why": "top frame of the vault origin only"
+        },
+        {
+          "file": "apps/ios/AutoFill/CredentialProviderViewController.swift",
+          "must": "message\\.frameInfo\\.isMainFrame",
+          "why": "top frame of the vault origin only"
+        }
+      ]
+    },
+    {
+      "id": "D6",
+      "name": "Extension script in the page's MAIN world (site passkeys)",
+      "files": [
+        "apps/extension/src/passkey-setup.ts",
+        "apps/extension/src/ext.ts"
+      ],
+      "guards": [
+        {
+          "file": "apps/extension/src/passkey-setup.ts",
+          "must": "never a wildcard host",
+          "why": "only hosts the person added, one by one, with the browser's permission"
+        },
+        {
+          "file": "apps/extension/src/passkey-setup.ts",
+          "must": "if \\(u\\.protocol !== \"https:\"\\) return null",
+          "why": "https only"
+        },
+        {
+          "file": "apps/extension/src/passkey-setup.ts",
+          "must": "allFrames: false, world: \"MAIN\"",
+          "why": "top frame only"
+        },
+        {
+          "file": "apps/extension/src/passkey-page.ts",
+          "must": "It holds no secrets and decides nothing",
+          "why": "the MAIN-world script holds no secret; approval is in the extension's own window"
+        }
+      ]
+    },
+    {
+      "id": "D7",
+      "name": "Desktop: script run in the window, links opened outside",
+      "files": [
+        "apps/desktop/src/main.mjs"
+      ],
+      "guards": [
+        {
+          "file": "apps/desktop/src/main.mjs",
+          "must": "u\\.protocol !== \"https:\" && u\\.protocol !== \"mailto:\"",
+          "why": "only https / mailto opened outside"
+        },
+        {
+          "file": "apps/desktop/src/main.mjs",
+          "must": "new URL\\(url\\)\\.origin === ORIGIN",
+          "why": "the window never leaves the vault origin"
+        },
+        {
+          "file": "apps/desktop/src/main.mjs",
+          "must": "executeJavaScript\\('document\\.documentElement\\.classList\\.add\\(\"desktop\"\\)'",
+          "why": "the only script run is a fixed string"
+        }
+      ]
+    },
+    {
+      "id": "D8",
+      "name": "iOS: script evaluated in the vault page (layout measure)",
+      "files": [
+        "apps/ios/App/Sources/VaultViewController.swift"
+      ],
+      "guards": [
+        {
+          "file": "apps/ios/App/Sources/VaultViewController.swift",
+          "must": "evaluateJavaScript\\(\"\\[innerWidth",
+          "why": "a fixed string, no page data"
+        }
+      ]
+    }
+  ]
+}

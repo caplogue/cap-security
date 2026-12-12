@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type FrameReport, chooseFillFrame, hostPattern, isFillableOrigin, itemsForPage, searchItems, siteKey, siteMatches } from "../src/site.ts";
+import { type FrameReport, chooseFillFrame, hostKey, hostPattern, isFillableOrigin, itemsForPage, searchItems, siteKey, siteMatches } from "../src/site.ts";
 
 describe("siteKey", () => {
   it("uses the registrable domain", () => {
@@ -34,11 +34,14 @@ describe("siteMatches: names under a public suffix belong to different owners", 
     ["https://alice.github.io/", "https://bob.github.io/"],
   ])("%s does not match %s", (item, page) => {
     expect(siteMatches(item, page)).toBe(false);
+    expect(siteMatches(item, page, "domain")).toBe(false);
     expect(chooseFillFrame(item, page, [{ frameId: 0, url: page, top: true, passwords: 1, usernames: 1 }]).ok).toBe(false);
+    expect(chooseFillFrame(item, page, [{ frameId: 0, url: page, top: true, passwords: 1, usernames: 1 }], "login", "domain").ok).toBe(false);
   });
-  it("still matches subdomains of the same owner", () => {
-    expect(siteMatches("https://example.kyoto.jp/", "https://shop.example.kyoto.jp/login")).toBe(true);
-    expect(siteMatches("https://alice.myshopify.com/", "https://www.alice.myshopify.com/")).toBe(true);
+  it("subdomains of the same owner match only with match = domain (監査 T-35)", () => {
+    expect(siteMatches("https://example.kyoto.jp/", "https://shop.example.kyoto.jp/login")).toBe(false);
+    expect(siteMatches("https://example.kyoto.jp/", "https://shop.example.kyoto.jp/login", "domain")).toBe(true);
+    expect(siteMatches("https://alice.myshopify.com/", "https://www.alice.myshopify.com/")).toBe(true); // www. aside
   });
 });
 
@@ -57,9 +60,18 @@ describe("siteMatches: look-alike and phishing domains never match", () => {
   ])("%s does not match example.com", (page) => {
     expect(siteMatches(item, page)).toBe(false);
   });
-  it("subdomains of the same registrable domain match", () => {
-    expect(siteMatches(item, "https://accounts.example.com/signin")).toBe(true);
+  it("subdomains match only with match = domain; www. is the same host (監査 T-35)", () => {
+    expect(siteMatches(item, "https://accounts.example.com/signin")).toBe(false);
+    expect(siteMatches(item, "https://accounts.example.com/signin", "domain")).toBe(true);
     expect(siteMatches("https://www.example.com", "https://example.com")).toBe(true);
+    expect(siteMatches("https://login.example.com", "https://www.example.com")).toBe(false);
+  });
+  it("hostKey: the host without www., IPs and localhost as they are", () => {
+    expect(hostKey("https://WWW.Example.com/x")).toBe("example.com");
+    expect(hostKey("login.example.com")).toBe("login.example.com");
+    expect(hostKey("https://10.0.0.1/")).toBe("10.0.0.1");
+    expect(hostKey("http://localhost:8787/")).toBe("localhost");
+    expect(hostKey("javascript:alert(1)")).toBeNull();
   });
   it("two tenants of a shared hosting platform do not match", () => {
     expect(siteMatches("https://alice.github.io/", "https://mallory.github.io/")).toBe(false);
@@ -91,10 +103,23 @@ describe("itemsForPage / searchItems", () => {
     { id: "d", updated_at: 4, body: null },
     { id: "e", updated_at: 5, body: { title: "No url" } },
   ];
-  it("returns only same-site items, newest first", () => {
-    expect(itemsForPage(items, "https://www.example.com/x").map((i) => i.id)).toEqual(["b", "a"]);
+  it("returns only same-host items (www. aside), newest first", () => {
+    expect(itemsForPage(items, "https://www.example.com/x").map((i) => i.id)).toEqual(["a"]);
+    expect(itemsForPage(items, "https://sso.example.com/x").map((i) => i.id)).toEqual(["b"]);
     expect(itemsForPage(items, "https://example.com.evil.test/")).toEqual([]);
     expect(itemsForPage(items, "chrome://newtab")).toEqual([]);
+  });
+  it("監査 T-35: a login.example.com item is not offered on www.example.com; a match = domain item is", () => {
+    const its = [
+      { id: "login", updated_at: 1, body: { title: "Login", url: "https://login.example.com/" } },
+      { id: "wide", updated_at: 2, body: { title: "Wide", url: "https://login.example.com/", match: "domain" } },
+      { id: "apex", updated_at: 3, body: { title: "Apex", url: "https://example.com/", match: "domain" } },
+    ];
+    expect(itemsForPage(its, "https://www.example.com/").map((i) => i.id)).toEqual(["apex", "wide"]);
+    expect(itemsForPage(its, "https://login.example.com/").map((i) => i.id)).toEqual(["apex", "wide", "login"]);
+    // never a look-alike, whatever the mode
+    expect(itemsForPage(its, "https://example.com.evil.test/")).toEqual([]);
+    expect(itemsForPage([{ id: "x", updated_at: 1, body: { url: "https://example.com/" } }], "https://example.com.evil.test/login")).toEqual([]);
   });
   it("searches title, username and url, skipping tombstones", () => {
     expect(searchItems(items, "bob").map((i) => i.id)).toEqual(["c"]);
@@ -127,7 +152,9 @@ describe("chooseFillFrame", () => {
 
   it("code fills go only to a same-site frame with a code field", () => {
     const frames = [top({ passwords: 0, usernames: 1, codes: 0 }), sub({ passwords: 0, usernames: 0, codes: 1 })];
-    expect(chooseFillFrame("https://example.com", "https://example.com/login", frames, "code")).toEqual({ ok: true, frameId: 5, url: "https://auth.example.com/frame" });
+    // another host of the same domain only for a match = domain item (監査 T-35)
+    expect(chooseFillFrame("https://example.com", "https://example.com/login", frames, "code").ok).toBe(false);
+    expect(chooseFillFrame("https://example.com", "https://example.com/login", frames, "code", "domain")).toEqual({ ok: true, frameId: 5, url: "https://auth.example.com/frame" });
     expect(chooseFillFrame("https://example.com", "https://example.com/login", [top()], "code")).toEqual({ ok: false, reason: "no visible code field on this page" });
     expect(chooseFillFrame("https://example.com", "https://evil.test/", [top({ url: "https://evil.test/", codes: 1 })], "code").ok).toBe(false);
   });
@@ -149,8 +176,11 @@ describe("chooseFillFrame", () => {
     expect(r).toEqual({ ok: false, reason: "no visible login form on this page" });
   });
   it("picks a same-site iframe that has the password field", () => {
-    const r = chooseFillFrame("https://example.com", "https://www.example.com/", [top({ url: "https://www.example.com/", passwords: 0, usernames: 1 }), sub({ frameId: 9 })]);
-    expect(r).toEqual({ ok: true, frameId: 9, url: "https://auth.example.com/frame" });
+    const frames = [top({ url: "https://www.example.com/", passwords: 0, usernames: 1 }), sub({ frameId: 9 })];
+    expect(chooseFillFrame("https://example.com", "https://www.example.com/", frames, "login", "domain")).toEqual({ ok: true, frameId: 9, url: "https://auth.example.com/frame" });
+    // by default the auth.example.com frame is another host: the top frame (www. = same host) gets it
+    expect(chooseFillFrame("https://example.com", "https://www.example.com/", frames)).toEqual({ ok: true, frameId: 0, url: "https://www.example.com/" });
+    expect(chooseFillFrame("https://login.example.com", "https://www.example.com/", frames)).toEqual({ ok: false, reason: "this item belongs to a different site" });
   });
   it("prefers the top frame when both have a password field", () => {
     const r = chooseFillFrame("https://example.com", "https://example.com/", [sub({ frameId: 3 }), top({ url: "https://example.com/" })]);
@@ -190,5 +220,19 @@ describe("hostPattern", () => {
   it("drops port and path", () => {
     expect(hostPattern("https://vault.example.com/x")).toBe("https://vault.example.com/*");
     expect(hostPattern("http://localhost:8787")).toBe("http://localhost/*");
+  });
+});
+
+describe("keyboard shortcut (監査 T-35)", () => {
+  it("the fill-login command never fills by itself: it only opens the popup", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync(new URL("../src/background.ts", import.meta.url), "utf8");
+    const at = src.indexOf("ext.commands?.onCommand.addListener");
+    expect(at).toBeGreaterThan(0);
+    const end = src.indexOf("\n});", at);
+    const handler = src.slice(at, end);
+    expect(handler).toContain("openPopup");
+    expect(handler).not.toMatch(/\bfill\w*\(/);
+    expect(handler).not.toMatch(/executeScript/);
   });
 });

@@ -11,12 +11,15 @@
 // sign in to the computer; Quit is in the tray menu.
 // v0.36: Windows Hello (Touch ID on a Mac) opens the vault: the page remembers the last email
 // and names the button after the computer's own authenticator.
-import { app, BrowserWindow, globalShortcut, Menu, nativeImage, net, powerMonitor, protocol, session, shell, Tray } from "electron";
+// v0.40 (#1658): opened with a YubiKey over USB, the vault locks when no Yubico key is plugged in any more
+// (keywatch.mjs; the page says how it was opened through preload.cjs; the switch is on the Security › Passkeys page).
+import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, net, powerMonitor, protocol, session, shell, Tray } from "electron";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadBundle, respond, route } from "./serve.mjs";
 import { SHORTCUT, shortcutLabel, wordsFor } from "./words.mjs";
+import { keyWatch } from "./keywatch.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 /** The CAP_* switches (test server, log, test hooks) work only when running from source: a packaged app
@@ -61,9 +64,46 @@ const TEST = devEnv("CAP_DESKTOP_TEST") === "1";
 // started by the computer at sign-in: stay in the tray until asked
 const HIDDEN = process.argv.includes("--hidden") || app.getLoginItemSettings().wasOpenedAsHidden;
 
+// ---------- #1658: the USB key ----------
+// The test feeds a fake device list through the control file instead of the computer's USB devices.
+let fakeUsb = null;
+let usbNative = null;
+async function usbDevices() {
+  if (TEST && fakeUsb) return fakeUsb;
+  if (!usbNative) {
+    // node-usb v3 (Rust, N-API): the device list and hot-plug events without opening any device
+    const { createRequire } = await import("node:module");
+    usbNative = createRequire(import.meta.url)("usb/index.js");
+  }
+  return usbNative.nativeGetDevices();
+}
+const keys = keyWatch({ list: usbDevices, lock: () => lockNow("security key removed") });
+let keyPoll = null;
+async function armKey(on) {
+  const armed = await keys.arm(on);
+  log("key watch", armed);
+  clearInterval(keyPoll);
+  keyPoll = null;
+  // the hot-plug event is the quick path; the poll covers a missed event (sleep, driver reload)
+  if (armed) keyPoll = setInterval(() => void keys.changed(), 1500);
+}
+async function startUsbEvents() {
+  if (TEST) return;
+  try {
+    await usbDevices();
+    const em = new usbNative.Emitter();
+    await em.addDetach(() => setTimeout(() => void keys.changed(), 200));
+    log("usb events on");
+  } catch (e) {
+    // no hot-plug on this computer: the poll alone watches while armed
+    log("usb events off", String(e?.message ?? e));
+  }
+}
+
 function lockNow(reason) {
   if (!win || win.isDestroyed()) return;
   log("lock", reason);
+  void armKey(false);
   // a reload drops everything the page holds in memory, keys included; the offline copy stays encrypted
   win.webContents.reloadIgnoringCache();
 }
@@ -94,6 +134,8 @@ function createWindow(show = !HIDDEN) {
       allowRunningInsecureContent: false,
       spellcheck: false,
       devTools: !app.isPackaged || LOG,
+      // #1658: capDesktop.keyUnlocked only (sandboxed, contextBridge)
+      preload: join(here, "preload.cjs"),
     },
   });
   // other apps (screen recorders, screen sharing, screenshots) see a blank window instead of the vault
@@ -238,6 +280,16 @@ app.whenReady().then(async () => {
     ]),
   );
 
+  // #1658: only the vault's own page can arm the pull-out lock
+  ipcMain.on("cap:key-unlocked", (e, on) => {
+    let same = false;
+    try {
+      same = new URL(e.senderFrame?.url ?? "").origin === ORIGIN && e.sender === win?.webContents;
+    } catch {}
+    if (same) void armKey(on === true);
+  });
+  void startUsbEvents();
+
   powerMonitor.on("lock-screen", () => lockNow("lock-screen"));
   powerMonitor.on("suspend", () => lockNow("suspend"));
 
@@ -275,10 +327,15 @@ if (TEST && devEnv("CAP_DESKTOP_CTL")) {
       else if (cmd === "show") showWindow();
       else if (cmd === "login") setOpenAtLogin(args[0] === "on");
       else if (cmd === "quit") quit();
+      // #1658: "usb 1050 046d" = these vendor ids are plugged in; "usb none" = nothing; each is a hot-plug event
+      else if (cmd === "usb") {
+        fakeUsb = args.filter((a) => a !== "none").map((a) => ({ vendorId: parseInt(a, 16) }));
+        void keys.changed();
+      }
       else if (cmd === "traymenu") tray?.popUpContextMenu();
       else if (cmd === "report") {
         const p = win?.webContents.getLastWebPreferences() ?? {};
-        console.log("[cap-desktop] report " + JSON.stringify({ windows: BrowserWindow.getAllWindows().length, title: win?.getTitle(), sandbox: p.sandbox, contextIsolation: p.contextIsolation, nodeIntegration: p.nodeIntegration, contentProtected: !!win?.isContentProtected(), visible: !!win?.isVisible(), tray: !!tray && !tray.isDestroyed(), trayLabels, login: openAtLogin(), shortcut: globalShortcut.isRegistered(SHORTCUT) }));
+        console.log("[cap-desktop] report " + JSON.stringify({ windows: BrowserWindow.getAllWindows().length, title: win?.getTitle(), sandbox: p.sandbox, contextIsolation: p.contextIsolation, nodeIntegration: p.nodeIntegration, contentProtected: !!win?.isContentProtected(), visible: !!win?.isVisible(), tray: !!tray && !tray.isDestroyed(), trayLabels, login: openAtLogin(), shortcut: globalShortcut.isRegistered(SHORTCUT), keyArmed: keys.armed }));
       }
     }
   }, 100);

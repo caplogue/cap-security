@@ -1,8 +1,10 @@
 // The ONLY place that reads environment variables / secrets.
 // Every deployment-specific value comes from wrangler.jsonc `vars` or a secret.
 
+import { trimTrailing } from "@cap/core/encoding";
 import type { RoutingConfig } from "./routing.ts";
 import type { PoolConfig } from "./aliaspool.ts";
+import { allowConfigured } from "./outbound.ts";
 
 export interface Env {
   DB: D1Database;
@@ -12,6 +14,9 @@ export interface Env {
   ASSETS?: Fetcher;
   APP_NAME?: string;
   PUBLIC_ORIGIN?: string;
+  /** The operator's public site (e.g. "https://example.com"): its /legal/, /terms/ and /privacy/ are also served
+   * on this instance's own host (a payment provider asks for the commercial-transactions notice on the shop's domain). Empty: off. */
+  LEGAL_PAGES_ORIGIN?: string;
   /** The server's alias domain, or several comma-separated (e.g. "a.example,b.example"); the first is the default. */
   ALIAS_DOMAIN?: string;
   /** Per-alias Email Routing rules (see routing.ts). All three or none. With several ALIAS_DOMAIN, one zone id per domain, same order. */
@@ -31,17 +36,44 @@ export interface Env {
   RELAY_API_BASE?: string;
   CENTER_URL?: string;
   SIGNUP?: string;
+  /**
+   * Secret, 32+ characters: mixed into every stored password check (auth_hash). Its version is PEPPER_VER
+   * (default 1). To replace it (docs/THREAT_MODEL.md, "Replacing PEPPER"), put the new value in PEPPER_NEXT
+   * (version PEPPER_VER + 1): each account moves to it at its next sign-in. Once every account has moved,
+   * PEPPER may be removed; then PEPPER_NEXT alone signs in.
+   */
   PEPPER?: string;
+  PEPPER_VER?: string;
+  PEPPER_NEXT?: string;
+  /**
+   * Secret, 32+ characters. Seals the authenticator-app (TOTP) secrets (src/second.ts). Unset = sealed with a
+   * key derived from PEPPER, as before. Seals made either way keep opening; each one moves to this key when used.
+   */
+  TOTP_SEAL_KEY?: string;
   /** Secret, 32+ characters. Seals the audit log into a keyed chain (src/auditchain.ts). Unset = no chain. */
   AUDIT_KEY?: string;
   /** Audit rows older than this many days are deleted by the daily cron. Unset = kept. */
   AUDIT_RETENTION_DAYS?: string;
   /** The address (ip) of audit rows older than this many days is erased by the daily cron. Unset = kept. */
   AUDIT_IP_DAYS?: string;
-  /** Secret. Bearer token for /api/admin/*. Unset = admin API off. */
+  /** Secret. Bearer token for /api/admin/* (every scope, no expiry). Unset (and no ADMIN_TOKENS) = admin API off. */
   ADMIN_TOKEN?: string;
+  /**
+   * Secret (監査 T-14). Scoped admin tokens as JSON: [{"name","scope":["invites"|"support"|"accounts"|"pro"],"hash","expires"}].
+   * `hash` is the SHA-256 (hex) of the token, never the token. `expires` is an ISO date or ms since 1970; past it the token gets 401.
+   * Works beside ADMIN_TOKEN (which keeps every scope) or alone.
+   */
+  ADMIN_TOKENS?: string;
+  /** Var (監査 T-14). The Cloudflare Access application's AUD tag: set, every /api/admin/* call needs a valid Cf-Access-Jwt-Assertion (else 403). */
+  ADMIN_ACCESS_AUD?: string;
+  /** Var, with ADMIN_ACCESS_AUD: the Access team name (<team>.cloudflareaccess.com). */
+  ADMIN_ACCESS_TEAM?: string;
+  /** Tests only: where the Access signing keys are read from (default https://<team>.cloudflareaccess.com/cdn-cgi/access/certs). */
+  ADMIN_ACCESS_CERTS_URL?: string;
   /** Optional: an https:// address that is POSTed {source, content} when a support request comes in (never the text). */
   SUPPORT_NOTIFY_URL?: string;
+  /** #1671: where the daily cron fetches the passkey site list (default: 2factorauth/passkeys). Tests point it at a fake. */
+  PASSKEY_SITES_URL?: string;
   /** Secret. Sent as X-API-Key to SUPPORT_NOTIFY_URL. */
   SUPPORT_NOTIFY_KEY?: string;
   /** /.well-known/security.txt (RFC 9116): where to report a vulnerability in this server, "mailto:…" or "https://…". Unset = no file (404). */
@@ -50,6 +82,8 @@ export interface Env {
   SECURITY_POLICY?: string;
   /** With SECURITY_CONTACT: an https:// URL of the OpenPGP key to encrypt reports with (security.txt "Encryption:"). Unset = no line. */
   SECURITY_ENCRYPTION?: string;
+  /** security.txt "Acknowledgments:": an https page thanking the people who reported vulnerabilities. Unset = no line. */
+  SECURITY_ACKNOWLEDGMENTS?: string;
   /** The ASCII-armored OpenPGP public key served at /.well-known/pgp-key.txt (point SECURITY_ENCRYPTION there). Unset = 404. */
   SECURITY_PGP_KEY?: string;
   /** /.well-known/apple-app-site-association: the iOS apps (TEAMID.bundle.id, comma-separated) that may use this server's passkeys and passwords. Unset = no file (404). */
@@ -71,10 +105,29 @@ export interface Env {
   TURNSTILE_SECRET?: string;
   /** Tests only: a fake siteverify endpoint. */
   TURNSTILE_VERIFY_URL?: string;
+  /**
+   * The origin that serves the framed Turnstile page ("https://check.example.com": another host
+   * routed to this same Worker; needs PUBLIC_ORIGIN). Empty = this origin (self-hosting default).
+   * Apart from the vault's origin, so Cloudflare's script never runs where the vault's
+   * localStorage and the apps' bridges are (MASVS-PLATFORM-2). That host answers /turnstile only.
+   */
+  TURNSTILE_ORIGIN?: string;
   /** "1" = every sign-in also needs the company sign-in (passkey-only sign-in is off). */
   SSO_REQUIRED?: string;
+  /**
+   * "1" = accept an ID token that does not say email_verified (Microsoft Entra ID never does; its
+   * email claim is set by the tenant's administrator). Without it only email_verified true counts.
+   */
+  SSO_TRUST_EMAIL?: string;
   /** Secret. Bearer token for SCIM 2.0 provisioning at /api/scim/v2 (32+ characters). Unset = SCIM off. */
   SCIM_TOKEN?: string;
+  /**
+   * Sessions bound to the device (監査 T-59, src/http.ts). "optional" (default): a client that sends a public
+   * key at sign-in gets a bound session (every request signed, x-cap-proof); one that does not, as before.
+   * "required": signing in without a key is refused and unbound sessions get 401. Set it once every app
+   * in use sends the key.
+   */
+  SESSION_BINDING?: string;
   /**
    * Onion entrance (docs/onion.md). ONION_RELAY_KEY (secret, 32+ characters) is the header x-cap-relay the
    * relay in front of the hidden service adds: requests carrying it count as one client, "onion", in the
@@ -83,10 +136,26 @@ export interface Env {
    */
   ONION_ORIGIN?: string;
   ONION_RELAY_KEY?: string;
+  /**
+   * Var. SHA-256 fingerprints (hex, comma separated) of the relay's TLS client certificates (Cloudflare API Shield
+   * mTLS on the vault's host, docs/onion.md "Client certificate"). Set = a request counts as the relay only when the
+   * connection was made with one of them as well as carrying the key (ASVS V12.3.5).
+   */
+  ONION_RELAY_CERT?: string;
+  /**
+   * ASVS V6.3.3 (#1470): a master-password sign-in needs a second step. "" / "0" (default): optional, as before.
+   * "1": a security key or an authenticator app. "hardware" (ASVS L3): a security key only; the app's codes
+   * are not taken (backup codes still are, the way back when the key is lost). An account without one gets an
+   * enroll-only session (src/http.ts) that can only set one up; then it signs in again. A passkey sign-in
+   * (user verification required) is two factors already and is not affected. docs/THREAT_MODEL.md.
+   */
+  REQUIRE_SECOND_FACTOR?: string;
 }
 
 // A label in front (vault.<onion>) is allowed: Tor ignores it, and the relay sends the vault's name to the
 // vault and the bare address to the public site (deploy/onion/Caddyfile).
+// https, or http on this computer (tests and local development)
+export const TURNSTILE_ORIGIN_RE = /^(?:https:\/\/[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?|http:\/\/(?:localhost|127\.0\.0\.1))(?::\d{1,5})?$/;
 export const ONION_ORIGIN_RE = /^http:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)?[a-z2-7]{56}\.onion$/;
 
 export interface SsoConfig {
@@ -95,6 +164,8 @@ export interface SsoConfig {
   clientSecret: string;
   /** every sign-in needs a fresh company sign-in for the same email */
   required: boolean;
+  /** SSO_TRUST_EMAIL=1: a token without email_verified is accepted (audit T-22) */
+  trustEmail: boolean;
 }
 
 export interface MailConfig {
@@ -114,6 +185,8 @@ export interface TurnstileConfig {
   siteKey: string;
   secret: string;
   verifyUrl: string;
+  /** "" = the Turnstile page is served on this origin; otherwise that origin (TURNSTILE_ORIGIN) */
+  origin: string;
 }
 
 /** sso = only people the company's identity provider vouches for (needs SSO_*). */
@@ -132,9 +205,23 @@ export interface Config {
   aliasPool: PoolConfig | null;
   centerUrl: string;
   signup: SignupMode;
+  /**
+   * The oldest pepper this server has (PEPPER, or PEPPER_NEXT alone). Keys the answers an unknown email gets
+   * (prelogin, passkey options): they must not change while accounts keep theirs. Never used for auth_hash.
+   */
   pepper: Uint8Array<ArrayBuffer>;
+  /** Every pepper this server has, by version. auth_hash / recovery_auth_hash are checked with the account's version. */
+  peppers: ReadonlyMap<number, Uint8Array<ArrayBuffer>>;
+  /** The newest version: new and changed hashes are made with it, and a sign-in moves an older account to it. */
+  pepperVer: number;
+  /** TOTP_SEAL_KEY, or null = seal with the key derived from `pepper` (src/second.ts). */
+  totpSealKey: Uint8Array<ArrayBuffer> | null;
   /** "" when the admin API is disabled. */
   adminToken: string;
+  /** ADMIN_TOKENS (監査 T-14) */
+  adminTokens: AdminKey[];
+  /** ADMIN_ACCESS_AUD / ADMIN_ACCESS_TEAM (監査 T-14); null = no Access check */
+  adminAccess: { aud: string; issuer: string; certsUrl: string } | null;
   /** The variables as given. The edition reads its own settings from here (src/edition.ts). */
   raw: Env;
   /** null = no outgoing notice mail (the screen still shows them). */
@@ -149,13 +236,66 @@ export interface Config {
   turnstile: TurnstileConfig | null;
   /** "" = SCIM provisioning is off. */
   scimToken: string;
+  /** SESSION_BINDING (監査 T-59) */
+  sessionBinding: "optional" | "required";
+  /** REQUIRE_SECOND_FACTOR (ASVS V6.3.3) */
+  requireSecondFactor: "off" | "any" | "hardware";
 }
 
 export class ConfigError extends Error {}
 
+/** What a scoped admin token may reach (監査 T-14). ADMIN_TOKEN has them all. */
+export const ADMIN_SCOPES = ["invites", "support", "accounts", "pro"] as const;
+export type AdminScope = (typeof ADMIN_SCOPES)[number];
+export interface AdminKey {
+  name: string;
+  scope: AdminScope[];
+  /** SHA-256 of the token, lower-case hex */
+  hash: string;
+  /** ms since 1970 */
+  expires: number;
+}
+
+function parseAdminTokens(raw: string | undefined): AdminKey[] {
+  if (!raw || raw.trim() === "") return [];
+  let v: unknown;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    throw new ConfigError("secret ADMIN_TOKENS is not JSON");
+  }
+  if (!Array.isArray(v) || v.length > 50) throw new ConfigError("secret ADMIN_TOKENS must be a list (at most 50)");
+  const names = new Set<string>();
+  return v.map((t: any) => {
+    const name = typeof t?.name === "string" ? t.name.trim() : "";
+    if (!/^[A-Za-z0-9._-]{1,40}$/.test(name) || names.has(name)) throw new ConfigError("ADMIN_TOKENS: each needs its own name (letters, digits, . _ -)");
+    names.add(name);
+    const hash = typeof t.hash === "string" ? t.hash.toLowerCase() : "";
+    if (!/^[0-9a-f]{64}$/.test(hash)) throw new ConfigError(`ADMIN_TOKENS ${name}: hash must be the SHA-256 of the token in hex`);
+    const scope = Array.isArray(t.scope) ? [...new Set(t.scope as unknown[])] : [];
+    if (scope.length === 0 || scope.some((x) => !(ADMIN_SCOPES as readonly unknown[]).includes(x))) {
+      throw new ConfigError(`ADMIN_TOKENS ${name}: scope must list some of ${ADMIN_SCOPES.join(", ")}`);
+    }
+    const expires = typeof t.expires === "number" ? t.expires : typeof t.expires === "string" ? Date.parse(t.expires) : NaN;
+    if (!Number.isFinite(expires)) throw new ConfigError(`ADMIN_TOKENS ${name}: expires must be a date`);
+    return { name, scope: scope as AdminScope[], hash, expires };
+  });
+}
+
+function parseAdminAccess(env: Env): Config["adminAccess"] {
+  const aud = (env.ADMIN_ACCESS_AUD ?? "").trim();
+  if (aud === "") return null;
+  const team = (env.ADMIN_ACCESS_TEAM ?? "").trim().toLowerCase();
+  if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(team)) throw new ConfigError("ADMIN_ACCESS_AUD needs ADMIN_ACCESS_TEAM (the <team> of <team>.cloudflareaccess.com)");
+  const issuer = `https://${team}.cloudflareaccess.com`;
+  return { aud, issuer, certsUrl: env.ADMIN_ACCESS_CERTS_URL || `${issuer}/cdn-cgi/access/certs` };
+}
+
 export function loadConfig(env: Env): Config {
-  const pepper = env.PEPPER ?? "";
-  if (pepper.length < 32) throw new ConfigError("secret PEPPER is missing or shorter than 32 characters");
+  allowConfigured(env); // the operator's hosts join the outbound allowlist (src/outbound.ts)
+  const { peppers, pepperVer, oldest } = parsePeppers(env);
+  const sealKey = env.TOTP_SEAL_KEY ?? "";
+  if (sealKey !== "" && sealKey.length < 32) throw new ConfigError("secret TOTP_SEAL_KEY is shorter than 32 characters");
   const signup = (env.SIGNUP ?? "closed") as SignupMode;
   if (!["open", "invite", "closed", "sso"].includes(signup)) throw new ConfigError("SIGNUP must be open, invite, closed or sso");
   const sso = parseSso(env);
@@ -196,11 +336,25 @@ export function loadConfig(env: Env): Config {
   const ts = [env.TURNSTILE_SITE_KEY ?? "", env.TURNSTILE_SECRET ?? ""];
   if (ts.filter((v) => v !== "").length === 1) throw new ConfigError("TURNSTILE_SITE_KEY and secret TURNSTILE_SECRET must be set together");
   if (ts[0] && !/^[0-9A-Za-z_-]{10,64}$/.test(ts[0])) throw new ConfigError("TURNSTILE_SITE_KEY looks wrong");
+  const tsOrigin = env.TURNSTILE_ORIGIN ?? "";
+  if (tsOrigin) {
+    if (!TURNSTILE_ORIGIN_RE.test(tsOrigin)) throw new ConfigError("TURNSTILE_ORIGIN must be https://<host>, with no path or trailing slash");
+    if (!env.PUBLIC_ORIGIN) throw new ConfigError("TURNSTILE_ORIGIN needs PUBLIC_ORIGIN (the vault's origin, which alone may frame the check)");
+    if (new URL(env.PUBLIC_ORIGIN).origin === tsOrigin) throw new ConfigError("TURNSTILE_ORIGIN must differ from PUBLIC_ORIGIN");
+  }
+  const sessionBinding = (env.SESSION_BINDING || "optional") as Config["sessionBinding"];
+  if (sessionBinding !== "optional" && sessionBinding !== "required") throw new ConfigError("SESSION_BINDING must be optional or required");
+  const rsf = env.REQUIRE_SECOND_FACTOR ?? "";
+  if (!["", "0", "1", "hardware"].includes(rsf)) throw new ConfigError('REQUIRE_SECOND_FACTOR must be "0", "1" or "hardware"');
+  const requireSecondFactor: Config["requireSecondFactor"] = rsf === "1" ? "any" : rsf === "hardware" ? "hardware" : "off";
   const relayKey = env.ONION_RELAY_KEY ?? "";
   if (relayKey !== "" && relayKey.length < 32) throw new ConfigError("secret ONION_RELAY_KEY is shorter than 32 characters (docs/onion.md: openssl rand -base64 48)");
   // The relay sends the key as a header: a pasted newline or space would never match, and every relayed
   // request would silently count as the relay's own address.
   if (relayKey !== "" && !/^[\x21-\x7e]+$/.test(relayKey)) throw new ConfigError("secret ONION_RELAY_KEY must be printable characters without spaces or line breaks (docs/onion.md)");
+  for (const p of (env.ONION_RELAY_CERT ?? "").split(",").map((x) => x.trim().replace(/:/g, "")).filter(Boolean))
+    if (!/^[0-9a-fA-F]{64}$/.test(p)) throw new ConfigError("ONION_RELAY_CERT must be SHA-256 fingerprints of the relay's client certificates (64 hex characters, comma separated; docs/onion.md)");
+  if (env.ONION_RELAY_CERT && !relayKey) throw new ConfigError("ONION_RELAY_CERT needs the secret ONION_RELAY_KEY as well (docs/onion.md)");
   if (env.ONION_ORIGIN) {
     if (!ONION_ORIGIN_RE.test(env.ONION_ORIGIN)) throw new ConfigError("ONION_ORIGIN must look like http://vault.<56 lowercase letters>.onion (or without vault.), with no path or trailing slash (docs/onion.md)");
     if (!relayKey) throw new ConfigError("ONION_ORIGIN needs the secret ONION_RELAY_KEY: put the key in first (docs/onion.md, step 5), then publish the onion");
@@ -222,18 +376,46 @@ export function loadConfig(env: Env): Config {
     aliasPool,
     centerUrl: env.CENTER_URL ?? "",
     signup,
-    pepper: new TextEncoder().encode(pepper) as Uint8Array<ArrayBuffer>,
+    pepper: oldest,
+    peppers,
+    pepperVer,
+    totpSealKey: sealKey ? bytes(sealKey) : null,
     adminToken,
+    adminTokens: parseAdminTokens(env.ADMIN_TOKENS),
+    adminAccess: parseAdminAccess(env),
     raw: env,
     mail,
     relay,
     sso,
     verifyEmail,
     turnstile: ts[0]
-      ? { siteKey: ts[0], secret: ts[1]!, verifyUrl: env.TURNSTILE_VERIFY_URL || "https://challenges.cloudflare.com/turnstile/v0/siteverify" }
+      ? { siteKey: ts[0], secret: ts[1]!, verifyUrl: env.TURNSTILE_VERIFY_URL || "https://challenges.cloudflare.com/turnstile/v0/siteverify", origin: tsOrigin }
       : null,
     scimToken,
+    sessionBinding,
+    requireSecondFactor,
   };
+}
+
+const bytes = (s: string) => new TextEncoder().encode(s) as Uint8Array<ArrayBuffer>;
+
+/**
+ * PEPPER (version PEPPER_VER, default 1) and PEPPER_NEXT (the version after it). Either may be missing, not
+ * both: PEPPER alone is the usual server, both is a replacement under way, PEPPER_NEXT alone is one finished.
+ */
+function parsePeppers(env: Env) {
+  const cur = env.PEPPER ?? "";
+  const next = env.PEPPER_NEXT ?? "";
+  const ver = env.PEPPER_VER === undefined || env.PEPPER_VER === "" ? 1 : Number(env.PEPPER_VER);
+  if (!Number.isInteger(ver) || ver < 1 || ver > 1000) throw new ConfigError("PEPPER_VER must be a whole number from 1 to 1000");
+  if (cur === "" && next === "") throw new ConfigError("secret PEPPER is missing or shorter than 32 characters");
+  if (cur !== "" && cur.length < 32) throw new ConfigError("secret PEPPER is missing or shorter than 32 characters");
+  if (next !== "" && next.length < 32) throw new ConfigError("secret PEPPER_NEXT is shorter than 32 characters");
+  if (next !== "" && next === cur) throw new ConfigError("secret PEPPER_NEXT must differ from PEPPER");
+  const peppers = new Map<number, Uint8Array<ArrayBuffer>>();
+  if (cur) peppers.set(ver, bytes(cur));
+  if (next) peppers.set(ver + 1, bytes(next));
+  return { peppers, pepperVer: next ? ver + 1 : ver, oldest: bytes(cur || next) };
 }
 
 /** Relay: ALIAS_SENDER and a way to send (the SEND binding). Half a setup fails closed. */
@@ -267,7 +449,7 @@ function parseSso(env: Env): SsoConfig | null {
   }
   const loopback = u.hostname === "127.0.0.1" || u.hostname === "localhost";
   if (u.protocol !== "https:" && !(loopback && u.protocol === "http:")) throw new ConfigError("SSO_ISSUER must be an https URL");
-  return { issuer: vals[0]!.replace(/\/+$/, ""), clientId: vals[1]!, clientSecret: vals[2]!, required: env.SSO_REQUIRED === "1" };
+  return { issuer: trimTrailing(vals[0]!, "/"), clientId: vals[1]!, clientSecret: vals[2]!, required: env.SSO_REQUIRED === "1", trustEmail: env.SSO_TRUST_EMAIL === "1" };
 }
 
 
@@ -286,11 +468,24 @@ export const POLICY = {
   sessionAbsoluteMs: 7 * 24 * 60 * 60 * 1000,
   /** last_seen_at is written at most this often */
   sessionTouchMs: 60 * 1000,
+  /**
+   * ASVS V7.1.2 (#1475): sessions one account may have at once. A new sign-in past it ends the ones used least
+   * recently (docs/THREAT_MODEL.md "Session lifetime and concurrent sessions").
+   */
+  maxSessions: 20,
   loginWindowMs: 15 * 60 * 1000,
   /** failed logins allowed per (email, ip) per window */
   loginMaxPerEmailIp: 10,
   /** failed logins allowed per ip per window, across all emails */
   loginMaxPerIp: 50,
+  /**
+   * failed logins per email per window across every address (監査 T-07). Not a hard lock: the 10th failure makes the next try
+   * wait 1 min, the 20th 5 min, the 30th and later 15 min (loginEmailSteps), so many addresses cannot guess one account fast
+   * and the owner is never shut out for longer than 15 minutes.
+   */
+  loginMaxPerEmail: 30,
+  /** [failures of the email in the window, wait after that failure in ms], highest first */
+  loginEmailSteps: [[30, 15 * 60 * 1000], [20, 5 * 60 * 1000], [10, 60 * 1000]] as [number, number][],
   /** prelogin / passkey-options requests allowed per ip per window */
   preloginMaxPerIp: 100,
   /** registration attempts allowed per ip per window */
@@ -304,12 +499,26 @@ export const POLICY = {
   maxBodyBytes: 2 * 1024 * 1024,
   /** failed admin-token attempts allowed per ip per window */
   adminMaxPerIp: 10,
-  /** longest invite lifetime an admin can ask for */
-  inviteMaxTtlSeconds: 365 * 24 * 3600,
+  /** ASVS V6.4.1: invite lifetime when ttl_seconds is left out */
+  inviteDefaultTtlSeconds: 7 * 24 * 3600,
+  /** longest invite lifetime an admin can ask for; also caps old codes stored without an expiry */
+  inviteMaxTtlSeconds: 30 * 24 * 3600,
+  /** #1576 promo codes: codes made in one admin call, days of Premium one code gives, uses one code allows, its longest life */
+  promoMaxPerCall: 100,
+  promoMaxDays: 366,
+  promoMaxUses: 1000,
+  promoMaxTtlDays: 366,
+  /** wrong promo codes allowed per ip and per account per window (login window) */
+  promoFailMaxPerIp: 10,
+  promoFailMaxPerAccount: 10,
   /** aliases an account may have (active + disabled) */
   maxAliasesPerAccount: 1000,
   /** alias creations allowed per account per window (login window) */
   aliasCreateMaxPerWindow: 50,
+  /** service accounts (v1.1) per account, their default and longest lifetime in days */
+  maxServiceAccountsPerAccount: 20,
+  serviceAccountDefaultDays: 90,
+  serviceAccountMaxDays: 365,
   /** remote MCP tokens per account */
   maxMcpTokensPerAccount: 10,
   /** remote MCP token lifetime in days: the default and the longest one may ask for (audit T-05) */
@@ -328,6 +537,16 @@ export const POLICY = {
   maxVaultMembers: 50,
   /** live items a shared vault may hold: removing a member re-wraps them all in one request */
   maxSharedVaultItems: 5000,
+  /** re-wrapped item keys one recovery request may carry (a 2 MB body holds ~10,000; more go to the stage first) */
+  recoveryChunkItems: 5000,
+  /** re-wrapped item keys an account may stage ahead of one recovery reset */
+  recoveryStageMax: 200_000,
+  /** ASVS V6.4.3: without the second step, the recovery code works alone only after this hold */
+  recoveryHoldMs: 72 * 3600 * 1000,
+  /** ... and for this long after the hold ends (then a new hold) */
+  recoveryHoldOpenMs: 7 * 24 * 3600 * 1000,
+  /** the grant a passed second step (or an ended hold) gives the recovering device */
+  recoveryGrantMs: 30 * 60 * 1000,
   /** a company sign-in must come back from the identity provider within this */
   ssoFlowMs: 10 * 60 * 1000,
   /** the proof it leaves is good for this long, once */
@@ -347,4 +566,10 @@ export const POLICY = {
   scimMaxPerIp: 10,
   /** SCIM list pages are at most this long */
   scimMaxPage: 200,
+  /**
+   * ASVS V2.4.2 (#1459): sends faster than a person types are refused (429). A support request or follow-up at
+   * most once per humanGapMs; creating aliases, shared-vault members or trusted contacts at most humanBurstMax per humanGapMs.
+   */
+  humanGapMs: 1000,
+  humanBurstMax: 5,
 } as const;

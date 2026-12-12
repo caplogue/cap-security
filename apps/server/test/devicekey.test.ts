@@ -132,4 +132,44 @@ describe("device key", () => {
     expect(r.unlocked).toBe(true);
     expect((await prelogin(email)).device_key).toBe(false);
   });
+
+  it("registering with the device key on (audit T-12): on from the start, a new device needs the key", async () => {
+    const email = `dk-reg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@example.test`;
+    const c = new CapClient(baseUrl);
+    c.deviceKeys = memoryDeviceKeys();
+    const r = await c.register(email, pw, undefined, undefined, undefined, undefined, { deviceKey: true });
+    expect(isDeviceKey(r.deviceKey!)).toBe(true);
+    expect(await c.deviceKeys.get(email)).toBe(r.deviceKey);
+    expect((await prelogin(email)).device_key).toBe(true);
+    // this device has the key: it signs in and writes
+    await c.login(email, pw);
+    expect(c.usesDeviceKey).toBe(true);
+    await c.putItem(newId(), 0, { title: "From the start", password: "k3pt" });
+    // another device: the password alone is not enough; with the key from the kit it is
+    const other = new CapClient(baseUrl);
+    other.deviceKeys = memoryDeviceKeys();
+    await expect(other.login(email, pw)).rejects.toBeInstanceOf(DeviceKeyRequired);
+    await other.rememberDeviceKey(email, r.deviceKey!);
+    await other.login(email, pw);
+    expect((await other.sync()).items.find((i) => i.body?.title === "From the start")?.body?.password).toBe("k3pt");
+  });
+
+  it("registering with it off works as before: no device key, the password alone signs in anywhere", async () => {
+    const email = `dk-regoff-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@example.test`;
+    const c = new CapClient(baseUrl);
+    c.deviceKeys = memoryDeviceKeys();
+    const r = await c.register(email, pw, undefined, undefined, undefined, undefined, { deviceKey: false });
+    expect(r.deviceKey).toBeUndefined();
+    expect(await c.deviceKeys.get(email)).toBeNull();
+    expect((await prelogin(email)).device_key).toBe(false);
+    const other = new CapClient(baseUrl);
+    other.deviceKeys = memoryDeviceKeys();
+    await other.login(email, pw);
+    expect(other.usesDeviceKey).toBe(false);
+  });
+
+  it("refuses a device_key that is not true or false", async () => {
+    const r = await fetch(baseUrl + "/api/register", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "x@example.test", device_key: "yes" }) });
+    expect(r.status).toBe(400);
+  });
 });

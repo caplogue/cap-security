@@ -33,7 +33,7 @@ const child = spawn(
     "--var", `PEPPER:${randomBytes(32).toString("hex")}`, "--var", "SIGNUP:open", "--var", "ALIAS_DOMAIN:alias.example.com",
     // LOOK_CLOUD=1: the hosted edition as it runs (plans on, a free Premium month, no name-server access)
     ...(process.env.LOOK_CLOUD ? ["--var", "CLOUD:1", "--var", "FREE_PREMIUM_DAYS:30"] : []),
-    ...[...(process.env.LOOK_CLOUD ? [] : ["CLOUD", "FREE_PREMIUM_DAYS"]), "EMAIL_VERIFY", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY", "ONION_ORIGIN"].flatMap((k) => ["--var", `${k}:`]),
+    ...[...(process.env.LOOK_CLOUD ? [] : ["CLOUD", "FREE_PREMIUM_DAYS"]), "EMAIL_VERIFY", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY", "TURNSTILE_ORIGIN", "ONION_ORIGIN"].flatMap((k) => ["--var", `${k}:`]),
     "--var", `PUBLIC_ORIGIN:http://localhost:${port}`, "--show-interactive-dev-session=false"],
   { cwd: serverDir, env, stdio: "ignore" },
 );
@@ -56,6 +56,8 @@ try {
   await page.getByLabel("Email").fill(`look-${Date.now()}@example.test`);
   await page.getByLabel("Master password", { exact: true }).fill("look look look look 1234");
   await page.getByLabel("Repeat master password").fill("look look look look 1234");
+  // audit T-12: a new vault gets a device key by default; this flow uses the password alone
+  await page.locator('input[name="register-device-key"]').setChecked(false, { timeout: 3000 }).catch(() => {});
   await page.getByRole("button", { name: "Create account" }).click();
   await page.getByTestId("recovery-download").click({ timeout: 60_000 });
   await page.getByRole("button", { name: "Continue" }).click();

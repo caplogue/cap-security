@@ -7,6 +7,17 @@
   </head>
   <body class="options">
     <h1>CAP SECURITY</h1>
+    <p id="lang-slot"></p>
+    <section class="guide">
+      <h2>Get started</h2>
+      <ol>
+        <li>Create your account in the web vault: <a href="https://vault.example.com/" target="_blank" rel="noopener" translate="no">vault.example.com</a></li>
+        <li>Enter the email address of that account below and press Save.</li>
+        <li>Open the extension from the toolbar and unlock it with your master password.</li>
+      </ol>
+      <p class="muted">Using a vault you run yourself? Replace the Instance URL with its address.</p>
+      <p class="muted">About CAP SECURITY: <a href="https://github.com/caplogue/cap-security" target="_blank" rel="noopener" translate="no">github.com/caplogue/cap-security</a></p>
+    </section>
     <form id="settings">
       <label>Instance URL <input type="url" name="server" required placeholder="https://vault.example.com" /></label>
       <label>Email <input type="email" name="email" required autocomplete="username" placeholder="you@example.com" /></label>
@@ -14,9 +25,17 @@
       <p id="msg" class="status" role="status"></p>
     </form>
     <section>
+      <h2>Vault code check</h2>
+      <label><input type="checkbox" id="codecheck" /> Also compare the vault's code with the latest signed releases on GitHub</label>
+      <p class="muted">Each time the vault's page opens, the extension hashes its script and page and looks them up in the signed releases it carries. With this on it also reads the newest releases from GitHub, so a server updated after this extension is not reported.</p>
+      <p id="cc-msg" class="status" role="status"></p>
       <h2>Site passkeys</h2>
-      <label><input type="checkbox" id="passkeys" /> Save and use website passkeys in my vault</label>
-      <p class="muted">When a website asks to create or use a passkey, a CAP SECURITY window asks you first; nothing is saved or signed without your click. The passkey is stored encrypted in your vault and works only on the site it was made for. Turning this on lets the extension see https pages (to answer passkey requests), so the browser will ask for that access.</p>
+      <p class="muted">When a website asks to create or use a passkey, a CAP SECURITY window asks you first; nothing is saved or signed without your click. The passkey is stored encrypted in your vault and works only on the site it was made for. Passkeys work only on the sites you add here: adding a site asks the browser for access to that one site.</p>
+      <form id="pk-add" class="pk-add">
+        <label>Website <input type="text" id="pk-host" inputmode="url" autocomplete="off" spellcheck="false" placeholder="login.example.com" /></label>
+        <button type="submit">Add site</button>
+      </form>
+      <ul id="pk-sites" class="pk-sites"></ul>
       <p id="pk-msg" class="status" role="status"></p>
     </section>
     <p class="muted">The master password is never stored. The extension keeps the vault in memory only and locks after 15 minutes without use, when the computer is idle or locked, and whenever the browser stops its background.</p>

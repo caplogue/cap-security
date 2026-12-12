@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BASE_PERMISSIONS, CSP, GECKO_ID, ICON_SIZES, buildManifest } from "../src/manifest.ts";
+import { DEFAULT_LOCALE, STORE_TEXT, messagesOf } from "../src/store-text.ts";
 
 describe("manifest", () => {
   for (const target of ["chrome", "firefox", "safari"] as const) {
@@ -72,8 +73,22 @@ describe("manifest", () => {
         expect(png.subarray(1, 4).toString()).toBe("PNG");
         expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([Number(size), Number(size)]);
       }
-      expect((m.description as string).length).toBeLessThanOrEqual(132);
+      expect(m.description).toBe("__MSG_appDesc__");
+      expect(m.default_locale).toBe(DEFAULT_LOCALE);
     }
     expect(ICON_SIZES).toEqual([16, 32, 48, 128]);
+  });
+
+  it("store texts: en, ja, ru, fa with every message the manifest names, short enough for the stores", () => {
+    expect(Object.keys(STORE_TEXT).sort()).toEqual(["en", "fa", "ja", "ru"]);
+    const used = new Set(JSON.stringify(buildManifest("chrome", "1.0.0")).match(/__MSG_(\w+)__/g)!.map((x) => x.slice(6, -2)));
+    for (const lang of Object.keys(STORE_TEXT) as (keyof typeof STORE_TEXT)[]) {
+      const msgs = messagesOf(lang);
+      for (const key of used) expect(msgs[key]?.message, `${lang}.${key}`).toBeTruthy();
+      expect(msgs.appDesc.message.length).toBeLessThanOrEqual(132);
+      expect(msgs.appName.message.length).toBeLessThanOrEqual(75);
+      // No links in store text (0.8.0 was rejected once for "spam and placement").
+      expect(msgs.appDesc.message).not.toMatch(/https?:|www\.|\.com/);
+    }
   });
 });

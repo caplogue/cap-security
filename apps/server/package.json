@@ -8,7 +8,7 @@
     "build:web": "npm run build -w @cap/web",
     "dev": "npm run build:web && wrangler dev",
     "migrate:local": "wrangler d1 migrations apply DB --local",
-    "deploy": "npm run build:web && wrangler deploy",
+    "deploy": "npm run build:web && node scripts/deploy.mjs",
     "test": "npm run build:web && vitest run",
     "typecheck": "tsc -p tsconfig.json"
   },

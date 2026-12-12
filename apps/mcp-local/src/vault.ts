@@ -1,5 +1,5 @@
 // The unlocked vault, held only in this process's memory.
-import { ApiError, CapClient, DeviceKeyRequired, type DeviceKeyStore, type ItemBody, type ItemKind, type SyncCursors, type VaultItem, applySync, itemKey, itemKind, itemSummary } from "@cap/core";
+import { ApiError, CapClient, DeviceKeyRequired, KeyOnlyRequired, type DeviceKeyStore, type ItemBody, type ItemKind, type SyncCursors, type VaultInfo, type VaultItem, applySync, itemKey, itemKind, itemSummary } from "@cap/core";
 import { TorUnavailable } from "@cap/core/tor";
 
 export interface Session {
@@ -10,6 +10,14 @@ export interface Session {
   deviceKeys?: DeviceKeyStore;
   /** How requests reach the server: torFetch() for `--tor` / CAP_TOR=1 / a session that logged in through Tor (v0.40). */
   fetch?: typeof fetch;
+  /** The key `cap login` bound the session to (監査 T-59, from the OS credential store); absent for an unbound session. */
+  sessionKey?: Promise<CryptoKeyPair | null>;
+  /**
+   * A service account token (CAP_SERVICE_TOKEN, v1.1). The vault then opens by itself with it:
+   * no master password, no confirmation page, and only the shared vaults the token was given.
+   * `token` and `email` are not used.
+   */
+  serviceToken?: string;
 }
 
 /** Fields that are secret: never part of metadata, only via `fill` / approved `reveal`. */
@@ -97,6 +105,67 @@ export class Vault {
     return this.client !== null;
   }
 
+  /** Signed in with a service account token: the vaults it was given open without a person. */
+  get isService(): boolean {
+    return this.session.serviceToken !== undefined;
+  }
+
+  /** A service account opens by itself (again after the idle lock); a person unlocks on the local page. */
+  async ensure(): Promise<void> {
+    if (this.client || !this.session.serviceToken) return;
+    // Calls that arrive together share one sign-in: a second one would replace the client under the first.
+    this.signingIn ??= this.signInService(this.session.serviceToken).finally(() => {
+      this.signingIn = null;
+    });
+    return this.signingIn;
+  }
+
+  private signingIn: Promise<void> | null = null;
+
+  private async signInService(token: string): Promise<void> {
+    const c = await this.newClient();
+    const epoch = this.epoch;
+    try {
+      await c.loginService(token);
+    } catch (e) {
+      c.lock();
+      if (e instanceof ApiError && (e.status === 401 || e.status === 403)) throw new UserError("the service account token was refused: it may be revoked or expired");
+      if (e instanceof TorUnavailable) throw new UserError("Could not reach Tor. Start Tor or Tor Browser and try again.");
+      if (e instanceof ApiError || (e as Error).name === "TypeError") throw new UserError("Could not reach the vault server.");
+      throw new UserError(`the service account could not sign in: ${(e as Error).message}`);
+    }
+    if (epoch !== this.epoch) {
+      c.lock();
+      throw new UserError("vault is locked: call the `unlock` tool first");
+    }
+    this.client = c;
+    this.lastActivity = this.now();
+  }
+
+  /** Vaults that can be opened, with this account's role in each. */
+  vaults(): VaultInfo[] {
+    return this.need().vaults();
+  }
+
+  /** The vault a new item goes to: the one named (must be writable), else the default. */
+  writableVault(vaultId?: string): string | undefined {
+    if (vaultId === undefined) {
+      if (!this.isService) return undefined;
+      const v = this.vaults().find((x) => x.kind === "shared" && x.role !== "read");
+      if (!v) throw new UserError("this service account may only read: no vault it may write to");
+      return v.id;
+    }
+    this.checkWrite(vaultId);
+    return vaultId;
+  }
+
+  /** Throws unless this account may change items in the vault. */
+  checkWrite(vaultId: string) {
+    const v = this.vaults().find((x) => x.id === vaultId);
+    if (!v) throw new UserError("unknown vault");
+    if (v.role === "read" || v.kind === "emergency") throw new UserError("this vault is read only for this account");
+  }
+
   /** Milliseconds until the idle lock, or null when locked. */
   locksIn(): number | null {
     return this.client ? Math.max(0, this.lastActivity + this.idleMs - this.now()) : null;
@@ -117,17 +186,29 @@ export class Vault {
 
   lock() {
     this.epoch++;
-    this.client?.lock();
+    const c = this.client;
+    // A service account signs in again on its next use: end this session on the server too.
+    if (c && this.isService) void c.logout().catch(() => {}).finally(() => c.lock());
+    else c?.lock();
     this.client = null;
     this.items.clear();
     this.cursors = {};
   }
 
-  /** Verifier for the confirmation page: returns null on success, else a message for the user. */
-  async tryUnlock(password: string): Promise<string | null> {
+  /** A client on the kept session, signing with the key it was bound to (監査 T-59). */
+  private async newClient(): Promise<CapClient> {
     const c = new CapClient(this.session.server, this.session.token);
     c.deviceKeys = this.session.deviceKeys ?? null;
+    // the token is the one `cap login` saved, shared with the command line: keep it (ASVS V7.2.4, #1476)
+    c.renewOnUnlock = false;
     if (this.session.fetch) c.fetch = this.session.fetch;
+    if (this.session.sessionKey) c.sessionKey = await this.session.sessionKey;
+    return c;
+  }
+
+  /** Verifier for the confirmation page: returns null on success, else a message for the user. */
+  async tryUnlock(password: string): Promise<string | null> {
+    const c = await this.newClient();
     const epoch = this.epoch;
     const err = await unlockError(c, this.session.email, password);
     if (err) return err;
@@ -144,9 +225,7 @@ export class Vault {
 
   /** Re-checks the master password without touching the unlocked state (reveal approval). */
   async checkPassword(password: string): Promise<string | null> {
-    const c = new CapClient(this.session.server, this.session.token);
-    c.deviceKeys = this.session.deviceKeys ?? null;
-    if (this.session.fetch) c.fetch = this.session.fetch;
+    const c = await this.newClient();
     const err = await unlockError(c, this.session.email, password);
     const same = !err && c.accountId === this.client?.accountId;
     c.lock();
@@ -161,6 +240,7 @@ export class Vault {
 
   /** All live items (including ai:never ones — callers must filter). */
   async all(): Promise<VaultItem[]> {
+    await this.ensure();
     const c = this.need();
     const epoch = this.epoch;
     const { items, cursors } = await c.sync<ItemBody>(this.cursors);
@@ -190,8 +270,26 @@ export class Vault {
     return this.client?.personalVaultId ?? null;
   }
 
-  async create(id: string, body: ItemBody): Promise<void> {
-    await this.need().putItem(id, 0, body);
+  async create(id: string, body: ItemBody, vaultId?: string): Promise<string> {
+    await this.ensure();
+    const vid = this.writableVault(vaultId);
+    await this.need().putItem(id, 0, body, vid);
+    const items = await this.all();
+    const it = items.find((x) => x.id === id && (vid === undefined || x.vault_id === vid));
+    return it ? refOf(it, this.personalVaultId) : id;
+  }
+
+  /** Replaces an item's body (the caller merged the change into the current body). */
+  async update(it: VaultItem, body: ItemBody): Promise<void> {
+    this.checkWrite(it.vault_id);
+    await this.need().putItem(it.id, it.revision, body, it.vault_id);
+    await this.all();
+  }
+
+  /** Deletes an item for good (through the trash). */
+  async remove(it: VaultItem): Promise<void> {
+    this.checkWrite(it.vault_id);
+    await this.need().deleteItem(it.id, it.revision, it.vault_id);
     await this.all();
   }
 }
@@ -202,6 +300,7 @@ async function unlockError(c: CapClient, email: string, password: string): Promi
     return null;
   } catch (e) {
     c.lock();
+    if (e instanceof KeyOnlyRequired) return "This account opens only with a security key. Open it with your security key in the web vault or the app; this MCP cannot.";
     if (e instanceof DeviceKeyRequired) return "This account uses a device key. Run `cap login` on this computer once and enter it there.";
     if ((e as Error).message === "decryption failed") return "Wrong master password.";
     if (e instanceof ApiError && e.status === 401) return "The saved session has expired. Run `cap login` again.";

@@ -9,19 +9,27 @@
   ],
   "scripts": {
     "test": "npm run test -w @cap/core && npm run test -w @cap/server && npm run test -w @cap/mcp-local && npm run test -w @cap/extension && npm run test -w @cap/cli",
-    "typecheck": "npm run typecheck --workspaces --if-present"
+    "typecheck": "npm run typecheck --workspaces --if-present && npm run lint:regex && npm run lint:danger",
+    "lint:regex": "node scripts/lint-regex.mjs",
+    "lint:crypto": "node scripts/crypto-inventory.mjs",
+    "lint:danger": "node scripts/danger-inventory.mjs"
   },
   "devDependencies": {
+    "@types/node": "26.6.11",
+    "esbuild": "0.28.2",
+    "eslint": "10.16.0",
+    "eslint-plugin-regexp": "3.3.3",
+    "minimatch": "11.0.10",
+    "tar": "8.0.5",
     "typescript": "7.0.2",
     "vitest": "5.1.2",
-    "@types/node": "26.6.11",
-    "tar": "8.0.5",
-    "minimatch": "11.0.10",
     "ws": "8.23.1"
   },
   "overrides": {
     "tar": "$tar",
     "minimatch@>=7.0.0 <11.0.8": "$minimatch",
-    "ws@>=8.0.0 <8.23.0": "$ws"
+    "ws@>=8.0.0 <8.23.0": "$ws",
+    "@electron/asar": "4.3.4",
+    "rimraf@<6.1.4": "6.1.4"
   }
 }

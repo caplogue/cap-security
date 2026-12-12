@@ -1,7 +1,9 @@
 // ---------- sessions (signed-in devices) ----------
 
 import { type Hono } from "hono";
-import { type App, audit, requireSession } from "../http.ts";
+import { b64Bytes } from "../util.ts";
+import { type App, audit, idParam, json, requireAdmin, requireSession } from "../http.ts";
+import { needPassword } from "./seckeys.ts";
 
 export function sessionRoutes(app: Hono<App>) {
   app.get("/api/sessions", requireSession, async (c) => {
@@ -23,20 +25,50 @@ export function sessionRoutes(app: Hono<App>) {
     });
   });
 
-  app.delete("/api/sessions", requireSession, async (c) => {
+  /**
+   * ASVS V7.5.2: ending other sessions asks for the master password (the AK) first, so a stolen
+   * session cannot sign the owner out everywhere and keep the account to itself.
+   * Body: { ak, id? } — with id, that one session; without, every other session.
+   */
+  app.post("/api/sessions/revoke", requireSession, async (c) => {
     const s = c.get("session");
-    const res = await c.env.DB.prepare("DELETE FROM session WHERE account_id = ? AND token_hash <> ?").bind(s.accountId, s.tokenHash).run();
-    await audit(c, s.accountId, "sessions_revoke_others");
-    return c.json({ revoked: res.meta.changes });
-  });
-
-  app.delete("/api/sessions/:id", requireSession, async (c) => {
-    const s = c.get("session");
-    const id = c.req.param("id");
-    if (!/^[0-9a-f]{64}$/.test(id)) return c.json({ error: "invalid session id" }, 400);
+    const b = await json(c);
+    const id = b?.id ?? null;
+    if (id !== null && (typeof id !== "string" || !/^[0-9a-f]{64}$/.test(id))) return c.json({ error: "invalid session id" }, 400);
+    const bad = await needPassword(c, s.accountId, b64Bytes(b?.ak, 32), "sessions_revoke");
+    if (bad) return bad;
+    if (id === null) {
+      const res = await c.env.DB.prepare("DELETE FROM session WHERE account_id = ? AND token_hash <> ?").bind(s.accountId, s.tokenHash).run();
+      await audit(c, s.accountId, "sessions_revoke_others");
+      return c.json({ revoked: res.meta.changes });
+    }
     const res = await c.env.DB.prepare("DELETE FROM session WHERE account_id = ? AND token_hash = ?").bind(s.accountId, id).run();
     if (!res.meta.changes) return c.json({ error: "not found" }, 404);
     await audit(c, s.accountId, "session_revoke");
     return c.json({ revoked: 1 });
+  });
+
+  // The old way (a session alone was enough): refused, so an older client says why instead of 404.
+  const gone = requireSession;
+  app.delete("/api/sessions", gone, (c) => c.json({ error: "master password required: POST /api/sessions/revoke with ak" }, 400));
+  app.delete("/api/sessions/:id", gone, (c) => c.json({ error: "master password required: POST /api/sessions/revoke with ak" }, 400));
+
+  // ---------- admin (ASVS V7.4.5): end the sessions of one account, or of everyone ----------
+  // The account stays; its holder signs in again. One audit line each: on the account (it shows in their
+  // history), and for "everyone" one line with no account (like invite_revoke).
+
+  app.delete("/api/admin/accounts/:id/sessions", requireAdmin("accounts"), async (c) => {
+    const id = idParam(c);
+    if (!id) return c.json({ error: "invalid account id" }, 400);
+    if (!(await c.env.DB.prepare("SELECT 1 AS x FROM account WHERE id = ?").bind(id).first())) return c.json({ error: "not found" }, 404);
+    const res = await c.env.DB.prepare("DELETE FROM session WHERE account_id = ?").bind(id).run();
+    await audit(c, id, "admin_sessions_revoke");
+    return c.json({ revoked: res.meta.changes });
+  });
+
+  app.delete("/api/admin/sessions", requireAdmin("accounts"), async (c) => {
+    const res = await c.env.DB.prepare("DELETE FROM session").run();
+    await audit(c, null, "admin_sessions_revoke_all");
+    return c.json({ revoked: res.meta.changes });
   });
 }

@@ -55,9 +55,9 @@ describe("vaults", () => {
     const [again] = sql<{ public_key: string }>(`SELECT public_key FROM account WHERE id = '${id}'`);
     expect(again!.public_key).toBe(row!.public_key);
 
-    // the key pair is set once: a session token cannot swap it
+    // the key pair is set once: a session token cannot swap it (d's unlock renewed the shared token: ASVS V7.2.4)
     const kp = await generateAccountKeyPair();
-    const r = await api(c.token!, "PUT", "/api/account/keys", { public_key: toB64url(kp.publicKey), wrapped_private_key: row!.wrapped_private_key });
+    const r = await api(d.token!, "PUT", "/api/account/keys", { public_key: toB64url(kp.publicKey), wrapped_private_key: row!.wrapped_private_key });
     expect(r.status).toBe(409);
   });
 

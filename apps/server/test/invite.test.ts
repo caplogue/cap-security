@@ -1,4 +1,5 @@
 // SIGNUP=invite and the admin invite API, against a real Worker (wrangler dev, local D1).
+import { execFileSync } from "node:child_process";
 import { describe, expect, inject, it } from "vitest";
 import { CapClient, DEFAULT_KDF, newId, newVaultKey, toB64url, wrap } from "@cap/core";
 import { spreadIps } from "./ip.ts";
@@ -39,6 +40,14 @@ async function regBody(email: string, invite?: unknown) {
 }
 
 const register = async (email: string, invite?: unknown) => (await req(inviteUrl, "POST", "/api/register", await regBody(email, invite))).status;
+function sql(query: string): void {
+  execFileSync(
+    process.execPath,
+    [inject("wrangler"), "d1", "execute", "DB", "--local", "--persist-to", inject("invitePersist"), "--json", "--command", query],
+    { cwd: inject("serverDir"), env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false", NO_COLOR: "1" }, encoding: "utf8" },
+  );
+}
+
 const uniq = (tag: string) => `${tag}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@example.test`;
 
 describe("admin API auth", () => {
@@ -56,14 +65,21 @@ describe("admin API auth", () => {
     expect((await admin("POST", "/api/admin/invites", { ttl_seconds: 0 })).status).toBe(400);
     expect((await admin("POST", "/api/admin/invites", { ttl_seconds: 1.5 })).status).toBe(400);
     expect((await admin("POST", "/api/admin/invites", { note: 42 })).status).toBe(400);
+    // ASVS V6.4.1: at most 30 days
+    expect((await admin("POST", "/api/admin/invites", { ttl_seconds: 30 * 24 * 3600 + 1 })).status).toBe(400);
+    expect((await admin("POST", "/api/admin/invites", { ttl_seconds: 30 * 24 * 3600 })).status).toBe(201);
   });
 });
 
 describe("SIGNUP=invite", () => {
   it("returns the code once and never lists it", async () => {
+    const before = Date.now();
     const inv = await createInvite({ note: "for testing" });
     expect(inv.code).toMatch(/^[A-Za-z0-9_-]{43}$/); // 256 bits
-    expect(inv.expires_at).toBeNull();
+    // ASVS V6.4.1: no ttl_seconds → expires 7 days after creation
+    const week = 7 * 24 * 3600 * 1000;
+    expect(inv.expires_at).toBeGreaterThanOrEqual(before + week);
+    expect(inv.expires_at).toBeLessThanOrEqual(Date.now() + week);
     const text = await (await admin("GET", "/api/admin/invites")).text();
     expect(text).not.toContain(inv.code);
     expect(text).not.toContain("code_hash");
@@ -98,6 +114,19 @@ describe("SIGNUP=invite", () => {
     expect(await register(uniq("late"), code)).toBe(403);
     const row = ((await (await admin("GET", "/api/admin/invites")).json()).invites as Record<string, unknown>[]).find((x) => x.id === id);
     expect(row).toMatchObject({ status: "expired", used_at: null });
+  });
+
+  it("a code stored without an expiry (older versions) lapses 30 days after it was made", async () => {
+    const day = 24 * 3600 * 1000;
+    const stale = await createInvite();
+    const recent = await createInvite();
+    sql(`UPDATE invite SET expires_at = NULL, created_at = ${Date.now() - 31 * day} WHERE id = '${stale.id}'`);
+    sql(`UPDATE invite SET expires_at = NULL, created_at = ${Date.now() - 29 * day} WHERE id = '${recent.id}'`);
+    const rows = (await (await admin("GET", "/api/admin/invites")).json()).invites as Record<string, unknown>[];
+    expect(rows.find((x) => x.id === stale.id)).toMatchObject({ status: "expired" });
+    expect(rows.find((x) => x.id === recent.id)).toMatchObject({ status: "unused" });
+    expect(await register(uniq("stale"), stale.code)).toBe(403);
+    expect(await register(uniq("recent"), recent.code)).toBe(201);
   });
 
   it("a duplicate email does not burn the code (atomic)", async () => {

@@ -1,6 +1,6 @@
 // The open edition of the web app: no plans, no billing, no domains of the user's own.
 // src/edition.ts chooses the edition; the hosted service plugs its own in at these seams.
-import type { ApiError, PlanInfo } from "@cap/core";
+import type { ApiError, DeviceKeyStore, PlanInfo } from "@cap/core";
 
 export interface WebEdition {
   /** the plan card of the Security screen (null = none) */
@@ -21,8 +21,12 @@ export interface WebEdition {
   premiumPage?(): Promise<void>;
   /** a bar above every screen linking back to the operator's own site (none = no bar) */
   siteBar?(): HTMLElement | null;
+  /** The operator's legal pages (terms, commercial-transactions notice, privacy) below every screen. */
+  legalBar?(): HTMLElement | null;
   /** the footer of the signed-in screens: a copyright line and links to the operator's pages (none = the app name only) */
   footer?(): { copyright: string; links: { href: string; label: string }[]; siteTop?: string };
+  /** where the device key is kept in the operator's own apps (Android Keystore, iOS Keychain); null / none = this browser (`before`) */
+  deviceKeys?(before: DeviceKeyStore): DeviceKeyStore | null;
 }
 
 export const selfEdition: WebEdition = {

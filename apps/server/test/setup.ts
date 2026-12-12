@@ -40,6 +40,14 @@ declare module "vitest" {
     /** SIGNUP=invite, with ADMIN_TOKEN; the audit log chained (AUDIT_KEY, AUDIT_RETENTION_DAYS 396, AUDIT_IP_DAYS 90) */
     inviteUrl: string;
     adminToken: string;
+    /** scoped admin tokens on the inviteUrl server (ADMIN_TOKENS, 監査 T-14): support only; invites only but expired */
+    supportToken: string;
+    expiredToken: string;
+    /** ADMIN_TOKEN = adminToken behind a fake Cloudflare Access (ADMIN_ACCESS_AUD = accessAud, team "capteam"; certs at fakeCf /access/certs) */
+    accessUrl: string;
+    accessAud: string;
+    /** PEM of the fake Access signing key (kid "a1"), for the tests to sign assertions with */
+    accessKey: string;
     /** local D1 directory of the inviteUrl server */
     invitePersist: string;
     /** local D1 directory of the baseUrl server, for tests that inspect rows (wrangler d1 execute --local) */
@@ -50,6 +58,8 @@ declare module "vitest" {
     fakeCfUrl: string;
     /** SIGNUP=sso, SSO_REQUIRED=1, SCIM on — against the fake identity provider (fakeIdp) */
     ssoUrl: string;
+    /** SIGNUP=sso with SSO_TRUST_EMAIL=1 (a provider that never says email_verified, audit T-22) */
+    ssoTrustUrl: string;
     ssoPersist: string;
     scimToken: string;
     /** SIGNUP=open, aliases relayed through Email Sending (RELAY_API_BASE = fakeCf /relay) */
@@ -58,6 +68,8 @@ declare module "vitest" {
     /** SIGNUP=open with EMAIL_VERIFY=1 and Turnstile (siteverify = fakeCf /turnstile; "good" passes); the onion relay key is onionKey too */
     gateUrl: string;
     gatePersist: string;
+    /** SIGNUP=open with REQUIRE_SECOND_FACTOR=hardware (ASVS V6.3.3, test/require-second.test.ts) */
+    mfaUrl: string;
     serverDir: string;
     wrangler: string;
   }
@@ -160,8 +172,23 @@ export interface Call {
   body: unknown;
 }
 
+/** #1671: two versions of the upstream passkey site list (fakeServices /passkeys/all.json). */
+const PASSKEY_LISTS: Record<string, unknown> = {
+  "1": {
+    "example-shop.com": { passwordless: "allowed", documentation: "https://example-shop.com/help/passkeys" },
+    "accounts.example-games.jp": { mfa: "allowed" },
+    "wishlist.example": { contact: { twitter: "x" } },
+  },
+  "2": {
+    "example-shop.com": { passwordless: "allowed", documentation: "https://example-shop.com/help/passkeys" },
+    "accounts.example-games.jp": { mfa: "allowed" },
+    "new.example.org": { passwordless: "allowed", mfa: "allowed" },
+  },
+};
+
 function fakeServices(port: number, extra?: FakeHandler): Promise<{ url: string; close: () => void }> {
   const calls: Call[] = [];
+  let passkeyVersion = "1";
   const server = createServer((req, res) => {
     let raw = "";
     req.on("data", (d) => (raw += d));
@@ -184,6 +211,20 @@ function fakeServices(port: number, extra?: FakeHandler): Promise<{ url: string;
       if (path === "/notify") {
         calls.push({ method: req.method ?? "", path, body: { ...body, key: req.headers["x-api-key"] ?? null } });
         return res.end("{}");
+      }
+      if (path === "/access/certs") return res.end(JSON.stringify({ keys: [accessJwk] }));
+      // #1671: the passkey site list; POST /passkeys/version switches what it serves, "down" answers 503
+      if (path === "/passkeys/version") {
+        passkeyVersion = String(body?.v ?? "1");
+        return res.end("{}");
+      }
+      if (path === "/passkeys/all.json") {
+        calls.push({ method: req.method ?? "", path, body: null });
+        if (passkeyVersion === "down") {
+          res.statusCode = 503;
+          return res.end("{}");
+        }
+        return res.end(JSON.stringify(PASSKEY_LISTS[passkeyVersion] ?? {}));
       }
       if (path.startsWith("/relay/")) {
         calls.push({ method: req.method ?? "", path, body });
@@ -209,6 +250,8 @@ function fakeServices(port: number, extra?: FakeHandler): Promise<{ url: string;
  */
 const idpKey = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const idpJwk = { ...idpKey.publicKey.export({ format: "jwk" }), kid: "k1", alg: "RS256", use: "sig" };
+const accessKey = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const accessJwk = { ...accessKey.publicKey.export({ format: "jwk" }), kid: "a1", alg: "RS256", use: "sig" };
 const idpCodes = new Map<string, Record<string, string>>();
 const b64u = (b: Buffer | string) => Buffer.from(b).toString("base64url");
 function signJwt(header: object, claims: object) {
@@ -251,9 +294,24 @@ function fakeIdp(base: string, method: string, path: string, raw: string, auth: 
     const now = Math.floor(Date.now() / 1000);
     const claims: Record<string, unknown> = {
       iss, sub: `u-${q.test_email}`, aud: q.test_aud ?? q.client_id, iat: now, exp: now + 300,
-      nonce: q.test_nonce ?? q.nonce, email: q.test_email,
+      nonce: q.test_nonce ?? q.nonce, email: q.test_email, email_verified: true,
     };
-    if (q.test_verified) claims.email_verified = q.test_verified === "true";
+    // auth_time (#1474): now, or test_auth_age seconds ago, or left out with test_auth_age=none
+    if (q.test_auth_age !== "none") claims.auth_time = now - Number(q.test_auth_age ?? 0);
+    // nbf (#1480): test_nbf seconds from now (a token not valid yet when far enough ahead)
+    if (q.test_nbf) claims.nbf = now + Number(q.test_nbf);
+    // test_verified: true | false | "true" | "false" (as strings in the token) | none (left out)
+    if (q.test_verified) {
+      const v = { true: true, false: false, '"true"': "true", '"false"': "false" }[q.test_verified as string];
+      if (v === undefined) delete claims.email_verified;
+      else claims.email_verified = v;
+    }
+    // test_no_email: the address only as preferred_username / upn (what Entra ID sends without the optional claim)
+    if (q.test_no_email) {
+      delete claims.email;
+      claims.preferred_username = q.test_email;
+      claims.upn = q.test_email;
+    }
     return send(200, { token_type: "Bearer", access_token: "x", id_token: signJwt({ alg: "RS256", typ: "JWT", kid: q.test_kid ?? "k1" }, claims) });
   }
   return send(404, { error: "not_found" });
@@ -271,18 +329,26 @@ export default async function setup(project: TestProject) {
   const port = 18000 + Math.floor(Math.random() * 2000);
   const adminToken = randomBytes(32).toString("base64url");
   const scimToken = randomBytes(32).toString("base64url");
+  const supportToken = randomBytes(32).toString("base64url");
+  const expiredToken = randomBytes(32).toString("base64url");
+  const sha = (t: string) => createHash("sha256").update(t).digest("hex");
+  const adminTokens = JSON.stringify([
+    { name: "helpdesk", scope: ["support"], hash: sha(supportToken), expires: "2099-01-01T00:00:00Z" },
+    { name: "old-invites", scope: ["invites"], hash: sha(expiredToken), expires: Date.now() - 1000 },
+  ]);
+  const accessAud = randomBytes(16).toString("hex");
   const onionKey = randomBytes(32).toString("base64url");
   const onionOrigin = `http://${"a".repeat(50)}234567.onion`;
   const cloud: CloudTests | null = existsSync(join(cloudDir, "servers.ts")) ? await import(pathToFileURL(join(cloudDir, "servers.ts")).href) : null;
   const fakeCf = await fakeServices(port + 3, cloud?.fakes);
   try {
-    const [open, invite, sso, relay, gate] = await Promise.all([
+    const [open, invite, sso, relay, gate, ssoTrust, access, mfa] = await Promise.all([
       // the vars the tests rely on are given here, not read from wrangler.jsonc (the open export blanks them)
       start(port, { PEPPER: randomBytes(32).toString("hex"), SIGNUP: "open", ALIAS_DOMAIN: "alias.example.com",
         PUBLIC_ORIGIN: "https://vault.example.test", SECURITY_CONTACT: "mailto:security@example.test",
         ONION_ORIGIN: onionOrigin, ONION_RELAY_KEY: onionKey }),
       // the audit log is chained here (AUDIT_KEY) and kept 396 days, addresses 90 (test/auditchain.test.ts)
-      start(port + 1, { PEPPER: randomBytes(32).toString("hex"), SIGNUP: "invite", ADMIN_TOKEN: adminToken, SUPPORT_NOTIFY_URL: `${fakeCf.url}/notify`, SUPPORT_NOTIFY_KEY: "notify-key",
+      start(port + 1, { PEPPER: randomBytes(32).toString("hex"), SIGNUP: "invite", ADMIN_TOKEN: adminToken, ADMIN_TOKENS: adminTokens, SUPPORT_NOTIFY_URL: `${fakeCf.url}/notify`, SUPPORT_NOTIFY_KEY: "notify-key",
         AUDIT_KEY: randomBytes(32).toString("hex"), AUDIT_RETENTION_DAYS: "396", AUDIT_IP_DAYS: "90" }),
       start(port + 5, {
         PEPPER: randomBytes(32).toString("hex"),
@@ -315,14 +381,35 @@ export default async function setup(project: TestProject) {
         TURNSTILE_VERIFY_URL: `${fakeCf.url}/turnstile/siteverify`,
         ONION_RELAY_KEY: onionKey,
         ADMIN_TOKEN: adminToken,
+        PASSKEY_SITES_URL: `${fakeCf.url}/passkeys/all.json`,
       }),
+      start(port + 8, {
+        PEPPER: randomBytes(32).toString("hex"),
+        SIGNUP: "sso",
+        PUBLIC_ORIGIN: `http://127.0.0.1:${port + 8}`,
+        SSO_ISSUER: `${fakeCf.url}/idp`,
+        SSO_CLIENT_ID: "cap-test",
+        SSO_CLIENT_SECRET: "idp-secret",
+        SSO_TRUST_EMAIL: "1",
+      }),
+      start(port + 9, {
+        PEPPER: randomBytes(32).toString("hex"),
+        SIGNUP: "invite",
+        ADMIN_TOKEN: adminToken,
+        ADMIN_ACCESS_AUD: accessAud,
+        ADMIN_ACCESS_TEAM: "capteam",
+        ADMIN_ACCESS_CERTS_URL: `${fakeCf.url}/access/certs`,
+      }),
+      start(port + 10, { PEPPER: randomBytes(32).toString("hex"), SIGNUP: "open", PUBLIC_ORIGIN: "https://mfa.example.test", REQUIRE_SECOND_FACTOR: "hardware" }),
       cloud?.servers(project, (p, vars) => start(p, { PEPPER: randomBytes(32).toString("hex"), ...vars }), [port + 2, port + 4], fakeCf.url),
     ]);
     project.provide("gateUrl", gate.url);
+    project.provide("mfaUrl", mfa.url);
     project.provide("gatePersist", gate.persist);
     project.provide("relayUrl", relay.url);
     project.provide("relayPersist", relay.persist);
     project.provide("ssoUrl", sso.url);
+    project.provide("ssoTrustUrl", ssoTrust.url);
     project.provide("ssoPersist", sso.persist);
     project.provide("scimToken", scimToken);
     project.provide("fakeCfUrl", fakeCf.url);
@@ -335,6 +422,11 @@ export default async function setup(project: TestProject) {
     project.provide("wrangler", wrangler);
     project.provide("inviteUrl", invite.url);
     project.provide("adminToken", adminToken);
+    project.provide("supportToken", supportToken);
+    project.provide("expiredToken", expiredToken);
+    project.provide("accessUrl", access.url);
+    project.provide("accessAud", accessAud);
+    project.provide("accessKey", accessKey.privateKey.export({ format: "pem", type: "pkcs8" }) as string);
     project.provide("invitePersist", invite.persist);
   } catch (e) {
     servers.forEach(stop);

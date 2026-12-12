@@ -14,11 +14,12 @@
 import { type Hono } from "hono";
 import { toB64url, utf8 } from "@cap/core/encoding";
 import type { Config, Env } from "./config.ts";
-import { loadConfig } from "./config.ts";
-import { msg, page } from "./destcheck.ts";
-import { type App, audit, type C, overLimit, requireSession } from "./http.ts";
+import { loadConfig, TURNSTILE_ORIGIN_RE } from "./config.ts";
+import { escHtml, msg, page } from "./destcheck.ts";
+import { type App, audit, type C, ipOf, json, overLimit, requireSession } from "./http.ts";
 import { sendPlain } from "./relay.ts";
-import { randomToken, sha256Hex } from "./util.ts";
+import { normEmail, randomToken, sha256Hex } from "./util.ts";
+import { out } from "./outbound.ts";
 
 export const EMAIL_PATH = "/verify-email";
 export const TURNSTILE_PATH = "/turnstile";
@@ -28,10 +29,24 @@ export const EMAIL_MAX_PER_WINDOW = 5;
 /** An account that never proves its address is removed after this long. */
 export const UNVERIFIED_TTL_MS = 7 * 24 * 3600_000;
 
-/** The framed Turnstile page: Cloudflare's script and frame only; it may be framed by this origin only. */
-export const cspTurnstile = (nonce: string) =>
+/**
+ * The framed Turnstile page: Cloudflare's script and frame only. It may be framed by the vault
+ * only: this origin, or (TURNSTILE_ORIGIN, MASVS-PLATFORM-2) the vault's PUBLIC_ORIGIN.
+ */
+export const cspTurnstile = (nonce: string, ancestor = "'self'") =>
   `default-src 'none'; script-src 'nonce-${nonce}' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; ` +
-  "style-src 'unsafe-inline'; connect-src https://challenges.cloudflare.com; frame-ancestors 'self'; base-uri 'none'; form-action 'none'";
+  `style-src 'unsafe-inline'; connect-src https://challenges.cloudflare.com; frame-ancestors ${ancestor}; base-uri 'none'; form-action 'none'`;
+
+/** The vault's origin when the Turnstile page has its own origin (TURNSTILE_ORIGIN), else "". */
+export function turnstileParent(env: Env): string {
+  const o = env.TURNSTILE_ORIGIN ?? "";
+  if (!o || !TURNSTILE_ORIGIN_RE.test(o) || !env.PUBLIC_ORIGIN) return "";
+  try {
+    return new URL(env.PUBLIC_ORIGIN).origin;
+  } catch {
+    return "";
+  }
+}
 
 // ---------- Turnstile ----------
 
@@ -41,7 +56,7 @@ export async function turnstileOk(cfg: Config, token: unknown, ip: string): Prom
   if (!ts) return true;
   if (typeof token !== "string" || token.length < 1 || token.length > 2048) return false;
   try {
-    const r = await fetch(ts.verifyUrl, {
+    const r = await out("turnstile")(ts.verifyUrl, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ secret: ts.secret, response: token, ...(ip && ip !== "unknown" && ip !== "onion" ? { remoteip: ip } : {}) }),
@@ -53,18 +68,18 @@ export async function turnstileOk(cfg: Config, token: unknown, ip: string): Prom
   }
 }
 
-const escAttr = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
-
-function turnstilePage(siteKey: string, nonce: string) {
+function turnstilePage(siteKey: string, nonce: string, parent: string) {
+  // the token goes to the vault only: this origin, or the vault's own origin when the check has its own
+  const to = parent ? JSON.stringify(parent).replace(/</g, "\\u003c") : "location.origin";
   return (
     `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
     `<meta name="robots" content="noindex"><title>Check</title><style>html,body{margin:0;background:transparent;overflow:hidden}</style>` +
     `<script nonce="${nonce}">` +
-    // the token goes to the framing page of this origin only; "expired" and "error" clear it
-    "function cap(t){parent.postMessage({capTurnstile:t},location.origin)}" +
+    // "expired" and "error" clear it
+    `function cap(t){parent.postMessage({capTurnstile:t},${to})}` +
     "function capGone(){cap('')}" +
     `</script><script nonce="${nonce}" src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script></head><body>` +
-    `<div class="cf-turnstile" data-sitekey="${escAttr(siteKey)}" data-callback="cap" data-expired-callback="capGone" data-error-callback="capGone"` +
+    `<div class="cf-turnstile" data-sitekey="${escHtml(siteKey)}" data-callback="cap" data-expired-callback="capGone" data-error-callback="capGone"` +
     ` data-theme="auto" data-size="flexible" data-action="register"></div></body></html>`
   );
 }
@@ -86,7 +101,7 @@ export async function sendNotice(
       return true;
     }
     if (cfg.mail) {
-      const r = await fetch(`${cfg.mail.apiBase}/emails`, {
+      const r = await out("mail")(`${cfg.mail.apiBase}/emails`, {
         method: "POST",
         headers: { authorization: `Bearer ${cfg.mail.key}`, "content-type": "application/json" },
         body: JSON.stringify({ from: cfg.mail.from, to: [to], subject, text, ...(opts.replyTo ? { reply_to: opts.replyTo } : {}) }),
@@ -195,7 +210,10 @@ const expired = () =>
   page(
     "Link expired",
     "<h1>This link has expired or was already used</h1>" +
-      msg("Sign in to the vault and send a new link.", "リンクの期限が切れたか、使用済みです。保管庫にサインインして送り直してください。"),
+      msg(
+        "On the vault's sign-in screen, choose \"Send the confirmation link again\".",
+        "リンクの期限が切れたか、使用済みです。保管庫のサインインの画面の「Send the confirmation link again」から送り直してください。",
+      ),
   );
 
 // ---------- unproven accounts ----------
@@ -240,6 +258,9 @@ function removeUnverifiedStatements(db: D1Database, id: string, now: number): D1
     // audit rows stay without the account id and the address (the chained log keeps its order)
     by(`UPDATE audit SET account_id = NULL, ip = NULL WHERE account_id = ?1 AND ${still}`),
     by("UPDATE invite SET used_by = NULL WHERE used_by = ?1 AND " + still),
+    // payment rows (#1449): a crypto invoice has no foreign key, so it is detached by hand; the tables with one
+    // (plan_payment, domain_purchase, store_sub) become account_id NULL with the account row (ON DELETE SET NULL)
+    by(`UPDATE crypto_invoice SET account_id = NULL, status = CASE WHEN status = 'open' THEN 'expired' WHEN status = 'paid' AND applied_at IS NULL THEN 'late' ELSE status END WHERE account_id = ?1 AND ${still}`),
     db.prepare(`INSERT INTO audit (account_id, at, kind, ip) SELECT NULL, ?2, 'unverified_removed', NULL WHERE ${still}`).bind(id, now),
     by("DELETE FROM account WHERE id = ?1 AND email_verified_at IS NULL"),
   ];
@@ -256,11 +277,30 @@ export function emailRoutes(app: Hono<App>) {
     return c.json({ link: r });
   });
 
+  // 監査 T-08 (#1547): a new link from the sign-in screen, before any sign-in (an unproven address cannot sign in).
+  // The answer is the same whether the address has an account, is proven already or not: 202 and nothing else.
+  // The link goes only to the address itself, so this tells the caller nothing and gives nothing away.
+  app.post("/api/email/resend", async (c) => {
+    const cfg = c.get("cfg");
+    if (!cfg.verifyEmail) return c.json({ error: "not found" }, 404);
+    if (await overLimit(c, `emailresend:${ipOf(c)}`, EMAIL_MAX_PER_WINDOW * 2)) return c.json({ error: "too many requests" }, 429);
+    const email = normEmail((await json(c))?.email);
+    if (!email) return c.json({ error: "invalid request" }, 400);
+    const row = await c.env.DB.prepare("SELECT id FROM account WHERE email = ? AND email_verified_at IS NULL AND service_owner IS NULL")
+      .bind(email)
+      .first<{ id: string }>();
+    // the one-minute wait and the per-account limit apply as usual, silently
+    if (row) await sendEmailLink(c, row.id);
+    return c.json({ ok: true }, 202);
+  });
+
   app.get(TURNSTILE_PATH, (c) => {
     const cfg = loadConfig(c.env);
     if (!cfg.turnstile || cfg.signup !== "open") return c.text("not found", 404);
+    // with TURNSTILE_ORIGIN the check is served there only, never on the vault's origin (MASVS-PLATFORM-2)
+    if (cfg.turnstile.origin && new URL(c.req.url).origin !== cfg.turnstile.origin) return c.text("not found", 404);
     const nonce = toB64url(randomToken()).slice(0, 22);
-    const res = c.html(turnstilePage(cfg.turnstile.siteKey, nonce));
+    const res = c.html(turnstilePage(cfg.turnstile.siteKey, nonce, cfg.turnstile.origin ? turnstileParent(c.env) : ""));
     res.headers.set("x-cap-nonce", nonce);
     return res;
   });
@@ -273,9 +313,9 @@ export function emailRoutes(app: Hono<App>) {
     return c.html(
       page(
         "Confirm email",
-        `<h1>${cfg.appName}</h1>` +
+        `<h1>${escHtml(cfg.appName)}</h1>` +
           msg("Press the button to confirm your email address.", "ボタンを押すと、メールアドレスの確認が済みます。") +
-          `<form method="post" action="${EMAIL_PATH}"><input type="hidden" name="t" value="${t}"><button type="submit">Confirm / 確認する</button></form>`,
+          `<form method="post" action="${EMAIL_PATH}"><input type="hidden" name="t" value="${escHtml(t ?? "")}"><button type="submit">Confirm / 確認する</button></form>`,
       ),
     );
   });

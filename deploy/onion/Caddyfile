@@ -1,6 +1,6 @@
 # Caddy on the onion relay (docs/onion.md): plain HTTP from Tor on 127.0.0.1:8080, passed on over HTTPS.
 # One onion address, laid out like the clearnet domain:
-#   vault.<onion>  → CAP_VAULT_HOST (the vault; marked with the relay key)
+#   vault.<onion>  → CAP_VAULT_HOST (the vault; marked with the relay key, sent over TLS with the relay's client certificate)
 #   <onion>, any other name under it → CAP_SITE_HOST (the public site)
 # It changes no body: the page, app.js and the ciphertext are what the upstream sends
 # (scripts/onion-check.py checks that). CAP_VAULT_HOST, CAP_SITE_HOST ({$…}: read when the file is loaded;
@@ -59,6 +59,11 @@ http://:8080 {
 			import strip_up
 			transport http {
 				tls_server_name {$CAP_VAULT_HOST}
+				# The relay proves itself in the TLS handshake (ASVS V12.3.5): a client certificate issued by the
+				# zone's Cloudflare client CA, pinned by its SHA-256 in the Worker var ONION_RELAY_CERT. The key file
+				# never leaves this machine (docs/onion.md, "Client certificate"). Both files must exist before
+				# Caddy is reloaded with this line.
+				tls_client_auth /etc/caddy/relay-client.crt /etc/caddy/relay-client.key
 				dial_timeout 10s
 				response_header_timeout 60s
 			}

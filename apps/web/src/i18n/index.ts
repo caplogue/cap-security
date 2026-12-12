@@ -12,8 +12,12 @@
 //
 // Adding a language: copy locales/ja.json to locales/<code>.json, translate the
 // values, add one line to LOCALES below. `npm run i18n` lists what is missing.
+// A right-to-left language sets "dir": "rtl" in its file; style.css uses logical
+// properties (margin-inline-start…) so the layout mirrors by itself.
 
 import ja from "./locales/ja.json";
+import ru from "./locales/ru.json";
+import fa from "./locales/fa.json";
 
 export type Locale = {
   /** Name of the language in that language, shown in the switch. */
@@ -28,12 +32,16 @@ export type Locale = {
   patterns: [string, string][];
   /** Separator for $l lists. */
   listSep?: string;
+  /** "rtl" for a language written right to left (the whole page is mirrored: <html dir="rtl">). */
+  dir?: "ltr" | "rtl";
 };
 
 /** English is the source: it has no catalog. */
 export const LOCALES: Record<string, { name: string; locale?: Locale }> = {
   en: { name: "English" },
   ja: { name: "日本語", locale: ja as unknown as Locale },
+  ru: { name: "Русский", locale: ru as unknown as Locale },
+  fa: { name: "فارسی", locale: fa as unknown as Locale },
 };
 
 const STORE = "cap.lang";
@@ -70,6 +78,7 @@ function load(code: string) {
   patterns = (loc?.patterns ?? []).map(([re, to]) => [new RegExp(re), to]);
   listSep = loc?.listSep ?? ", ";
   document.documentElement.lang = code;
+  document.documentElement.dir = loc?.dir ?? "ltr";
 }
 
 /** Translates one piece of English text (whitespace around it is kept). */
@@ -224,6 +233,7 @@ function langSwitch(): HTMLElement {
     const o = document.createElement("option");
     o.value = code;
     o.lang = code;
+    o.dir = LOCALES[code]?.locale?.dir ?? "ltr";
     o.textContent = name;
     o.selected = code === lang;
     sel.append(o);

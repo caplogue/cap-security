@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { crc32, deflateRawSync } from "node:zlib";
 import { build } from "esbuild";
 import { buildManifest } from "../src/manifest.ts";
+import { STORE_TEXT, messagesOf } from "../src/store-text.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const src = join(root, "src");
@@ -109,6 +110,7 @@ for (const target of ["chrome", "firefox", "safari"]) {
     files[f] = readFileSync(join(src, f));
   }
   for (const size of [16, 32, 48, 128]) files[`icons/icon-${size}.png`] = readFileSync(join(src, "icons", `icon-${size}.png`));
+  for (const lang of Object.keys(STORE_TEXT)) files[`_locales/${lang}/messages.json`] = JSON.stringify(messagesOf(lang), null, 2) + "\n";
   files["manifest.json"] = JSON.stringify(buildManifest(target, version), null, 2) + "\n";
   // GPL-3.0: the license text travels with every build that is handed out.
   files["LICENSE"] = readFileSync(join(root, "LICENSE"));

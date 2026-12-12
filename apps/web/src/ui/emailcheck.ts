@@ -10,8 +10,12 @@ import { client, state } from "./state.ts";
 /** The check box for the register form. `token()` is "" until the check passes; `reset()` asks for a new one. */
 export function turnstileBox() {
   let token = "";
+  // on its own origin when the server says so (MASVS-PLATFORM-2): Cloudflare's script then runs
+  // apart from this page's storage; the frame's message is taken from that origin only
+  const from = state.turnstileOrigin || location.origin;
+  const src = `${state.turnstileOrigin}/turnstile`;
   const frame = h("iframe", {
-    src: "/turnstile",
+    src,
     title: "Security check",
     class: "turnstile",
     "data-testid": "turnstile",
@@ -19,7 +23,7 @@ export function turnstileBox() {
     referrerpolicy: "no-referrer",
   });
   const onMsg = (e: MessageEvent) => {
-    if (e.origin !== location.origin || e.source !== frame.contentWindow) return;
+    if (e.origin !== from || e.source !== frame.contentWindow) return;
     const t = (e.data as { capTurnstile?: unknown } | null)?.capTurnstile;
     if (typeof t === "string" && t.length <= 2048) token = t;
   };
@@ -37,7 +41,7 @@ export function turnstileBox() {
     token: () => token,
     reset: () => {
       token = "";
-      frame.src = "/turnstile";
+      frame.src = src;
     },
   };
 }

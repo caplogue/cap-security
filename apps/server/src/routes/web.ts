@@ -2,6 +2,7 @@
 
 import { type Hono } from "hono";
 import { type App, isApiPath } from "../http.ts";
+import { allowConfigured, out } from "../outbound.ts";
 
 const DAY = 864e5;
 /** How far ahead Expires is set. It is written on every request, so it never lapses while the server runs. */
@@ -17,7 +18,7 @@ const okUri = (v: string | undefined, schemes: string[]) => {
 
 /** RFC 9116. Only when the operator says where reports go: a self-hosted server must not send them to us. */
 export function securityTxt(
-  env: { SECURITY_CONTACT?: string; SECURITY_POLICY?: string; SECURITY_ENCRYPTION?: string },
+  env: { SECURITY_CONTACT?: string; SECURITY_POLICY?: string; SECURITY_ENCRYPTION?: string; SECURITY_ACKNOWLEDGMENTS?: string },
   requestUrl: string,
   origin: string,
   now = Date.now(),
@@ -35,6 +36,8 @@ export function securityTxt(
   if (policy) lines.push(`Policy: ${policy}`);
   const encryption = okUri(env.SECURITY_ENCRYPTION, ["https:"]);
   if (encryption) lines.push(`Encryption: ${encryption}`);
+  const thanks = okUri(env.SECURITY_ACKNOWLEDGMENTS, ["https:"]);
+  if (thanks) lines.push(`Acknowledgments: ${thanks}`);
   return lines.join("\n") + "\n";
 }
 
@@ -76,14 +79,68 @@ export function webRoutes(app: Hono<App>) {
     if (c.req.path === "/security.txt") return c.redirect("/.well-known/security.txt", 301);
     return c.body(txt, 200, { "content-type": "text/plain; charset=utf-8" });
   });
+  // The operator's legal pages on this host too (#1549: payment providers ask for the commercial-transactions
+  // notice on the shop's own domain, reachable from its top page). Copied from LEGAL_PAGES_ORIGIN; its stylesheet is
+  // served from here so the vault's CSP ('self') and cross-origin isolation still hold. Links go back there.
+  app.on(["GET", "HEAD"], ["/legal", "/legal/", "/terms", "/terms/", "/privacy", "/privacy/", "/legal-assets/style.css"], async (c) => {
+    const site = okUri(c.env.LEGAL_PAGES_ORIGIN, ["https:"]);
+    if (!site) return c.json({ error: "not found" }, 404);
+    // the allowlist is filled from the env by loadConfig, which this route does not run: a fresh isolate whose first
+    // request is a legal page would refuse LEGAL_PAGES_ORIGIN and send the visitor away (half the requests in production)
+    allowConfigured(c.env);
+    return legalPage(new URL(site).origin, c.req.path, new URL(c.req.url).search);
+  });
   app.on(["GET", "HEAD"], "*", async (c) => {
-    if (isApiPath(c.req.path) || !c.env.ASSETS) return c.json({ error: "not found" }, 404);
+    if (isApiPath(c.req.path) || !c.env.ASSETS || !servable(c.req.path)) return c.json({ error: "not found" }, 404);
     // The app's own screens (/items/<id>, /security/passkeys…) are one page: serve "/" for them.
     const spa = APP_PATH.test(c.req.path);
     const r = await c.env.ASSETS.fetch(spa ? new Request(new URL("/", c.req.url), c.req.raw) : c.req.raw);
-    return new Response(r.body, r); // copy so the header middleware can modify it
+    return withCharset(new Response(r.body, r)); // copy so the header middleware can modify it
   });
+}
+
+/** Text assets name their encoding (ASVS V4.1.1, #1463): text/* and JavaScript without a charset get "; charset=utf-8". */
+export function withCharset(res: Response): Response {
+  const ct = res.headers.get("content-type");
+  if (ct && /^(text\/|application\/(javascript|json|manifest\+json)|image\/svg\+xml)/i.test(ct) && !/;\s*charset=/i.test(ct)) {
+    res.headers.set("content-type", `${ct}; charset=utf-8`);
+  }
+  return res;
+}
+
+/**
+ * ASVS V13.4.7 (#1491): only the kinds of file the web vault is made of are handed out. A path whose last part has an
+ * extension must have one of these (or be one of the named files), and no part may start with a dot; anything else that might end up in the build
+ * folder (source maps, notes, backups, dotfiles) is 404. Paths without an extension are pages ("/", "/compare").
+ */
+const ASSET_EXT = /\.(html|js|css|png|ico|svg|webmanifest|wasm)$/i;
+const ASSET_FILES = new Set(["/build.json"]);
+export function servable(path: string): boolean {
+  if (/(^|\/)\./.test(path)) return false; // dotfiles and dot-folders (.git, .env)
+  const last = path.slice(path.lastIndexOf("/") + 1);
+  if (!last.includes(".")) return true;
+  return ASSET_EXT.test(last) || ASSET_FILES.has(path);
 }
 
 /** Paths of the web app's screens (apps/web/src/ui/router.ts); each loads the app's page. */
 const APP_PATH = /^\/(items|aliases|sharing|security|account|support)(\/[A-Za-z0-9_-]+){0,2}\/?$|^\/(check|trash)\/?$/;
+
+/** One of the operator's legal pages (or their stylesheet), fetched from the public site and made to load from here. */
+export async function legalPage(site: string, path: string, search: string, get: typeof fetch = fetch): Promise<Response> {
+  const css = path === "/legal-assets/style.css";
+  const page = css ? "/style.css" : path.replace(/\/?$/, "/");
+  let r: Response;
+  try {
+    r = await out("legal", { fetch: get })(site + page + (css ? search : ""), { headers: { accept: css ? "text/css" : "text/html" }, cf: { cacheTtl: 600, cacheEverything: true } } as RequestInit);
+  } catch {
+    r = new Response(null, { status: 502 });
+  }
+  // a fresh redirect (Response.redirect's headers are immutable and the security-header middleware sets more: 500)
+  if (!r.ok) return css ? new Response("", { status: 404 }) : new Response(null, { status: 302, headers: { location: site + page } });
+  if (css) return new Response(await r.text(), { status: 200, headers: { "content-type": "text/css; charset=utf-8" } });
+  const html = (await r.text())
+    // the stylesheet from here; every other same-site link (pages, icons) back to the public site
+    .replace(/href="\/style\.css(\?[^"]*)?"/g, (_m, q: string | undefined) => `href="/legal-assets/style.css${q ?? ""}"`)
+    .replace(/(href|src)="\/(?!legal-assets\/)/g, `$1="${site}/`);
+  return new Response(html, { status: 200, headers: { "content-type": "text/html; charset=utf-8" } });
+}

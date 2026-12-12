@@ -6,7 +6,8 @@ import { bodyLimit } from "hono/body-limit";
 import { type Config, ConfigError, type Env, ONION_ORIGIN_RE, POLICY, loadConfig } from "./config.ts";
 import { handleEmail } from "./email.ts";
 import { sweep as sweepAttachments } from "./attachments.ts";
-import { type App, isApiPath, requireClientIp, setAdminHook, viaRelay } from "./http.ts";
+import { updateRequired } from "./appversion.ts";
+import { type App, isApiPath, releaseAttempts, requireClientIp, securityEvents, setAdminHook, viaRelay } from "./http.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { inviteRoutes } from "./routes/invites.ts";
 import { accountRoutes } from "./routes/account.ts";
@@ -17,20 +18,24 @@ import { itemRoutes, purgeHistory, purgeTrash } from "./routes/items.ts";
 import { fillStock } from "./aliasstock.ts";
 import { attachmentRoutes } from "./routes/attachments.ts";
 import { sessionRoutes } from "./routes/sessions.ts";
-import { recoveryRoutes } from "./routes/recovery.ts";
+import { CANCEL_RECOVERY_PATH, recoveryRoutes } from "./routes/recovery.ts";
 import { passkeyRoutes } from "./routes/passkeys.ts";
+import { keyOnlyRoutes } from "./routes/keyonly.ts";
 import { securityKeyRoutes } from "./routes/seckeys.ts";
 import { secondFactorRoutes } from "./second.ts";
 import { aliasRoutes } from "./routes/aliases.ts";
 import { mcpTokenRoutes } from "./routes/mcp-tokens.ts";
+import { serviceAccountRoutes } from "./routes/service-accounts.ts";
 import { mcpRemoteRoutes } from "./routes/mcp-remote.ts";
 import { ssoRoutes } from "./routes/sso.ts";
 import { scimRoutes } from "./routes/scim.ts";
 import { webRoutes } from "./routes/web.ts";
 import { supportRoutes } from "./routes/support.ts";
+import { passkeySiteRoutes, refreshPasskeySites } from "./passkeysites.ts";
 import { auditKey, auditRetention, auditRoutes, retentionCfg } from "./auditchain.ts";
+import { dataRetention } from "./datakeep.ts";
 import { CSP_VERIFY, destRoutes, VERIFY_PATH } from "./destcheck.ts";
-import { cspTurnstile, EMAIL_PATH, emailRoutes, purgeUnverified, TURNSTILE_PATH } from "./emailcheck.ts";
+import { cspTurnstile, EMAIL_PATH, emailRoutes, purgeUnverified, TURNSTILE_PATH, turnstileParent } from "./emailcheck.ts";
 
 const app = new Hono<App>();
 setAdminHook(edition.onAdmin);
@@ -42,16 +47,40 @@ setAdminHook(edition.onAdmin);
 // Where the browser reports CSP violations (the operator's watchdog). Empty: no reports.
 const CSP_REPORT = "";
 const CSP_API = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
-const CSP_WEB =
+// Every policy names the report location (ASVS V3.4.7): the API, the confirmation pages and the Turnstile frame too.
+const withReport = (csp: string) =>
+  CSP_REPORT && !csp.includes("report-uri") ? `${csp}; report-uri ${CSP_REPORT}; report-to login-guard` : csp;
+// frame-src: the Turnstile check, on this origin or on its own (TURNSTILE_ORIGIN, MASVS-PLATFORM-2)
+const cspWeb = (turnstileOrigin: string) =>
   "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; " +
-  "connect-src 'self' https://api.pwnedpasswords.com; manifest-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; " +
+  `connect-src 'self' https://api.pwnedpasswords.com; manifest-src 'self'; frame-src ${turnstileOrigin || "'self'"}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; ` +
   "require-trusted-types-for 'script'" +
   // violations go to the login watchdog (login-guard, #1266)
   (CSP_REPORT ? `; report-uri ${CSP_REPORT}; report-to login-guard` : "");
 
 
+// One log line per request for Workers Logs (wrangler.jsonc "observability"): method, host, path, status, time.
+// Never the query string (one-time tokens: ?t=, SSO ?code=), headers, body or the client's IP.
 app.use("*", async (c, next) => {
-  await next();
+  const t0 = Date.now();
+  try {
+    await next();
+  } finally {
+    const u = new URL(c.req.url);
+    console.log(JSON.stringify({ req: c.req.method, host: u.host, path: u.pathname.slice(0, 200), status: c.res?.status ?? 0, ms: Date.now() - t0 }));
+  }
+});
+
+app.use("*", async (c, next) => {
+  // the Turnstile check's own host (TURNSTILE_ORIGIN) answers that one page only: the vault never runs there
+  const checkHost = turnstileParent(c.env) !== "" && new URL(c.req.url).origin === c.env.TURNSTILE_ORIGIN;
+  try {
+    if (checkHost && c.req.path !== TURNSTILE_PATH) c.res = c.text("not found", 404);
+    else await next();
+  } finally {
+    // ASVS V15.4.2 (#1497): a credential check's try that did not fail comes back off the failure counts
+    await releaseAttempts(c);
+  }
   const h = c.res.headers;
   h.set("Strict-Transport-Security", "max-age=63072000; includeSubDomains");
   const path = c.req.path;
@@ -59,22 +88,26 @@ app.use("*", async (c, next) => {
   h.delete("x-cap-nonce");
   h.set(
     "Content-Security-Policy",
-    isApiPath(path)
-      ? CSP_API
-      : path === VERIFY_PATH || path === EMAIL_PATH
-        ? CSP_VERIFY
-        : path === TURNSTILE_PATH && nonce
-          ? cspTurnstile(nonce)
-          : CSP_WEB,
+    withReport(
+      isApiPath(path)
+        ? CSP_API
+        : path === VERIFY_PATH || path === EMAIL_PATH || path === CANCEL_RECOVERY_PATH
+          ? CSP_VERIFY
+          : path === TURNSTILE_PATH && nonce
+            ? cspTurnstile(nonce, checkHost ? turnstileParent(c.env) : "'self'")
+            : cspWeb(turnstileParent(c.env) ? c.env.TURNSTILE_ORIGIN! : ""),
+    ),
   );
   if (CSP_REPORT && h.get("Content-Security-Policy")?.includes(CSP_REPORT)) h.set("Reporting-Endpoints", `login-guard="${CSP_REPORT}"`);
   h.set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()");
   h.set("X-Content-Type-Options", "nosniff");
   // the Turnstile page alone is framed, by the vault itself
-  h.set("X-Frame-Options", path === TURNSTILE_PATH ? "SAMEORIGIN" : "DENY");
+  // (on its own host the check is framed cross-origin: frame-ancestors names the vault, no X-Frame-Options)
+  if (!(checkHost && path === TURNSTILE_PATH)) h.set("X-Frame-Options", path === TURNSTILE_PATH ? "SAMEORIGIN" : "DENY");
   h.set("Referrer-Policy", "no-referrer");
   h.set("Cross-Origin-Opener-Policy", "same-origin");
-  h.set("Cross-Origin-Resource-Policy", "same-origin");
+  // the vault (require-corp) embeds the check's own host cross-origin
+  h.set("Cross-Origin-Resource-Policy", checkHost && path === TURNSTILE_PATH ? "cross-origin" : "same-origin");
   // cross-origin isolation (audit T-26): nothing cross-origin loads without opting in. The Turnstile
   // frame (same-origin, carrying this header too) and its challenges.cloudflare.com widget work under it.
   h.set("Cross-Origin-Embedder-Policy", "require-corp");
@@ -98,7 +131,15 @@ for (const path of ["/api/*", "/mcp"]) {
     c.set("cfg", loadConfig(c.env));
     await next();
   });
+  app.use(path, securityEvents);
 }
+// MASVS-CODE-2 (#1518): a phone app older than MIN_APP gets nothing but /api/health (which tells it to update)
+app.use("/api/*", async (c, next) => {
+  if (c.req.path === "/api/health") return next();
+  const old = updateRequired(c.req.header("user-agent") ?? "");
+  if (old) return c.json({ error: "update required", update: old }, 426);
+  await next();
+});
 
 app.onError((err, c) => {
   if (err instanceof ConfigError) {
@@ -125,10 +166,12 @@ for (const register of [
   sessionRoutes,
   recoveryRoutes,
   passkeyRoutes,
+  keyOnlyRoutes,
   securityKeyRoutes,
   secondFactorRoutes,
   aliasRoutes,
   mcpTokenRoutes,
+  serviceAccountRoutes,
   mcpRemoteRoutes,
   (a: typeof app) => edition.routes(a),
   supportRoutes,
@@ -137,6 +180,7 @@ for (const register of [
   scimRoutes,
   destRoutes,
   emailRoutes,
+  passkeySiteRoutes,
   webRoutes,
 ]) {
   register(app);
@@ -175,6 +219,18 @@ export default {
         .then((r) => console.log("audit kept", JSON.stringify(r)))
         .catch((e) => console.error("audit retention", String((e as Error).message).slice(0, 200))),
     );
+    // Finished invite codes and old support requests (src/datakeep.ts, ASVS V14.2.7).
+    ctx.waitUntil(
+      dataRetention(env.DB, now)
+        .then((r) => console.log("data retention", JSON.stringify(r)))
+        .catch((e) => console.error("data retention", String((e as Error).message).slice(0, 200))),
+    );
+    // Once a day: the list of sites that accept passkeys (src/passkeysites.ts, #1671). A failure keeps the stored list.
+    if (event.cron === "0 18 * * *") {
+      ctx.waitUntil(
+        refreshPasskeySites(env.DB, env.PASSKEY_SITES_URL || undefined).then((r) => console.log("passkey sites", JSON.stringify(r))),
+      );
+    }
     // Ready-made relayed aliases (src/aliasstock.ts).
     ctx.waitUntil(fillStock(env.DB, cfg).then((n) => console.log("alias stock added", n)));
     edition.scheduled(env, cfg, ctx);

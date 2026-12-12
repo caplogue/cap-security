@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { CapClient, ItemBody, VaultItem } from "@cap/core";
-import { injectCommand, runCommand, runEnvironment, type EnvDeps } from "../src/envcmd.ts";
+import { envCommand, injectCommand, runCommand, runEnvironment, windowsLaunch, type EnvDeps } from "../src/envcmd.ts";
+import { secretArg, secretOption, type SecretIo } from "../src/secretarg.ts";
 
 const items = [
   { vault_id: "pv", id: "e1", revision: 1, body: { title: "Prod API", kind: "env", env_vars: 'TOKEN=t0k\nDB_PASS=cap://GitHub/password\nMULTI="a b\\nc"' } },
@@ -19,7 +20,7 @@ const deps: EnvDeps = {
 };
 
 afterEach(() => {
-  delete process.env.CAP_TEST_REF;
+  delete process.env.TEST_REF_T33;
 });
 
 describe("cap run", () => {
@@ -32,17 +33,47 @@ describe("cap run", () => {
   });
 
   it("starts the program with the variables and returns its exit code", async () => {
-    process.env.CAP_TEST_REF = "cap://GitHub/password";
+    process.env.TEST_REF_T33 = "cap://GitHub/password";
     const check =
-      "const e=process.env;process.exit(e.TOKEN==='t0k'&&e.DB_PASS==='pw!'&&e.MULTI==='a b\\nc'&&e.CAP_TEST_REF==='pw!'&&!e.CAP_PASSWORD&&process.argv[1]==='a b'?7:3)";
+      "const e=process.env;process.exit(e.TOKEN==='t0k'&&e.DB_PASS==='pw!'&&e.MULTI==='a b\\nc'&&e.TEST_REF_T33==='pw!'&&!e.CAP_PASSWORD&&!e.CAP_DEVICE_KEY&&process.argv[1]==='a b'?7:3)";
     const before = locked;
     process.env.CAP_PASSWORD = "master";
+    process.env.CAP_DEVICE_KEY = "dk";
     try {
       expect(await runCommand(["--env", "Prod API", "--", process.execPath, "-e", check, "a b"], deps)).toBe(7);
     } finally {
       delete process.env.CAP_PASSWORD;
+      delete process.env.CAP_DEVICE_KEY;
     }
     expect(locked).toBe(before + 1); // the vault is locked before the program starts
+  });
+
+  it("passes no CAP_ variable on (監査 T-33)", async () => {
+    const base = { PATH: "p", CAP_PASSWORD: "m", CAP_EXPORT_PASSWORD: "e", CAP_DEVICE_KEY: "dk", CAP_SSO_CODE: "sso", CAP_SERVER: "s", cap_tor: "1", CAPTAIN: "kept" };
+    const { env } = await runEnvironment(base, [], items, "pv");
+    expect(env).toEqual({ PATH: "p", CAPTAIN: "kept" });
+    expect(env.CAP_DEVICE_KEY).toBeUndefined();
+    expect(env.CAP_SSO_CODE).toBeUndefined();
+  });
+
+  it("never starts the program through a shell (監査 T-33)", () => {
+    const src = readFileSync(new URL("../src/envcmd.ts", import.meta.url), "utf8");
+    expect(src).not.toMatch(/shell\s*:\s*true/);
+    expect(src).not.toMatch(/spawn\([^)]*\bshell\b/);
+  });
+
+  it("on Windows, a .cmd goes through cmd.exe with every part quoted; cmd's special characters are refused", () => {
+    const files = new Set(["c:\\node\\npm.cmd", "c:\\node\\node.exe"]);
+    const host = { platform: "win32" as const, isFile: (p: string) => files.has(p.toLowerCase()) };
+    const env = { Path: "C:\\node", PATHEXT: ".COM;.EXE;.BAT;.CMD", ComSpec: "C:\\Windows\\system32\\cmd.exe" };
+    const npm = windowsLaunch("npm", ["run", "build x"], env, host);
+    expect(npm.file).toBe("C:\\Windows\\system32\\cmd.exe");
+    expect(npm.verbatim).toBe(true);
+    expect(npm.args.slice(0, 3)).toEqual(["/d", "/s", "/c"]);
+    expect(npm.args[3]).toMatch(/^""C:.node.npm\.cmd" "run" "build x""$/i);
+    for (const bad of ["a&b", "a|b", "<x", ">x", "^", "%PATH%", 'a"b']) expect(() => windowsLaunch("npm", [bad], env, host)).toThrow(/batch file/);
+    expect(windowsLaunch("node", ["a&b"], env, host)).toEqual({ file: "node", args: ["a&b"], verbatim: false });
+    expect(windowsLaunch("npm", ["a&b"], env, { ...host, platform: "linux" })).toEqual({ file: "npm", args: ["a&b"], verbatim: false });
   });
 
   it("refuses a missing command or an unknown option", async () => {
@@ -65,5 +96,41 @@ describe("cap inject", () => {
     writeFileSync(tpl, "{{ cap://GitHub/nope }}");
     await expect(injectCommand([tpl], { out, force: true }, deps)).rejects.toThrow(/no field/);
     expect(readFileSync(out, "utf8")).toBe("user: alice\npass: pw!\ntoken: t0k\n"); // nothing half-written
+  });
+});
+
+describe("secrets never from the command line (監査 T-33)", () => {
+  const io = (typed: string, piped = ""): SecretIo & { asked: string[] } => {
+    const asked: string[] = [];
+    return { asked, askSecret: async (p) => (asked.push(p), typed), readStdin: () => piped };
+  };
+
+  it("cap add --password: a value is refused, alone asks, - reads standard input", async () => {
+    await expect(secretOption("password", "hunter2", io("x"), "pw: ")).rejects.toThrow(/takes no value on the command line/);
+    const t = io("typed");
+    expect(await secretOption("password", true, t, "pw: ")).toBe("typed");
+    expect(t.asked).toEqual(["pw: "]);
+    expect(await secretOption("password", "-", io("x", "piped\n"), "pw: ")).toBe("piped");
+    expect(await secretOption("password", undefined, io("x"), "pw: ")).toBeUndefined();
+  });
+
+  it("cap totp set: the URI as an argument is refused", async () => {
+    await expect(secretArg("otpauth:// URI or setup key", "otpauth://totp/x?secret=JBSWY3DP", io("x"), "uri: ")).rejects.toThrow(/not taken from the command line/);
+    expect(await secretArg("uri", undefined, io("JBSWY3DP"), "uri: ")).toBe("JBSWY3DP");
+    expect(await secretArg("uri", "-", io("x", "JBSWY3DP\r\n"), "uri: ")).toBe("JBSWY3DP");
+  });
+
+  it("cap env set NAME=value is refused; NAME asks the value", async () => {
+    const put: unknown[] = [];
+    const client = { personalVaultId: "pv", lock: () => {}, putItem: async (...a: unknown[]) => void put.push(a) } as unknown as CapClient;
+    const t = io("s3cret value");
+    const d: EnvDeps = { ...deps, unlocked: async () => ({ client }), io: t };
+    await expect(envCommand(["set", "Prod API", "TOKEN=abc"], {}, d)).rejects.toThrow(/names only/);
+    expect(put).toEqual([]);
+    await envCommand(["set", "Prod API", "NEWVAR"], {}, d);
+    expect(t.asked).toEqual(["NEWVAR: "]);
+    const body = (put[0] as [string, number, { env_vars: string }])[2];
+    expect(body.env_vars).toMatch(/^NEWVAR=/m);
+    expect(body.env_vars).toContain("s3cret value");
   });
 });

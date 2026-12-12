@@ -170,4 +170,40 @@ describe("account deletion", { timeout: 900_000 }, () => {
     await b.c.reloadVaults();
     expect((await b.c.sync()).items.filter((i) => i.vault_id === vault && !i.deleted).map((i) => i.body?.title)).toEqual(["team wifi"]);
   });
+  it("keeps the payment records without the account and removes the family and lapse rows (#1449)", async () => {
+    const a = await account("pay");
+    const b = await account("fam");
+    const id = a.c.accountId!;
+    const other = b.c.accountId!;
+    const t = Date.now();
+    const tag = `${t}${Math.random().toString(36).slice(2, 6)}`;
+    // rows as the hosted edition writes them (written directly: this server has no payment provider)
+    sql(
+      `INSERT INTO account_plan (account_id, plan, status, period_end, created_at, updated_at) VALUES ('${id}', 'plus', 'active', ${t + 864e5}, ${t}, ${t});
+       INSERT INTO plan_payment (account_id, plan, amount, external_order_num, status, created_at) VALUES ('${id}', 'plus', 300, 'del-${tag}', 'captured', ${t});
+       INSERT INTO domain_purchase (id, account_id, domain, kind, amount, cost, status, order_num, created_at) VALUES ('dp-${tag}', '${id}', 'del-${tag}.example', 'register', 2000, 1500, 'done', 'do-${tag}', ${t});
+       INSERT INTO store_sub (ref, store, account_id, product, plan, interval, expires_at, state, created_at, updated_at) VALUES ('google:del-${tag}', 'google', '${id}', 'p', 'plus', 'month', ${t + 864e5}, 'active', ${t}, ${t});
+       INSERT INTO crypto_invoice (id, account_id, plan, interval, asset, jpy, amount_sat, address, addr_index, rate, expires_at, status, created_at) VALUES ('ci-${tag}', '${id}', 'plus', 'month', 'btc', 300, 1000, 'addr-${tag}', ${t % 1_000_000_000}, 1, ${t + 3600e3}, 'open', ${t});
+       INSERT INTO family_member (member_id, owner_id, joined_at) VALUES ('${other}', '${id}', ${t});
+       INSERT INTO family_invite (id, code_hash, owner_id, created_at, expires_at) VALUES ('fi-${tag}', 'h-${tag}', '${id}', ${t}, ${t + 864e5});
+       INSERT INTO alias_lapse (account_id, since) VALUES ('${id}', ${t});
+       INSERT INTO alias_lapsed_use (account_id, month, n) VALUES ('${id}', '2026-12', 3);`,
+    );
+    await a.c.deleteAccount(a.email, pw, a.email);
+
+    const q = (tbl: string, where: string) => `(SELECT COUNT(*) FROM ${tbl} WHERE ${where})`;
+    const row = sql<Record<string, number>>(
+      `SELECT ${q("plan_payment", `external_order_num = 'del-${tag}' AND account_id IS NULL AND amount = 300`)} AS pay,
+              ${q("domain_purchase", `id = 'dp-${tag}' AND account_id IS NULL`)} AS dom,
+              ${q("store_sub", `ref = 'google:del-${tag}' AND account_id IS NULL`)} AS store,
+              ${q("crypto_invoice", `id = 'ci-${tag}' AND account_id IS NULL AND status = 'expired'`)} AS crypto,
+              ${q("account_plan", `account_id = '${id}'`)} AS plan,
+              ${q("family_member", `member_id = '${id}' OR owner_id = '${id}'`)} AS fam,
+              ${q("family_invite", `owner_id = '${id}'`)} AS inv,
+              ${q("alias_lapse", `account_id = '${id}'`)} AS lapse,
+              ${q("alias_lapsed_use", `account_id = '${id}'`)} AS lapsed`,
+    )[0]!;
+    expect(row).toEqual({ pay: 1, dom: 1, store: 1, crypto: 1, plan: 0, fam: 0, inv: 0, lapse: 0, lapsed: 0 });
+    expect(leftovers(id)).toEqual({});
+  });
 });

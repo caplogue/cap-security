@@ -2,6 +2,8 @@
 // scripts/build.mjs (Node strips the types) and checked in
 // test/manifest.test.ts so a permission cannot be added by accident.
 
+import { DEFAULT_LOCALE } from "./store-text.ts";
+
 export type Target = "chrome" | "firefox" | "safari";
 
 /**
@@ -49,10 +51,11 @@ const ICONS = Object.fromEntries(ICON_SIZES.map((s) => [s, `icons/icon-${s}.png`
 export function buildManifest(target: Target, version: string): Record<string, unknown> {
   const m: Record<string, unknown> = {
     manifest_version: 3,
-    name: "CAP SECURITY",
+    name: "__MSG_appName__",
     short_name: "CAP SECURITY",
     version,
-    description: "Fills and saves your logins and passkeys from your own CAP SECURITY vault, on the site each login belongs to.",
+    default_locale: DEFAULT_LOCALE,
+    description: "__MSG_appDesc__",
     icons: ICONS,
     permissions: [...BASE_PERMISSIONS],
     optional_host_permissions: [...OPTIONAL_HOSTS],
@@ -61,7 +64,7 @@ export function buildManifest(target: Target, version: string): Record<string, u
     commands: {
       "fill-login": {
         suggested_key: { default: "Alt+Shift+L" },
-        description: "Fill the login for this site",
+        description: "__MSG_fillLogin__",
       },
     },
     content_security_policy: { extension_pages: CSP },

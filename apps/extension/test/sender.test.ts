@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isTrustedPasskeyWindow, isTrustedUiSender, parseEnvelope } from "../src/protocol.ts";
+import { isTrustedPasskeyWindow, isTrustedUiSender, parseEnvelope, passkeySenderOrigin } from "../src/protocol.ts";
 
 const ID = "abcdefghijklmnopabcdefghijklmnop";
 const BASE = `chrome-extension://${ID}`;
@@ -99,5 +99,16 @@ describe("isTrustedPasskeyWindow", () => {
     expect(isTrustedPasskeyWindow({ id: "other", url: `${PK}#req1`, tab: { id: 3, windowId: 7 } }, ID, PK, windowOf)).toBe(false);
     expect(isTrustedPasskeyWindow({ id: ID, url: `${PK}#req1`, tab: { id: 3, windowId: 7 }, frameId: 2 }, ID, PK, windowOf)).toBe(false);
     expect(isTrustedPasskeyWindow({ id: ID, url: `${PK}#req1`, origin: "https://webauthn.io", tab: { id: 3, windowId: 7 } }, ID, PK, windowOf)).toBe(false);
+  });
+});
+
+describe("passkeySenderOrigin (監査 T-35)", () => {
+  const url = "https://login.example.com/signin";
+  it("refuses a sender whose tab has no URL string", () => {
+    expect(passkeySenderOrigin({ id: ID, tab: { id: 1, url }, frameId: 0, url }, ID)).toBe("https://login.example.com");
+    expect(passkeySenderOrigin({ id: ID, tab: { id: 1 }, frameId: 0, url }, ID)).toBeNull();
+    expect(passkeySenderOrigin({ id: ID, tab: { id: 1, url: undefined }, frameId: 0, url }, ID)).toBeNull();
+    expect(passkeySenderOrigin({ id: ID, tab: { id: 1, url: 42 } as never, frameId: 0, url }, ID)).toBeNull();
+    expect(passkeySenderOrigin({ id: ID, tab: { id: 1, url: "not a url" }, frameId: 0, url }, ID)).toBeNull();
   });
 });

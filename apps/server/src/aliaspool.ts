@@ -12,6 +12,7 @@
 
 import type { Config } from "./config.ts";
 import { enableRoutingSubdomain } from "./routing.ts";
+import { out } from "./outbound.ts";
 
 export interface PoolConfig {
   /** addresses per subdomain */
@@ -74,7 +75,7 @@ async function usage(db: D1Database): Promise<Map<string, number>> {
  */
 export async function baseIsLive(base: string, fetchFn: typeof fetch = fetch): Promise<boolean> {
   try {
-    const r = await fetchFn(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(base)}&type=NS`, {
+    const r = await out("doh", { fetch: fetchFn })(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(base)}&type=NS`, {
       headers: { accept: "application/dns-json" },
     });
     if (!r.ok) return true;

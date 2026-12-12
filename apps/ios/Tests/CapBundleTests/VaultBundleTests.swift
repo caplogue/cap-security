@@ -62,7 +62,17 @@ final class VaultBundleTests: XCTestCase {
         var f = files()
         f["origin.txt"] = nil
         broken(f, "origin.txt")
-        XCTAssertNoThrow(try load(files(origin: "http://localhost:8798")))
+        XCTAssertNoThrow(try VaultBundle.load(allowLocalhost: true) { self.files(origin: "http://localhost:8798")[$0] })
+    }
+
+    /// MASVS-NETWORK-1: a release build does not start against http://localhost.
+    func testReleaseRefusesLocalhost() {
+        for origin in ["http://localhost:8798", "http://localhost", "http://127.0.0.1:8798", "http://vault.example.com"] {
+            let f = files(origin: origin)
+            XCTAssertThrowsError(try VaultBundle.load(allowLocalhost: false) { f[$0] }, origin)
+        }
+        let f = files()
+        XCTAssertNoThrow(try VaultBundle.load(allowLocalhost: false) { f[$0] })
     }
 
     func testRefusesBadNames() {
@@ -92,9 +102,13 @@ final class VaultBundleTests: XCTestCase {
         XCTAssertEqual(b.navigation("https://vault.example.com"), .own("vault.html"))
         XCTAssertEqual(b.navigation("https://VAULT.example.com/emergency#x"), .own("vault.html"))
         XCTAssertEqual(b.navigation("https://vault.example.com/compare.html"), .own("compare.html"))
-        XCTAssertEqual(b.navigation("https://vault.example.com/verify-email?t=1"), .server)
+        // MASVS-PLATFORM-2: the server's own pages open in Safari, never in the vault's origin in the app
+        XCTAssertEqual(b.navigation("https://vault.example.com/verify-email?t=1"), .outside)
+        XCTAssertEqual(b.navigation("https://vault.example.com/verify-destination"), .outside)
+        XCTAssertEqual(b.navigation("https://vault.example.com/turnstile"), .outside)
+        XCTAssertEqual(b.navigation("https://vault.example.com/mcp"), .outside)
         XCTAssertEqual(b.navigation("https://vault.example.com/api/health"), .server)
-        XCTAssertEqual(b.navigation("https://vault.example.com/.well-known/security.txt"), .server)
+        XCTAssertEqual(b.navigation("https://vault.example.com/.well-known/security.txt"), .outside)
         XCTAssertEqual(b.navigation("https://vault.example.com/apix"), .own("vault.html"))
         XCTAssertEqual(b.navigation("https://example.com/"), .outside)
         XCTAssertEqual(b.navigation("https://vault.example.com:8443/"), .outside)
@@ -104,6 +118,38 @@ final class VaultBundleTests: XCTestCase {
         XCTAssertEqual(b.navigation("file:///etc/passwd"), .block)
         XCTAssertEqual(b.navigation("about:blank"), .block)
         XCTAssertEqual(b.navigation("tel:123"), .block)
+    }
+
+    /// MASVS-PLATFORM-2: frames are the Turnstile check on its own origin (and Cloudflare's widget in it) only.
+    func testFrames() throws {
+        var f = files()
+        f["turnstile.txt"] = Data("https://check.example.com\n".utf8)
+        let names = f.keys.filter { $0 != "app.json" && $0 != "origin.txt" }.sorted()
+        f["app.json"] = Data(("{" + names.map { "\"\($0)\": \"\(VaultBundle.sha256(f[$0]!))\"" }.joined(separator: ",") + "}").utf8)
+        let b = try load(f)
+        XCTAssertEqual(b.turnstileOrigin, "https://check.example.com")
+        XCTAssertTrue(b.frame("https://check.example.com/turnstile"))
+        XCTAssertTrue(b.frame("https://challenges.cloudflare.com/cdn-cgi/challenge-platform/x"))
+        XCTAssertFalse(b.frame("https://check.example.com/other"))
+        XCTAssertFalse(b.frame("https://vault.example.com/turnstile"))
+        XCTAssertFalse(b.frame("https://vault.example.com/verify-email"))
+        XCTAssertFalse(b.frame("https://vault.example.com/"))
+        XCTAssertFalse(b.frame("http://check.example.com/turnstile"))
+        XCTAssertFalse(b.frame("https://evil.example.com/"))
+        XCTAssertFalse(b.frame("about:blank"))
+        // without turnstile.txt nothing is framed
+        let none = try load(files())
+        XCTAssertEqual(none.turnstileOrigin, "")
+        XCTAssertFalse(none.frame("https://vault.example.com/turnstile"))
+        XCTAssertFalse(none.frame("https://challenges.cloudflare.com/x"))
+        // turnstile.txt must name an https origin apart from the vault
+        for bad in ["https://vault.example.com", "http://check.example.com", "https://check.example.com/turnstile"] {
+            var g = f
+            g["turnstile.txt"] = Data(bad.utf8)
+            let n = g.keys.filter { $0 != "app.json" && $0 != "origin.txt" }.sorted()
+            g["app.json"] = Data(("{" + n.map { "\"\($0)\": \"\(VaultBundle.sha256(g[$0]!))\"" }.joined(separator: ",") + "}").utf8)
+            broken(g, "turnstile.txt")
+        }
     }
 
     func testHeaders() throws {

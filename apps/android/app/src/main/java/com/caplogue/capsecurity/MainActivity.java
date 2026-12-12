@@ -1,7 +1,7 @@
 package com.caplogue.capsecurity;
 
 import android.annotation.SuppressLint;
-import android.app.Activity;
+import android.app.KeyguardManager;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -19,6 +19,7 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.PermissionRequest;
+import android.webkit.ConsoleMessage;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -26,7 +27,13 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
 import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.LinearLayout;
 import android.widget.TextView;
+import androidx.biometric.BiometricManager;
+import androidx.biometric.BiometricPrompt;
+import androidx.core.content.ContextCompat;
+import androidx.fragment.app.FragmentActivity;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 import java.io.ByteArrayInputStream;
@@ -36,6 +43,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * CAP SECURITY for Android (v0.37): one screen that shows the web vault.
@@ -48,29 +56,54 @@ import java.util.Map;
  * ever shown, every other link opens in the browser, and the vault locks (the page is reloaded,
  * which wipes the keys from memory) when the screen turns off or the app goes to the background
  * (except behind Google Play's purchase sheet).
+ *
+ * Audit T-37: the vault is shown only after the phone's owner proves themselves (fingerprint, or the
+ * phone's PIN) when the app opens and every time it comes back after locking; until then the screen
+ * shows only the gate. Device keys live in the Android Keystore (DeviceKeyBridge), not in the page.
+ * A phone without a screen lock cannot do either, so the app asks for one first.
  */
-public class MainActivity extends Activity {
+public class MainActivity extends FragmentActivity {
     private static final String TAG = "cap-android";
     /** Debug builds started by the test (test/android.mjs) only: allow screenshots, open no browser. */
     private boolean test;
     private String origin;
+    /** The Turnstile check's own origin (turnstile.txt), the one frame the vault may show; "" = none. */
+    private String turnstileOrigin = "";
     private com.caplogue.capsecurity.Bundle bundle;
     private WebView web;
     private BroadcastReceiver screenOff;
     private StoreBridge store;
+    /** #1659: a YubiKey over NFC or USB opens the vault (CTAP2 in the app, the page's PRF salts). */
+    private YubiKeyBridge yubi;
     /** Locked since the app was last in front: the screen turning off and going to the background lock once. */
     private boolean locked;
+    /** The owner has to prove themselves before the vault is shown again (start, and after every lock). */
+    private boolean gated = true;
+    /** The fingerprint / PIN prompt is up (the PIN screen stops this activity: that is not leaving the app). */
+    private boolean proving;
+    /** One more ask after the system cancelled the prompt; cleared when the vault opens or the app leaves the screen. */
+    private boolean gateRetried;
+    private View gate;
+    private TextView gateText;
+    private Button gateButton;
+    /** MASVS-RESILIENCE (#1519): root, a debugger, a hooking tool or another signature; shown on the gate, the vault still opens. */
+    private TextView gateWarn;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         test = BuildConfig.DEBUG && getIntent().getBooleanExtra("cap.test", false);
         if (!test) getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE);
+        // MASVS-PLATFORM-3: no other app may draw over the vault (Android 12+; HIDE_OVERLAY_WINDOWS in the manifest).
+        // Older phones still drop taps that arrive through another app's window (filterTouchesWhenObscured, below).
+        if (Build.VERSION.SDK_INT >= 31) getWindow().setHideOverlayWindows(true);
 
         try {
             origin = com.caplogue.capsecurity.Bundle.originOf(new String(asset("origin.txt"), StandardCharsets.UTF_8).trim());
             if (origin == null) throw new com.caplogue.capsecurity.Bundle.Broken("this copy of the app does not say which server to use");
             bundle = com.caplogue.capsecurity.Bundle.load(this::assetOrNull);
+            byte[] ts = assetOrNull("turnstile.txt");
+            turnstileOrigin = com.caplogue.capsecurity.Bundle.turnstileOriginOf(ts == null ? null : new String(ts, StandardCharsets.UTF_8), origin);
         } catch (Exception e) {
             Log.e(TAG, "refusing to start: " + e.getMessage());
             showBroken();
@@ -133,19 +166,33 @@ public class MainActivity extends Activity {
                 String url = req.getUrl().toString();
                 // no service worker in the app: the vault's code is inside the app already
                 if (origin.equals(com.caplogue.capsecurity.Bundle.originOf(url)) && "/sw.js".equals(req.getUrl().getPath())) {
-                    return new WebResourceResponse("text/javascript", "utf-8", 404, "Not Found", new HashMap<>(com.caplogue.capsecurity.Bundle.HEADERS), new ByteArrayInputStream(new byte[0]));
+                    return new WebResourceResponse("text/javascript", "utf-8", 404, "Not Found", new HashMap<>(com.caplogue.capsecurity.Bundle.headers(turnstileOrigin)), new ByteArrayInputStream(new byte[0]));
+                }
+                // MASVS-PLATFORM-2: the server's own pages (/verify-email, /turnstile…) never load in the vault's
+                // origin inside the app, as a frame or otherwise; a tap on one opens the browser (shouldOverrideUrlLoading)
+                if (com.caplogue.capsecurity.Bundle.isServerPage(origin, url)) {
+                    Log.i(TAG, "refused a server page in the vault's origin");
+                    return new WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", new HashMap<>(com.caplogue.capsecurity.Bundle.headers(turnstileOrigin)), new ByteArrayInputStream(new byte[0]));
                 }
                 String name = bundle.route(origin, url, req.getMethod(), req.isForMainFrame());
-                if (name == null) return null; // API calls and the server's own pages go out as usual
+                if (name == null) return null; // API calls go out as usual
                 byte[] body = "HEAD".equalsIgnoreCase(req.getMethod()) ? new byte[0] : bundle.files.get(name);
                 String type = com.caplogue.capsecurity.Bundle.typeOf(name);
-                Map<String, String> h = new HashMap<>(com.caplogue.capsecurity.Bundle.HEADERS);
+                Map<String, String> h = new HashMap<>(com.caplogue.capsecurity.Bundle.headers(turnstileOrigin));
                 return new WebResourceResponse(type, com.caplogue.capsecurity.Bundle.isText(type) ? "utf-8" : null, 200, "OK", h, new ByteArrayInputStream(body));
             }
 
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
                 Uri u = req.getUrl();
+                // a frame is never sent to the browser: the pages' policies decide what may be framed (the
+                // vault's frame-src names the Turnstile check's origin only, which frames Cloudflare's widget)
+                if (!req.isForMainFrame()) return !"https".equalsIgnoreCase(u.getScheme());
+                // a page only the server has (the e-mail confirmation link…) opens in the browser, apart from the vault (MASVS-PLATFORM-2)
+                if (com.caplogue.capsecurity.Bundle.isServerPage(origin, u.toString())) {
+                    external(u);
+                    return true;
+                }
                 // the screen only ever shows the vault's own address
                 if (origin.equals(com.caplogue.capsecurity.Bundle.originOf(u.toString()))) return false;
                 external(u);
@@ -157,6 +204,13 @@ public class MainActivity extends Activity {
             public void onPermissionRequest(PermissionRequest request) {
                 // no camera, microphone or anything else
                 request.deny();
+            }
+
+            @Override
+            public boolean onConsoleMessage(ConsoleMessage message) {
+                // The WebView copies the page's console to logcat (tag chromium) with the page's address, and the
+                // vault's addresses carry item ids (MASVS-STORAGE-2, #1720). The release build drops it; debug keeps it.
+                return !BuildConfig.DEBUG;
             }
         });
 
@@ -170,7 +224,13 @@ public class MainActivity extends Activity {
             int bars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
             getWindow().getInsetsController().setSystemBarsAppearance(dark ? 0 : bars, bars);
         }
+        // MASVS-PLATFORM-3: a tap that comes through another app's window (tapjacking) reaches neither the gate nor the vault
+        frame.setFilterTouchesWhenObscured(true);
+        web.setFilterTouchesWhenObscured(true);
         frame.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        gate = makeGate(dark);
+        frame.addView(gate, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        web.setVisibility(View.INVISIBLE);
         setContentView(frame);
         padForSystemBars(frame);
         // plans are bought through Google Play inside the app (its rules); the page asks through this bridge,
@@ -181,7 +241,23 @@ public class MainActivity extends Activity {
         } else {
             Log.i(TAG, "this WebView has no message listener: no store in the app");
         }
-        web.loadUrl(origin + "/");
+        // device keys live in the Keystore, reached through this bridge only (audit T-37)
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebViewCompat.addWebMessageListener(web, "CAPKeys", Collections.singleton(origin), new DeviceKeyBridge(this, origin, this::prove));
+        }
+        // copies of secrets: marked sensitive and cleared after 30 s even across the lock (MASVS-STORAGE-2, #1512)
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebViewCompat.addWebMessageListener(web, "CAPClip", Collections.singleton(origin), new ClipBridge(this, origin));
+        }
+        // #1659: a YubiKey opens the vault through the app (the WebView cannot get its PRF output reliably)
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            FakeKey fake = test && getIntent().getBooleanExtra("cap.test.fakekey", false) ? new FakeKey() : null;
+            int seconds = test ? getIntent().getIntExtra("cap.test.keySeconds", 0) : 0;
+            yubi = new YubiKeyBridge(this, origin, this::lockNow, fake, seconds);
+            WebViewCompat.addWebMessageListener(web, "CAPYubiKey", Collections.singleton(origin), yubi);
+        }
+        addBridges(web, origin);
+        web.loadUrl(origin + startPath());
 
         screenOff = new BroadcastReceiver() {
             @Override
@@ -194,15 +270,25 @@ public class MainActivity extends Activity {
         else registerReceiver(screenOff, f);
     }
 
+    /** The vault page the WebView opens first ("/" = the vault; the autofill picker opens its own page). */
+    protected String startPath() {
+        return "/";
+    }
+
+    /** More bridges for the vault page (the autofill picker adds its own, AutofillPickActivity). */
+    protected void addBridges(WebView web, String origin) {}
+
     /** A reload drops everything the page holds in memory, keys included; the offline copy stays encrypted. */
-    private void lockNow(String why) {
+    protected void lockNow(String why) {
         if (web == null) return;
+        if (yubi != null) yubi.disarm();
         if (locked) {
             Log.i(TAG, "lock " + why + " (already locked)");
             return;
         }
         locked = true;
         Log.i(TAG, "lock " + why);
+        closeGate();
         web.reload();
     }
 
@@ -210,14 +296,227 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         locked = false;
+        if (web != null && gated && !proving) openGate();
+    }
+
+    // ---------- the gate: fingerprint or the phone's PIN before the vault is shown ----------
+
+    private static int authenticators() {
+        // a strong fingerprint or the PIN on Android 11+; before it androidx.biometric allows the PIN only with "weak"
+        return (Build.VERSION.SDK_INT >= 30 ? BiometricManager.Authenticators.BIOMETRIC_STRONG : BiometricManager.Authenticators.BIOMETRIC_WEAK)
+            | BiometricManager.Authenticators.DEVICE_CREDENTIAL;
+    }
+
+    private View makeGate(boolean dark) {
+        LinearLayout g = new LinearLayout(this);
+        g.setOrientation(LinearLayout.VERTICAL);
+        g.setGravity(android.view.Gravity.CENTER);
+        g.setPadding(64, 64, 64, 64);
+        g.setBackgroundColor(dark ? 0xFF0F1115 : 0xFFF4F5F7);
+        g.setContentDescription("cap-gate");
+        // the gate catches every touch: nothing reaches the hidden vault below it
+        g.setClickable(true);
+        gateText = new TextView(this);
+        gateText.setTextSize(18);
+        gateText.setTextColor(dark ? 0xFFE6E8EB : 0xFF1B1F24);
+        gateText.setGravity(android.view.Gravity.CENTER);
+        gateText.setText(R.string.gate_locked);
+        gateButton = new Button(this);
+        gateButton.setText(R.string.gate_open);
+        gateButton.setOnClickListener(v -> openGate());
+        g.addView(gateText);
+        gateWarn = new TextView(this);
+        gateWarn.setTextSize(15);
+        gateWarn.setTextColor(dark ? 0xFFFF8A80 : 0xFFB3261E);
+        gateWarn.setGravity(android.view.Gravity.CENTER);
+        gateWarn.setContentDescription("cap-integrity");
+        gateWarn.setVisibility(View.GONE);
+        LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        wp.topMargin = 32;
+        g.addView(gateWarn, wp);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = 48;
+        g.addView(gateButton, lp);
+        return g;
+    }
+
+    /**
+     * MASVS-RESILIENCE-1/2/4 (#1519): look again each time the gate opens (a debugger or a hook can be
+     * attached later) and say what was seen. The vault still opens (仮決め): the owner decides.
+     */
+    private void showIntegrity() {
+        if (gateWarn == null || test) return;
+        java.util.List<String> found;
+        try {
+            found = Integrity.check(new AndroidProbe(), BuildConfig.CAP_CERTS);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "integrity: " + e);
+            return;
+        }
+        if (found.isEmpty()) {
+            gateWarn.setVisibility(View.GONE);
+            return;
+        }
+        Log.w(TAG, "integrity: " + found);
+        StringBuilder t = new StringBuilder(getString(R.string.integrity_head));
+        for (String f : found) {
+            int id = Integrity.ROOT.equals(f) ? R.string.integrity_root
+                    : Integrity.DEBUGGER.equals(f) ? R.string.integrity_debugger
+                    : Integrity.HOOK.equals(f) ? R.string.integrity_hook
+                    : R.string.integrity_resigned;
+            t.append("\n・").append(getString(id));
+        }
+        gateWarn.setText(t);
+        gateWarn.setVisibility(View.VISIBLE);
+    }
+
+    /** The real phone for Integrity.check. */
+    private final class AndroidProbe implements Integrity.Probe {
+        public boolean exists(String path) {
+            return new java.io.File(path).exists();
+        }
+
+        public String buildTags() {
+            return Build.TAGS;
+        }
+
+        public String buildType() {
+            return Build.TYPE;
+        }
+
+        public boolean debuggerAttached() {
+            return android.os.Debug.isDebuggerConnected() || android.os.Debug.waitingForDebugger();
+        }
+
+        public String procStatus() {
+            return readSmall("/proc/self/status");
+        }
+
+        public String procMaps() {
+            return readSmall("/proc/self/maps");
+        }
+
+        public java.util.List<String> signingCerts() {
+            java.util.List<String> out = new java.util.ArrayList<>();
+            try {
+                android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES);
+                if (pi.signingInfo == null) return out;
+                for (android.content.pm.Signature sig : pi.signingInfo.getApkContentsSigners()) {
+                    byte[] d = java.security.MessageDigest.getInstance("SHA-256").digest(sig.toByteArray());
+                    StringBuilder h = new StringBuilder();
+                    for (byte b : d) h.append(String.format("%02x", b));
+                    out.add(h.toString());
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "integrity: no signature " + e);
+            }
+            return out;
+        }
+
+        private String readSmall(String path) {
+            try (InputStream in = new java.io.FileInputStream(path)) {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] buf = new byte[16384];
+                for (int n; (n = in.read(buf)) > 0 && out.size() < 4 * 1024 * 1024; ) out.write(buf, 0, n);
+                return out.toString(StandardCharsets.UTF_8.name());
+            } catch (Exception e) {
+                return null;
+            }
+        }
+    }
+
+    /** Hide the vault until the owner proves themselves again. */
+    private void closeGate() {
+        gated = true;
+        if (web != null) web.setVisibility(View.INVISIBLE);
+        if (gate != null) gate.setVisibility(View.VISIBLE);
+    }
+
+    /** Ask for the fingerprint (or PIN); the vault is shown only when it passes. */
+    private void openGate() {
+        closeGate();
+        KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+        if (km == null || !km.isDeviceSecure() || BiometricManager.from(this).canAuthenticate(authenticators()) != BiometricManager.BIOMETRIC_SUCCESS) {
+            // without a screen lock nothing can prove the owner, and the Keystore cannot guard the device key
+            Log.i(TAG, "gate: this phone has no screen lock");
+            gateText.setText(R.string.gate_needs_lock);
+            gateButton.setText(R.string.gate_settings);
+            gateButton.setOnClickListener(v -> {
+                try {
+                    startActivity(new Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS));
+                } catch (Exception e) {
+                    Log.w(TAG, "no security settings");
+                }
+            });
+            return;
+        }
+        gateText.setText(R.string.gate_locked);
+        gateButton.setText(R.string.gate_open);
+        gateButton.setOnClickListener(v -> openGate());
+        showIntegrity();
+        Log.i(TAG, "gate: asking");
+        prove(() -> {
+            gated = false;
+            gateRetried = false;
+            Log.i(TAG, "gate: open");
+            gate.setVisibility(View.GONE);
+            web.setVisibility(View.VISIBLE);
+            web.requestFocus();
+        }, why -> {
+            Log.i(TAG, "gate: closed (" + why + ")");
+            // the system cancels a prompt it shows while the window is still coming back (from home): ask once more
+            if (why.startsWith(BiometricPrompt.ERROR_CANCELED + " ") && !gateRetried && getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                gateRetried = true;
+                gate.postDelayed(() -> {
+                    if (gated && !proving && getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) openGate();
+                }, 600);
+            }
+        });
+    }
+
+    /** The system's fingerprint / PIN prompt. Also asked by DeviceKeyBridge when the Keystore wants the owner again. */
+    private void prove(Runnable ok, Consumer<String> fail) {
+        if (proving) {
+            fail.accept("already asking");
+            return;
+        }
+        proving = true;
+        BiometricPrompt p = new BiometricPrompt(this, ContextCompat.getMainExecutor(this), new BiometricPrompt.AuthenticationCallback() {
+            @Override
+            public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult r) {
+                proving = false;
+                ok.run();
+            }
+
+            @Override
+            public void onAuthenticationError(int code, CharSequence msg) {
+                proving = false;
+                fail.accept(code + " " + msg);
+            }
+
+            @Override
+            public void onAuthenticationFailed() {
+                // a finger the phone does not know: the prompt stays up for another try
+                Log.i(TAG, "gate: not recognized");
+            }
+        });
+        p.authenticate(new BiometricPrompt.PromptInfo.Builder()
+            .setTitle(getString(R.string.gate_prompt))
+            .setAllowedAuthenticators(authenticators())
+            .build());
     }
 
     /** Out of sight (home, another app, recent apps) = locked, as with the screen off. Google Play's purchase sheet is the exception. */
     @Override
     protected void onStop() {
         super.onStop();
+        gateRetried = false;
         if (store != null && store.isBuying()) {
             Log.i(TAG, "stop behind the purchase sheet: not locking");
+            return;
+        }
+        if (proving) {
+            Log.i(TAG, "stop behind the PIN screen: not locking");
             return;
         }
         lockNow("background");
@@ -263,6 +562,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         if (screenOff != null) unregisterReceiver(screenOff);
         if (store != null) store.close();
+        if (yubi != null) yubi.close();
         if (web != null) {
             web.destroy();
             web = null;

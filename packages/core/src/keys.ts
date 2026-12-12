@@ -2,6 +2,7 @@
 // WebCrypto only: X25519 ECDH → HKDF → AES-GCM (the same wrap() as everywhere).
 import { hkdf, unwrap, wrap } from "./crypto.ts";
 import { type Bytes, concat, fromB64url, toB64url, utf8 } from "./encoding.ts";
+import { XWING, xwingDecapsulate, xwingEncapsulate, xwingPublicKey } from "./xwing.ts";
 
 const subtle = () => globalThis.crypto.subtle;
 const X25519 = { name: "X25519" } as const;
@@ -131,4 +132,246 @@ export async function keyFingerprint(publicKey: Uint8Array): Promise<string> {
     groups.push(String(n % 100000).padStart(5, "0"));
   }
   return groups.join(" ");
+}
+
+// ---------------------------------------------------------------------------
+// v2: X-Wing (ML-KEM-768 + X25519) seals, contact codes and fingerprints.
+// docs/PQ_SHARING.md §2. Everything v1 above stays as it is and stays readable.
+// ---------------------------------------------------------------------------
+
+/** HKDF labels and AAD strings for v2. Every one differs from its v1 twin, so a
+ * v2 wrap can never be opened as a v1 wrap and the reverse. Changing any of these
+ * breaks existing v2 seals. */
+export const VAULT_LABEL_V2 = {
+  seal: "cap/v2/seal",
+  /** the account's X-Wing seed (32 bytes), wrapped by the personal vault key */
+  skAad: (accountId: string) => `cap/v2/sk|${accountId}`,
+  vaultKeyAad: (vaultId: string, accountId: string) => `cap/v2/vault-key|${vaultId}|${accountId}`,
+  emergencyAad: (grantorId: string, granteeId: string) => `cap/v2/emergency-vk|${grantorId}|${granteeId}`,
+  contact: "cap/v2/contact|",
+  fingerprint: "cap/v2/fingerprint|",
+  /** §3.4: HKDF label of the emergency-access upgrade tag, and the start of the message it MACs */
+  upgrade: "cap/v2/upgrade",
+  upgradeMsg: (granteeId: string, grantorId: string) => `cap/v2/upgrade|${granteeId}|${grantorId}|`,
+  /** the grantee's v1 key the grantor sealed to, kept by the grantor under its own VK (the server cannot swap it) */
+  emergencyPinAad: (grantorId: string, granteeId: string) => `cap/v2/emergency-pin|${grantorId}|${granteeId}`,
+} as const;
+
+/** A v2 seal starts with this. A v1 seal starts with a 43-char base64url key (no ".") so it can never start with "x2.". */
+export const SEAL_V2_PREFIX = "x2.";
+const CT_B64 = Math.ceil((XWING.cipherText * 4) / 3); // 1,494
+
+const sha256 = async (...parts: Uint8Array[]): Promise<Bytes> =>
+  new Uint8Array(await subtle().digest("SHA-256", concat(...parts) as Bytes));
+
+async function sealKeyV2Raw(recipientPublicKey: Uint8Array, ss: Uint8Array): Promise<Bytes> {
+  // SK = HKDF(ss ∥ SHA-256(pk_recipient), "cap/v2/seal"): binds the recipient's whole hybrid key.
+  return hkdf(concat(ss, await sha256(recipientPublicKey)), VAULT_LABEL_V2.seal);
+}
+
+/** Which version a sealed key string is (1 = X25519, 2 = X-Wing). Throws on neither shape. */
+export function sealVersion(sealed: string): 1 | 2 {
+  if (sealed.startsWith(SEAL_V2_PREFIX)) return 2;
+  if (/^[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]+$/.test(sealed)) return 1;
+  throw new Error("invalid sealed key");
+}
+
+/**
+ * Seals a 32-byte key to a recipient's X-Wing public key (1,216 bytes).
+ * Output: "x2." base64url(X-Wing ciphertext) "." wrap(SK, key, aad).
+ */
+export async function sealKeyV2(recipientPublicKey: Uint8Array, key: Uint8Array, aad: string): Promise<string> {
+  const { cipherText, sharedSecret } = xwingEncapsulate(recipientPublicKey);
+  const k = await sealKeyV2Raw(recipientPublicKey, sharedSecret);
+  sharedSecret.fill(0);
+  try {
+    return `${SEAL_V2_PREFIX}${toB64url(cipherText)}.${await wrap(k, key, aad)}`;
+  } finally {
+    k.fill(0);
+  }
+}
+
+/** Inverse of sealKeyV2, with the recipient's 32-byte X-Wing seed. Refuses v1 seals and throws on any mismatch. */
+export async function openSealedKeyV2(seed: Uint8Array, sealed: string, aad: string): Promise<Bytes> {
+  if (!sealed.startsWith(SEAL_V2_PREFIX)) throw new Error("decryption failed");
+  const body = sealed.slice(SEAL_V2_PREFIX.length);
+  const dot = body.indexOf(".");
+  if (dot !== CT_B64) throw new Error("decryption failed");
+  const ct = fromB64url(body.slice(0, dot));
+  const ss = xwingDecapsulate(ct, seed);
+  const k = await sealKeyV2Raw(xwingPublicKey(seed), ss);
+  ss.fill(0);
+  try {
+    return await unwrap(k, body.slice(dot + 1), aad);
+  } finally {
+    k.fill(0);
+  }
+}
+
+/** The account's X-Wing seed is wrapped by its personal vault key (= the VK), like the v1 private key. */
+export async function wrapPrivateKeyV2(vk: Uint8Array, seed: Uint8Array, accountId: string): Promise<string> {
+  if (seed.length !== XWING.seed) throw new Error("X-Wing seed must be 32 bytes");
+  return wrap(vk, seed, VAULT_LABEL_V2.skAad(accountId));
+}
+export async function unwrapPrivateKeyV2(vk: Uint8Array, wrapped: string, accountId: string): Promise<Bytes> {
+  const seed = await unwrap(vk, wrapped, VAULT_LABEL_V2.skAad(accountId));
+  if (seed.length !== XWING.seed) throw new Error("decryption failed");
+  return seed;
+}
+
+export const sealVaultKeyV2 = (recipientPublicKey: Uint8Array, vaultKey: Uint8Array, vaultId: string, recipientId: string) =>
+  sealKeyV2(recipientPublicKey, vaultKey, VAULT_LABEL_V2.vaultKeyAad(vaultId, recipientId));
+export const openVaultKeyV2 = (seed: Uint8Array, sealed: string, vaultId: string, accountId: string) =>
+  openSealedKeyV2(seed, sealed, VAULT_LABEL_V2.vaultKeyAad(vaultId, accountId));
+export const sealEmergencyKeyV2 = (granteePublicKey: Uint8Array, vk: Uint8Array, grantorId: string, granteeId: string) =>
+  sealKeyV2(granteePublicKey, vk, VAULT_LABEL_V2.emergencyAad(grantorId, granteeId));
+export const openEmergencyKeyV2 = (seed: Uint8Array, sealed: string, grantorId: string, granteeId: string) =>
+  openSealedKeyV2(seed, sealed, VAULT_LABEL_V2.emergencyAad(grantorId, granteeId));
+
+/** The account's own keys, whichever versions it has. */
+export interface AccountPrivateKeys {
+  /** v1 X25519 PKCS#8 */
+  privateKey?: Uint8Array;
+  /** v2 X-Wing seed */
+  seed?: Uint8Array;
+}
+
+/** Opens a sealed vault key of either version with the matching own key (the AAD label follows the version). */
+export function openVaultKeyAny(keys: AccountPrivateKeys, sealed: string, vaultId: string, accountId: string): Promise<Bytes> {
+  if (sealVersion(sealed) === 2) {
+    if (!keys.seed) return Promise.reject(new Error("no v2 key on this device"));
+    return openVaultKeyV2(keys.seed, sealed, vaultId, accountId);
+  }
+  if (!keys.privateKey) return Promise.reject(new Error("no v1 key on this device"));
+  return openVaultKey(keys.privateKey, sealed, vaultId, accountId);
+}
+/** Same as openVaultKeyAny, for an emergency-access seal. */
+export function openEmergencyKeyAny(keys: AccountPrivateKeys, sealed: string, grantorId: string, granteeId: string): Promise<Bytes> {
+  if (sealVersion(sealed) === 2) {
+    if (!keys.seed) return Promise.reject(new Error("no v2 key on this device"));
+    return openEmergencyKeyV2(keys.seed, sealed, grantorId, granteeId);
+  }
+  if (!keys.privateKey) return Promise.reject(new Error("no v1 key on this device"));
+  return openEmergencyKey(keys.privateKey, sealed, grantorId, granteeId);
+}
+
+const checkV2Key = (publicKey: Uint8Array) => {
+  if (publicKey.length !== XWING.publicKey) throw new Error(`X-Wing public key must be ${XWING.publicKey} bytes`);
+};
+
+/** SHA-256("cap/v2/contact|" ∥ X-Wing public key): what a v2 contact code commits to. */
+export async function contactKeyHash(publicKey: Uint8Array): Promise<Bytes> {
+  checkV2Key(publicKey);
+  return sha256(utf8(VAULT_LABEL_V2.contact), publicKey);
+}
+
+/**
+ * Contact code v2: "c2.<account id>.<base64url SHA-256 of the key>" (49–110 chars).
+ * The X-Wing key is too long to hand over, so the code carries its hash; the
+ * device fetches the key from the server and refuses it unless
+ * contactKeyMatches() — the server can only answer with the key the code commits to.
+ */
+export const contactCodeV2 = async (accountId: string, publicKey: Uint8Array) =>
+  `c2.${accountId}.${toB64url(await contactKeyHash(publicKey))}`;
+
+export type ParsedContactCode =
+  | { version: 1; accountId: string; publicKey: Bytes }
+  | { version: 2; accountId: string; keyHash: Bytes };
+
+/** Parses a v1 ("<id>.<key>") or v2 ("c2.<id>.<hash>") contact code. */
+export function parseAnyContactCode(code: string): ParsedContactCode {
+  const t = code.trim();
+  const m = /^c2\.([A-Za-z0-9_-]{16,64})\.([A-Za-z0-9_-]{43})$/.exec(t);
+  if (m) return { version: 2, accountId: m[1]!, keyHash: fromB64url(m[2]!) };
+  return { version: 1, ...parseContactCode(t) };
+}
+
+/** Does a key fetched from the server match the hash in a v2 contact code? (constant time over the 32 bytes) */
+export async function contactKeyMatches(keyHash: Uint8Array, publicKey: Uint8Array): Promise<boolean> {
+  if (keyHash.length !== 32 || publicKey.length !== XWING.publicKey) return false;
+  const h = await contactKeyHash(publicKey);
+  let d = 0;
+  for (let i = 0; i < 32; i++) d |= h[i]! ^ keyHash[i]!;
+  return d === 0;
+}
+
+/**
+ * Fingerprint v2: six groups of five digits from SHA-256("cap/v2/fingerprint|" ∥
+ * X-Wing public key), read aloud like v1. The label differs from v1, so a v1 and a
+ * v2 fingerprint never look alike for related keys.
+ */
+export async function keyFingerprintV2(publicKey: Uint8Array): Promise<string> {
+  checkV2Key(publicKey);
+  const d = await sha256(utf8(VAULT_LABEL_V2.fingerprint), publicKey);
+  const groups: string[] = [];
+  for (let g = 0; g < 6; g++) {
+    let n = 0;
+    for (let i = 0; i < 5; i++) n = n * 256 + d[g * 5 + i]!;
+    groups.push(String(n % 100000).padStart(5, "0"));
+  }
+  return groups.join(" ");
+}
+
+// ---------------------------------------------------------------------------
+// Authenticated key upgrade for emergency access (PQ_SHARING.md §3.4, #1762).
+// The grantor and grantee share no key, so the grantee binds its new X-Wing key
+// to the v1 key the grantor sealed to with a static-static X25519 MAC:
+//   tag = HMAC(HKDF(X25519(sk1_M, pk1_G) ∥ pk1_M ∥ pk1_G, "cap/v2/upgrade"),
+//              "cap/v2/upgrade|<M>|<G>|" ∥ SHA-256(pk2_M))
+// Only the holders of sk1_M or sk1_G can make it. Authentication only has to
+// hold now (classical is enough); what is sealed afterwards is post-quantum.
+// ---------------------------------------------------------------------------
+
+async function upgradeKey(ownPrivateKey: Uint8Array, otherPublicKey: Uint8Array, pk1M: Uint8Array, pk1G: Uint8Array): Promise<CryptoKey> {
+  const shared = new Uint8Array(await subtle().deriveBits({ name: "X25519", public: await importPublic(otherPublicKey) }, await importPrivate(ownPrivateKey), 256));
+  if (shared.every((b) => b === 0)) throw new Error("invalid public key");
+  const k = await hkdf(concat(shared, pk1M, pk1G), VAULT_LABEL_V2.upgrade);
+  shared.fill(0);
+  try {
+    return await subtle().importKey("raw", k as Bytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
+  } finally {
+    k.fill(0);
+  }
+}
+
+const upgradeMessage = async (granteeId: string, grantorId: string, pk2M: Uint8Array) => {
+  checkV2Key(pk2M);
+  return concat(utf8(VAULT_LABEL_V2.upgradeMsg(granteeId, grantorId)), await sha256(pk2M));
+};
+
+/** Grantee M: the tag binding its X-Wing key pk2M to its v1 key, for grantor G (whose v1 key is pk1G). */
+export async function emergencyUpgradeTag(granteePrivateKey: Uint8Array, granteeId: string, grantorId: string, grantorPublicKey: Uint8Array, pk2M: Uint8Array): Promise<string> {
+  const pk1M = await publicKeyOf(granteePrivateKey);
+  const key = await upgradeKey(granteePrivateKey, grantorPublicKey, pk1M, grantorPublicKey);
+  return toB64url(new Uint8Array(await subtle().sign("HMAC", key, (await upgradeMessage(granteeId, grantorId, pk2M)) as Bytes)));
+}
+
+/** Grantor G: checks M's tag against the v1 key G sealed to (pk1M, from G's own pin — never from the server). */
+export async function verifyEmergencyUpgradeTag(
+  grantorPrivateKey: Uint8Array,
+  grantorId: string,
+  granteeId: string,
+  granteePublicKey: Uint8Array,
+  pk2M: Uint8Array,
+  tag: string,
+): Promise<boolean> {
+  let mac: Bytes;
+  try {
+    mac = fromB64url(tag);
+  } catch {
+    return false;
+  }
+  if (mac.length !== 32) return false;
+  const pk1G = await publicKeyOf(grantorPrivateKey);
+  const key = await upgradeKey(grantorPrivateKey, granteePublicKey, granteePublicKey, pk1G);
+  return subtle().verify("HMAC", key, mac as Bytes, (await upgradeMessage(granteeId, grantorId, pk2M)) as Bytes);
+}
+
+/** Grantor: keeps the grantee's v1 key (from the contact code) under its own VK, so a later upgrade is checked against it. */
+export const wrapEmergencyPin = (vk: Uint8Array, granteePublicKey: Uint8Array, grantorId: string, granteeId: string) =>
+  wrap(vk, granteePublicKey, VAULT_LABEL_V2.emergencyPinAad(grantorId, granteeId));
+export async function unwrapEmergencyPin(vk: Uint8Array, pin: string, grantorId: string, granteeId: string): Promise<Bytes> {
+  const k = await unwrap(vk, pin, VAULT_LABEL_V2.emergencyPinAad(grantorId, granteeId));
+  if (k.length !== PUB_BYTES) throw new Error("bad pin");
+  return k;
 }

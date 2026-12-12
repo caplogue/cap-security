@@ -7,5 +7,15 @@
 	<array>
 		<string>webcredentials:$(CAP_VAULT_HOST)</string>
 	</array>
+	<!-- the app carries the Password AutoFill extension (AutoFill/, audit T-38) -->
+	<key>com.apple.developer.authentication-services.autofill-credential-provider</key>
+	<true/>
+	<!-- #1770: the app's own keychain group, listed first in the app AND the AutoFill extension, so the device key
+	     the app keeps (Shared/DeviceKeyBridge.swift, default group = the first one here) is readable by the
+	     extension too. It is the app's application-identifier, the group its items were already in: nothing moves. -->
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)$(CAP_APP_BUNDLE_ID)</string>
+	</array>
 </dict>
 </plist>

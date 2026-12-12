@@ -1,0 +1,187 @@
+{
+ "strings": {
+  "set the instance URL and email in the extension options first": "先に拡張機能の設定で保管庫の URL とメールアドレスを入れてください",
+  "allow access to the instance in the extension options first": "先に拡張機能の設定で保管庫へのアクセスを許可してください",
+  "item not found": "項目が見つかりません",
+  "no active page": "開いているページがありません",
+  "this page is not served over https": "このページは https で開かれていません",
+  "this item belongs to a different site": "この項目はほかのサイトのものです",
+  "the browser does not allow filling on this page": "このページではブラウザが入力を許していません",
+  "the page changed; try again": "ページが変わりました。もう一度お試しください",
+  "this item is not a card or an address": "この項目はカードでも住所でもありません",
+  "no card form on this page (forms inside a payment provider's frame cannot be filled)": "このページにカードの入力欄がありません（決済会社の枠の中の欄には入力できません）",
+  "no address form on this page": "このページに住所の入力欄がありません",
+  "this request is no longer waiting": "この依頼はもう待っていません",
+  "you cannot save a passkey to that vault": "その保管庫にはパスキーを保存できません",
+  "choose one of the passkeys for this site": "このサイトのパスキーから 1 つ選んでください",
+  "this item has no TOTP secret": "この項目には 2 段階認証の秘密の値がありません",
+  "open the site's page over https first": "先にサイトのページを https で開いてください",
+  "saved, but the vault locked meanwhile; unlock to use it": "保存しましたが、その間に保管庫が閉じました。使うには開いてください",
+  "this item already has an alias": "この項目にはもう別名のメールがあります",
+  "the item has no website": "この項目にはサイトがありません",
+  "this account opens only with a security key: open it with your security key in the web vault": "このアカウントはセキュリティキーでしか開けません。Web の保管庫でセキュリティキーを使って開いてください",
+  "wrong email or master password": "メールアドレスかマスターパスワードが違います",
+  "email aliases are not enabled on this instance": "この保管庫では別名のメールが使えません",
+  "the item changed elsewhere; reopen the popup": "項目がほかの場所で変わりました。もう一度開き直してください",
+  "too many attempts; wait a moment": "試した回数が多すぎます。少し待ってください",
+  "this account uses a device key: enter it below": "このアカウントは端末の鍵を使います。下に入れてください",
+  "cannot reach the instance": "保管庫につながりません",
+  "the frame navigated away": "枠の中のページが変わりました",
+  "no visible login form on this page": "このページに見えるログインの欄がありません",
+  "no visible code field on this page": "このページに見えるコードの欄がありません",
+  "no visible card form on this page": "このページに見えるカードの欄がありません",
+  "no visible address form on this page": "このページに見える住所の欄がありません",
+  "The vault's code differs from every signed release. Do not enter your master password on that page; tell the server's operator.": "保管庫のコードが、署名されたどのリリースとも違います。そのページでマスターパスワードを入れず、サーバーの運営者に伝えてください。",
+  "no signed release is known yet": "署名されたリリースがまだ分かりません",
+  "enter the email address of your account": "アカウントのメールアドレスを入れてください",
+  "the extension needs access to the instance to sign in": "ログインするには、拡張機能が保管庫にアクセスできる必要があります",
+  "Saved. Open the toolbar button to unlock.": "保存しました。ツールバーのボタンを押して保管庫を開いてください。",
+  "not allowed: only the releases inside the extension are used": "許可されませんでした。拡張機能の中にあるリリースだけを使います",
+  "No sites yet: passkeys are off.": "まだサイトがありません。パスキーは使っていません。",
+  "Enter one website's address, like login.example.com (https only, no * or IP address).": "サイトのアドレスを 1 つ入れてください（例：login.example.com。https だけ・* と IP アドレスは使えません）。",
+  "Save a passkey?": "パスキーを保存しますか？",
+  "Sign in with a passkey?": "パスキーでログインしますか？",
+  "Use another passkey (browser or phone)": "ほかのパスキーを使う（ブラウザかスマホ）",
+  "Unlock the vault to continue.": "続けるには保管庫を開いてください。",
+  "None of your vaults can take a new passkey (read only).": "新しいパスキーを入れられる保管庫がありません（読むだけ）。",
+  "Save to": "保存先",
+  "Saved to:": "保存先：",
+  "Account:": "アカウント：",
+  "(no name)": "（名前なし）",
+  "The passkey is kept encrypted in the vault and only used for this site. Everyone who can open a shared vault can use a passkey kept there.": "パスキーは保管庫に暗号化して置き、このサイトでだけ使います。共有の保管庫に置いたパスキーは、その保管庫を開ける人なら誰でも使えます。",
+  "No passkey for this site in your vault.": "保管庫にこのサイトのパスキーがありません。",
+  "could not fill": "入力できませんでした",
+  "Only on https pages": "https のページでだけ",
+  "Fill": "入力",
+  "Card": "カード",
+  "Only on this item's own site": "この項目のサイトでだけ",
+  "Copy user": "ユーザー名をコピー",
+  "Fill code": "コードを入力",
+  "could not fill the code": "コードを入力できませんでした",
+  "code copied": "コードをコピーしました",
+  "Create alias": "別名のメールを作る",
+  "username or email": "ユーザー名かメールアドレス",
+  "New password": "新しいパスワード",
+  "Save and fill": "保存して入力",
+  "generate or enter a password first": "先にパスワードを作るか入れてください",
+  "New login for this site": "このサイトの新しいログイン",
+  "Use a new email alias as the username": "新しい別名のメールをユーザー名にする",
+  "no website": "サイトなし",
+  "This tab is not a website.": "このタブはサイトではありません。",
+  "Logins now match the exact address (login.example.com is not www.example.com). Search for the item and choose “Use on all of …” to share it across a domain.": "ログインはアドレスがそのまま同じときだけ当てます（login.example.com と www.example.com は別）。ドメイン全体で使うには、項目を探して「… の全体で使う」を選んでください。",
+  "Press Enter to fill": "Enter で入力",
+  "this page is not served over https; filling is off": "このページは https で開かれていないので、入力しません",
+  "Search all items": "すべての項目を探す",
+  "Device key (CAPK-…)": "端末の鍵（CAPK-…）",
+  "Set your instance URL and email first.": "先に保管庫の URL とメールアドレスを入れてください。",
+  "The server returned an older state of the vault. Writing is stopped and the vault was locked: do not trust what it shows, and tell the server's operator.": "サーバーが保管庫の古い状態を返しました。書き込みを止めて保管庫を閉じました。表示される中身を信じず、サーバーの運営者に伝えてください。",
+  "Instance URL": "保管庫の URL",
+  "Vault code check": "保管庫のコードの確認",
+  "Also compare the vault's code with the latest signed releases on GitHub": "GitHub の最新の署名されたリリースとも保管庫のコードを比べる",
+  "Each time the vault's page opens, the extension hashes its script and page and looks them up in the signed releases it carries. With this on it also reads the newest releases from GitHub, so a server updated after this extension is not reported.": "保管庫のページが開くたびに、拡張機能はそのスクリプトとページのハッシュを取り、中に持っている署名されたリリースと照らします。これを入れると GitHub の最新のリリースも読むので、この拡張機能より後に更新されたサーバーを誤って知らせません。",
+  "Site passkeys": "サイトのパスキー",
+  "When a website asks to create or use a passkey, a CAP SECURITY window asks you first; nothing is saved or signed without your click. The passkey is stored encrypted in your vault and works only on the site it was made for. Passkeys work only on the sites you add here: adding a site asks the browser for access to that one site.": "サイトがパスキーを作る・使うと言ってきたら、先に CAP SECURITY の窓が確かめます。押さない限り何も保存・署名しません。パスキーは保管庫に暗号化して置き、作ったサイトでだけ使えます。パスキーが使えるのはここに足したサイトだけで、サイトを足すとそのサイトへのアクセスをブラウザに求めます。",
+  "Add site": "サイトを足す",
+  "The master password is never stored. The extension keeps the vault in memory only and locks after 15 minutes without use, when the computer is idle or locked, and whenever the browser stops its background.": "マスターパスワードは保存しません。拡張機能は保管庫をメモリの中にだけ置き、15 分使わないとき・パソコンを操作していないかロックしたとき・ブラウザが裏の処理を止めたときに閉じます。",
+  "username": "ユーザー名",
+  "password": "パスワード",
+  "alias": "別名のメール",
+  "Get started": "はじめかた",
+  "Create your account in the web vault:": "Web の保管庫でアカウントを作ります：",
+  "Enter the email address of that account below and press Save.": "そのアカウントのメールアドレスを下に入れ、「保存」を押します。",
+  "Open the extension from the toolbar and unlock it with your master password.": "ツールバーから拡張機能を開き、マスターパスワードで保管庫を開きます。",
+  "Using a vault you run yourself? Replace the Instance URL with its address.": "ご自身で設置した保管庫を使うときは、保管庫の URL をその住所に書き換えてください。",
+  "About CAP SECURITY:": "CAP SECURITY について：",
+  "On the web vault page, choose “Create account”.": "Web の保管庫のページで「アカウントを作る」を選びます。"
+ },
+ "patterns": [
+  [
+   "^the instance answered (\\d+)$",
+   "保管庫が $1 を返しました"
+  ],
+  [
+   "^GitHub answered (\\d+)$",
+   "GitHub が $1 を返しました"
+  ],
+  [
+   "^(.+): the instance answered (\\d+)$",
+   "$1：保管庫が $2 を返しました"
+  ],
+  [
+   "^(.+) could not be downloaded$",
+   "$1 を取得できませんでした"
+  ],
+  [
+   "^Passkeys turned off on (.+)\\. Site access can also be removed in the browser's extension settings\\.$",
+   "$1 のパスキーを止めました。サイトへのアクセスはブラウザの拡張機能の設定でも外せます。"
+  ],
+  [
+   "^Passkeys need access to (.+)\\.$",
+   "パスキーには $1 へのアクセスが要ります。"
+  ],
+  [
+   "^Passkeys turned on for (.+)\\. Reload its open tabs to use them there\\.$",
+   "$1 でパスキーを使えるようにしました。開いているタブで使うには読み込み直してください。"
+  ],
+  [
+   "^Emergency access (.+)$",
+   "緊急アクセス $1"
+  ],
+  [
+   "^(.+) copied; the clipboard is cleared in (\\d+) s$",
+   "$t1 をコピーしました。$2 秒でクリップボードから消します"
+  ],
+  [
+   "^no (.+) saved$",
+   "$t1 が保存されていません"
+  ],
+  [
+   "^(.+) copied$",
+   "$t1 をコピーしました"
+  ],
+  [
+   "^Used on every host of (.+)$",
+   "$1 のすべてのホストで使う"
+  ],
+  [
+   "^Used on (.+) only$",
+   "$1 でだけ使う"
+  ],
+  [
+   "^Only on (.+)$",
+   "$1 でだけ"
+  ],
+  [
+   "^Use on all of (.+)$",
+   "$1 の全体で使う"
+  ],
+  [
+   "^“(.+)” is now used on every host of (.+)$",
+   "「$1」を $2 のすべてのホストで使うようにしました"
+  ],
+  [
+   "^“(.+)” is now used on (.+) only$",
+   "「$1」を $2 でだけ使うようにしました"
+  ],
+  [
+   "^alias (.+) saved in “(.+)”$",
+   "別名のメール $1 を「$2」に保存しました"
+  ],
+  [
+   "^all of (.+)$",
+   "$1 の全体"
+  ],
+  [
+   "^No saved login for (.+)\\. Check the address bar: a look-alike name is a different site\\.$",
+   "$1 のログインは保存されていません。アドレスバーを確かめてください。似た名前は別のサイトです。"
+  ],
+  [
+   "^Cards and addresses \\((\\d+)\\)$",
+   "カードと住所（$1）"
+  ],
+  [
+   "^On the approve page, pick (.+)$",
+   "承認のページで $1 を選んでください"
+  ]
+ ]
+}

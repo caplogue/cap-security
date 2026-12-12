@@ -2,4 +2,30 @@
 <resources>
     <string name="app_name">CAP SECURITY</string>
     <string name="broken">この CAP SECURITY は中身が壊れているため、保管庫を開きません。入手したところからアプリを入れ直してください。</string>
+    <string name="gate_locked">保管庫はロックされています。指紋かこの端末の PIN で本人であることを確かめてください。</string>
+    <string name="gate_open">開く</string>
+    <string name="gate_prompt">CAP SECURITY を開く</string>
+    <string name="gate_needs_lock">先にこの端末に画面ロック（PIN・パターン・パスワード）を設定してください。CAP SECURITY は画面ロックで保管庫と端末キーを守ります。</string>
+    <string name="gate_settings">設定を開く</string>
+    <string name="fill_with">CAP SECURITY で入力</string>
+    <string name="integrity_head">注意：この端末かこのアプリが安全でないおそれがあります。開いている間に保管庫の中身を読まれるかもしれません。</string>
+    <string name="integrity_root">端末が root 化されています（su や root の管理アプリが見つかりました）。</string>
+    <string name="integrity_debugger">アプリにデバッガがつながっています。</string>
+    <string name="integrity_hook">アプリの動きを書き換える道具（Frida・Xposed など）がアプリの中で動いています。</string>
+    <string name="integrity_resigned">このアプリは CAP SECURITY の署名ではありません。Google Play から入れ直してください。</string>
+    <string name="key_title">セキュリティキー</string>
+    <string name="key_prompt">セキュリティキーの PIN を入れてから、キーをスマホの背面にかざすか差し込んでください。</string>
+    <string name="key_pin">セキュリティキーの PIN</string>
+    <string name="key_use">続ける</string>
+    <string name="key_cancel">やめる</string>
+    <string name="key_tap">セキュリティキーをスマホの背面にかざすか、差し込んでください。</string>
+    <string name="key_pin_first">先にセキュリティキーの PIN を入れてください。</string>
+    <string name="key_touch">セキュリティキーに触れてください。</string>
+    <string name="key_hold">セキュリティキーをスマホにかざしたままにしてください。</string>
+    <string name="key_pin_wrong">PIN が違います。あと %1$d 回まちがえるとキーがロックされます。</string>
+    <string name="key_failed">セキュリティキーが応答しませんでした。もう一度お試しください。</string>
+    <string name="passkey_entry">CAP SECURITY のパスキー</string>
+    <string name="passkey_entry_sub">保管庫を開いて選ぶ</string>
+    <string name="passkey_save_to">CAP SECURITY の保管庫</string>
+    <string name="passkey_save_desc">パスキーは保管庫に暗号化して保存します。</string>
 </resources>

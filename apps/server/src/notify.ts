@@ -20,7 +20,11 @@ export type NoticeKind =
   | "backup_codes_new"
   | "security_key_add"
   | "security_key_remove"
-  | "new_device";
+  | "new_device"
+  | "recovery_reset"
+  | "key_only_on"
+  | "key_only_off"
+  | "key_only_reset";
 
 /** What happened, in English and Japanese. */
 const WORDS: Record<NoticeKind, [string, string]> = {
@@ -32,7 +36,21 @@ const WORDS: Record<NoticeKind, [string, string]> = {
   backup_codes_new: ["New backup codes were made (the old ones no longer work).", "回復用コードが作り直されました（前のコードは使えなくなりました）。"],
   security_key_add: ["A security key was added to your account.", "アカウントにセキュリティキーが追加されました。"],
   security_key_remove: ["A security key was removed from your account.", "アカウントからセキュリティキーが外されました。"],
+  key_only_on: [
+    "Key-only mode was turned on: the vault now opens only with a security key or the recovery code.",
+    "キー必須モードが有効になりました。保管庫はセキュリティキーか回復コードでしか開きません。",
+  ],
+  key_only_off: ["Key-only mode was turned off: the master password opens the vault again.", "キー必須モードが解除されました。マスターパスワードで保管庫を開けるようになりました。"],
+  key_only_reset: [
+    "Your account was reset with the recovery code, which ended key-only mode. Register your security keys again.",
+    "回復コードでアカウントが作り直され、キー必須モードが解除されました。セキュリティキーを登録し直してください。",
+  ],
   new_device: ["Someone signed in to your account from a new device.", "新しい端末からアカウントにサインインがありました。"],
+  // #1694 (ASVS V6.1.3, THREAT_MODEL C18): the moment a recovery code replaced the master password
+  recovery_reset: [
+    "Your master password was reset with your recovery code. Every device was signed out, and passkeys, security keys and the authenticator app were removed.",
+    "回復コードでマスターパスワードが作り直されました。すべての端末がサインアウトされ、パスキー・セキュリティキー・認証アプリは外されました。",
+  ],
 };
 
 /** A device counts as known for this long after its last sign-in. */
@@ -78,7 +96,8 @@ export async function notifyAccount(c: C, accountId: string, kind: NoticeKind): 
   try {
     const cfg = c.get("cfg");
     if (!cfg.relay && !cfg.mail) return;
-    const row = await c.env.DB.prepare("SELECT email FROM account WHERE id = ?").bind(accountId).first<{ email: string }>();
+    // a service account (v1.1) has no mailbox: its owner sees it on the vault's service account list
+    const row = await c.env.DB.prepare("SELECT email FROM account WHERE id = ? AND service_owner IS NULL").bind(accountId).first<{ email: string }>();
     if (!row) return;
     const app = cfg.appName;
     const now = new Date();
@@ -136,6 +155,8 @@ export async function notifyAccount(c: C, accountId: string, kind: NoticeKind): 
  */
 export async function noteSignIn(c: C, accountId: string, now: number): Promise<void> {
   try {
+    // a service account signs in from wherever it runs (CI, servers): no device list, no mail
+    if (await c.env.DB.prepare("SELECT 1 FROM account WHERE id = ? AND service_owner IS NOT NULL").bind(accountId).first()) return;
     const ip = ipOf(c);
     const ua = uaOf(c);
     const fp = await sha256Hex(utf8(`${ip}\n${ua}`));

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Machine draft translation, awaiting review by Localization Lab (see docs/I18N.md). -->
+<resources>
+    <string name="app_name">CAP SECURITY</string>
+    <string name="broken">Этот CAP SECURITY повреждён, поэтому хранилище не будет открыто. Переустановите приложение из того места, где вы его получили.</string>
+    <string name="gate_locked">Хранилище заблокировано. Подтвердите свою личность отпечатком пальца или PIN-кодом этого устройства.</string>
+    <string name="gate_open">Открыть</string>
+    <string name="gate_prompt">Открыть CAP SECURITY</string>
+    <string name="gate_needs_lock">Сначала настройте блокировку экрана на этом устройстве (PIN-код, графический ключ или пароль). CAP SECURITY защищает хранилище и ключ устройства блокировкой экрана.</string>
+    <string name="gate_settings">Открыть настройки</string>
+    <string name="fill_with">Заполнить с CAP SECURITY</string>
+    <string name="integrity_head">Внимание: это устройство или это приложение могут быть небезопасны. Пока хранилище открыто, его содержимое могут прочитать.</string>
+    <string name="integrity_root">На устройстве получены права root (найдены su или приложение для управления root).</string>
+    <string name="integrity_debugger">К приложению подключён отладчик.</string>
+    <string name="integrity_hook">В приложении работает инструмент, изменяющий его поведение (Frida, Xposed и т. п.).</string>
+    <string name="integrity_resigned">Это приложение подписано не CAP SECURITY. Переустановите его из Google Play.</string>
+    <string name="key_title">Ключ безопасности</string>
+    <string name="key_prompt">Введите PIN ключа безопасности, затем приложите ключ к задней стороне телефона или вставьте его.</string>
+    <string name="key_pin">PIN ключа безопасности</string>
+    <string name="key_use">Продолжить</string>
+    <string name="key_cancel">Отмена</string>
+    <string name="key_tap">Приложите ключ безопасности к задней стороне телефона или вставьте его.</string>
+    <string name="key_pin_first">Сначала введите PIN ключа безопасности.</string>
+    <string name="key_touch">Коснитесь ключа безопасности.</string>
+    <string name="key_hold">Держите ключ безопасности у телефона.</string>
+    <string name="key_pin_wrong">Неверный PIN. Осталось попыток до блокировки ключа: %1$d.</string>
+    <string name="key_failed">Ключ безопасности не ответил. Попробуйте ещё раз.</string>
+    <string name="passkey_entry">Ключ доступа из CAP SECURITY</string>
+    <string name="passkey_entry_sub">Откройте хранилище и выберите ключ</string>
+    <string name="passkey_save_to">Хранилище CAP SECURITY</string>
+    <string name="passkey_save_desc">Ключ доступа сохраняется в вашем хранилище в зашифрованном виде.</string>
+</resources>

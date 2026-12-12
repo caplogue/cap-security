@@ -7,9 +7,10 @@
 // reaches the identity provider or this server. So a company admin can decide
 // who may sign in, but cannot read anyone's vault.
 
-import { fromB64url, toB64url, utf8 } from "@cap/core/encoding";
+import { fromB64url, toB64url, trimTrailing, utf8 } from "@cap/core/encoding";
 import type { SsoConfig } from "./config.ts";
 import { normEmail } from "./util.ts";
+import { allowLearned, out } from "./outbound.ts";
 
 interface Discovery {
   issuer: string;
@@ -29,7 +30,7 @@ const CACHE_MS = 60 * 60 * 1000;
 async function getJson<T>(url: string, fresh = false): Promise<T> {
   const hit = cache.get(url);
   if (!fresh && hit && Date.now() - hit.at < CACHE_MS) return hit.v as T;
-  const r = await fetch(url, { headers: { accept: "application/json" } });
+  const r = await out("sso")(url, { headers: { accept: "application/json" } });
   if (!r.ok) throw new SsoError(`identity provider answered ${r.status} for ${new URL(url).pathname}`);
   const v = (await r.json()) as T;
   cache.set(url, { at: Date.now(), v });
@@ -41,11 +42,32 @@ export class SsoError extends Error {}
 /** The provider's metadata. Its issuer must be exactly the configured one (no mix-ups between providers). */
 export async function discover(sso: SsoConfig): Promise<Discovery> {
   const d = await getJson<Discovery>(`${sso.issuer}/.well-known/openid-configuration`);
-  if (d.issuer?.replace(/\/+$/, "") !== sso.issuer) throw new SsoError("issuer in the provider's metadata does not match SSO_ISSUER");
+  if ((d.issuer === undefined ? undefined : trimTrailing(d.issuer, "/")) !== sso.issuer) throw new SsoError("issuer in the provider's metadata does not match SSO_ISSUER");
   for (const k of ["authorization_endpoint", "token_endpoint", "jwks_uri"] as const) {
     if (typeof d[k] !== "string") throw new SsoError(`provider metadata has no ${k}`);
   }
+  // the configured issuer names its own token and key endpoints: only those join the allowlist (src/outbound.ts)
+  allowLearned("sso", [d.token_endpoint, d.jwks_uri]);
   return d;
+}
+
+/**
+ * ASVS V6.8.4・V7.1.3・V7.6.1 (#1474): how fresh the sign-in at the provider must be. Sent as max_age, so the
+ * provider asks the person again when their session there is older; auth_time in the id_token must then be
+ * within this many seconds (OIDC Core 3.1.2.1: with max_age the provider MUST send auth_time). A token with
+ * no auth_time is refused: we cannot tell when the person last proved who they are. acr / amr are not
+ * used: the provider's own factor policy is the company's to set, and the vault still needs the master
+ * password (and its own second step) after the ticket. README "Company sign-in" says the same.
+ */
+export const SSO_MAX_AGE_SECONDS = 600;
+
+/** auth_time must be a number no older than SSO_MAX_AGE_SECONDS (+ clock skew) and not in the future. */
+export function checkAuthTime(claims: Record<string, unknown>, now = Date.now(), skew = 60): void {
+  const t = claims.auth_time;
+  if (typeof t !== "number" || !Number.isFinite(t)) throw new SsoError("the provider did not say when the person signed in (auth_time)");
+  const sec = Math.floor(now / 1000);
+  if (sec - t > SSO_MAX_AGE_SECONDS + skew) throw new SsoError("the sign-in at the provider is too old");
+  if (t - skew > sec) throw new SsoError("auth_time is in the future");
 }
 
 const rand = (n = 32) => toB64url(crypto.getRandomValues(new Uint8Array(n)));
@@ -69,13 +91,14 @@ export async function startFlow(sso: SsoConfig, redirectUri: string) {
   u.searchParams.set("nonce", nonce);
   u.searchParams.set("code_challenge", await pkceChallenge(verifier));
   u.searchParams.set("code_challenge_method", "S256");
+  u.searchParams.set("max_age", String(SSO_MAX_AGE_SECONDS));
   return { url: u.toString(), state, nonce, verifier };
 }
 
 /** Code → tokens → a verified email. Throws SsoError on anything not exactly right. */
 export async function finishFlow(sso: SsoConfig, redirectUri: string, code: string, nonce: string, verifier: string): Promise<string> {
   const d = await discover(sso);
-  const r = await fetch(d.token_endpoint, {
+  const r = await out("sso")(d.token_endpoint, {
     method: "POST",
     headers: {
       "content-type": "application/x-www-form-urlencoded",
@@ -89,9 +112,22 @@ export async function finishFlow(sso: SsoConfig, redirectUri: string, code: stri
   if (typeof t.id_token !== "string") throw new SsoError("no id_token in the token response");
   const claims = await verifyIdToken(sso, d, t.id_token);
   if (claims.nonce !== nonce) throw new SsoError("nonce does not match");
-  // Some providers (Microsoft Entra ID) leave out email_verified; one that says false is refused.
-  if (claims.email_verified === false || claims.email_verified === "false") throw new SsoError("email is not verified at the provider");
-  const email = normEmail(claims.email) ?? normEmail(claims.preferred_username) ?? normEmail(claims.upn);
+  checkAuthTime(claims);
+  return emailOf(sso, claims);
+}
+
+/**
+ * Audit T-22: the email the provider vouches for, or SsoError. Only `email` counts, and only with
+ * email_verified true (boolean or "true"). preferred_username and upn are never used: they are
+ * names a tenant user may set, not addresses the provider checked. A provider that never says
+ * email_verified (Microsoft Entra ID) needs SSO_TRUST_EMAIL=1, which accepts a missing claim
+ * (never a false one).
+ */
+export function emailOf(sso: Pick<SsoConfig, "trustEmail">, claims: Record<string, unknown>): string {
+  const v = claims.email_verified;
+  const verified = v === true || v === "true";
+  if (!verified && !(sso.trustEmail && v === undefined)) throw new SsoError("email is not verified at the provider");
+  const email = normEmail(claims.email);
   if (!email) throw new SsoError("the provider did not say an email address");
   return email;
 }
@@ -129,7 +165,7 @@ export async function verifyIdToken(sso: SsoConfig, d: Discovery, jwt: string, n
   const ok = await crypto.subtle.verify(alg.ver, key, fromB64url(s), utf8(`${h}.${p}`));
   if (!ok) throw new SsoError("id_token signature is not valid");
   const c = part(p);
-  if (String(c.iss ?? "").replace(/\/+$/, "") !== sso.issuer) throw new SsoError("id_token issuer does not match");
+  if (trimTrailing(String(c.iss ?? ""), "/") !== sso.issuer) throw new SsoError("id_token issuer does not match");
   const aud = Array.isArray(c.aud) ? c.aud : [c.aud];
   if (!aud.includes(sso.clientId)) throw new SsoError("id_token is not for this server");
   if (aud.length > 1 && c.azp !== undefined && c.azp !== sso.clientId) throw new SsoError("id_token is not for this server");
@@ -137,6 +173,8 @@ export async function verifyIdToken(sso: SsoConfig, d: Discovery, jwt: string, n
   const sec = Math.floor(now / 1000);
   if (typeof c.exp !== "number" || c.exp + skew < sec) throw new SsoError("id_token has expired");
   if (typeof c.iat === "number" && c.iat - skew > sec) throw new SsoError("id_token is from the future");
+  // ASVS V9.2.1 (#1480): not before its nbf (when the provider sets one), with the same skew
+  if (c.nbf !== undefined && (typeof c.nbf !== "number" || c.nbf - skew > sec)) throw new SsoError("id_token is not valid yet");
   return c;
 }
 

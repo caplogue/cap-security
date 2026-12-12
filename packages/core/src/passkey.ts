@@ -87,6 +87,57 @@ export interface StoredPasskey {
   privateKey: string;
   alg: typeof ES256;
   created_at: number;
+  /** when a sign-in last used it (written by the extension after it signs; absent = never recorded) */
+  last_used_at?: number;
+  /**
+   * #1667: the PRF extension's per-credential secret (32 bytes, base64url). Made with the passkey, or the
+   * first time a site asks for PRF on an older one. Like privateKey it only ever lives inside an encrypted item.
+   */
+  prfSecret?: string;
+  /** #1667: the largeBlob extension's blob for this credential (base64url, at most LARGE_BLOB_MAX bytes) */
+  largeBlob?: string;
+}
+
+/** Largest blob the largeBlob extension keeps per credential. */
+export const LARGE_BLOB_MAX = 2048;
+
+/** PRF inputs, base64url (WebAuthn PRF: first, optional second). */
+export interface PrfValues {
+  first: string;
+  second?: string;
+}
+
+/** WebAuthn extensions the vault's authenticator answers at registration (#1667). */
+export interface CreateExtensions {
+  credProps?: boolean;
+  /** prf: {} = only "is PRF enabled"; with eval = the values too */
+  prf?: { eval?: PrfValues };
+  largeBlob?: { support?: "required" | "preferred" };
+}
+
+/** WebAuthn extensions the vault's authenticator answers at sign-in (#1667). */
+export interface GetExtensions {
+  prf?: { eval?: PrfValues; evalByCredential?: Record<string, PrfValues> };
+  /** read and write together are refused (WebAuthn: NotSupportedError) */
+  largeBlob?: { read?: boolean; write?: string };
+}
+
+/** clientExtensionResults as JSON (binary fields base64url). */
+export interface ExtensionResults {
+  credProps?: { rk: boolean };
+  prf?: { enabled?: boolean; results?: PrfValues };
+  largeBlob?: { supported?: boolean; blob?: string; written?: boolean };
+}
+
+/** WebAuthn PRF over a credential secret: HMAC-SHA256(secret, SHA-256("WebAuthn PRF" ∥ 0x00 ∥ salt)). */
+export async function prfEval(secret: string, salt: string): Promise<string> {
+  const key = await subtle().importKey("raw", fromB64url(secret) as Bytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const msg = await sha256(concat(utf8("WebAuthn PRF"), Uint8Array.of(0), fromB64url(salt)));
+  return toB64url(new Uint8Array(await subtle().sign("HMAC", key, msg as Bytes)));
+}
+
+async function prfResults(secret: string, v: PrfValues): Promise<PrfValues> {
+  return { first: await prfEval(secret, v.first), ...(v.second !== undefined ? { second: await prfEval(secret, v.second) } : {}) };
 }
 
 export interface CreateInput {
@@ -111,11 +162,11 @@ export interface CreatedPasskey {
     type: "public-key";
     response: { clientDataJSON: string; attestationObject: string; authenticatorData: string; publicKey: string; publicKeyAlgorithm: number; transports: string[] };
     authenticatorAttachment: "platform";
-    clientExtensionResults: Record<string, never>;
+    clientExtensionResults: ExtensionResults;
   };
 }
 
-export async function createPasskey(i: CreateInput): Promise<CreatedPasskey> {
+export async function createPasskey(i: CreateInput, ext: CreateExtensions = {}): Promise<CreatedPasskey> {
   if (!i.algs.includes(ES256)) throw new Error("the site does not accept ES256");
   const kp = (await subtle().generateKey(EC, true, ["sign", "verify"])) as CryptoKeyPair;
   const jwk = await subtle().exportKey("jwk", kp.publicKey);
@@ -135,10 +186,15 @@ export async function createPasskey(i: CreateInput): Promise<CreatedPasskey> {
   const cdj = clientDataJson({ type: "webauthn.create", challenge: i.challenge, origin: i.origin, crossOrigin: false });
   const att = cborEncode({ fmt: "none", attStmt: new Map(), authData });
   const id = toB64url(credId);
+  const prfSecret = toB64url(randomBytes(32));
+  const results: ExtensionResults = {};
+  if (ext.credProps) results.credProps = { rk: true }; // the vault keeps it: a discoverable credential
+  if (ext.prf) results.prf = { enabled: true, ...(ext.prf.eval ? { results: await prfResults(prfSecret, ext.prf.eval) } : {}) };
+  if (ext.largeBlob?.support) results.largeBlob = { supported: true };
   return {
     stored: {
       credentialId: id, rpId: i.rpId, userHandle: i.userHandle, userName: i.userName, userDisplayName: i.userDisplayName,
-      privateKey: toB64url(pkcs8), alg: ES256, created_at: Date.now(),
+      privateKey: toB64url(pkcs8), alg: ES256, created_at: Date.now(), prfSecret,
     },
     response: {
       id, rawId: id, type: "public-key",
@@ -147,7 +203,7 @@ export async function createPasskey(i: CreateInput): Promise<CreatedPasskey> {
         publicKey: toB64url(spki), publicKeyAlgorithm: ES256, transports: ["internal", "hybrid"],
       },
       authenticatorAttachment: "platform",
-      clientExtensionResults: {},
+      clientExtensionResults: results,
     },
   };
 }
@@ -164,11 +220,50 @@ export interface Assertion {
   type: "public-key";
   response: { clientDataJSON: string; authenticatorData: string; signature: string; userHandle: string };
   authenticatorAttachment: "platform";
-  clientExtensionResults: Record<string, never>;
+  clientExtensionResults: ExtensionResults;
 }
 
 /** Signs a login. Refuses when the stored passkey belongs to another rpId. */
 export async function getAssertion(p: StoredPasskey, i: AssertionInput): Promise<Assertion> {
+  return (await getAssertionWith(p, i)).assertion;
+}
+
+/**
+ * Signs a login and answers the extensions (#1667). `passkey` is the stored passkey as it must be
+ * saved when `changed` (a PRF secret made for an older passkey, a largeBlob written): the caller saves
+ * it before handing the result to the site, or a later PRF would not give the same value.
+ */
+export async function getAssertionWith(
+  p: StoredPasskey, i: AssertionInput, ext: GetExtensions = {},
+): Promise<{ assertion: Assertion; passkey: StoredPasskey; changed: boolean }> {
+  if (p.rpId !== i.rpId) throw new Error("this passkey belongs to another site");
+  if (ext.largeBlob?.read && ext.largeBlob.write !== undefined) throw new Error("largeBlob: read and write together");
+  let passkey = p;
+  let changed = false;
+  const results: ExtensionResults = {};
+  const want = ext.prf ? (ext.prf.evalByCredential?.[p.credentialId] ?? ext.prf.eval) : undefined;
+  if (want) {
+    if (!passkey.prfSecret) {
+      passkey = { ...passkey, prfSecret: toB64url(randomBytes(32)) };
+      changed = true;
+    }
+    results.prf = { results: await prfResults(passkey.prfSecret!, want) };
+  }
+  if (ext.largeBlob?.read) results.largeBlob = passkey.largeBlob !== undefined ? { blob: passkey.largeBlob } : {};
+  if (ext.largeBlob?.write !== undefined) {
+    const blob = fromB64url(ext.largeBlob.write);
+    if (blob.length <= LARGE_BLOB_MAX) {
+      passkey = { ...passkey, largeBlob: ext.largeBlob.write };
+      changed = true;
+      results.largeBlob = { written: true };
+    } else results.largeBlob = { written: false };
+  }
+  const assertion = await sign(passkey, i);
+  assertion.clientExtensionResults = results;
+  return { assertion, passkey, changed };
+}
+
+async function sign(p: StoredPasskey, i: AssertionInput): Promise<Assertion> {
   if (p.rpId !== i.rpId) throw new Error("this passkey belongs to another site");
   const authData = concat(await sha256(utf8(i.rpId)), Uint8Array.of(BASE_FLAGS), u32(0));
   const cdj = clientDataJson({ type: "webauthn.get", challenge: i.challenge, origin: i.origin, crossOrigin: false });

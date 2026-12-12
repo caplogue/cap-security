@@ -1,6 +1,7 @@
 // The onion entrance (docs/onion.md): the relay's header makes every Tor user one client, "onion",
 // with raised per-address limits; Tor Browser is told about the .onion with Onion-Location.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { describe, expect, inject, it } from "vitest";
 import { DEFAULT_KDF, newId, newVaultKey, toB64url, wrap } from "@cap/core";
 import { ConfigError, loadConfig, POLICY } from "../src/config.ts";
@@ -131,7 +132,11 @@ describe("onion entrance", () => {
     for (let i = 0; i < POLICY.loginMaxPerEmailIp; i++) tries.push(await login(target, randomAk(), relay));
     expect(new Set(tries)).toEqual(new Set([401]));
     expect(await login(target, targetAk, relay)).toBe(429);
-    // and that block is on the onion side only: the owner's own direct address is not touched
+    // 監査 T-07: the same per-email key counts through the relay too, so those 10 failures make every
+    // address wait a minute; once the wait is over, the owner's own direct address is not held by the onion block
+    expect(await login(target, targetAk, direct("10.65.0.1"))).toBe(429);
+    const h = createHash("sha256").update(target).digest("hex");
+    sql(`UPDATE login_limit SET window_start = ${Date.now() - 61_000} WHERE key = 'ew:${h}'`);
     expect(await login(target, targetAk, direct("10.65.0.1"))).toBe(200);
   });
 

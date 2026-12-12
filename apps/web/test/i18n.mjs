@@ -41,7 +41,7 @@ const port = 24000 + Math.floor(Math.random() * 2000);
 const child = spawn(
   process.execPath,
   [wrangler, "dev", "--local", "--port", String(port), "--ip", "127.0.0.1", "--persist-to", persist,
-    ...["EMAIL_VERIFY", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY", "ONION_ORIGIN"].flatMap((k) => ["--var", `${k}:`]), "--var", `PEPPER:${randomBytes(32).toString("hex")}`, "--var", "SIGNUP:open",
+    ...["EMAIL_VERIFY", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY", "TURNSTILE_ORIGIN", "ONION_ORIGIN"].flatMap((k) => ["--var", `${k}:`]), "--var", `PEPPER:${randomBytes(32).toString("hex")}`, "--var", "SIGNUP:open",
     "--var", "ALIAS_DOMAIN:alias.example.com", "--var", `PUBLIC_ORIGIN:http://localhost:${port}`, "--show-interactive-dev-session=false"],
   { cwd: serverDir, env, stdio: ["ignore", "pipe", "pipe"] },
 );
@@ -88,6 +88,8 @@ try {
       await page.getByLabel(L(loc, "Master password"), { exact: true }).fill(master);
       await page.getByLabel(L(loc, "Repeat master password")).fill(master);
       await look(page, `${loc.code}-register`, width);
+      // audit T-12: a new vault gets a device key by default; this flow uses the password alone
+      await page.locator('input[name="register-device-key"]').setChecked(false, { timeout: 3000 }).catch(() => {});
       await page.getByRole("button", { name: L(loc, "Create account") }).click();
       await page.getByTestId("recovery-code").waitFor({ timeout: 60_000 });
       await look(page, `${loc.code}-recovery`, width);

@@ -7,7 +7,8 @@
 //   node apps/ios/test/webkit.mjs [--shots DIR] [--browser chromium]
 //
 // Checks: the page starts under its strict policy (no inline code but its own, nothing blocked);
-// the vault's code is never asked of the server; register, add an item, lock and unlock.
+// the vault's code is never asked of the server; register, add an item, lock and unlock; the AutoFill
+// extension's picker lists only the logins for the asked host and hands back the tapped one (audit T-38).
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
@@ -58,7 +59,7 @@ execFileSync(process.execPath, [wrangler, "d1", "migrations", "apply", "DB", "--
 const child = spawn(
   process.execPath,
   [wrangler, "dev", "--local", "--port", String(PORT), "--ip", "127.0.0.1", "--persist-to", persist,
-    ...["EMAIL_VERIFY", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY", "ONION_ORIGIN"].flatMap((k) => ["--var", `${k}:`]), "--var", `PEPPER:${randomBytes(32).toString("hex")}`, "--var", "SIGNUP:open", "--var", `PUBLIC_ORIGIN:${base}`,
+    ...["EMAIL_VERIFY", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY", "TURNSTILE_ORIGIN", "ONION_ORIGIN"].flatMap((k) => ["--var", `${k}:`]), "--var", `PEPPER:${randomBytes(32).toString("hex")}`, "--var", "SIGNUP:open", "--var", `PUBLIC_ORIGIN:${base}`,
     "--show-interactive-dev-session=false"],
   { cwd: serverDir, env, stdio: ["ignore", "pipe", "pipe"] },
 );
@@ -101,6 +102,23 @@ try {
       if (!/web-inspector:\/\//.test(String(new Error().stack))) console.log("CSP-VIOLATION " + JSON.stringify({ directive: e.violatedDirective, file: e.sourceFile, line: e.lineNumber, sample: e.sample, blocked: e.blockedURI }));
     }),
   );
+  // audit T-38: the app's Keychain bridge (DeviceKeyBridge.swift), played by this test: it answers the
+  // vault's own top frame only, with a promise, and keeps the keys here (out of the page's storage)
+  const keychain = new Map();
+  await ctx.exposeBinding("__capKeysNative", ({ frame, page: pg }, m) => {
+    if (frame !== pg.mainFrame() || new URL(frame.url()).origin !== base) return { ok: false, error: "not the vault" };
+    const account = String(m?.email ?? "").trim().toLowerCase();
+    if (m?.op === "get") return { ok: true, key: keychain.get(account) ?? "" };
+    if (m?.op === "set" && typeof m.key === "string" && m.key) return keychain.set(account, m.key), { ok: true };
+    if (m?.op === "remove") return keychain.delete(account), { ok: true };
+    return { ok: false, error: "bad request" };
+  });
+  await ctx.addInitScript(() => {
+    const capKeys = { postMessage: (m) => window.__capKeysNative(m) };
+    try {
+      window.webkit = Object.assign(window.webkit ?? {}, { messageHandlers: Object.assign(window.webkit?.messageHandlers ?? {}, { capKeys }) });
+    } catch {}
+  });
   const page = await ctx.newPage();
   const problems = [];
   let step = "start";
@@ -114,7 +132,7 @@ try {
     await sleep(300);
     snapping = false;
   };
-  page.on("pageerror", (e) => problems.push(String(e)));
+  page.on("pageerror", (e) => problems.push(String(e) + " " + String(e.stack).slice(0, 600)));
   page.on("console", (m) => {
     const t = m.text();
     if (t.startsWith("CSP-VIOLATION ")) return problems.push(`[${step}] ${t}`);
@@ -142,11 +160,13 @@ try {
   // ---------- register, add an item ----------
   step = "register";
   const email = `ios-${Date.now()}@example.test`;
-  const master = "ios app master password 2026";
+  const master = "ios app walnut ferry harbor 2026"; // no context words alone (#1467 refuses "<app> app master password")
   await page.getByRole("button", { name: "Create an account" }).click();
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Master password", { exact: true }).fill(master);
   await page.getByLabel("Repeat master password").fill(master);
+  // audit T-12: a new vault gets a device key by default; this flow uses the password alone
+  await page.locator('input[name="register-device-key"]').setChecked(false, { timeout: 3000 }).catch(() => {});
   await page.getByRole("button", { name: "Create account" }).click();
   await page.getByTestId("recovery-code").waitFor({ timeout: 120_000 });
   await page.getByTestId("recovery-download").click();
@@ -179,6 +199,205 @@ try {
   await page.getByRole("button", { name: /^(Sign in|Unlock)$/ }).click();
   await page.getByTestId("items").getByText("iPhone Bank").waitFor({ timeout: 120_000 });
   ok(true, "sign in again after the lock: the item comes back");
+
+  // ---------- audit T-38: the AutoFill extension's picker (CredentialProviderViewController.swift) ----------
+  // The extension opens the same page with CAPSecurityAutoFill in its user agent and gives it
+  // capAutoFill: played here by a context of its own, answering the vault's top frame only (capKeys for the
+  // device key is played below, once the vault has one: #1770).
+  step = "autofill";
+  const addLogin = async (title, url, user, pass) => {
+    await page.getByRole("button", { name: "New item" }).click({ timeout: 30_000 });
+    await page.getByLabel("Title").fill(title);
+    await page.getByLabel("Username").fill(user);
+    await page.locator('input[name="item-password"]').fill(pass);
+    await page.getByLabel("Website").fill(url);
+    await page.getByRole("button", { name: "Save" }).click();
+    await page.getByTestId("items").getByText(title).waitFor({ timeout: 60_000 });
+  };
+  await addLogin("Example Main", "https://login.example.com/signin", "alice", "alice-secret-pass-1");
+  await addLogin("Example Bare", "login.example.com", "bob", "bob-secret-pass-2");
+  await addLogin("Other Site", "https://other.example.com/", "carol", "carol-secret-pass-3");
+  await addLogin("Parent Domain", "https://example.com/", "dave", "dave-secret-pass-4");
+  const fillCtx = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 2,
+    isMobile: engine !== "firefox",
+    hasTouch: true,
+    userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 CAPSecurityiOS/0.40.0 CAPSecurityAutoFill",
+    locale: "en-US",
+    serviceWorkers: "block",
+  });
+  try {
+    await fillCtx.route(`${base}/**`, async (route) => {
+      const req = route.request();
+      if (req.isNavigationRequest() && !new URL(req.url()).pathname.startsWith("/api")) return route.fulfill({ status: 200, headers: headers(cspVault), body: vaultHtml });
+      return route.continue();
+    });
+    const sent = [];
+    let hostsAsked = ["login.example.com"];
+    await fillCtx.exposeBinding("__capAutoFillNative", ({ frame, page: pg }, m) => {
+      if (frame !== pg.mainFrame() || new URL(frame.url()).origin !== base) return { ok: false, error: "not the vault" };
+      sent.push(m);
+      if (m?.op === "context") return { ok: true, hosts: hostsAsked, match: "host" };
+      if (m?.op === "pick") {
+        let h = "";
+        try {
+          h = new URL(String(m.url).includes("://") ? m.url : `https://${m.url}`).hostname;
+        } catch {}
+        return hostsAsked.includes(h) ? { ok: true } : { ok: false, error: "this login is not for this site" };
+      }
+      if (m?.op === "cancel") return { ok: true };
+      return { ok: false, error: "unknown operation" };
+    });
+    await fillCtx.addInitScript(() => {
+      const capAutoFill = { postMessage: (m) => window.__capAutoFillNative(m) };
+      window.webkit = { messageHandlers: { capAutoFill } };
+    });
+    const fp = await fillCtx.newPage();
+    fp.on("pageerror", (e) => problems.push(`[autofill] ${e}`));
+    const unlockFill = async () => {
+      await fp.goto(base + "/");
+      await fp.getByLabel("Master password", { exact: true }).waitFor({ timeout: 60_000 });
+      if (await fp.getByLabel("Email").isVisible()) await fp.getByLabel("Email").fill(email);
+      await fp.getByLabel("Master password", { exact: true }).fill(master);
+      await fp.getByRole("button", { name: /^(Sign in|Unlock)$/ }).click();
+      await fp.getByTestId("autofill").waitFor({ timeout: 120_000 });
+    };
+    await unlockFill();
+    const titles = (await fp.getByTestId("autofill-item").locator("strong").allTextContents()).sort();
+    ok(JSON.stringify(titles) === JSON.stringify(["Example Bare", "Example Main"]), `autofill lists only the logins for exactly login.example.com: ${titles.join(", ")}`);
+    ok(!(await fp.getByTestId("items").count()), "autofill shows the picker, not the item list");
+    if (shots) await fp.screenshot({ path: join(shots, `ios-${engine}-autofill.png`) });
+    sent.length = 0;
+    await fp.getByTestId("autofill-item").filter({ hasText: "Example Main" }).click();
+    await sleep(500);
+    ok(
+      sent.length === 1 && sent[0].op === "pick" && sent[0].username === "alice" && sent[0].password === "alice-secret-pass-1" && sent[0].url === "https://login.example.com/signin" && Object.keys(sent[0]).sort().join() === "op,password,url,username",
+      `the tapped login alone goes to the extension with pick: ${JSON.stringify(sent.map((m) => ({ ...m, password: m.password ? "…" : undefined })))}`,
+    );
+    sent.length = 0;
+    await fp.getByTestId("autofill-cancel").click();
+    await sleep(300);
+    ok(sent.length === 1 && sent[0].op === "cancel" && Object.keys(sent[0]).join() === "op", "Cancel sends cancel to the extension");
+    const stored = await fp.evaluate(async () => {
+      const ls = Object.keys(localStorage).map((k) => k + "=" + localStorage.getItem(k)).join("\n") + Object.keys(sessionStorage).map((k) => k + "=" + sessionStorage.getItem(k)).join("\n");
+      const dbs = indexedDB.databases ? (await indexedDB.databases()).map((d) => d.name) : [];
+      return { ls, dbs };
+    });
+    ok(!/alice-secret|login\.example\.com|Example Main/.test(stored.ls), "the list is not written to localStorage or sessionStorage");
+    ok(!stored.dbs.some((n) => /fill|item/i.test(String(n))), `no IndexedDB holds the list: ${stored.dbs.join(", ") || "none"}`);
+    // a site with no login saved for it
+    hostsAsked = ["nothing.example.org"];
+    await unlockFill();
+    ok((await fp.getByTestId("autofill-none").isVisible()) && !(await fp.getByTestId("autofill-item").count()), "no login for the site: the picker says so and lists nothing");
+    await fp.locator("footer.lang select").selectOption("ja").catch(() => {});
+    await fp.getByText("このサイトのログインはありません。").waitFor({ timeout: 5000 }).then(() => ok(true, "the picker is in Japanese too"), () => ok(false, "the picker is in Japanese too"));
+    if (shots) await fp.screenshot({ path: join(shots, `ios-${engine}-autofill-none-ja.png`) });
+  } finally {
+    await fillCtx.close();
+  }
+
+  // ---------- audit T-38: the device key goes to the Keychain bridge, not the web view's storage ----------
+  step = "device-key";
+  const go = (path) =>
+    page.evaluate((p) => {
+      history.pushState(null, "", p);
+      dispatchEvent(new PopStateEvent("popstate"));
+    }, path);
+  const inWebView = () =>
+    page.evaluate(async () => {
+      const ls = Object.keys(localStorage).filter((k) => k.startsWith("cap.dk:"));
+      const idb = await new Promise((res) => {
+        const r = indexedDB.open("cap-dk");
+        r.onerror = () => res(0);
+        r.onsuccess = () => {
+          const db = r.result;
+          if (!db.objectStoreNames.contains("keys")) return db.close(), res(0);
+          const c = db.transaction("keys").objectStore("keys").count();
+          c.onsuccess = () => (db.close(), res(c.result));
+          c.onerror = () => (db.close(), res(0));
+        };
+      });
+      return ls.length + idb;
+    });
+  await go("/security/device-key");
+  const dks = page.getByTestId("device-key-section");
+  await dks.getByLabel("Master password").fill(master);
+  await dks.getByRole("button", { name: "Turn on the device key" }).click();
+  const dk = (await dks.getByTestId("device-key").textContent({ timeout: 60_000 })).trim();
+  ok(/^CAPK(-[A-Z2-7]{1,5}){6}$/.test(dk), "the device key is turned on in the iOS app");
+  ok(keychain.get(email.toLowerCase()) === dk, "the device key is handed to the app's Keychain bridge");
+  ok((await inWebView()) === 0, "the device key is not in the web view's localStorage or IndexedDB");
+  await page.reload();
+  await page.getByLabel("Master password", { exact: true }).waitFor({ timeout: 30_000 });
+  if (await page.getByLabel("Email").isVisible()) await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Master password", { exact: true }).fill(master);
+  await page.getByRole("button", { name: /^(Sign in|Unlock)$/ }).click();
+  await go("/");
+  await page.getByTestId("items").getByText("iPhone Bank").waitFor({ timeout: 120_000 });
+  ok(true, "sign in again with the device key read back from the Keychain bridge");
+
+  // ---------- #1770: the AutoFill extension reads the same Keychain item (capKeys, get only) ----------
+  // The extension and the app share one keychain access group (AutoFill.entitlements, App.entitlements),
+  // and the extension gives its page a capKeys that answers get only. A vault with a device key then
+  // opens in the extension with the master password alone; without capKeys it asks for the device key.
+  step = "autofill-device-key";
+  const fillWith = async (withKeys) => {
+    const c = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      deviceScaleFactor: 2,
+      isMobile: engine !== "firefox",
+      hasTouch: true,
+      userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 CAPSecurityiOS/0.40.0 CAPSecurityAutoFill",
+      locale: "en-US",
+      serviceWorkers: "block",
+    });
+    await c.route(`${base}/**`, async (route) => {
+      const req = route.request();
+      if (req.isNavigationRequest() && !new URL(req.url()).pathname.startsWith("/api")) return route.fulfill({ status: 200, headers: headers(cspVault), body: vaultHtml });
+      return route.continue();
+    });
+    await c.exposeBinding("__capAutoFillNative", ({ frame, page: pg }, m) => {
+      if (frame !== pg.mainFrame() || new URL(frame.url()).origin !== base) return { ok: false, error: "not the vault" };
+      if (m?.op === "context") return { ok: true, hosts: ["login.example.com"], match: "host" };
+      return { ok: true };
+    });
+    const keyOps = [];
+    // the extension's bridge (DeviceKeyBridge with allowed: [.get]): reads the app's item, never writes
+    await c.exposeBinding("__capKeysNative", ({ frame, page: pg }, m) => {
+      if (frame !== pg.mainFrame() || new URL(frame.url()).origin !== base) return { ok: false, error: "not the vault" };
+      keyOps.push(m?.op);
+      if (m?.op !== "get") return { ok: false, error: "not allowed here" };
+      return { ok: true, key: keychain.get(String(m?.email ?? "").trim().toLowerCase()) ?? "" };
+    });
+    await c.addInitScript((keys) => {
+      const handlers = { capAutoFill: { postMessage: (m) => window.__capAutoFillNative(m) } };
+      if (keys) handlers.capKeys = { postMessage: (m) => window.__capKeysNative(m) };
+      window.webkit = { messageHandlers: handlers };
+    }, withKeys);
+    const p = await c.newPage();
+    p.on("pageerror", (e) => problems.push(`[autofill-dk] ${e}`));
+    await p.goto(base + "/");
+    await p.getByLabel("Master password", { exact: true }).waitFor({ timeout: 60_000 });
+    if (await p.getByLabel("Email").isVisible()) await p.getByLabel("Email").fill(email);
+    await p.getByLabel("Master password", { exact: true }).fill(master);
+    await p.getByRole("button", { name: /^(Sign in|Unlock)$/ }).click();
+    const got = await Promise.race([
+      p.getByTestId("autofill").waitFor({ timeout: 120_000 }).then(() => "autofill"),
+      p.getByLabel("Device key").waitFor({ timeout: 120_000 }).then(() => "device-key"),
+    ]).catch(() => "nothing");
+    return { c, p, got, keyOps };
+  };
+  {
+    const without = await fillWith(false);
+    ok(without.got === "device-key", `without capKeys the extension's page asks for the device key (${without.got})`);
+    await without.c.close();
+    const withKeys = await fillWith(true);
+    ok(withKeys.got === "autofill", `with capKeys the vault with a device key opens to the picker without asking for it (${withKeys.got})`);
+    ok(withKeys.keyOps.length > 0 && withKeys.keyOps.every((o) => o === "get"), `the extension's page only reads the device key: ${withKeys.keyOps.join(", ")}`);
+    if (shots) await withKeys.p.screenshot({ path: join(shots, `ios-${engine}-autofill-devicekey.png`) });
+    await withKeys.c.close();
+  }
 
   ok(!asked.length, `the server is never asked for the vault's code${asked.length ? ": " + asked.join(" ") : ""}`);
   ok(!problems.length, `no errors and nothing blocked by the policy${problems.length ? ": " + problems.join(" | ") : ""}`);

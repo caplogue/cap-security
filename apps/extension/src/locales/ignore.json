@@ -1,0 +1,23 @@
+{
+ "note": "Text that is not shown in a translated page (CSS selectors, DOM error names, toolbar/notification text outside the DOM, the brand).",
+ "exact": [
+  "Clear a copied password from the clipboard",
+  "SecurityError",
+  "NotAllowedError",
+  "InvalidStateError",
+  "AbortError",
+  "input, select",
+  "status bad",
+  "li:not(.muted) .actions button",
+  "CAP SECURITY",
+  "CAP SECURITY を開いてパスキーを使う",
+  "Open CAP SECURITY to use a passkey",
+  "パスキーでログイン（CAP SECURITY）",
+  "Sign in with a passkey (CAP SECURITY)",
+  "vault.example.com",
+  "github.com/caplogue/cap-security"
+ ],
+ "prefix": [
+  "CAP SECURITY — "
+ ]
+}

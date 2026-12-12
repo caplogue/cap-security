@@ -1,0 +1,6 @@
+"CAP SECURITY is locked." = "CAP SECURITY заблокирован.";
+"Unlock with Face ID" = "Разблокировать с Face ID";
+"Set a passcode for this iPhone (Settings > Face ID & Passcode) to open CAP SECURITY." = "Чтобы открыть CAP SECURITY, установите код-пароль на этом iPhone (Настройки > Face ID и код-пароль).";
+"The vault inside this app could not be checked, so it will not open. Install the app again from the App Store." = "Не удалось проверить хранилище внутри приложения, поэтому оно не откроется. Установите приложение заново из App Store.";
+"Cancel" = "Отмена";
+"OK" = "OK";

@@ -48,6 +48,8 @@ export interface Ext {
     openOptionsPage(): Promise<void>;
   };
   tabs: {
+    /** 監査 T-13: a tab of the instance finished loading (its URL is visible: the instance is a granted host) */
+    onUpdated?: Event<(tabId: number, info: { status?: string }, tab: Tab) => void>;
     query(q: { active: boolean; currentWindow?: boolean; lastFocusedWindow?: boolean }): Promise<Tab[]>;
     get(id: number): Promise<Tab>;
     create(p: { url: string }): Promise<Tab>;
@@ -100,6 +102,8 @@ export interface Ext {
   action?: {
     openPopup?(): Promise<void>;
     setBadgeText(d: { text: string }): Promise<void>;
+    setBadgeBackgroundColor?(d: { color: string }): Promise<void>;
+    setTitle?(d: { title: string }): Promise<void>;
   };
   offscreen?: {
     createDocument(p: { url: string; reasons: string[]; justification: string }): Promise<void>;

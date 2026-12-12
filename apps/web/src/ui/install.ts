@@ -7,6 +7,7 @@ import { getPasskey } from "../webauthn.ts";
 import { client, rememberedEmail, state } from "./state.ts";
 import { armAutoLock, disarmAutoLock, load, lockVault } from "./autolock.ts";
 import { renderList, resume, renderLocked } from "./screens.ts";
+import { keyPullOff, unlockedWith } from "./keypull.ts";
 
 export function registerServiceWorker() {
   if (!("serviceWorker" in navigator)) return;
@@ -28,16 +29,38 @@ export function registerServiceWorker() {
 export async function afterUnlock() {
   // The keys are in memory from here on: the timer runs even if the first sync fails.
   armAutoLock();
+  // #1658: only a security-key unlock (passkeySignIn) arms the desktop app's pull-out lock
+  keyPullOff();
   rememberedEmail.set(state.email);
   try {
     // changes made in this account's offline copy go first (v0.23)
     await sendWaiting();
     await load(true);
     await loadEmailStatus();
+    // #1657: the lock screen of a key-only account offers only the key
+    if (!client.isOffline) state.keyOnly = await client.keyOnly().catch(() => state.keyOnly);
   } catch (e) {
     disarmAutoLock();
     client.lock();
     throw e;
+  }
+  // #1811 (PQ_SHARING.md §3.4): this account's post-quantum key goes into the roster of its shared vaults
+  // and is offered to the accounts that named it a trusted contact. In the background: a failure only
+  // means it is tried again at the next unlock.
+  if (!client.isOffline) void upgradeKeysQuietly();
+}
+
+/** #1811: own X-Wing key into the shared vaults' rosters and offered to grantors; never stops the screen. */
+export async function upgradeKeysQuietly(): Promise<void> {
+  try {
+    await client.upgradeMyRosterKeys();
+  } catch {
+    /* next time */
+  }
+  try {
+    await client.offerEmergencyUpgrades();
+  } catch {
+    /* next time */
   }
 }
 
@@ -69,5 +92,7 @@ export async function passkeySignIn(em: string) {
   state.email = em;
   if (!unlocked) return renderLocked(NO_PRF);
   await afterUnlock();
+  // #1658: opened with a removable key (YubiKey over USB): the desktop app locks when it is pulled out
+  unlockedWith(credential.authenticatorAttachment);
   resume();
 }

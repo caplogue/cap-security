@@ -11,7 +11,15 @@ import type { AddressInfo } from "node:net";
 
 export type ConfirmRequest =
   | { kind: "unlock"; email: string }
-  | { kind: "reveal"; email: string; itemId: string; title: string; field: string };
+  | { kind: "reveal"; email: string; itemId: string; title: string; field: string }
+  /** copy one field to the OS clipboard (audit T-30): the value is never shown to the assistant */
+  | { kind: "fill"; email: string; itemId: string; title: string; field: string }
+  /** create a new item (audit T-31): what the assistant wants to write, shown before anything is stored */
+  | { kind: "add"; email: string; title: string; username: string | null; url: string | null }
+  /** change an item (v1.1): which fields change is shown, never the new secret values */
+  | { kind: "update"; email: string; itemId: string; title: string; changes: string[] }
+  /** delete an item for good (v1.1) */
+  | { kind: "delete"; email: string; itemId: string; title: string };
 
 /** What the user decided. `password` is checked by the verifier, never stored. */
 export type Decision = { approve: false } | { approve: true; password: string };
@@ -101,7 +109,7 @@ export class ConfirmBroker {
       out.push({
         kind: e.req.kind,
         url: e.url,
-        ...(e.req.kind === "reveal" ? { item_id: e.req.itemId, field: e.req.field } : {}),
+        ...(e.req.kind === "reveal" || e.req.kind === "fill" ? { item_id: e.req.itemId, field: e.req.field } : {}),
       });
     }
     return out;
@@ -223,7 +231,12 @@ export class ConfirmBroker {
     }
     if (err === null) {
       this.finish(e, "approved");
-      const done = e.req.kind === "unlock" ? "The vault is unlocked." : "Approved for this one item.";
+      const done =
+        e.req.kind === "unlock" ? "The vault is unlocked."
+        : e.req.kind === "add" ? "Approved: the item will be created."
+        : e.req.kind === "update" ? "Approved: the item will be changed."
+        : e.req.kind === "delete" ? "Approved: the item will be deleted."
+        : "Approved for this one item.";
       return send(res, 200, page(this.opts.appName, "Done", `<p>${done} You can close this tab and return to your assistant.</p>`));
     }
     if (e.attempts >= MAX_ATTEMPTS) {
@@ -238,13 +251,28 @@ export class ConfirmBroker {
     const what =
       r.kind === "unlock"
         ? `<p>Your AI assistant asks to <b>unlock</b> the vault of <b>${esc(r.email)}</b> for this session.</p>`
-        : `<p>Your AI assistant asks to <b>see the ${esc(r.field)}</b> of:</p><p class="item">${esc(r.title)}</p>` +
-          `<p class="muted">item ${esc(r.itemId)} · the value will be shown to the assistant once and recorded in the audit log.</p>`;
+        : r.kind === "add"
+          ? `<p>Your AI assistant asks to <b>create a new item</b> in the vault of <b>${esc(r.email)}</b>:</p>` +
+            `<p class="item">${esc(r.title)}</p>` +
+            `<p>Username: <b>${esc(r.username ?? "(none)")}</b><br>URL: <b>${esc(r.url ?? "(none)")}</b></p>` +
+            `<p class="muted">A new random password is made on this computer after you approve. Check the URL: an item with a look-alike address would later fill your password into that site.</p>`
+        : r.kind === "update"
+          ? `<p>Your AI assistant asks to <b>change</b> this item in the vault of <b>${esc(r.email)}</b>:</p><p class="item">${esc(r.title)}</p>` +
+            `<p>Fields that change: <b>${esc(r.changes.join(", "))}</b></p>` +
+            `<p class="muted">item ${esc(r.itemId)} · the old password stays in the item's history. Check a changed URL: a look-alike address would later fill your password into that site.</p>`
+        : r.kind === "delete"
+          ? `<p>Your AI assistant asks to <b>delete</b> this item from the vault of <b>${esc(r.email)}</b>:</p><p class="item">${esc(r.title)}</p>` +
+            `<p class="muted">item ${esc(r.itemId)} · it is deleted for good, not kept in the trash.</p>`
+        : r.kind === "fill"
+          ? `<p>Your AI assistant asks to <b>copy the ${esc(r.field)}</b> of this item to the clipboard:</p><p class="item">${esc(r.title)}</p>` +
+            `<p class="muted">item ${esc(r.itemId)} · the value goes to this computer's clipboard only (cleared after a short time), is not shown to the assistant, and the copy is recorded in the audit log.</p>`
+          : `<p>Your AI assistant asks to <b>see the ${esc(r.field)}</b> of:</p><p class="item">${esc(r.title)}</p>` +
+            `<p class="muted">item ${esc(r.itemId)} · the value will be shown to the assistant once and recorded in the audit log.</p>`;
     const err = error ? `<p class="err">${esc(error)}</p>` : "";
-    const approve = r.kind === "unlock" ? "Unlock" : "Approve this reveal";
+    const approve = { unlock: "Unlock", add: "Create this item", update: "Change this item", delete: "Delete this item", fill: "Copy to clipboard", reveal: "Approve this reveal" }[r.kind];
     return page(
       this.opts.appName,
-      r.kind === "unlock" ? "Unlock" : "Approve reveal",
+      { unlock: "Unlock", add: "Approve new item", update: "Approve change", delete: "Approve delete", fill: "Approve copy to clipboard", reveal: "Approve reveal" }[r.kind],
       `${what}${err}
 <form method="post" autocomplete="off">
   <label>Master password<input type="password" name="password" autofocus required></label>

@@ -5,7 +5,7 @@
 // recovery code); every new device asks for it once at sign-in.
 
 import { busy, errorBox, explain, field, h } from "./dom.ts";
-import { browserDeviceKeys, client, state } from "./state.ts";
+import { client, deviceKeys, state } from "./state.ts";
 import { copy } from "./pwcheck.ts";
 
 /** The key shown once after turning it on, with a copy button. */
@@ -69,8 +69,14 @@ export function deviceKeySection(): { el: HTMLElement; load: () => void } {
           {
             type: "button",
             class: "link",
-            onclick: () => {
-              const k = browserDeviceKeys.get(state.email) as string | null;
+            onclick: async () => {
+              let k: string | null = null;
+              try {
+                k = await deviceKeys.get(state.email);
+              } catch (e) {
+                shown.replaceChildren(h("p", { class: "notice" }, explain(e)));
+                return;
+              }
               shown.replaceChildren(k ? keyBox(k) : h("p", { class: "notice" }, "This device does not keep the device key."));
             },
           },

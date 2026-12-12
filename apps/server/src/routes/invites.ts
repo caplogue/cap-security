@@ -10,7 +10,7 @@ import { type App, audit, idParam, requireAdmin } from "../http.ts";
 import { removeAccount } from "./account.ts";
 
 export function inviteRoutes(app: Hono<App>) {
-  app.post("/api/admin/invites", requireAdmin, async (c) => {
+  app.post("/api/admin/invites", requireAdmin("invites"), async (c) => {
     const raw = await c.req.text();
     let b: Record<string, unknown> = {};
     if (raw.trim()) {
@@ -34,7 +34,7 @@ export function inviteRoutes(app: Hono<App>) {
     const code = toB64url(randomToken()); // 256 bits from crypto.getRandomValues
     const id = newId();
     const now = Date.now();
-    const expiresAt = ttl === undefined ? null : now + (ttl as number) * 1000;
+    const expiresAt = now + ((ttl as number | undefined) ?? POLICY.inviteDefaultTtlSeconds) * 1000; // ASVS V6.4.1: never without an expiry
     await c.env.DB.prepare("INSERT INTO invite (id, code_hash, note, created_at, expires_at) VALUES (?, ?, ?, ?, ?)")
       .bind(id, await sha256Hex(utf8(code)), (note as string | undefined) ?? null, now, expiresAt)
       .run();
@@ -43,7 +43,7 @@ export function inviteRoutes(app: Hono<App>) {
     return c.json({ id, code, note: note ?? null, created_at: now, expires_at: expiresAt }, 201);
   });
 
-  app.get("/api/admin/invites", requireAdmin, async (c) => {
+  app.get("/api/admin/invites", requireAdmin("invites"), async (c) => {
     const { results } = await c.env.DB.prepare(
       "SELECT id, note, created_at, expires_at, used_at, used_by FROM invite ORDER BY created_at DESC LIMIT 1000",
     ).all<{ id: string; note: string | null; created_at: number; expires_at: number | null; used_at: number | null; used_by: string | null }>();
@@ -51,13 +51,15 @@ export function inviteRoutes(app: Hono<App>) {
     return c.json({
       invites: results.map((r) => ({
         ...r,
-        status: r.used_at !== null ? "used" : r.expires_at !== null && r.expires_at <= now ? "expired" : "unused",
+        // Codes made before V6.4.1 have no expires_at: they lapse inviteMaxTtlSeconds after creation.
+        expires_at: r.expires_at ?? r.created_at + POLICY.inviteMaxTtlSeconds * 1000,
+        status: r.used_at !== null ? "used" : (r.expires_at ?? r.created_at + POLICY.inviteMaxTtlSeconds * 1000) <= now ? "expired" : "unused",
       })),
     });
   });
 
   // Backfill per-alias Email Routing rules (see routing.ts). 404 when not configured.
-  app.post("/api/admin/aliases/routes", requireAdmin, async (c) => {
+  app.post("/api/admin/aliases/routes", requireAdmin("accounts"), async (c) => {
     const cfg = c.get("cfg");
     if (!cfg.aliasDomain || !cfg.aliasRouting) return c.json({ error: "not found" }, 404);
     const r = await syncAliasRoutes(c.env.DB, cfg.aliasRouting);
@@ -66,7 +68,7 @@ export function inviteRoutes(app: Hono<App>) {
   });
 
   // Fills the ready-made alias addresses now (src/aliasstock.ts) and says how many are kept.
-  app.post("/api/admin/aliases/stock", requireAdmin, async (c) => {
+  app.post("/api/admin/aliases/stock", requireAdmin("accounts"), async (c) => {
     const cfg = c.get("cfg");
     if (!cfg.aliasDomain || !cfg.aliasRouting) return c.json({ error: "not found" }, 404);
     // ?max= limits this call (default REQUEST_FILL_MAX: a request has about 30 s); the cron fills the rest.
@@ -77,7 +79,7 @@ export function inviteRoutes(app: Hono<App>) {
     return c.json({ added, stock: have, target });
   });
 
-  app.delete("/api/admin/invites/:id", requireAdmin, async (c) => {
+  app.delete("/api/admin/invites/:id", requireAdmin("invites"), async (c) => {
     const id = idParam(c);
     if (!id) return c.json({ error: "invalid invite id" }, 400);
     const res = await c.env.DB.prepare("DELETE FROM invite WHERE id = ? AND used_at IS NULL").bind(id).run();
@@ -88,7 +90,7 @@ export function inviteRoutes(app: Hono<App>) {
 
   // Removes an account and everything of it, as the holder can with POST /api/account/delete,
   // without their master password. Refused (409) in the same cases. Leaves one anonymous audit line.
-  app.delete("/api/admin/accounts/:id", requireAdmin, async (c) => {
+  app.delete("/api/admin/accounts/:id", requireAdmin("accounts"), async (c) => {
     const id = idParam(c);
     if (!id) return c.json({ error: "invalid account id" }, 400);
     if (!(await c.env.DB.prepare("SELECT 1 AS x FROM account WHERE id = ?").bind(id).first())) return c.json({ error: "not found" }, 404);

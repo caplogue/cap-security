@@ -1,8 +1,10 @@
 // ---------- security keys: the second step of a master-password sign-in ----------
 // - webSecondFactor: the web vault touches the key itself during sign-in
 // - renderApprove: /#approve=<id>, opened from the link the CLI or the
-//   extension shows. It says which device and address is signing in, so a
-//   request the owner did not start can be refused (just close the page).
+//   extension shows. It asks first whether the owner started this sign-in,
+//   says roughly where from (place, network, browser and OS), and asks for the
+//   number the starting device shows among three (audit T-29), so a request the
+//   owner did not start, or was talked into approving, fails.
 // - securityKeysSection: add and remove keys on the Security screen. Both ask
 //   for the master password again.
 
@@ -12,7 +14,7 @@ import { busy, errorBox, explain, field, h, show } from "./dom.ts";
 import { client, state } from "./state.ts";
 import { guarded } from "./install.ts";
 import { header, renderAuth } from "./screens.ts";
-import { approveByCode, codeStep } from "./second.ts";
+import { approveByCode, codeStep, PICK_NUMBER, WRONG_NUMBER } from "./second.ts";
 
 /**
  * The web vault's second step: the browser asks for the key right away. A browser without WebAuthn
@@ -54,6 +56,7 @@ const approveElsewhere: SecondFactorHandler = (step) => {
       h("p", {}, "Your account asks for its security key, and this browser cannot use one (Tor Browser turns security keys off)."),
       h("p", {}, "Open this link on a phone or computer where your security key works, and touch the key there. This page then finishes signing in by itself."),
       field("Approve link", link, copy),
+      matchBox(step.match),
       h("p", { class: "muted", "aria-live": "polite" }, "Waiting for approval…"),
       cancel,
     ),
@@ -61,7 +64,20 @@ const approveElsewhere: SecondFactorHandler = (step) => {
   return step.poll(stop.signal);
 };
 
+/** The number the device that started the sign-in shows: the owner picks it on the approve page. */
+export function matchBox(match: number | null): HTMLElement | null {
+  if (match === null) return null;
+  return h(
+    "div",
+    { class: "match", "data-testid": "approve-match" },
+    h("span", {}, "On the approve page, pick this number:"),
+    h("strong", { translate: "no" }, String(match)),
+  );
+}
+
 function keyError(e: unknown): string {
+  if (e instanceof ApiError && e.message.endsWith("wrong number")) return WRONG_NUMBER;
+  if (e instanceof Error && e.message === PICK_NUMBER) return PICK_NUMBER;
   if (e instanceof ApiError && e.status === 403) return "Wrong master password.";
   if (e instanceof ApiError && e.status === 409) return "This security key is already registered.";
   if (e instanceof ApiError && e.message.endsWith("too many security keys")) return "You can register up to 10 security keys.";
@@ -189,6 +205,28 @@ export async function renderApprove(id: string) {
   }
   const p = info;
   const kinds = p.kinds ?? ["security_key"];
+  // the number the starting device shows, picked among three (audit T-29)
+  const choices = p.choices ?? [];
+  let picked: number | null = null;
+  const numbers = choices.length
+    ? h(
+        "fieldset",
+        { class: "match-pick", "data-testid": "approve-numbers" },
+        h("legend", {}, "Which number does the device you are signing in on show?"),
+        ...choices.map((n) => {
+          const r = h("input", { type: "radio", name: "approve-number", value: String(n) });
+          r.addEventListener("change", () => {
+            picked = n;
+            err.set("");
+          });
+          return h("label", { class: "check" }, r, h("span", { translate: "no" }, String(n)));
+        }),
+      )
+    : null;
+  const needPick = () => {
+    if (choices.length && picked === null) throw new Error(PICK_NUMBER);
+    return picked ?? 0;
+  };
   const approved = () =>
     show(
       header(),
@@ -203,10 +241,11 @@ export async function renderApprove(id: string) {
   const go = kinds.includes("security_key") ? h("button", { type: "button", class: "primary", disabled: !passkeysAvailable() }, "Touch my security key") : null;
   go?.addEventListener("click", async () => {
     err.set("");
+    if (choices.length && picked === null) return err.set(PICK_NUMBER);
     const done = busy(go, "Waiting for security key…");
     try {
       const credential = await touchSecurityKey(p.options ?? {});
-      await api.approveSignIn(id, credential);
+      await api.approveSignIn(id, credential, needPick());
       approved();
     } catch (e) {
       done();
@@ -214,7 +253,7 @@ export async function renderApprove(id: string) {
     }
   });
   const byCode = approveByCode(kinds, async (kind, code) => {
-    await api.approveSignInCode(id, kind, code);
+    await api.approveSignInCode(id, kind, code, needPick());
     approved();
   });
   show(
@@ -223,18 +262,27 @@ export async function renderApprove(id: string) {
       "section",
       { class: "card" },
       h("h1", {}, "Approve sign-in"),
+      h(
+        "div",
+        { class: "notice ask", role: "alert", "data-testid": "approve-ask" },
+        h("p", {}, h("strong", {}, "Did you start this sign-in yourself?")),
+        h("p", {}, "If someone asked you by phone or message to press approve, do not. CAP SECURITY never asks you to approve a sign-in for someone else."),
+      ),
       h("p", {}, go ? "Someone entered your master password and is waiting for your security key. Approve only if it is you." : "Someone entered your master password and is waiting for the second step. Approve only if it is you."),
       h(
         "dl",
         { class: "facts" },
         h("dt", {}, "Device"),
-        h("dd", { translate: "no" }, p.ua || "unknown"),
-        h("dt", {}, "IP address"),
-        h("dd", { translate: "no" }, p.ip || "unknown"),
+        h("dd", { translate: "no", "data-testid": "approve-device" }, p.ua || "unknown"),
+        h("dt", {}, "Place"),
+        h("dd", { translate: "no", "data-testid": "approve-place" }, p.place || "unknown"),
+        h("dt", {}, "Network"),
+        h("dd", { translate: "no", "data-testid": "approve-network" }, p.ip || "unknown"),
         h("dt", {}, "Started"),
         h("dd", {}, new Date(p.created_at).toLocaleString()),
       ),
       h("p", { class: "muted" }, "If this was not you, close this page and change your master password."),
+      numbers,
       go && !passkeysAvailable() ? h("p", { class: "notice" }, "This browser cannot use security keys.") : null,
       err,
       go,

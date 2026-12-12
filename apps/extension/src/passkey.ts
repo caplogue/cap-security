@@ -6,6 +6,9 @@
 import { ext } from "./ext.ts";
 import type { PasskeyPending, Request, Response } from "./protocol.ts";
 import { UI_PORT } from "./protocol.ts";
+import { startI18n } from "./i18n.ts";
+
+startI18n();
 
 const id = location.hash.slice(1);
 const port = ext.runtime.connect({ name: UI_PORT });
@@ -41,10 +44,10 @@ const say = (t: string, bad = false) => {
   status.classList.toggle("bad", bad);
 };
 
-async function decide(decision: "approve" | "deny" | "browser", item?: string) {
+async function decide(decision: "approve" | "deny" | "browser", item?: string, vault?: string) {
   say("");
   try {
-    await call({ op: "pkDecide", id, decision, ...(item ? { item } : {}) });
+    await call({ op: "pkDecide", id, decision, ...(item ? { item } : {}), ...(vault ? { vault } : {}) });
     window.close();
   } catch (e) {
     say(e instanceof Error ? e.message : String(e), true);
@@ -90,12 +93,23 @@ async function render() {
   }
 
   if (p.kind === "create") {
+    // #1669: where to keep it. Only vaults this account may write to are listed; personal first (the default).
+    if (!p.vaults.length) {
+      root.replaceChildren(title, site, h("p", { class: "status bad" }, "None of your vaults can take a new passkey (read only)."), status, h("div", { class: "row" }, other, deny));
+      return;
+    }
+    const pick = h("select", { name: "vault", "data-testid": "passkey-vault" }, ...p.vaults.map((v) => h("option", { value: v.id }, v.label)));
+    const where =
+      p.vaults.length > 1
+        ? h("label", { class: "field" }, "Save to", pick)
+        : h("p", { class: "muted" }, "Saved to: ", h("strong", {}, p.vaults[0]!.label));
     root.replaceChildren(
       title,
       site,
       h("p", {}, "Account: ", h("strong", {}, p.userName || "(no name)")),
-      h("p", { class: "muted" }, "The passkey is kept encrypted in your vault and only used for this site."),
-      button("Save passkey", "primary", () => void decide("approve")),
+      where,
+      h("p", { class: "muted" }, "The passkey is kept encrypted in the vault and only used for this site. Everyone who can open a shared vault can use a passkey kept there."),
+      button("Save passkey", "primary", () => void decide("approve", undefined, p.vaults.length > 1 ? pick.value : p.vaults[0]!.id)),
       status,
       h("div", { class: "row" }, other, deny),
     );
@@ -104,6 +118,7 @@ async function render() {
   const list = h("ul", { class: "items" });
   for (const c of p.candidates) {
     const b = button(`${c.userName || "(no name)"} — ${c.title}`, "item", () => void decide("approve", c.id));
+    b.append(h("span", { class: "vault" }, c.vault));
     list.append(h("li", {}, b));
   }
   root.replaceChildren(

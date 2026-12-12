@@ -18,6 +18,8 @@ type Step = Parameters<SecondFactorHandler>[0];
 type Answer = Awaited<ReturnType<SecondFactorHandler>>;
 
 export function codeError(e: unknown): string {
+  if (e instanceof ApiError && e.message.endsWith("wrong number")) return WRONG_NUMBER;
+  if (e instanceof Error && e.message === PICK_NUMBER) return PICK_NUMBER;
   if (e instanceof ApiError && e.status === 401) return "That code is not right. Try the newest code from the app.";
   if (e instanceof ApiError && e.status === 429) return "Too many attempts. Wait 15 minutes and try again.";
   if (e instanceof ApiError && e.message.endsWith("challenge expired")) return "This sign-in has expired. Start signing in again.";
@@ -26,6 +28,10 @@ export function codeError(e: unknown): string {
   if (e instanceof ApiError && e.status === 403) return "Wrong master password.";
   return explain(e);
 }
+
+/** The approve page (audit T-29): the owner did not pick the number, or picked another one. */
+export const PICK_NUMBER = "Pick the number shown where you are signing in.";
+export const WRONG_NUMBER = "That is not the number shown where you are signing in. If you did not start this sign-in, close this page.";
 
 /** A form with one code box. kind switches between the app's 6 digits and a backup code. */
 function codeForm(kinds: SecondKind[], submitCode: (kind: "totp" | "backup", code: string) => Promise<void>) {
@@ -156,7 +162,45 @@ function codesBox(codes: string[]): HTMLElement {
   );
 }
 
-export function secondStepPage(): { el: HTMLElement; load(): Promise<void> } {
+/**
+ * REQUIRE_SECOND_FACTOR (ASVS V6.3.3): the master password was right, but this server asks every sign-in for a
+ * second step and the account has none. The session can only set one up (the vault stays closed); once it is
+ * on, the owner signs in again through it. kinds without "totp" (REQUIRE_SECOND_FACTOR=hardware): a key only.
+ */
+export function renderEnroll(kinds: ("security_key" | "totp")[]) {
+  const page = secondStepPage({ app: kinds.includes("totp"), enroll: true });
+  const again = h("button", { type: "button", class: "ghost full", "data-testid": "enroll-again" }, "Sign in again");
+  again.addEventListener("click", async () => {
+    try {
+      await client.logout();
+    } catch {
+      client.token = null;
+    }
+    renderAuth("signin");
+  });
+  show(
+    header(),
+    h(
+      "section",
+      { class: "card", "data-testid": "enroll-second" },
+      h("h1", {}, "Set up a second step"),
+      h(
+        "p",
+        {},
+        kinds.includes("totp")
+          ? "This server asks every sign-in for a second step: a security key or a code from an authenticator app. Your account has none yet, so the vault stays closed until you add one."
+          : "This server asks every sign-in for a security key (a passkey or a FIDO key you touch). Your account has none yet, so the vault stays closed until you add one.",
+      ),
+      h("p", { class: "muted" }, "When it is on, sign in again: the sign-in then asks for it. You can also sign in with a passkey."),
+      page.el,
+      again,
+    ),
+  );
+  void page.load();
+}
+
+/** opts.app false: no authenticator app (REQUIRE_SECOND_FACTOR=hardware). opts.enroll: the enroll-only screen (no "Off" line, no backup codes until a step is on). */
+export function secondStepPage(opts: { app?: boolean; enroll?: boolean } = {}): { el: HTMLElement; load(): Promise<void> } {
   const keys = securityKeysSection();
   const err = errorBox();
   const status = h("ul", { class: "facts", "data-testid": "second-status" });
@@ -183,7 +227,9 @@ export function secondStepPage(): { el: HTMLElement; load(): Promise<void> } {
             h("li", {}, s.totp ? "Authenticator app: on" : "Authenticator app: off"),
             h("li", {}, `Backup codes left: ${s.backup_codes}`),
           ]
-        : [h("li", {}, "Off. Signing in needs only the master password.")]),
+        : opts.enroll
+          ? [h("li", {}, "Not set up yet.")]
+          : [h("li", {}, "Off. Signing in needs only the master password.")]),
     );
     // the authenticator app
     if (s.totp) {
@@ -256,6 +302,7 @@ export function secondStepPage(): { el: HTMLElement; load(): Promise<void> } {
         err.set(codeError(e));
       }
     });
+    backup.hidden = !!opts.enroll && !s.security_keys && !s.totp;
     backup.replaceChildren(
       h("h2", {}, "Backup codes"),
       h("p", { class: "muted" }, "Use one when your phone or security key is out of reach. Each code works once."),
@@ -269,7 +316,7 @@ export function secondStepPage(): { el: HTMLElement; load(): Promise<void> } {
     {},
     h("div", { class: "section" }, status, field("Master password", master), h("p", { class: "muted" }, "Asked again to turn a second step on or off and for new backup codes."), err),
     shown,
-    app,
+    opts.app === false ? null : app,
     backup,
     keys.el,
   );

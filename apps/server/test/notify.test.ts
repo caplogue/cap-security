@@ -200,6 +200,23 @@ describe("account notices (audit T-06)", () => {
     expect(await mailsTo(email)).toHaveLength(2);
   });
 
+  it("a reset with the recovery code mails the owner once, at the moment of the reset (#1694)", async () => {
+    device.ip = freshIp();
+    const email = `notify-rec-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@example.test`;
+    const c = new CapClient(relayUrl);
+    const { recoveryCode } = await c.register(email, pw);
+    await c.login(email, pw); // the first device: recorded, no mail
+    const before = (await mailsTo(email)).length;
+    await new CapClient(relayUrl).recover(email, recoveryCode, `${pw} after the recovery`);
+    const got = await countAfter(email, before, 1);
+    expect(got).toHaveLength(1);
+    expect(got[0]!.subject).toMatch(/reset with your recovery code/);
+    expect(got[0]!.text).toContain("回復コードでマスターパスワードが作り直されました");
+    // only once: nothing more arrives for the same reset
+    await new Promise((r) => setTimeout(r, 500));
+    expect((await mailsTo(email)).length).toBe(before + 1);
+  });
+
   it("a failed send does not stop the operation and is audited as notice_fail", async () => {
     const { c, email } = await account("bounce-notify");
     await c.createMcpToken("agent", email, pw);

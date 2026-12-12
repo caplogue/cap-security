@@ -1,12 +1,14 @@
 // Which items belong to a page, and which frame of a tab may receive a fill.
 // Pure functions, no browser APIs: tested in test/site.test.ts.
 //
-// The unit of trust is the registrable domain ("eTLD+1", core's leak.ts):
-// `login.example.com` and `www.example.com` share credentials, while
+// 監査 T-35: the unit of trust is the exact host by default (`www.` aside:
+// `www.example.com` and `example.com` are the same site), so `login.example.com`
+// and `shop.example.com` do not share credentials. An item may opt in to the
+// registrable domain ("eTLD+1", core's leak.ts) with body.match = "domain": then
+// `login.example.com` and `www.example.com` share it. Either way
 // `example.com.evil.test`, `examp1e.com` or `example-login.com` never match
-// `example.com`. Hosting platforms where every subdomain has a different owner
-// (`*.github.io`, `*.pages.dev`, ...) are treated as public suffixes by
-// leak.ts, so two sites on one platform never share credentials.
+// `example.com`, and hosting platforms where every subdomain has a different
+// owner (`*.github.io`, `*.pages.dev`, ...) are public suffixes in leak.ts.
 import { registrableDomain } from "@cap/core";
 
 const IPV4_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
@@ -39,6 +41,24 @@ export function siteKey(url: string | null | undefined): string | null {
   return registrableDomain(host);
 }
 
+/** How an item is matched to pages: its exact host (default) or its whole registrable domain. */
+export type MatchMode = "host" | "domain";
+export const matchModeOf = (body: { match?: unknown } | null | undefined): MatchMode => (body?.match === "domain" ? "domain" : "host");
+
+/**
+ * The exact-host key (監査 T-35): the host without a leading `www.`; IP addresses
+ * and `localhost` as they are. Null where siteKey is null.
+ */
+export function hostKey(url: string | null | undefined): string | null {
+  if (!siteKey(url)) return null;
+  const s = url!.trim();
+  const host = new URL(/^[a-z][a-z0-9+.-]*:/i.test(s) ? s : `https://${s}`).hostname.toLowerCase().replace(/\.$/, "");
+  return host.startsWith("www.") && host.length > 4 ? host.slice(4) : host;
+}
+
+/** The key of `url` under `mode`. */
+export const keyFor = (url: string | null | undefined, mode: MatchMode): string | null => (mode === "domain" ? siteKey(url) : hostKey(url));
+
 /**
  * A page may receive a fill only over https, or plain http on this machine
  * (development). A password is never typed into a page an on-path attacker
@@ -56,24 +76,23 @@ export function isFillableOrigin(url: string | null | undefined): boolean {
   return u.protocol === "http:" && isLoopback(u.hostname);
 }
 
-/** True when an item with `itemUrl` may be used on a page at `pageUrl`. */
-export function siteMatches(itemUrl: string | null | undefined, pageUrl: string | null | undefined): boolean {
-  const a = siteKey(itemUrl);
-  return a !== null && a === siteKey(pageUrl);
+/** True when an item with `itemUrl` may be used on a page at `pageUrl` (exact host unless `mode` is "domain"). */
+export function siteMatches(itemUrl: string | null | undefined, pageUrl: string | null | undefined, mode: MatchMode = "host"): boolean {
+  const a = keyFor(itemUrl, mode);
+  return a !== null && a === keyFor(pageUrl, mode);
 }
 
 export interface Matchable {
   id: string;
-  body: { title?: string; url?: string; username?: string; favorite?: boolean } | null;
+  body: { title?: string; url?: string; username?: string; favorite?: boolean; match?: unknown } | null;
   updated_at: number;
 }
 
-/** Items whose site is the page's site, most recently changed first. */
+/** Items for the page (each by its own match mode), most recently changed first. */
 export function itemsForPage<T extends Matchable>(items: Iterable<T>, pageUrl: string | null | undefined): T[] {
-  const key = siteKey(pageUrl);
-  if (!key) return [];
+  if (!siteKey(pageUrl)) return [];
   return [...items]
-    .filter((it) => it.body && siteKey(it.body.url) === key)
+    .filter((it) => it.body && siteMatches(it.body.url, pageUrl, matchModeOf(it.body)))
     .sort((a, b) => b.updated_at - a.updated_at || a.id.localeCompare(b.id));
 }
 
@@ -117,7 +136,8 @@ export type FrameChoice = { ok: true; frameId: number; url: string } | { ok: fal
  * Picks the one frame of a tab that may receive a fill for an item.
  *
  * - The tab's top-level URL (from the browser, not from the page) must be a
- *   fillable origin whose site is the item's site. A matching iframe inside a
+ *   fillable origin whose site is the item's site (exact host, or the
+ *   registrable domain for an item with match "domain"). A matching iframe inside a
  *   page of another site is refused too: the outer page could be framing a
  *   real login form to collect what is typed into it.
  * - Frame 0 must report the same origin the browser gave for the tab.
@@ -130,17 +150,18 @@ export function chooseFillFrame(
   tabUrl: string | null | undefined,
   frames: readonly FrameReport[],
   kind: "login" | "code" = "login",
+  mode: MatchMode = "host",
 ): FrameChoice {
-  const site = siteKey(itemUrl);
+  const site = keyFor(itemUrl, mode);
   if (!site) return { ok: false, reason: "the item has no website" };
   if (!tabUrl || !isFillableOrigin(tabUrl)) return { ok: false, reason: "this page is not served over https" };
-  if (siteKey(tabUrl) !== site) return { ok: false, reason: "this item belongs to a different site" };
+  if (keyFor(tabUrl, mode) !== site) return { ok: false, reason: "this item belongs to a different site" };
   const top = frames.find((f) => f.frameId === 0);
   if (top && originOf(top.url) !== originOf(tabUrl)) return { ok: false, reason: "the page changed; try again" };
   const candidates = frames.filter(
     (f) =>
       isFillableOrigin(f.url) &&
-      siteKey(f.url) === site &&
+      keyFor(f.url, mode) === site &&
       (kind === "code" ? (f.codes ?? 0) > 0 : f.passwords + f.usernames > 0) &&
       (f.frameId === 0) === f.top,
   );

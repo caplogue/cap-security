@@ -1,7 +1,7 @@
 {
   "name": "@cap/desktop",
   "productName": "CAP SECURITY",
-  "version": "0.39.0",
+  "version": "0.40.0",
   "description": "CAP SECURITY password manager for Windows, macOS and Linux",
   "author": "CAPLOGUE",
   "homepage": "https://github.com/caplogue/cap-security",
@@ -80,5 +80,8 @@
     "electron": "45.6.0",
     "electron-builder": "26.18.0"
   },
-  "desktopName": "cap-security.desktop"
+  "desktopName": "cap-security.desktop",
+  "dependencies": {
+    "usb": "3.3.1"
+  }
 }

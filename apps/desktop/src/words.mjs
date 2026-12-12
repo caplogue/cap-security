@@ -20,6 +20,22 @@ const WORDS = {
     quit: "CAP SECURITY を終了",
     tip: "CAP SECURITY",
   },
+  ru: {
+    open: "Открыть CAP SECURITY",
+    lock: "Заблокировать сейчас",
+    login: "Запускать при входе в систему на этом компьютере",
+    shortcut: "Сочетание клавиш для открытия: {key}",
+    quit: "Выйти из CAP SECURITY",
+    tip: "CAP SECURITY",
+  },
+  fa: {
+    open: "باز کردن CAP SECURITY",
+    lock: "همین حالا قفل شود",
+    login: "با ورود به این رایانه اجرا شود",
+    shortcut: "میان‌بر باز کردن: {key}",
+    quit: "خروج از CAP SECURITY",
+    tip: "CAP SECURITY",
+  },
 };
 
 export const LANGS = Object.keys(WORDS);

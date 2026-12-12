@@ -1,14 +1,15 @@
 {
   "name": "@cap/extension",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "type": "module",
   "private": true,
   "license": "GPL-3.0-only",
   "scripts": {
     "build": "node scripts/build.mjs",
-    "test": "vitest run",
+    "test": "node scripts/i18n-check.mjs --strict && vitest run",
     "typecheck": "tsc -p tsconfig.json",
-    "e2e": "node scripts/build.mjs && node test/forms-browser.mjs"
+    "e2e": "node scripts/build.mjs && node test/forms-browser.mjs && node test/popup-browser.mjs && node test/passkey-conditional-browser.mjs && node test/passkey-ext-browser.mjs",
+    "i18n": "node scripts/i18n-check.mjs"
   },
   "dependencies": {
     "@cap/core": "*"

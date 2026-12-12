@@ -14,8 +14,11 @@ vi.mock("@cap/core", async (orig) => {
   const real = await orig<typeof import("@cap/core")>();
   class FakeClient {
     token: string | null = null;
+    bindSessions = false;
     constructor(_server: string) {}
     async login() {
+      // 監査 T-59: the background must ask for a session bound to a key of its own before signing in
+      (globalThis as { __boundAtLogin?: boolean }).__boundAtLogin = this.bindSessions;
       this.token = "t";
     }
     async unlock() {}
@@ -102,5 +105,9 @@ describe("background: lock while a request is in flight", () => {
     vi.restoreAllMocks();
     expect(r.ok).toBe(false);
     expect(JSON.stringify(r)).not.toContain("Shop");
+  });
+
+  it("signs in with a session bound to this background (監査 T-59: bindSessions on before login)", () => {
+    expect((globalThis as { __boundAtLogin?: boolean }).__boundAtLogin).toBe(true);
   });
 });

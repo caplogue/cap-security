@@ -10,6 +10,7 @@
 import CapBundle
 import StoreKit
 import WebKit
+import os
 
 @MainActor
 final class StoreBridge: NSObject, WKScriptMessageHandlerWithReply {
@@ -45,7 +46,7 @@ final class StoreBridge: NSObject, WKScriptMessageHandlerWithReply {
             default: return (Self.fail("unknown operation"), nil)
             }
         } catch {
-            NSLog("[cap-ios] store: %@", "\(error)")
+            Logger(subsystem: "cap-security", category: "store").error("store: \(String(describing: error), privacy: .public)")
             return (Self.fail(error.localizedDescription), nil)
         }
     }

@@ -10,9 +10,10 @@
 // with no violations; email aliases (create for an item, leak flag from an
 // authenticated third-party sender, disable), remote MCP tokens and emergency
 // access (contact code, request, approve, open, reject), shared vaults (fingerprint
-// check before adding a member, shared item, removal with key rotation).
+// check before adding a member, shared item, the roster's ✔ / ⚠ key changed states
+// when the server swaps a key, removal with key rotation).
 import { execFileSync, spawn } from "node:child_process";
-import { createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -22,6 +23,26 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
 const { chromium, devices } = require("playwright");
 const QRCode = require("qrcode");
+
+/** keyFingerprint (v1) of packages/core: six groups of five digits of SHA-256("cap/v1/fingerprint|" ∥ key). */
+function fingerprintV1(b64) {
+  const d = createHash("sha256").update(Buffer.concat([Buffer.from("cap/v1/fingerprint|"), Buffer.from(b64, "base64url")])).digest();
+  const g = [];
+  for (let i = 0; i < 6; i++) {
+    let n = 0;
+    for (let j = 0; j < 5; j++) n = n * 256 + d[i * 5 + j];
+    g.push(String(n % 100000).padStart(5, "0"));
+  }
+  return g.join(" ");
+}
+
+/** The path apps/web/src/ui/qr.ts draws for `text` (4-module quiet zone, level M). */
+function qrPath(text) {
+  const q = QRCode.create(text, { errorCorrectionLevel: "M" });
+  let d = "";
+  for (let r = 0; r < q.modules.size; r++) for (let c = 0; c < q.modules.size; c++) if (q.modules.get(r, c)) d += `M${c + 4} ${r + 4}h1v1h-1z`;
+  return d;
+}
 
 /** RFC 6238 code (SHA1, 6 digits, 30 s) for a base32 secret at time t (ms), to compare with the page. */
 function totpAt(secret, t) {
@@ -51,6 +72,9 @@ const ok = (cond, msg) => {
 
 const persist = mkdtempSync(join(tmpdir(), "cap-e2e-"));
 execFileSync(process.execPath, [wrangler, "d1", "migrations", "apply", "DB", "--local", "--persist-to", persist], { cwd: serverDir, env, stdio: "pipe" });
+// reads/writes the local D1 the dev server uses (only to reset rate-limit counters between steps)
+const sql = (q) =>
+  JSON.parse(execFileSync(process.execPath, [wrangler, "d1", "execute", "DB", "--local", "--persist-to", persist, "--json", "--command", q], { cwd: serverDir, env, encoding: "utf8" }))[0].results;
 /**
  * Opens a screen from the side menu (on a phone the menu is a drawer: open it first).
  * "Group/Page" opens the group's accordion (if closed) and follows the page's link.
@@ -71,14 +95,41 @@ async function go(p, name) {
   await fold.getByRole("link", { name: sub, exact: true }).click();
 }
 
+const pepper = randomBytes(32).toString("hex");
+/**
+ * An address whose answer from /api/prelogin, once its account is gone, is the plain one: the default KDF
+ * and no device key. The server answers an unknown email with a made-up answer (src/prelogin.ts
+ * fakePrelogin: HMAC(pepper, "prelogin|<email>")), and about 1 in 5 of those asks for a raised KDF (up to
+ * 1 GiB, t 20: minutes in the browser) or a device key — that, not the account check, is what made the
+ * "deleted account cannot sign in" step run past its wait now and then (#1562).
+ */
+function plainAfterDelete(prefix) {
+  for (let i = 0; ; i++) {
+    const mail = `${prefix}-${Date.now()}-${i}@example.test`;
+    const r = createHmac("sha256", pepper).update(`prelogin|${mail}`).digest();
+    if (r[16] >= 38 && r[20] >= 20) return mail; // FAKE_RAISED_PER_256 = 38 · FAKE_DK_PER_256 = 20 (SALT_BYTES 16)
+  }
+}
+
 const port = 20000 + Math.floor(Math.random() * 2000);
+// #1671: the upstream list of passkey sites, served locally; the Worker's daily cron fetches it (--test-scheduled)
+const pkSites = (await import("node:http")).createServer((_req, res) => {
+  res.setHeader("content-type", "application/json");
+  res.end(JSON.stringify({
+    "ed.example.net": { passwordless: "allowed", documentation: "https://ed.example.net/help/passkeys" },
+    "shop.example.com": { passwordless: "allowed" },
+    "wish.example": { contact: { twitter: "x" } },
+  }));
+});
+await new Promise((r) => pkSites.listen(port + 500, "127.0.0.1", r));
 const child = spawn(
   process.execPath,
   [wrangler, "dev", "--local", "--port", String(port), "--ip", "127.0.0.1", "--persist-to", persist,
-    "--var", `PEPPER:${randomBytes(32).toString("hex")}`, "--var", "SIGNUP:open",
+    "--var", `PEPPER:${pepper}`, "--var", "SIGNUP:open",
     "--var", "ALIAS_DOMAIN:alias.example.com",
     // wrangler.jsonc carries the hosted operator values; this test runs the open edition
-    ...["CLOUD", "FREE_PREMIUM_DAYS", "EMAIL_VERIFY", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY", "ONION_ORIGIN"].flatMap((k) => ["--var", `${k}:`]), "--var", `PUBLIC_ORIGIN:http://localhost:${port}`, "--show-interactive-dev-session=false"],
+    ...["CLOUD", "FREE_PREMIUM_DAYS", "EMAIL_VERIFY", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY", "TURNSTILE_ORIGIN", "ONION_ORIGIN"].flatMap((k) => ["--var", `${k}:`]), "--var", `PUBLIC_ORIGIN:http://localhost:${port}`,
+    "--var", `PASSKEY_SITES_URL:http://127.0.0.1:${port + 500}/all.json`, "--test-scheduled", "--show-interactive-dev-session=false"],
   { cwd: serverDir, env, stdio: ["ignore", "pipe", "pipe"] },
 );
 let log = "";
@@ -124,7 +175,7 @@ try {
   let expect403 = false;
   page.on("console", (m) => {
     // 401s are expected: the test deliberately tries the old password and a used recovery code.
-    if (m.type() === "error" && !/status of 401/.test(m.text()) && !(!hibpUp && /status of 503/.test(m.text())) && !(expect403 && /status of 403/.test(m.text()))) problems.push(m.text());
+    if (m.type() === "error" && !/status of 401/.test(m.text()) && !(!hibpUp && /status of 503/.test(m.text())) && !(expect403 && /status of 40[39]/.test(m.text()))) problems.push(m.text());
   });
   page.on("pageerror", (e) => problems.push(String(e)));
   const sent = [];
@@ -134,8 +185,21 @@ try {
   await page.goto(base + "/");
   await page.getByRole("button", { name: "Create an account" }).click();
   await page.getByLabel("Email").fill(email);
+  // ASVS V6.2.4・V6.2.11 (#1467): a common or context-word master password is refused before anything is sent
+  for (const [weak, says] of [
+    ["password123456", "most common passwords"],
+    ["capsecurity2026", "easy-to-guess words"],
+  ]) {
+    await page.getByLabel("Master password", { exact: true }).fill(weak);
+    await page.getByLabel("Repeat master password").fill(weak);
+    await page.getByRole("button", { name: "Create account" }).click();
+    await page.getByRole("alert").filter({ hasText: says }).waitFor({ timeout: 10_000 });
+    ok(!sent.some((r) => r.url.includes("/api/") && r.method === "POST"), `sign-up refuses "${weak}" (${says})`);
+  }
   await page.getByLabel("Master password", { exact: true }).fill(master);
   await page.getByLabel("Repeat master password").fill(master);
+  // audit T-12: a new vault gets a device key by default; this flow uses the password alone
+  await page.locator('input[name="register-device-key"]').setChecked(false, { timeout: 3000 }).catch(() => {});
   await page.getByRole("button", { name: "Create account" }).click();
   const code = await page.getByTestId("recovery-code").textContent({ timeout: 60_000 });
   ok(/^[A-Z2-7]{4}(-[A-Z2-7]{1,4})+$/.test(code ?? ""), "recovery code shown once after registration");
@@ -333,8 +397,12 @@ try {
   await page.getByRole("button", { name: "Cancel" }).click();
 
   // sign out, sign in again → decrypts
+  // ASVS V14.3.1 (#1494): a new-item draft left in sessionStorage is gone after signing out
+  await page.evaluate(() => sessionStorage.setItem("cap.itemDraft", JSON.stringify({ title: "draft-left", url: "https://draft.example" })));
   await page.getByTestId("account-menu").click();
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await page.getByLabel("Email").waitFor();
+  ok((await page.evaluate(() => sessionStorage.getItem("cap.itemDraft"))) === null, "signing out removes the item draft from sessionStorage");
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Master password").fill(master);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
@@ -496,6 +564,149 @@ try {
   ok(true, "removing a passkey with the master password works");
   ok(true, "…and the master password unlocks it (fallback)");
 
+  // ---------- #1655: a security key (YubiKey over USB) that unlocks the vault ----------
+  await cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: plainAuth });
+  const usbKey = (hasPrf) => ({
+    options: { protocol: "ctap2", transport: "usb", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, hasPrf, automaticPresenceSimulation: true },
+  });
+  const { authenticatorId: ykAuth } = await cdp.send("WebAuthn.addVirtualAuthenticator", usbKey(true));
+  await go(page, "Security/Passkeys");
+  await page.getByTestId("unlock-keys").getByText("No security keys yet.").waitFor({ timeout: 30_000 });
+  // #1658: a browser cannot see the key being pulled out, so the switch is the desktop app's alone
+  ok((await page.getByTestId("key-pull").count()) === 0, "the pull-out lock switch is not shown in a browser");
+  await page.locator('input[name="passkey-master"]').fill(master);
+  await page.getByRole("button", { name: "Add a security key (YubiKey)" }).click();
+  await page.getByTestId("unlock-keys").getByText("Security key added").waitFor({ timeout: 30_000 });
+  ok(true, "a USB security key with PRF is added from its own button");
+  ok(
+    (await page.getByTestId("passkeys").getByText("No passkeys yet.").count()) === 1 && (await page.getByTestId("passkeys").getByText("Security key added").count()) === 0,
+    "the security key is listed apart from this device's passkeys",
+  );
+  if (shots) await page.screenshot({ path: join(shots, "pc-security-key.png"), fullPage: true });
+  await page.getByRole("button", { name: "Lock" }).click();
+  await page.getByRole("button", { name: "Unlock with a passkey" }).click();
+  await page.getByTestId("security-passkeys").waitFor({ timeout: 30_000 });
+  // the page is drawn before its list is loaded: wait for the key's row rather than counting at once
+  const keyBack = await page.getByTestId("unlock-keys").getByText("Security key added").waitFor({ timeout: 30_000 }).then(() => true, () => false);
+  if (!keyBack) console.log(`DEBUG security key unlock: url=${page.url()} app=${JSON.stringify((await page.locator("#app").innerText().catch(() => "")).slice(0, 800))}`);
+  ok(keyBack, "the locked vault opens with the USB security key");
+
+  // a key that gives no PRF output (no hmac-secret, no PIN) is not added, and the screen says why
+  await cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: ykAuth });
+  const { authenticatorId: ykPlain } = await cdp.send("WebAuthn.addVirtualAuthenticator", usbKey(false));
+  await page.locator('input[name="passkey-master"]').fill(master);
+  await page.getByRole("button", { name: "Add a security key (YubiKey)" }).click();
+  await page.getByText("This key cannot unlock the vault, so it was not added.").waitFor({ timeout: 30_000 });
+  ok((await page.getByTestId("unlock-keys").getByText("Security key added").count()) === 1, "a security key without PRF is not added (reason shown)");
+  if (shots) await page.screenshot({ path: join(shots, "pc-security-key-noprf.png"), fullPage: true });
+  {
+    const vp = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload();
+    await page.getByTestId("unlock-keys").getByText("Security key added").waitFor({ timeout: 30_000 });
+    ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), "the passkeys page with a security key: no horizontal scroll at phone width");
+    if (shots) await page.screenshot({ path: join(shots, "phone-security-key.png"), fullPage: true });
+    if (vp) await page.setViewportSize(vp);
+  }
+  await cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: ykPlain });
+  await page.locator('input[name="passkey-master"]').fill(master);
+  await page.getByTestId("unlock-keys").getByRole("button", { name: "Remove" }).click();
+  await page.getByTestId("unlock-keys").getByText("No security keys yet.").waitFor({ timeout: 60_000 });
+  ok(true, "the security key is removed with the master password");
+
+  // ---------- #1657: key-only mode (two USB keys, the recovery code, then only a key opens the vault) ----------
+  const { authenticatorId: koA } = await cdp.send("WebAuthn.addVirtualAuthenticator", usbKey(true));
+  await go(page, "Security/Passkeys");
+  await page.getByTestId("key-only").waitFor({ timeout: 30_000 });
+  ok(await page.getByTestId("ko-on").isDisabled(), "key-only: Turn on cannot be pressed before the three steps");
+  await page.locator('input[name="passkey-master"]').fill(master);
+  await page.getByRole("button", { name: "Add a security key (YubiKey)" }).click();
+  await page.locator('[data-testid="ko-step-1"].done').waitFor({ timeout: 30_000 });
+  ok(await page.getByTestId("ko-on").isDisabled(), "key-only: one key is not enough");
+  // the spare key is another device: the first one is unplugged while it is added
+  await cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: koA });
+  const { authenticatorId: koB } = await cdp.send("WebAuthn.addVirtualAuthenticator", usbKey(true));
+  await page.locator('input[name="passkey-master"]').fill(master);
+  await page.getByRole("button", { name: "Add a security key (YubiKey)" }).click();
+  await page.locator('[data-testid="ko-step-2"].done').waitFor({ timeout: 30_000 });
+  ok(await page.getByTestId("ko-on").isDisabled(), "key-only: two keys without the recovery code are not enough");
+  await page.locator('input[name="ko-recovery"]').fill(code.trim());
+  await page.locator('[data-testid="ko-step-3"].done').waitFor({ timeout: 10_000 });
+  ok(await page.getByTestId("ko-on").isEnabled(), "key-only: after the three steps Turn on can be pressed");
+  if (shots) await page.screenshot({ path: join(shots, "pc-key-only-steps.png"), fullPage: true });
+  await page.locator('input[name="passkey-master"]').fill(master);
+  await page.getByTestId("ko-on").click();
+  await page.getByTestId("ko-state").getByText("On.").waitFor({ timeout: 60_000 });
+  ok(true, "key-only mode turned on");
+  if (shots) {
+    await page.screenshot({ path: join(shots, "pc-key-only-on.png"), fullPage: true });
+    const vp = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload();
+    await page.getByTestId("ko-state").getByText("On.").waitFor({ timeout: 30_000 });
+    ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), "key-only: no horizontal scroll at phone width");
+    await page.screenshot({ path: join(shots, "phone-key-only-on.png"), fullPage: true });
+    await page.locator("footer.lang select").selectOption("ja");
+    await page.getByText("セキュリティキーでしか開けないようにする").waitFor();
+    await page.screenshot({ path: join(shots, "phone-key-only-on-ja.png"), fullPage: true });
+    if (vp) await page.setViewportSize(vp);
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: join(shots, "pc-key-only-on-ja.png"), fullPage: true });
+    await page.locator("footer.lang select").selectOption("en");
+  }
+  // removing a key that would leave fewer than two: the reason is shown, the key stays
+  await page.locator('input[name="passkey-master"]').fill(master);
+  expect403 = true; // the refused removal answers 409 on purpose
+  await page.getByTestId("unlock-keys").getByRole("button", { name: "Remove" }).first().click();
+  await page.getByText("Key-only mode needs two security keys.").waitFor({ timeout: 60_000 });
+  expect403 = false;
+  ok((await page.getByTestId("unlock-keys").getByText("Security key added").count()) === 2, "key-only: the last-but-one key cannot be removed (reason shown)");
+  // the lock screen has no password field: the key opens it
+  await page.getByRole("button", { name: "Lock" }).click();
+  await page.getByTestId("locked-key-only").waitFor({ timeout: 10_000 });
+  ok((await page.locator('input[type="password"]').count()) === 0, "key-only: the lock screen has no password field");
+  if (shots) await page.screenshot({ path: join(shots, "pc-key-only-locked.png") });
+  await page.getByRole("button", { name: "Open with a security key" }).click();
+  await page.getByTestId("security-passkeys").waitFor({ timeout: 30_000 });
+  ok(true, "key-only: the security key opens the locked vault");
+  // sign-in: the right password is refused with the reason, the password field goes, the key's button opens it
+  await page.getByTestId("account-menu").click();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Master password").fill(master);
+  expect403 = true; // the refusal answers 403 on purpose
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.getByText("This account opens only with a security key.").waitFor({ timeout: 60_000 });
+  expect403 = false;
+  ok(!(await page.getByLabel("Master password").isVisible()), "key-only: sign-in hides the password field after the refusal");
+  ok(await page.getByTestId("signin-forgot").getByText("Lost every key? Use the recovery code").isVisible(), "key-only: the recovery code link is shown small below");
+  if (shots) await page.screenshot({ path: join(shots, "pc-key-only-signin.png") });
+  await page.getByRole("button", { name: "Open with a security key" }).click();
+  await page.getByTestId("items").getByText(item.title).waitFor({ timeout: 30_000 });
+  ok(true, "key-only: sign-in with the security key opens the vault");
+  // turned off with the master password: the password opens the vault again
+  await go(page, "Security/Passkeys");
+  await page.getByTestId("ko-state").getByText("On.").waitFor({ timeout: 30_000 });
+  await page.locator('input[name="passkey-master"]').fill(master);
+  await page.getByTestId("ko-off").click();
+  await page.getByTestId("ko-state").getByText("Off.").waitFor({ timeout: 60_000 });
+  await page.getByTestId("account-menu").click();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Master password").fill(master);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.getByTestId("items").getByText(item.title).waitFor({ timeout: 60_000 });
+  ok(true, "key-only: after turning it off the master password opens the vault");
+  // leave no keys behind for the steps that follow
+  await go(page, "Security/Passkeys");
+  for (let i = 0; i < 2; i++) {
+    await page.getByTestId("unlock-keys").getByText("Security key added").first().waitFor({ timeout: 30_000 });
+    await page.locator('input[name="passkey-master"]').fill(master);
+    await page.getByTestId("unlock-keys").getByRole("button", { name: "Remove" }).first().click();
+    await page.waitForFunction((n) => document.querySelectorAll('[data-testid="unlock-keys"] li button').length === n, 1 - i, { timeout: 60_000 });
+  }
+  await cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: koB });
+
   // ---------- recovery code ----------
   await page.getByTestId("account-menu").click();
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
@@ -556,6 +767,15 @@ try {
   ok((await rows.count()) === 2 && (await page.getByTestId("sessions").getByText("This device").count()) === 1, "devices list shows both sessions, one marked as this device");
   ok(/Chrome on (Linux|Windows|macOS)/.test(await rows.first().textContent()) && /last used/.test(await rows.first().textContent()), "device rows show browser/OS and last use");
   if (shots) await page.screenshot({ path: join(shots, "pc-security.png"), fullPage: true });
+  // ASVS V7.5.2: the master password is asked first (a wrong one is refused, the device stays)
+  const devMaster = page.getByLabel("Master password (asked to sign a device out)");
+  await devMaster.fill("not the master password at all");
+  expect403 = true;
+  await page.getByTestId("sessions").getByRole("button", { name: "Sign out" }).click();
+  await page.getByText("Wrong master password.").waitFor({ timeout: 30_000 });
+  expect403 = false;
+  ok((await page.getByTestId("sessions").locator("li").count()) === 2, "signing a device out with a wrong master password is refused");
+  await devMaster.fill(master);
   await page.getByTestId("sessions").getByRole("button", { name: "Sign out" }).click();
   await page.getByTestId("sessions").locator("li").nth(1).waitFor({ state: "detached", timeout: 30_000 });
   await go(b1.p, "Security/Passkeys");
@@ -568,6 +788,7 @@ try {
   await page.getByRole("button", { name: "Back" }).click();
   await go(page, "Security/Signed-in devices");
   await page.getByTestId("sessions").locator("li").nth(2).waitFor({ timeout: 30_000 });
+  await page.getByLabel("Master password (asked to sign a device out)").fill(master);
   await page.getByRole("button", { name: "Sign out all other devices" }).click();
   await page.getByTestId("sessions").locator("li").nth(1).waitFor({ state: "detached", timeout: 30_000 });
   let both = 0;
@@ -590,7 +811,7 @@ try {
   await page.reload();
   // within the auto-lock window a reload keeps the vault open (keepopen.ts, 2026-12-08) and opens the same page
   await page.getByTestId("sessions").locator("li").first().waitFor({ timeout: 60_000 });
-  ok((await page.getByLabel("Master password").count()) === 0, "a reload within the auto-lock window keeps the vault open");
+  ok((await page.getByLabel("Master password", { exact: true }).count()) === 0, "a reload within the auto-lock window keeps the vault open");
   ok(new URL(page.url()).pathname === "/security/devices", "a reload keeps the page");
   await go(page, "Security/Device key");
 
@@ -619,7 +840,43 @@ try {
     await p.getByRole("button", { name: "Sign in", exact: true }).click();
     await p.getByTestId("items").getByText(item.title).waitFor({ timeout: 60_000 });
     ok(true, "a new device asks for the device key, then signs in with it");
+    // 監査 T-24: the device key is sealed in IndexedDB (non-extractable key), never plain in localStorage
+    const plainDk = (q) => q.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("cap.dk:")).map((k) => localStorage.getItem(k)));
+    const sealedDk = (q) => q.evaluate(() => new Promise((ok) => {
+      const r = indexedDB.open("cap-dk");
+      r.onsuccess = () => {
+        const d = r.result;
+        if (!d.objectStoreNames.contains("keys")) return ok({ n: 0, plain: false, wrapExtractable: null });
+        const t = d.transaction(["keys", "wrap"], "readonly");
+        const all = t.objectStore("keys").getAll(), w = t.objectStore("wrap").get("k1");
+        t.oncomplete = () => ok({ n: all.result.length, plain: all.result.some((v) => typeof v === "string" || /CAPK/i.test(JSON.stringify(v))), wrapExtractable: w.result ? w.result.extractable : null });
+      };
+      r.onerror = () => ok({ n: -1 });
+    }));
+    ok((await plainDk(p)).length === 0, "the device key is not kept in localStorage");
+    const sd = await sealedDk(p);
+    ok(sd.n === 1 && !sd.plain && sd.wrapExtractable === false, "the device key is sealed in IndexedDB under a non-extractable key");
+    // a new tab of the same browser (no kept session) signs in without typing the device key again
+    const p2 = await other.newPage();
+    await p2.goto(base + "/");
+    await p2.getByLabel("Email").fill(email);
+    await p2.getByLabel("Master password").fill(master);
+    await p2.getByRole("button", { name: "Sign in", exact: true }).click();
+    await p2.getByTestId("items").getByText(item.title).waitFor({ timeout: 60_000 });
+    ok((await p2.getByLabel("Device key").count()) === 0, "after a reload the sealed device key signs in without typing it again");
     await other.close();
+    // a plain value from before (localStorage) is moved into IndexedDB on the first read and removed
+    const old = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+    const q = await old.newPage();
+    await q.goto(base + "/");
+    await q.evaluate(([e, k]) => localStorage.setItem("cap.dk:" + e.trim().toLowerCase(), k), [email, dk]);
+    await q.reload();
+    await q.getByLabel("Email").fill(email);
+    await q.getByLabel("Master password").fill(master);
+    await q.getByRole("button", { name: "Sign in", exact: true }).click();
+    await q.getByTestId("items").getByText(item.title).waitFor({ timeout: 60_000 });
+    ok((await plainDk(q)).length === 0 && (await sealedDk(q)).n === 1, "an old localStorage device key moves into IndexedDB and leaves localStorage");
+    await old.close();
   }
   await dks.getByLabel("Master password").fill(master);
   await dks.getByRole("button", { name: "Turn off the device key" }).click();
@@ -732,8 +989,10 @@ try {
   await g.goto(base + "/");
   await g.getByRole("button", { name: "Create an account" }).click();
   await g.getByLabel("Email").fill(email2);
-  await g.getByLabel("Master password", { exact: true }).fill("contact master password 1234");
-  await g.getByLabel("Repeat master password").fill("contact master password 1234");
+  await g.getByLabel("Master password", { exact: true }).fill("contact walnut ferry master password 1234");
+  await g.getByLabel("Repeat master password").fill("contact walnut ferry master password 1234");
+  // audit T-12: a new vault gets a device key by default; this flow uses the password alone
+  await g.locator('input[name="register-device-key"]').setChecked(false, { timeout: 3000 }).catch(() => {});
   await g.getByRole("button", { name: "Create account" }).click();
   await g.getByTestId("recovery-code").waitFor({ timeout: 60_000 });
   await g.getByTestId("recovery-download").click();
@@ -741,22 +1000,54 @@ try {
   await go(g, "Security/Emergency access");
   await g.locator('[data-testid="contact-code"]', { hasText: "." }).waitFor({ timeout: 30_000 });
   const contact = (await g.getByTestId("contact-code").textContent()) ?? "";
-  ok(/^[A-Za-z0-9_-]{16,64}\.[A-Za-z0-9_-]{43}$/.test(contact), "the contact shows a contact code");
+  ok(/^c2\.[A-Za-z0-9_-]{16,64}\.[A-Za-z0-9_-]{43}$/.test(contact), "the contact shows a v2 contact code (c2.<id>.<key hash>)");
+  // #1763: the code as a QR code another phone can scan; its modules are those of the code itself
+  await g.getByTestId("emergency").getByRole("button", { name: "Show QR code" }).click();
+  ok((await g.getByTestId("contact-qr").locator("svg.qr path").getAttribute("d")) === qrPath(contact), "the contact code is shown as a QR code of that code");
   const gSecurity = async () => {
     await g.getByRole("button", { name: "Back" }).click();
     await go(g, "Security/Emergency access");
   };
 
   await go(page, "Security/Emergency access");
-  await page.locator('input[name="contact-code"]').fill(contact);
+  // #1811: named by the old (v1) code of an app from before the post-quantum keys, so the seal is v1 and the
+  // contact's app offers its new key later (checked by the upgrade tag before anything is re-sealed)
+  const contactId = contact.split(".")[1];
+  const contactV1 = `${contactId}.${sql(`SELECT public_key FROM account WHERE id = '${contactId}'`)[0].public_key}`;
+  await page.locator('input[name="contact-code"]').fill(contactV1);
   await page.locator('select[name="emergency-access"]').selectOption("view");
   await page.locator('input[name="emergency-wait"]').fill("3");
   await page.getByRole("button", { name: "Add trusted contact" }).click();
   await page.getByTestId("emergency-trusted").getByText(email2).waitFor({ timeout: 30_000 });
   ok((await page.getByTestId("emergency-trusted").getByText("3-day wait · no request").count()) === 1, "grantor lists the trusted contact");
+  ok(await page.getByTestId("old-key-notice").isVisible(), "naming a contact by an old code says: old key, ask them to update the app");
+  ok((await page.getByTestId("emergency-old-key").count()) === 1, "the contact sealed with the old key is tagged Old key");
 
   await gSecurity();
   const by = g.getByTestId("emergency-trusted-by");
+  await by.getByText(email).waitFor({ timeout: 30_000 });
+  // #1811: opening the screen offered the contact's post-quantum key; the grantor checks it and re-seals
+  await page.getByRole("button", { name: "Back" }).click();
+  await go(page, "Security/Emergency access");
+  await page.getByTestId("emergency-upgrade-offered").waitFor({ timeout: 30_000 });
+  if (shots) await page.getByTestId("emergency").screenshot({ path: join(shots, "pc-emergency-upgrade-offered.png") });
+  // a tag the server made up (here: the stored tag with its first byte changed) is refused, nothing sealed
+  const realTag = sql(`SELECT upgrade_tag FROM emergency_access WHERE grantee_id = '${contactId}'`)[0].upgrade_tag;
+  const badTag = Buffer.from(realTag, "base64url");
+  badTag[0] ^= 1;
+  sql(`UPDATE emergency_access SET upgrade_tag = '${badTag.toString("base64url")}' WHERE grantee_id = '${contactId}'`);
+  await page.getByRole("button", { name: "Seal to their new keys" }).click();
+  await page.getByTestId("reseal-refused").waitFor({ timeout: 30_000 });
+  ok(/could not be verified, so nothing was sealed/.test((await page.getByTestId("reseal-refused").textContent()) ?? ""), "a made-up upgrade tag is refused with a message");
+  ok(sql(`SELECT substr(wrapped_vk, 1, 3) AS p FROM emergency_access WHERE grantee_id = '${contactId}'`)[0].p !== "x2.", "nothing was sealed to the key with the made-up tag");
+  sql(`UPDATE emergency_access SET upgrade_tag = '${realTag}' WHERE grantee_id = '${contactId}'`);
+  await page.getByRole("button", { name: "Back" }).click();
+  await go(page, "Security/Emergency access");
+  await page.getByRole("button", { name: "Seal to their new keys" }).click();
+  await page.getByTestId("reseal-done").waitFor({ timeout: 30_000 });
+  ok(sql(`SELECT substr(wrapped_vk, 1, 3) AS p FROM emergency_access WHERE grantee_id = '${contactId}'`)[0].p === "x2.", "the grantor re-sealed the vault key to the contact's checked post-quantum key");
+  ok((await page.getByTestId("emergency-old-key").count()) === 0, "no Old key tag after the re-seal");
+  await gSecurity();
   await by.getByText(email).waitFor({ timeout: 30_000 });
   ok((await by.getByRole("button", { name: "Open vault" }).count()) === 0, "no vault before a request");
   await by.getByRole("button", { name: "Request access" }).click();
@@ -807,6 +1098,8 @@ try {
   // plain JSON shows the warning; the confirm dialog is accepted by the handler above
   await ex.getByLabel("Format").selectOption("csv");
   ok(await ex.getByText("This file will hold every password in clear").isVisible(), "plaintext export shows a warning");
+  ok(await ex.getByLabel("Open in a spreadsheet (Excel and the like)").isVisible()
+    && !(await ex.getByLabel("Open in a spreadsheet (Excel and the like)").isChecked()), "CSV offers the spreadsheet option, off by default");
   if (shots) await page.screenshot({ path: join(shots, "pc-export.png"), fullPage: true });
   await ex.getByLabel("Master password (asked again for every export)").fill(master);
   const [csvDl] = await Promise.all([page.waitForEvent("download"), ex.getByRole("button", { name: "Export", exact: true }).click()]);
@@ -848,6 +1141,65 @@ try {
   ok((await page.getByTestId("items").getByText(item.title).count()) === 2, "encrypted export imports back (item appears twice)");
   ok((await page.getByTestId("items").getByText("From Chrome").count()) === 1, "Chrome CSV import adds the login");
 
+  // ---------- #1665: a site passkey kept in an item (made by the extension; here brought in by a CAP SECURITY file) ----------
+  const pkSecret = `PKPRIV${randomBytes(12).toString("hex")}`;
+  const pkCred = `PKCRED${randomBytes(8).toString("hex")}`;
+  const pkFile = JSON.stringify({
+    format: "cap-export", version: 1, encrypted: false,
+    items: [{ body: { title: "Passkey Site", url: "https://passkey.example.org", username: "pk-user", passkey: { credentialId: pkCred, rpId: "passkey.example.org", userHandle: "dXNlcg", userName: "pk-user@example.org", userDisplayName: "PK User", privateKey: pkSecret, alg: -7, created_at: Date.UTC(2026, 10, 1), unknown_at: Date.UTC(2026, 11, 1) } } }],
+  });
+  await go(page, "Your data/Import");
+  ex = page.getByTestId("import");
+  await ex.getByLabel("File", { exact: true }).setInputFiles({ name: "passkey.json", mimeType: "application/json", buffer: Buffer.from(pkFile) });
+  await ex.getByRole("button", { name: "Import", exact: true }).click();
+  await ex.getByText(/CAP SECURITY export: 1 added/).waitFor({ timeout: 60_000 });
+  await page.getByRole("button", { name: "Back" }).click();
+  const pkRow = page.getByTestId("items").locator("li", { hasText: "Passkey Site" });
+  await pkRow.waitFor({ timeout: 30_000 });
+  ok((await pkRow.getByText("Passkey", { exact: true }).count()) === 1, "passkeys: the list marks an item holding a site passkey");
+  await page.getByTestId("passkey-filter").click();
+  ok((await page.getByTestId("items").locator("li").count()) === 1 && (await pkRow.count()) === 1, "passkeys: the Has passkey filter shows only that item");
+  if (shots) await page.screenshot({ path: join(shots, "pc-passkey-list.png"), fullPage: true });
+  await pkRow.locator("button.item").click();
+  const pkBox = page.getByTestId("passkey-box");
+  await pkBox.waitFor({ timeout: 30_000 });
+  ok((await pkBox.getByText("passkey.example.org", { exact: true }).count()) === 1 && (await pkBox.getByText("pk-user@example.org (PK User)").count()) === 1
+    && (await pkBox.getByText("Not recorded yet").count()) === 1, "passkeys: the item shows the site, the user, the dates");
+  // #1668: the site said (Signal API) it no longer accepts this passkey: marked, kept, removal suggested
+  ok((await pkBox.getByTestId("passkey-unknown").count()) === 1 && (await pkBox.getByText("Site stopped accepting it").count()) === 1,
+    "passkeys: a passkey the site no longer accepts is marked and removal is suggested");
+  const pkHtml = await page.evaluate(() => document.documentElement.outerHTML);
+  ok(!pkHtml.includes(pkSecret) && !pkHtml.includes(pkCred), "passkeys: the private key and credential id are nowhere in the page");
+  if (shots) await page.screenshot({ path: join(shots, "pc-passkey-item.png"), fullPage: true });
+  await pkBox.getByTestId("passkey-remove").click();
+  await page.getByTestId("passkey-box").waitFor({ state: "detached", timeout: 30_000 });
+  ok((await page.locator('input[name="title"]').inputValue()) === "Passkey Site" && (await page.locator('input[name="username"]').inputValue()) === "pk-user",
+    "passkeys: Remove passkey only keeps the item and its login");
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await page.getByTestId("passkey-filter").waitFor({ state: "hidden", timeout: 30_000 });
+  ok((await page.getByTestId("items").locator("li", { hasText: "Passkey Site" }).getByText("Passkey", { exact: true }).count()) === 0, "passkeys: the mark goes with the passkey");
+
+  // ---------- #1670: a Credential Exchange (CXF) file with a passkey; the CXF export warns about the passkeys' keys ----------
+  await go(page, "Your data/Import");
+  ex = page.getByTestId("import");
+  await ex.getByLabel("File", { exact: true }).setInputFiles({
+    name: "export.cxf.json", mimeType: "application/json", buffer: readFileSync(new URL("../../../packages/core/test/vectors/cxf-sample.json", import.meta.url)),
+  });
+  await ex.getByRole("button", { name: "Import", exact: true }).click();
+  await ex.getByText(/Credential Exchange \(CXF\): 4 added/).waitFor({ timeout: 60_000 });
+  await ex.getByTestId("import-skipped").locator("summary").click();
+  ok(await ex.getByText(/Ed site.*ES256/).isVisible(), "CXF import: a passkey that is not ES256 is listed as left out");
+  if (shots) await ex.screenshot({ path: join(shots, "pc-import-cxf.png") });
+  await page.getByRole("button", { name: "Back" }).click();
+  const cxfRow = page.getByTestId("items").locator("li", { hasText: "Shop" }).first();
+  await cxfRow.waitFor({ timeout: 30_000 });
+  ok((await cxfRow.getByText("Passkey", { exact: true }).count()) === 1, "CXF import: the item carries the passkey");
+  await go(page, "Your data/Export");
+  const exp = page.getByTestId("export");
+  await exp.locator('select[name="export-format"]').selectOption("cxf");
+  ok((await exp.getByTestId("export-warn-cxf").isVisible()) && !(await exp.getByTestId("export-warn").isVisible()), "CXF export: the warning names the passkeys' private keys");
+  if (shots) await exp.screenshot({ path: join(shots, "pc-export-cxf.png") });
+
   // ---------- shared vault: add a member after the fingerprint check, remove (key rotation) ----------
   const email3 = `e2e-member-${Date.now()}@example.test`;
   const ctx3 = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
@@ -857,8 +1209,10 @@ try {
   await m.goto(base + "/");
   await m.getByRole("button", { name: "Create an account" }).click();
   await m.getByLabel("Email").fill(email3);
-  await m.getByLabel("Master password", { exact: true }).fill("member master password 1234");
-  await m.getByLabel("Repeat master password").fill("member master password 1234");
+  await m.getByLabel("Master password", { exact: true }).fill("member walnut ferry master password 1234");
+  await m.getByLabel("Repeat master password").fill("member walnut ferry master password 1234");
+  // audit T-12: a new vault gets a device key by default; this flow uses the password alone
+  await m.locator('input[name="register-device-key"]').setChecked(false, { timeout: 3000 }).catch(() => {});
   await m.getByRole("button", { name: "Create account" }).click();
   await m.getByTestId("recovery-code").waitFor({ timeout: 60_000 });
   await m.getByTestId("recovery-download").click();
@@ -868,18 +1222,56 @@ try {
   const memberCode = (await m.getByTestId("my-contact-code").textContent()) ?? "";
   const memberFp = (await m.getByTestId("my-fingerprint").textContent()) ?? "";
   ok(/^\d{5}( \d{5}){5}$/.test(memberFp), "the member sees their own fingerprint");
+  ok(/^c2\./.test(memberCode), "the member's contact code is v2 (#1763)");
+  await m.getByRole("button", { name: "Show QR code" }).click();
+  ok((await m.getByTestId("my-contact-qr").locator("svg.qr path").getAttribute("d")) === qrPath(memberCode), "the member's contact code is shown as a QR code of that code");
+  ok(await m.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), "the contact code and QR: no horizontal scroll at phone width");
+  if (shots) await m.screenshot({ path: join(shots, "phone-sharing-contact-qr.png"), fullPage: true });
   if (shots) await m.screenshot({ path: join(shots, "phone-sharing-member.png"), fullPage: true });
 
   await go(page, "Sharing/Shared vaults");
   await page.getByRole("button", { name: "Create a shared vault" }).click();
   const vaultCard = page.locator('[data-testid^="vault-"]').first();
   await vaultCard.waitFor({ timeout: 30_000 });
+  // #1763 (scene A): a server that answers the v2 code with another key is refused before anything is sealed
+  const fakeV2 = randomBytes(1216).toString("base64url");
+  let swapped = 0;
+  await page.route("**/api/contacts/**", async (route) => {
+    const res = await route.fetch();
+    const body = await res.json();
+    if (body.public_key_v2) {
+      body.public_key_v2 = fakeV2;
+      swapped++;
+    }
+    await route.fulfill({ response: res, json: body });
+  });
+  let memberPosts = 0;
+  const countPosts = (req) => {
+    if (req.method() === "POST" && /\/api\/vaults\/[^/]+\/members$/.test(new URL(req.url()).pathname)) memberPosts++;
+  };
+  page.on("request", countPosts);
   await vaultCard.locator('input[name="member-code"]').fill(memberCode);
+  await vaultCard.getByRole("button", { name: "Check code" }).click();
+  await page.getByText(/answered with a key that does not match this contact code/).waitFor({ timeout: 30_000 });
+  ok(swapped >= 1 && (await vaultCard.getByTestId("fingerprint-check").isHidden()), "a key swapped by the server for a v2 contact code is refused: no fingerprint, no Add member");
+  ok(memberPosts === 0, "nothing was sealed or sent for the swapped key");
+  if (shots) await page.screenshot({ path: join(shots, "pc-sharing-contact-swapped.png"), fullPage: true });
+  await page.unroute("**/api/contacts/**");
+  page.off("request", countPosts);
+  // an old (v1) code of the same account still works, with the notice to update the app
+  const v1Id = memberCode.split(".")[1];
+  const v1Code = `${v1Id}.${sql(`SELECT public_key FROM account WHERE id = '${v1Id}'`)[0].public_key}`;
+  await vaultCard.locator('input[name="member-code"]').fill(v1Code);
+  await vaultCard.getByRole("button", { name: "Check code" }).click();
+  await vaultCard.getByTestId("old-key-notice").waitFor({ timeout: 30_000 });
+  ok(/old key/.test((await vaultCard.getByTestId("old-key-notice").textContent()) ?? ""), "a v1 contact code shows: this contact uses an old key, ask them to update the app");
+  if (shots) await page.screenshot({ path: join(shots, "pc-sharing-old-key.png"), fullPage: true });
+  // #1811: the member is added by this old code (an app from before the post-quantum keys): sealed with v1
   await vaultCard.locator('select[name="member-role"]').selectOption("write");
   await vaultCard.getByRole("button", { name: "Check code" }).click();
   const fpCheck = vaultCard.getByTestId("fingerprint-check");
   await fpCheck.getByText(email3, { exact: true }).waitFor({ timeout: 30_000 });
-  ok((await fpCheck.getByTestId("member-fingerprint").textContent()) === memberFp, "the owner sees the same fingerprint the member reads out");
+  ok((await fpCheck.getByTestId("member-fingerprint").textContent()) === fingerprintV1(v1Code.split(".")[1]), "the owner sees the fingerprint of the key in the code (an older app reads out this one)");
   ok(await fpCheck.getByRole("button", { name: "Add member" }).isDisabled(), "Add member waits for the fingerprint confirmation");
   if (shots) await page.screenshot({ path: join(shots, "pc-sharing-check.png"), fullPage: true });
   await fpCheck.getByLabel(`${email3} read me the same fingerprint`).check();
@@ -889,7 +1281,9 @@ try {
 
   await page.getByRole("button", { name: "Back" }).click();
   await page.getByRole("button", { name: "New item" }).click();
+  ok(await page.getByTestId("attach-shared-note").isHidden(), "the personal vault: no note on shared files");
   await page.getByLabel("Vault").selectOption({ index: 1 });
+  ok(await page.getByTestId("attach-shared-note").isVisible(), "a shared vault: the note says files are not scanned (ASVS V5.4.3)");
   await page.getByLabel("Title").fill("Shared door code");
   await page.locator('input[name="item-password"]').fill("door-1234-shared");
   await page.getByRole("button", { name: "Save" }).click();
@@ -908,7 +1302,68 @@ try {
   ok(/^\/sharing\/vaults\/[A-Za-z0-9_-]+$/.test(new URL(page.url()).pathname), "a shared vault has its own URL");
   const card2 = page.locator('[data-testid^="vault-"]').first();
   await card2.getByTestId("members").getByText(email3, { exact: true }).waitFor({ timeout: 30_000 });
-  await card2.getByRole("button", { name: "Remove" }).click();
+  // 監査 T-60: the key checked when adding is pinned in the vault's roster (an item that is never listed);
+  // #1811: the member's app then wrote its own post-quantum key next to it (checked by itself)
+  await card2.getByTestId("member-check-checked").waitFor({ timeout: 30_000 });
+  ok(/✔ Checked by /.test((await card2.getByTestId("member-check-checked").textContent()) ?? ""), "the added member's key shows as checked");
+  // #1811 (phase 2): the owner re-protects the vault: one rotation, the member's seal becomes v2
+  await card2.getByTestId("vault-upgrade").getByRole("button", { name: "Re-protect with the new keys" }).waitFor({ timeout: 30_000 });
+  ok(sql(`SELECT substr(wrapped_vault_key, 1, 3) AS p FROM vault_member WHERE account_id = '${v1Id}' AND wrapped_vault_key IS NOT NULL`)[0].p !== "x2.", "before: the member added by an old code holds a v1 seal");
+  if (shots) await page.screenshot({ path: join(shots, "pc-sharing-reprotect.png"), fullPage: true });
+  // the same box on the owner's phone (390 px), signed in there as well
+  {
+    const octx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const op = await octx.newPage();
+    await op.goto(base + "/");
+    await op.getByLabel("Email").fill(email);
+    await op.getByLabel("Master password").fill(master);
+    await op.getByRole("button", { name: "Sign in", exact: true }).click();
+    await op.getByTestId("items").waitFor({ timeout: 60_000 });
+    await go(op, "Sharing/Shared vaults");
+    await op.locator('[data-testid^="open-vault-"]').first().click();
+    await op.getByRole("button", { name: "Re-protect with the new keys" }).waitFor({ timeout: 30_000 });
+    ok(await op.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), "the re-protect box: no horizontal scroll at phone width");
+    if (shots) await op.screenshot({ path: join(shots, "phone-sharing-reprotect.png"), fullPage: true });
+    await octx.close();
+  }
+  await card2.getByRole("button", { name: "Re-protect with the new keys" }).click();
+  // the card is drawn again once the rotation went through
+  for (let i = 0; i < 60 && sql(`SELECT substr(wrapped_vault_key, 1, 3) AS p FROM vault_member WHERE account_id = '${v1Id}' AND wrapped_vault_key IS NOT NULL`)[0].p !== "x2."; i++) await page.waitForTimeout(1000);
+  await page.locator('[data-testid^="vault-"]').first().getByTestId("member-check-checked").waitFor({ timeout: 60_000 });
+  ok(sql(`SELECT substr(wrapped_vault_key, 1, 3) AS p FROM vault_member WHERE account_id = '${v1Id}' AND wrapped_vault_key IS NOT NULL`)[0].p === "x2.", "after: the member's seal of the new vault key is v2 (X-Wing)");
+  ok(await page.locator('[data-testid^="vault-"]').first().getByTestId("vault-upgrade").isHidden(), "nothing left to re-protect");
+  ok((await card2.getByText("You: owner · 1 item", { exact: true }).count()) === 1, "the roster is not counted or listed as an item");
+  // the server swaps the member's public key: the list warns instead of trusting it
+  // #1763: the pin holds the member's X-Wing key (from the v2 code), so the key the server could swap is public_key_v2
+  const memberId = memberCode.split(".")[1];
+  const realKey = sql(`SELECT public_key_v2 FROM account WHERE id = '${memberId}'`)[0].public_key_v2;
+  const fakeKey = randomBytes(1216).toString("base64url");
+  sql(`UPDATE account SET public_key_v2 = '${fakeKey}' WHERE id = '${memberId}'`);
+  await page.getByRole("button", { name: "Back" }).click();
+  await go(page, "Sharing/Shared vaults");
+  await page.locator('[data-testid^="open-vault-"]').first().click();
+  const card3 = page.locator('[data-testid^="vault-"]').first();
+  await card3.getByTestId("member-check-changed").waitFor({ timeout: 30_000 });
+  ok(true, "a key swapped by the server shows ⚠ key changed since it was checked");
+  ok(/changed since it was checked/.test((await card3.getByTestId("roster-notice").textContent()) ?? ""), "the vault shows a warning above the members");
+  await card3.getByRole("button", { name: "Compare fingerprint" }).click();
+  ok(((await card3.getByTestId("recheck-fingerprint").textContent()) ?? "") !== memberFp, "comparing again shows the swapped key's fingerprint, which differs from the member's");
+  ok(await card3.getByRole("button", { name: "Confirm key" }).isDisabled(), "Confirm key waits for the fingerprint confirmation");
+  if (shots) await page.screenshot({ path: join(shots, "pc-sharing-key-changed.png"), fullPage: true });
+  // the member's own phone (390 px) also sees the warning: the server lists a key for them that is not their own
+  await go(m, "Sharing/Shared vaults");
+  await m.locator('[data-testid^="open-vault-"]').first().click();
+  await m.locator('[data-testid^="vault-"]').first().getByTestId("member-check-changed").waitFor({ timeout: 30_000 });
+  ok(true, "the member's own device shows ⚠ when the server lists another key for them");
+  if (shots) await m.screenshot({ path: join(shots, "phone-sharing-key-changed.png"), fullPage: true });
+  ok(await m.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), "the key-changed warning: no horizontal scroll at phone width");
+  sql(`UPDATE account SET public_key_v2 = '${realKey}' WHERE id = '${memberId}'`);
+  await page.getByRole("button", { name: "Back" }).click();
+  await go(page, "Sharing/Shared vaults");
+  await page.locator('[data-testid^="open-vault-"]').first().click();
+  await page.locator('[data-testid^="vault-"]').first().getByTestId("member-check-checked").waitFor({ timeout: 30_000 });
+  ok(true, "with the real key back the member shows as checked again");
+  await page.locator('[data-testid^="vault-"]').first().getByRole("button", { name: "Remove" }).click();
   await page.locator('[data-testid^="vault-"]').first().getByTestId("members").getByText(email3, { exact: true }).waitFor({ state: "detached", timeout: 60_000 });
   await page.locator('[data-testid^="vault-"]').first().getByTestId("members").getByText("(you)").waitFor({ timeout: 30_000 });
   ok((await page.locator('[data-testid^="vault-"]').first().getByText(email3).count()) === 0, "removing a member re-keys the vault and drops them");
@@ -944,7 +1399,31 @@ try {
   ok((await auditRow("Forum A").getByText("reused (2 items)").count()) === 1 && (await auditRow("Forum B").getByText("weak").count()) === 1, "check: reused and weak passwords are flagged");
   // (Example Bank is reused by now: the import above added a copy of it.)
   ok((await auditRow("Shared door code").getByText("no problems found").count()) === 1, "check: a strong unique unleaked password shows no problems");
+  // #1671: the daily cron fetched the passkey site list; an item with a password on such a site is listed (matched in the page)
+  ok((await fetch(`${base}/__scheduled?cron=0+18+*+*+*`)).ok, "passkey sites: the daily cron runs");
+  for (let i = 0; i < 60; i++) {
+    const l = await (await fetch(`${base}/api/passkey-sites`)).json();
+    if (l.sites["ed.example.net"]) break;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  await page.getByRole("button", { name: "Check again" }).click();
+  await page.getByTestId("passkey-offers-summary").getByText(/can use a passkey/).waitFor({ timeout: 30_000 });
+  const pkOffer = page.getByTestId("passkey-offers").locator("li", { hasText: "Ed site" });
+  ok((await pkOffer.count()) === 1 && (await pkOffer.getByText("Passkey sign-in").count()) === 1 && (await pkOffer.getByRole("link", { name: "How to add a passkey on this site" }).getAttribute("href")) === "https://ed.example.net/help/passkeys",
+    "passkey sites: an item with a password on a passkey site is listed, with the site's help link");
+  ok((await page.getByTestId("passkey-offers").locator("li", { hasText: "Shop" }).count()) === 0, "passkey sites: an item that already has a passkey is not listed");
+  ok((await page.getByTestId("passkey-credit").getByRole("link", { name: "CC BY 4.0" }).count()) === 1 && (await page.getByTestId("passkey-credit").getByText("2factorauth/passkeys").count()) === 1,
+    "passkey sites: the data's credit and licence are on the screen");
+  const pkReqs = sent.filter((r) => r.url.includes("/api/passkey-sites"));
+  ok(pkReqs.length >= 1 && pkReqs.every((r) => r.method === "GET" && !r.body && new URL(r.url).search === ""), "passkey sites: the page asks for the whole list only (GET, no query, no body)");
+  ok(sent.every((r) => !r.url.includes("ed.example.net") && !r.body.includes("ed.example.net")), "passkey sites: no item URL leaves the page in clear");
   if (shots) await page.screenshot({ path: join(shots, "pc-audit.png"), fullPage: true });
+  if (shots) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByTestId("passkey-section").scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(shots, "phone-audit-passkeys.png"), fullPage: true });
+    await page.setViewportSize({ width: 1280, height: 900 });
+  }
   hibpUp = false;
   await page.getByRole("button", { name: "Check again" }).click();
   await page.getByTestId("audit-summary").getByText(/not checked for leaks/).waitFor({ timeout: 30_000 });
@@ -971,8 +1450,8 @@ try {
 
   // ---------- deleting the account ----------
   {
-    const dEmail = `e2e-delete-${Date.now()}@example.test`;
-    const dMaster = "delete me master password 1234";
+    const dEmail = plainAfterDelete("e2e-delete");
+    const dMaster = "delete me soon walnut master password 1234";
     const dctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
     const d = await dctx.newPage();
     const dProblems = [];
@@ -986,6 +1465,8 @@ try {
     await d.getByLabel("Email").fill(dEmail);
     await d.getByLabel("Master password", { exact: true }).fill(dMaster);
     await d.getByLabel("Repeat master password").fill(dMaster);
+    // audit T-12: a new vault gets a device key by default; this flow uses the password alone
+    await d.locator('input[name="register-device-key"]').setChecked(false, { timeout: 3000 }).catch(() => {});
     await d.getByRole("button", { name: "Create account" }).click();
     await d.getByTestId("recovery-code").waitFor({ timeout: 60_000 });
     await d.getByTestId("recovery-download").click();
@@ -1019,14 +1500,234 @@ try {
     await box.getByRole("button", { name: "Delete my account" }).click();
     await d.getByText("Your account and everything in it were deleted.").waitFor({ timeout: 60_000 });
     ok(true, "delete account: back to sign in with a notice");
+    const pre = await (await fetch(`${base}/api/prelogin`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: dEmail }) })).json();
+    ok(pre.kdf?.m === 65536 && pre.kdf?.t === 3 && !pre.device_key, `delete account: the gone address gets the plain made-up prelogin answer (${JSON.stringify(pre.kdf)}, device_key ${pre.device_key})`);
     await d.getByLabel("Email").fill(dEmail);
     await d.getByLabel("Master password").fill(dMaster);
+    // by now this run has made many sign-ins from 127.0.0.1: empty the per-ip counters so the answer is
+    // the account check itself, not the per-ip limit (the limit's values are not changed)
+    sql("DELETE FROM login_limit WHERE key LIKE 'ip:%' OR key LIKE 'pre:%'");
     await d.getByRole("button", { name: "Sign in", exact: true }).click();
-    // refused: by now this run has made many sign-ins from 127.0.0.1, so the per-ip limit may answer first
-    await d.getByText(/^(Wrong email or master password\.|Too many attempts\. Wait 15 minutes and try again\.)$/).waitFor({ timeout: 60_000 });
+    await d.getByText("Wrong email or master password.", { exact: true }).waitFor({ timeout: 60_000 });
     ok((await d.getByTestId("items").count()) === 0, "delete account: the deleted account cannot sign in");
     ok(dProblems.length === 0, `delete account: no console errors${dProblems.length ? `: ${dProblems.join(" | ")}` : ""}`);
     await dctx.close();
+  }
+
+  // ---------- sign-up with the device key on by default (audit T-12) ----------
+  {
+    const kEmail = `e2e-dk-${Date.now()}@example.test`;
+    const kMaster = "device key by default master password";
+    const kctx = await browser.newContext({ acceptDownloads: true });
+    const kp = await kctx.newPage();
+    await kp.goto(base + "/");
+    await kp.getByRole("button", { name: "Create an account" }).click();
+    await kp.getByLabel("Email").fill(kEmail);
+    await kp.getByLabel("Master password", { exact: true }).fill(kMaster);
+    await kp.getByLabel("Repeat master password").fill(kMaster);
+    const box = kp.getByLabel("Keep a second key on this device (recommended)");
+    ok(await box.isChecked(), "sign-up: the device key is on by default");
+    if (shots) await kp.screenshot({ path: join(shots, "pc-register-dk.png"), fullPage: true });
+    await kp.getByRole("button", { name: "Create account" }).click();
+    await kp.getByTestId("recovery-code").waitFor({ timeout: 60_000 });
+    const kCode = (await kp.getByTestId("recovery-code").textContent()).trim();
+    const kKey = (await kp.getByTestId("kit-device-key").getByTestId("device-key").textContent()).trim();
+    ok(/^CAPK(-[A-Z2-7]{1,5}){6}$/.test(kKey), "sign-up: the emergency kit shows the device key");
+    ok(await kp.getByRole("heading", { name: "Your emergency kit" }).isVisible(), "sign-up: the screen is the emergency kit");
+    if (shots) await kp.screenshot({ path: join(shots, "pc-kit-dk.png"), fullPage: true });
+    const [kdl] = await Promise.all([kp.waitForEvent("download"), kp.getByTestId("recovery-download").click()]);
+    const kit = readFileSync(await kdl.path(), "utf8");
+    ok(kit.includes(kCode) && kit.includes(kKey) && kdl.suggestedFilename() === "cap-security-emergency-kit.txt", "sign-up: the downloaded kit holds the recovery code and the device key");
+    const cont = kp.getByRole("button", { name: "Continue" });
+    ok(await cont.isVisible() && (await cont.isDisabled()), "sign-up: Continue waits until the owner ticks that the kit is saved");
+    await kp.getByLabel("I saved the recovery code and the device key somewhere I can find them").check();
+    await cont.click();
+    await kp.getByTestId("account-menu").waitFor({ timeout: 60_000 });
+    const pre = await (await fetch(`${base}/api/prelogin`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: kEmail }) })).json();
+    ok(pre.device_key === true, "sign-up: the account is made with the device key on (account.device_key = 1)");
+    await kctx.close();
+    // another device: asks for the device key, then opens
+    const octx = await browser.newContext();
+    const op = await octx.newPage();
+    await op.goto(base + "/");
+    await op.getByLabel("Email").fill(kEmail);
+    await op.getByLabel("Master password").fill(kMaster);
+    await op.getByRole("button", { name: "Sign in", exact: true }).click();
+    await op.getByLabel("Device key").waitFor({ timeout: 60_000 });
+    ok(true, "sign-up: a new device asks for the device key");
+    await op.getByLabel("Device key").fill(kKey);
+    await op.getByRole("button", { name: "Sign in", exact: true }).click();
+    await op.getByTestId("account-menu").waitFor({ timeout: 60_000 });
+    ok(true, "sign-up: the key from the kit opens the vault on the new device");
+    if (shots) {
+      const phone = await browser.newContext({ ...devices["iPhone 13"] });
+      const pp = await phone.newPage();
+      await pp.goto(base + "/");
+      await pp.getByRole("button", { name: "Create an account" }).click();
+      await pp.getByTestId("register-device-key").waitFor();
+      await pp.screenshot({ path: join(shots, "phone-register-dk.png"), fullPage: true });
+      ok(!(await pp.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)), "sign-up: no horizontal scroll at phone width");
+      await phone.close();
+    }
+    await octx.close();
+  }
+
+  // ---------- change the master password (ASVS V6.2.2・#1469) ----------
+  // another device (@cap/core in node, as the CLI) stays signed in; the web page changes the password;
+  // the other device's session ends, the old password no longer opens the vault and the new one does
+  {
+    const { CapClient } = await import("@cap/core");
+    const cEmail = `e2e-chpw-${Date.now()}@example.test`;
+    const cOld = "orchid lantern ferry 4821 old";
+    const cNew = "maple tunnel quartz 9930 new";
+    const other = new CapClient(base);
+    await other.register(cEmail, cOld);
+    await other.login(cEmail, cOld);
+    await other.sync();
+    const cctx = await browser.newContext();
+    const cp = await cctx.newPage();
+    const cProblems = [];
+    cp.on("pageerror", (e) => cProblems.push(String(e)));
+    cp.on("console", (m) => m.type() === "error" && cProblems.push(m.text()));
+    await cp.goto(base + "/");
+    await cp.getByLabel("Email").fill(cEmail);
+    await cp.getByLabel("Master password").fill(cOld);
+    await cp.getByRole("button", { name: "Sign in", exact: true }).click();
+    await cp.getByTestId("account-menu").waitFor({ timeout: 60_000 });
+    await go(cp, "Security/Master password");
+    const sec = cp.getByTestId("master-password-section");
+    await sec.waitFor();
+    ok(new URL(cp.url()).pathname === "/security/master-password", "change password: the page has its own URL");
+    const fill = async (cur, a, b = a) => {
+      await sec.getByLabel("Current master password").fill(cur);
+      await sec.getByLabel("New master password", { exact: true }).fill(a);
+      await sec.getByLabel("Repeat new master password").fill(b);
+      await sec.getByRole("button", { name: "Change master password" }).click();
+    };
+    await fill(cOld, "capsecurity2026");
+    await sec.getByRole("alert").filter({ hasText: "easy-to-guess words" }).waitFor({ timeout: 10_000 });
+    ok(true, "change password: a context-word password is refused");
+    await fill(cOld, "password123456");
+    await sec.getByRole("alert").filter({ hasText: "most common passwords" }).waitFor({ timeout: 10_000 });
+    ok(true, "change password: a common password is refused");
+    await fill("not the current master password", cNew);
+    await sec.getByRole("alert").filter({ hasText: "Wrong master password." }).waitFor({ timeout: 60_000 });
+    ok(true, "change password: a wrong current password is refused");
+    if (shots) await cp.screenshot({ path: join(shots, "pc-change-master.png"), fullPage: true });
+    await fill(cOld, cNew);
+    await sec.getByTestId("master-password-changed").waitFor({ timeout: 60_000 });
+    ok(true, "change password: changed");
+    let kicked = false;
+    try {
+      await other.sync();
+    } catch (e) {
+      kicked = e?.status === 401;
+    }
+    ok(kicked, "change password: the other device's session is signed out (401)");
+    const loginWith = async (pw) => {
+      const c = new CapClient(base);
+      try {
+        await c.login(cEmail, pw);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    ok(!(await loginWith(cOld)), "change password: the old password no longer opens the vault");
+    ok(await loginWith(cNew), "change password: the new password opens the vault");
+    ok(cProblems.length === 0, `change password: no console errors${cProblems.length ? `: ${cProblems.join(" | ")}` : ""}`);
+    if (shots) {
+      const phone = await browser.newContext({ ...devices["iPhone 13"] });
+      const pp = await phone.newPage();
+      await pp.goto(base + "/");
+      await pp.getByLabel("Email").fill(cEmail);
+      await pp.getByLabel("Master password").fill(cNew);
+      await pp.getByRole("button", { name: "Sign in", exact: true }).click();
+      await pp.getByTestId("account-menu").waitFor({ timeout: 60_000 });
+      await pp.goto(base + "/security/master-password");
+      await pp.getByTestId("master-password-section").waitFor({ timeout: 60_000 });
+      await pp.screenshot({ path: join(shots, "phone-change-master.png"), fullPage: true });
+      ok(!(await pp.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)), "change password: no horizontal scroll at phone width");
+      await phone.close();
+    }
+    await cctx.close();
+  }
+
+  // ---------- approve page: number matching (audit T-29) ----------
+  // a sign-in started elsewhere (here: @cap/core in node, as the CLI does) with the authenticator app on;
+  // the owner opens the approve link, is asked whether they started it, sees a coarse device and place,
+  // and must pick the number the starting device shows
+  {
+    const { CapClient } = await import("@cap/core");
+    const aEmail = `e2e-approve-${Date.now()}@example.test`;
+    const aMaster = "approve page master password, long enough";
+    const setupC = new CapClient(base);
+    await setupC.register(aEmail, aMaster);
+    await setupC.login(aEmail, aMaster);
+    const setup = await setupC.setupTotp(aEmail, aMaster);
+    await setupC.enableTotp(totpAt(setup.secret, Date.now()));
+    let stepSeen;
+    const seen = new Promise((r) => (stepSeen = r));
+    const cli = new CapClient(base);
+    const signedIn = cli.login(aEmail, aMaster, { secondFactor: async (step) => (stepSeen(step), step.poll()) });
+    const step = await seen;
+    ok(Number.isInteger(step.match) && step.match >= 10 && step.match <= 99, "approve: the starting device gets a 2-digit number");
+    const actx = await browser.newContext();
+    const ap = await actx.newPage();
+    await ap.goto(step.approveUrl);
+    await ap.getByTestId("approve-ask").waitFor({ timeout: 30_000 });
+    ok(await ap.getByText("Did you start this sign-in yourself?").isVisible(), "approve: the page asks whether you started the sign-in");
+    ok(await ap.getByText("If someone asked you by phone or message to press approve, do not.").isVisible(), "approve: the page warns about being asked to approve");
+    const device = (await ap.getByTestId("approve-device").textContent()).trim();
+    const network = (await ap.getByTestId("approve-network").textContent()).trim();
+    ok(!/\d+\.\d+/.test(device) && device.length < 40, `approve: the device is only browser and OS (${device})`);
+    ok(network === "unknown" || /\.x$|::\/48$|^onion$/.test(network), `approve: the address is cut down to its network (${network})`);
+    const picks = await ap.getByTestId("approve-numbers").locator('input[type="radio"]').evaluateAll((els) => els.map((e) => Number(e.value)));
+    ok(picks.length === 3 && picks.includes(step.match), "approve: three numbers to pick from, one of them the right one");
+    ok(!(await ap.locator("body").textContent()).includes(`pick ${step.match}`), "approve: the page does not say which number is right");
+    if (shots) await ap.screenshot({ path: join(shots, "pc-approve.png"), fullPage: true });
+    // no number picked: refused before anything is sent
+    await ap.locator('input[name="second-code"]').fill(totpAt(setup.secret, Date.now()));
+    await ap.getByRole("button", { name: "Continue" }).click();
+    await ap.getByText("Pick the number shown where you are signing in.").waitFor({ timeout: 10_000 });
+    ok(true, "approve: without a number the approval is refused");
+    // a wrong number: refused by the server
+    const wrong = picks.find((n) => n !== step.match);
+    await ap.getByLabel(String(wrong), { exact: true }).check();
+    await ap.locator('input[name="second-code"]').fill(totpAt(setup.secret, Date.now()));
+    await ap.getByRole("button", { name: "Continue" }).click();
+    await ap.getByText(/^That is not the number shown where you are signing in\./).waitFor({ timeout: 30_000 });
+    ok(true, "approve: a wrong number is refused");
+    // the right number and the code: approved, and the starting device finishes by itself
+    await ap.getByLabel(String(step.match), { exact: true }).check();
+    // the code that turned the app on is used and a future step is not taken (ASVS V6.5.5): the next 30 s step
+    await new Promise((r) => setTimeout(r, 30_000 - (Date.now() % 30_000) + 1500));
+    await ap.locator('input[name="second-code"]').fill(totpAt(setup.secret, Date.now()));
+    await ap.getByRole("button", { name: "Continue" }).click();
+    await ap.getByRole("heading", { name: "Sign-in approved" }).waitFor({ timeout: 30_000 });
+    await signedIn;
+    ok(!!cli.token, "approve: the right number approves and the starting device is signed in");
+    await actx.close();
+    if (shots) {
+      // the same page at phone width (a new sign-in)
+      let s2;
+      const seen2 = new Promise((r) => (s2 = r));
+      const cli2 = new CapClient(base);
+      // only looked at: the app's codes of this time window are used up, so this sign-in is left to expire
+      const stopPoll = new AbortController();
+      const signed2 = cli2.login(aEmail, aMaster, { secondFactor: async (st) => (s2(st), st.poll(stopPoll.signal)) }).catch(() => {});
+      const st2 = await seen2;
+      const pctx = await browser.newContext({ ...devices["iPhone 13"] });
+      const pp = await pctx.newPage();
+      await pp.goto(st2.approveUrl);
+      await pp.getByTestId("approve-numbers").waitFor({ timeout: 30_000 });
+      await pp.getByLabel(String(st2.match), { exact: true }).check();
+      await pp.screenshot({ path: join(shots, "phone-approve.png"), fullPage: true });
+      ok(!(await pp.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)), "approve: no horizontal scroll at phone width");
+      stopPoll.abort();
+      await signed2;
+      await pctx.close();
+    }
   }
 
   // ---------- phone width ----------

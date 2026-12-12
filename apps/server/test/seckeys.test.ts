@@ -5,91 +5,26 @@
 // - a wrong key, a replayed or expired challenge, and the 6th wrong answer fail
 // - the CLI / extension path: approve in a browser, collect by polling (once)
 // - passkey-free accounts are unchanged; the recovery reset removes the keys
-import { createHash, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { describe, expect, inject, it } from "vitest";
-import { ApiError, CapClient, SecondFactorRequired, type SecondFactorHandler, toB64url } from "@cap/core";
+import { ApiError, CapClient, SecondFactorRequired, type SecondFactorHandler } from "@cap/core";
 import { spreadIps } from "./ip.ts";
+import { SoftKey } from "./softkey.ts";
 
 spreadIps();
 const baseUrl = inject("baseUrl");
 const pw = "security key test master password, long enough";
+
+/** Moves the recovery hold of `email` into the past (wrangler d1 execute on the local D1). */
+function endHold(email: string) {
+  execFileSync(
+    process.execPath,
+    [inject("wrangler"), "d1", "execute", "DB", "--local", "--persist-to", inject("persist"), "--command",
+      `UPDATE recovery_hold SET ready_at = ${Date.now() - 1000} WHERE account_id = (SELECT id FROM account WHERE email = '${email}')`],
+    { cwd: inject("serverDir"), env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false", NO_COLOR: "1" }, encoding: "utf8" },
+  );
+}
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
-
-// ---------- minimal CBOR (maps, ints, text, bytes) ----------
-function head(major: number, n: number): number[] {
-  if (n < 24) return [(major << 5) | n];
-  if (n < 256) return [(major << 5) | 24, n];
-  return [(major << 5) | 25, n >> 8, n & 255];
-}
-function cbor(v: unknown): number[] {
-  if (typeof v === "number") return v >= 0 ? head(0, v) : head(1, -1 - v);
-  if (typeof v === "string") {
-    const b = [...Buffer.from(v)];
-    return [...head(3, b.length), ...b];
-  }
-  if (v instanceof Uint8Array) return [...head(2, v.length), ...v];
-  const entries = v instanceof Map ? [...v.entries()] : Object.entries(v as object);
-  return [...head(5, entries.length), ...entries.flatMap(([k, x]) => [...cbor(k), ...cbor(x)])];
-}
-
-const sha = (b: Uint8Array | string) => new Uint8Array(createHash("sha256").update(b).digest());
-const b64 = (b: Uint8Array) => toB64url(b);
-
-class SoftKey {
-  readonly id = crypto.getRandomValues(new Uint8Array(16));
-  private readonly priv: KeyObject;
-  private readonly pub: Json;
-  private count = 0;
-  constructor() {
-    const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
-    this.priv = privateKey;
-    this.pub = publicKey.export({ format: "jwk" });
-  }
-  private authData(rpId: string, flags: number, attested: boolean): Uint8Array {
-    this.count++;
-    const parts = [...sha(rpId), flags, (this.count >>> 24) & 255, (this.count >>> 16) & 255, (this.count >>> 8) & 255, this.count & 255];
-    if (attested) {
-      const cose = new Map<number, unknown>([
-        [1, 2],
-        [3, -7],
-        [-1, 1],
-        [-2, new Uint8Array(Buffer.from(this.pub.x, "base64url"))],
-        [-3, new Uint8Array(Buffer.from(this.pub.y, "base64url"))],
-      ]);
-      parts.push(...new Uint8Array(16), 0, this.id.length, ...this.id, ...cbor(cose));
-    }
-    return new Uint8Array(parts);
-  }
-  // the server names its relying party in the options; the origin is that host over https
-  private client(type: string, challenge: string, rpId: string): Uint8Array {
-    return new Uint8Array(Buffer.from(JSON.stringify({ type, challenge, origin: `https://${rpId}`, crossOrigin: false })));
-  }
-  create(options: Json): Json {
-    const rpId = options.rp.id as string;
-    const clientData = this.client("webauthn.create", options.challenge, rpId);
-    const att = cbor(new Map<string, unknown>([["fmt", "none"], ["attStmt", new Map()], ["authData", this.authData(rpId, 0x41, true)]]));
-    return {
-      id: b64(this.id),
-      rawId: b64(this.id),
-      type: "public-key",
-      response: { clientDataJSON: b64(clientData), attestationObject: b64(new Uint8Array(att)), transports: ["usb"] },
-      clientExtensionResults: {},
-    };
-  }
-  get(options: Json): Json {
-    const rpId = options.rpId as string;
-    const clientData = this.client("webauthn.get", options.challenge, rpId);
-    const ad = this.authData(rpId, 0x01, false);
-    const sig = sign("sha256", Buffer.concat([ad, sha(clientData)]), this.priv);
-    return {
-      id: b64(this.id),
-      rawId: b64(this.id),
-      type: "public-key",
-      response: { clientDataJSON: b64(clientData), authenticatorData: b64(ad), signature: b64(new Uint8Array(sig)) },
-      clientExtensionResults: {},
-    };
-  }
-}
 
 async function account() {
   const c = new CapClient(baseUrl);
@@ -188,9 +123,15 @@ describe("security keys", () => {
         const page = new CapClient(baseUrl);
         const info = await page.pendingSignIn(id);
         expect(info.ua).toBeTypeOf("string");
-        expect(await status(page.approveSignIn(id, new SoftKey().get(info.options)))).toBe(401);
-        await page.approveSignIn(id, key.get(info.options));
-        expect(await status(page.approveSignIn(id, key.get(info.options)))).toBe(404);
+        // number matching (audit T-29): the page gets three numbers, not which one is right
+        expect(step.match).toBeGreaterThanOrEqual(10);
+        expect(step.match).toBeLessThanOrEqual(99);
+        expect(info.choices).toHaveLength(3);
+        expect(info.choices).toContain(step.match);
+        expect(JSON.stringify(info)).not.toMatch(/"match"/);
+        expect(await status(page.approveSignIn(id, new SoftKey().get(info.options), step.match!))).toBe(401);
+        await page.approveSignIn(id, key.get(info.options), step.match!);
+        expect(await status(page.approveSignIn(id, key.get(info.options), step.match!))).toBe(404);
         return step.poll();
       },
     });
@@ -200,6 +141,63 @@ describe("security keys", () => {
     const id = approveUrl.split("=")[1];
     const twice = await fetch(`${baseUrl}/api/login/2fa`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ challenge_id: id }) });
     expect(twice.status).toBe(400);
+  });
+
+  it("number matching: no number or a wrong number is refused, the right key with the right number passes", async () => {
+    const { c, email } = await account();
+    const key = new SoftKey();
+    await addKey(c, email, key);
+    const cli = new CapClient(baseUrl);
+    await cli.login(email, pw, {
+      secondFactor: async (step) => {
+        const id = step.challengeId;
+        const page = new CapClient(baseUrl);
+        const info = await page.pendingSignIn(id);
+        const wrong = info.choices!.find((n) => n !== step.match)!;
+        const approve = (body: Record<string, unknown>) =>
+          fetch(`${baseUrl}/api/login/2fa/${id}/approve`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+        // the right key without a number, and with a wrong one: refused and not approved
+        const none = await approve({ credential: key.get(info.options) });
+        expect(none.status).toBe(401);
+        expect(await none.json()).toEqual({ error: "wrong number" });
+        expect((await approve({ credential: key.get(info.options), match: wrong })).status).toBe(401);
+        expect((await approve({ credential: key.get(info.options), match: String(step.match) })).status).toBe(401);
+        const early = await fetch(`${baseUrl}/api/login/2fa`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ challenge_id: id }) });
+        expect(early.status).toBe(202);
+        // the right number and the right key
+        expect((await approve({ credential: key.get(info.options), match: step.match })).status).toBe(200);
+        return step.poll();
+      },
+    });
+    expect(cli.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  });
+
+  it("wrong numbers count as wrong answers: the 5th drops the pending sign-in", async () => {
+    const { c, email } = await account();
+    const key = new SoftKey();
+    await addKey(c, email, key);
+    const cli = new CapClient(baseUrl);
+    await expect(
+      cli.login(email, pw, {
+        secondFactor: async (step) => {
+          const id = step.challengeId;
+          const info = await new CapClient(baseUrl).pendingSignIn(id);
+          const wrong = info.choices!.find((n) => n !== step.match)!;
+          for (let i = 0; i < 5; i++) {
+            const r = await fetch(`${baseUrl}/api/login/2fa/${id}/approve`, {
+              method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ credential: key.get(info.options), match: wrong }),
+            });
+            expect(r.status).toBe(401);
+          }
+          // gone: even the right number is too late
+          const late = await fetch(`${baseUrl}/api/login/2fa/${id}/approve`, {
+            method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ credential: key.get(info.options), match: step.match }),
+          });
+          expect(late.status).toBe(404);
+          throw new Error("stopped");
+        },
+      }),
+    ).rejects.toThrow("stopped");
   });
 
   it("removing needs the master password; then the password alone signs in again", async () => {
@@ -220,6 +218,10 @@ describe("security keys", () => {
     await addKey(c, email, new SoftKey());
     const newPw = "brand new master password after losing the key";
     const r = new CapClient(baseUrl);
+    // ASVS V6.4.3: with the key lost and no backup code at hand, the recovery code works alone after a
+    // 72-hour hold (the hold is moved into the past here; test/recovery-second.test.ts covers the rest)
+    expect(await status(r.recover(email, recoveryCode, newPw, { hold: true }))).toBe(403);
+    endHold(email);
     await r.recover(email, recoveryCode, newPw);
     const b = new CapClient(baseUrl);
     await b.login(email, newPw);

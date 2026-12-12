@@ -223,7 +223,7 @@ export async function auditExport(db: D1Database, now = Date.now(), hours = 26) 
 
 /** GET /api/admin/audit/verify (Bearer ADMIN_TOKEN): walks the chain; 404 without AUDIT_KEY. */
 export function auditRoutes(app: Hono<App>) {
-  app.get("/api/admin/audit/verify", requireAdmin, async (c) => {
+  app.get("/api/admin/audit/verify", requireAdmin("accounts"), async (c) => {
     const key = auditKey(c.env.AUDIT_KEY);
     if (!key) return c.json({ error: "the audit chain is off" }, 404);
     return c.json(await verifyAudit(c.env.DB, key));

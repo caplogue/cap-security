@@ -16,29 +16,45 @@ import {
   wrapVaultKey,
   wrapVaultKeyForPasskey,
 } from "./crypto.ts";
-import { type Bytes, fromB64url, newId, toB64url } from "./encoding.ts";
+import { type Bytes, fromB64url, newId, toB64url, trimTrailing } from "./encoding.ts";
+import { newServiceAccount, parseServiceToken, serviceKeys } from "./service.ts";
 import { applyDeviceKey, DeviceKeyRequired, type DeviceKeyStore, newDeviceKey, parseDeviceKey } from "./devicekey.ts";
 import { deriveRecoveryAuthKey, newRecoveryCode, unwrapVaultKeyWithRecovery, wrapVaultKeyForRecovery } from "./generate.ts";
 import { DEFAULT_KDF, type KdfParams, assertKdfUpgradeOnly, isKdfAcceptable, isKdfParams } from "./params.ts";
 import { aliasCommitment, generateAliasLocal, newAliasNonce } from "./alias.ts";
 import { type SenderStat, siteOf } from "./leak.ts";
 import type { ExportItem } from "./export.ts";
+import { type PasskeySites, normalizePasskeySites } from "./passkeysites.ts";
+import { type MemberCheck, type PinHow, ROSTER_ID, type VaultRoster, emptyRoster, memberCheck, parseRoster } from "./roster.ts";
 import { type DuplicateMode, type ImportPlan, planImport } from "./importers.ts";
 import { type AttachmentRef, decryptFile, encryptFile } from "./attach.ts";
+import { makeProof, newSessionKey, newStorableSessionKey, PROOF_HEADER, type SessionJwk } from "./proof.ts";
 import { type ManifestSeqStore, RollbackDetected, type RollbackReason, type VaultManifest, isManifest, itemsHash, memoryManifestSeqs, signManifest, verifyManifest } from "./manifest.ts";
 import {
   contactCode,
+  contactCodeV2,
+  contactKeyMatches,
   generateAccountKeyPair,
   keyFingerprint,
-  openEmergencyKey,
-  openVaultKey,
-  parseContactCode,
+  keyFingerprintV2,
+  parseAnyContactCode,
+  emergencyUpgradeTag,
+  openEmergencyKeyAny,
+  openVaultKeyAny,
   publicKeyOf,
   sealEmergencyKey,
+  sealEmergencyKeyV2,
   sealVaultKey,
+  sealVaultKeyV2,
+  unwrapEmergencyPin,
   unwrapPrivateKey,
+  unwrapPrivateKeyV2,
+  verifyEmergencyUpgradeTag,
+  wrapEmergencyPin,
   wrapPrivateKey,
+  wrapPrivateKeyV2,
 } from "./keys.ts";
+import { XWING, xwingKeyPair, xwingPublicKey } from "./xwing.ts";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -51,6 +67,19 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * #1656: the account is in key-only mode. The master password opens nothing: unlock with a security key
+ * (a passkey sign-in in the web vault or the app) or reset with the recovery code. An ApiError (403), so
+ * code that checks the status keeps working; CLI, extension and MCP show this message and stop.
+ */
+export class KeyOnlyRequired extends ApiError {
+  constructor(body: Record<string, unknown> = { key_only: true }) {
+    super(403, "key only", body);
+    this.message = "this account opens only with a security key: open it with your security key (or reset it with the recovery code)";
+    this.name = "KeyOnlyRequired";
+  }
+}
+
 /** The second steps a sign-in can be finished with: a security key, a code from an authenticator app, a backup code. */
 export type SecondKind = "security_key" | "totp" | "backup";
 
@@ -59,8 +88,14 @@ interface LoginAnswer {
   token?: string;
   account_id?: string;
   wrapped_vk?: string;
+  /** 監査 T-59: the server bound the session to the key sent with the sign-in */
+  bound?: boolean;
+  server_time?: number;
   /** options: only when the account has a security key. kinds: absent from servers before v0.40 (= security key). */
-  second_factor?: { challenge_id: string; kinds?: SecondKind[]; options?: Record<string, unknown>; approve_url: string };
+  /** match: the number to pick on the approve page (audit T-29; absent from servers before it) */
+  second_factor?: { challenge_id: string; kinds?: SecondKind[]; options?: Record<string, unknown>; approve_url: string; match?: number };
+  /** REQUIRE_SECOND_FACTOR (ASVS V6.3.3): the token is enroll-only; kinds = what may be set up */
+  second_factor_setup?: { kinds: ("security_key" | "totp")[] };
 }
 
 /**
@@ -76,17 +111,35 @@ export type SecondFactorHandler = (step: {
   /** WebAuthn request options; empty when the account has no security key */
   options: Record<string, unknown>;
   approveUrl: string;
+  /** the number the owner must pick on the approve page: show it next to approveUrl (null from older servers) */
+  match: number | null;
   finish(credential: unknown): Promise<LoginAnswer>;
   finishCode(kind: "totp" | "backup", code: string): Promise<LoginAnswer>;
   poll(signal?: AbortSignal): Promise<LoginAnswer>;
 }) => Promise<LoginAnswer>;
 
+/**
+ * The master password was right, but the server asks every sign-in for a second step (REQUIRE_SECOND_FACTOR,
+ * ASVS V6.3.3) and the account has none. The client now holds an enroll-only session: it can add a security key
+ * (and, when `kinds` has "totp", set up the authenticator app) and nothing else. Sign in again after that.
+ */
+export class SecondFactorSetupRequired extends Error {
+  readonly kinds: ("security_key" | "totp")[];
+  constructor(kinds: ("security_key" | "totp")[]) {
+    super("second factor setup required");
+    this.kinds = kinds;
+  }
+}
+
 /** The master password was right but the account asks for its security key and no handler was given. */
 export class SecondFactorRequired extends Error {
   readonly approveUrl: string;
-  constructor(approveUrl: string) {
+  /** the number to pick on the approve page */
+  readonly match: number | null;
+  constructor(approveUrl: string, match: number | null = null) {
     super("security key required");
     this.approveUrl = approveUrl;
+    this.match = match;
   }
 }
 
@@ -112,6 +165,8 @@ export interface ItemBody {
   kind?: "login" | "card" | "address" | "note" | "ssh" | "env";
   username?: string;
   password?: string;
+  /** 監査 T-35 (browser extension): "domain" = fill on every host of the URL's registrable domain; absent = the exact host only */
+  match?: "domain";
   url?: string;
   notes?: string;
   ai?: "never";
@@ -171,6 +226,22 @@ export interface EmergencyContact {
   /** server time at which a pending request opens by itself */
   opens_at: number | null;
   created_at: number;
+  /** audit T-11: the grantor recovered the account since (new VK); the contact must be named again */
+  stale?: true;
+  /** #1762: which key the VK is sealed with now (1 = X25519, 2 = X-Wing) */
+  seal?: 1 | 2;
+  /** #1811 (trusted only): the contact offered its post-quantum key; resealEmergencyContacts checks it */
+  upgrade_offered?: true;
+}
+
+/** #1762: what resealEmergencyContacts did with each trusted contact that offered its post-quantum key. */
+export interface EmergencyResealResult {
+  /** re-sealed to the contact's X-Wing key */
+  resealed: string[];
+  /** the upgrade tag did not verify against the pinned key: nothing was sealed (the server, or someone else, made it) */
+  refused: string[];
+  /** named before the pin existed: ask the contact for a new code instead */
+  needCode: string[];
 }
 
 /** A member of a shared vault, as the server lists it, with the fingerprint computed here. */
@@ -180,23 +251,108 @@ export interface VaultMember {
   role: VaultRole;
   /** base64url X25519 public key */
   public_key: string;
-  /** keyFingerprint(public_key): compare it with the member out of band */
+  /** base64url X-Wing public key, once the member's app made one (#1759); null before */
+  public_key_v2: string | null;
+  /**
+   * compare it with the member out of band: keyFingerprintV2(public_key_v2) when the server lists a v2
+   * key (what the member's own Sharing screen shows, #1763), keyFingerprint(public_key) otherwise
+   */
   fingerprint: string;
+  /** which key `fingerprint` covers */
+  fingerprint_version: 1 | 2;
   created_at: number;
+  /**
+   * 監査 T-60: the listed key against the vault's roster (roster.ts). "checked": it is the key an owner
+   * checked; "changed": it differs from that key (the server or the member's account changed it since);
+   * "unchecked": nobody pinned a key for this member yet; "self": this account, with its own key.
+   */
+  check: MemberCheck;
+  /** who checked the pinned key (account id), when a pin exists */
+  checked_by: string | null;
+  /** when it was checked (seconds), when a pin exists */
+  checked_at: number | null;
+}
+
+/** 監査 T-60: a remaining member's key, as the server lists it, differs from the key pinned in the roster. Nothing was sent. */
+export class MemberKeyChanged extends Error {
+  readonly members: { accountId: string; email: string }[];
+  constructor(members: { accountId: string; email: string }[]) {
+    super(`${members.map((m) => m.email || m.accountId).join(", ")}: key changed on the server since it was checked — compare fingerprints again before continuing`);
+    this.members = members;
+  }
+}
+
+/** 監査 T-60: remaining members whose key nobody checked yet. Nothing was sent; pass allowUnchecked after an explicit confirmation. */
+export class UncheckedMembers extends Error {
+  readonly members: { accountId: string; email: string }[];
+  constructor(members: { accountId: string; email: string }[]) {
+    super(`${members.map((m) => m.email || m.accountId).join(", ")}: key not checked yet — check it before removing someone, or confirm to continue without`);
+    this.members = members;
+  }
+}
+
+/**
+ * The member was added (the vault key is sealed to them), but the key that was checked could not be
+ * written to the vault's roster. Confirm the member's fingerprint again in the member list to retry.
+ */
+export class PinNotSaved extends Error {
+  readonly accountId: string;
+  constructor(accountId: string, cause: unknown) {
+    super("the member was added, but the checked key could not be recorded: confirm their fingerprint again in the member list", { cause });
+    this.accountId = accountId;
+  }
 }
 
 /** The account a contact code names, checked with the server, before anything is sealed to it. */
 export interface ContactPreview {
   accountId: string;
   email: string;
+  /** base64url X25519 key: from the code (v1), or as the server lists it (v2; never sealed to when a v2 key is known) */
   publicKey: string;
+  /** base64url X-Wing key, checked against the hash in a v2 code; null for a v1 code */
+  publicKeyV2: string | null;
+  /** fingerprint v2 of publicKeyV2 for a v2 code, v1 of publicKey for a v1 code */
   fingerprint: string;
+  /** 1: an old contact code ("this contact uses an old key — ask them to update the app"), 2: post-quantum */
+  version: 1 | 2;
+}
+
+/**
+ * #1763 (PQ_SHARING.md §2.3, scene A): the server answered a v2 contact code with a key whose hash is
+ * not the one in the code. Nothing was sealed.
+ */
+/**
+ * #1765 (PQ_SHARING.md §3.5 phase 3): this vault takes only post-quantum (X-Wing) seals, and these people
+ * have only an old key (a v1 contact code, or no v2 key pinned). Nothing was sent: ask them to update the app.
+ */
+export class OldKeyMembers extends Error {
+  readonly members: { accountId: string; email: string }[];
+  constructor(members: { accountId: string; email: string }[]) {
+    super(`${members.map((m) => m.email || m.accountId).join(", ")}: this vault takes only new keys — ask them to update the app, then try again`);
+    this.members = members;
+  }
+}
+
+export class ContactKeyMismatch extends Error {
+  constructor() {
+    super("the server answered with a key that does not match this contact code: nothing was sent");
+  }
 }
 
 /** Sync position per vault id. */
 export type SyncCursors = Record<string, number>;
 
-type VaultEntry = VaultInfo & { key: Bytes; keyGen?: number };
+/** `seal2`: this account's own seal of the vault key is v2 (X-Wing; #1811) */
+/**
+ * #1765: v1 seals stop in a vault once it has this many people, all on v2 (the server's migration 0059 / V1_OFF_SQL
+ * use the same number). 仮決め (?pending): 2 — a vault with only its owner still takes a member on an older app.
+ */
+export const V1_OFF_MIN_PEOPLE = 2;
+
+/** A member that is a service account (the server lists its name). Since #1818 it may hold an X-Wing key like a person. */
+const isServiceMember = (m: VaultMember): boolean => !!(m as VaultMember & { service_name?: string | null }).service_name;
+
+type VaultEntry = VaultInfo & { key: Bytes; keyGen?: number; seal2?: boolean; v1Off?: boolean };
 
 /** A vault's live rows (id → revision) as of seq `cursor`. */
 type Head = { cursor: number; revs: Map<string, number> };
@@ -211,11 +367,65 @@ export interface KeptSession {
   vk: string;
   kdf: KdfParams;
   sk: string | null;
+  /** #1761: the X-Wing seed (audit T-60); absent from sessions kept before it or against an older server */
+  sk2?: string | null;
   vaults: (VaultInfo & { key: string; keyGen?: number })[];
   dk: string | null;
+  /** 監査 T-59: the session is bound to a device key; restoreSession needs that key (kept by the app, not here). */
+  bound?: boolean;
 }
 
 /** 409 bodies that mean "reload the vault key and try again". */
+/** What POST /api/recovery/start hands back (audit T-11: enough to make a new VK). */
+interface RecoveryStart {
+  account_id: string;
+  /** ASVS V6.4.3: set when the account has a second step; /stage and /reset ask for it */
+  grant?: string | null;
+  recovery_wrapped_vk: string;
+  kdf: KdfParams;
+  key_gen?: number;
+  wrapped_private_key?: string | null;
+  /** #1761: the X-Wing seed wrapped by the old VK (absent from a server before #1759) */
+  wrapped_private_key_v2?: string | null;
+  seq?: number;
+  items?: { id: string; revision: number; wrapped_ik: string }[];
+}
+
+/**
+ * ASVS V6.4.3: an account with an authenticator app or a security key needs one of these with the
+ * recovery code. `hold` = "I have neither": the server mails the account's address and lets the
+ * recovery code work alone after 72 hours. Without any of them the server answers 403 with
+ * `{ totp, backup, hold_ready_at }` (an ApiError's body).
+ */
+export interface RecoverySecond {
+  totp?: string;
+  backupCode?: string;
+  hold?: boolean;
+}
+
+/** Re-wrapped item keys one recovery request carries (the server takes up to 5,000 a request). */
+export const RECOVERY_CHUNK = 4000;
+
+/**
+ * Re-wraps each item key from the old VK to the new one. An IK the old VK cannot open was
+ * unreadable before too: it is sent back as it is, so it cannot block the recovery.
+ */
+async function rewrapItemKeys(oldVk: Bytes, vk: Bytes, items: { id: string; revision: number; wrapped_ik: string }[]) {
+  const out: { id: string; revision: number; wrapped_ik: string }[] = [];
+  for (const it of items) {
+    let ik: Bytes;
+    try {
+      ik = await unwrap(oldVk, it.wrapped_ik, LABEL.ikAad(it.id));
+    } catch {
+      out.push({ id: it.id, revision: it.revision, wrapped_ik: it.wrapped_ik });
+      continue;
+    }
+    out.push({ id: it.id, revision: it.revision, wrapped_ik: await wrap(vk, ik, LABEL.ikAad(it.id)) });
+    ik.fill(0);
+  }
+  return out;
+}
+
 const isKeyChanged = (e: unknown) => e instanceof ApiError && e.status === 409 && /vault (key )?changed/.test(e.message);
 
 interface Keys {
@@ -227,6 +437,12 @@ interface Keys {
   kdf: KdfParams;
   /** X25519 private key (PKCS#8); null only against a server without vaults */
   sk: Bytes | null;
+  /**
+   * #1761 (audit T-60, PQ_SHARING.md §2.1): the 32-byte X-Wing seed, made on the device at the
+   * first unlock against a server that stores v2 keys. null/absent for a service account, an
+   * older server or an older offline copy.
+   */
+  seed2?: Bytes | null;
   /** every vault this account can open, with its key (personal → vk) and key generation */
   vaults: Map<string, VaultEntry>;
 }
@@ -262,7 +478,7 @@ export function checkServerUrl(url: string): string {
   if (u.protocol !== "https:" && !(u.protocol === "http:" && (loopback || onion))) {
     throw new Error(`refusing insecure server URL ${u.origin}: use https:// (http is allowed only for localhost and a .onion)`);
   }
-  return url.replace(/\/+$/, "");
+  return trimTrailing(url, "/");
 }
 
 /** One item row as the server stores it (ciphertext only). */
@@ -326,6 +542,11 @@ export interface OfflineSnapshot {
   wrapped_vk: string;
   public_key: string | null;
   wrapped_private_key: string | null;
+  /** #1761: the X-Wing public key and the seed wrapped by the VK (absent in copies made before) */
+  public_key_v2?: string | null;
+  wrapped_private_key_v2?: string | null;
+  /** the personal vault's key generation (audit T-11: raised by a recovery); absent = 0 */
+  key_gen?: number;
   /** shared vaults this account had open, with their sealed keys (and its role, v0.23) */
   vaults: { id: string; key_gen?: number; role?: VaultRole; wrapped_vault_key: string }[];
   /** live rows per vault id (the personal vault is the account id) */
@@ -361,6 +582,9 @@ export interface SessionInfo {
 export type SupportTicket = { id: string; subject: string; status: "open" | "answered" | "closed"; created_at: number; updated_at: number };
 export type SupportMessage = { id: string; author: "user" | "staff"; body: string; created_at: number };
 
+/** The header that carries the auth key when the server asks for the master password again (server: src/http.ts stepUp). */
+export const REAUTH_HEADER = "x-cap-reauth";
+
 export class CapClient {
   readonly baseUrl: string;
   token: string | null;
@@ -377,8 +601,16 @@ export class CapClient {
   private pending: PendingChange[] = [];
   /** Where this app keeps device keys (v0.22). null: device keys cannot be used here. */
   deviceKeys: DeviceKeyStore | null = null;
+  /**
+   * ASVS V8.2.4 (#1483): asked when the server wants the master password again before a sensitive call (the request
+   * came from another country or browser than the sign-in). Returns the email and password, or null to give up
+   * (the call then fails with the 403 "reauth required"). Unset: the 403 goes to the caller as it is.
+   */
+  reauthPrompt: (() => Promise<{ email: string; password: string } | null>) | null = null;
   /** The device key the vault was last unlocked with by password (kept to re-wrap on a password change). */
   private dkInUse: string | null = null;
+  /** signed in with a service account token */
+  private service = false;
   /**
    * Highest vault-manifest seq this device has verified, per vault (監査 T-10). In memory by
    * default; an app that keeps it on disk also catches a rollback across restarts.
@@ -394,12 +626,34 @@ export class CapClient {
    * old, and nothing is written (or signed) on top of it.
    */
   rollback: RollbackDetected | null = null;
+  /**
+   * 監査 T-60: each shared vault's roster as of the vault's `heads` cursor (kept in step with `heads`:
+   * every read that moves one moves the other). Absent while the vault's heads are not known.
+   */
+  private rosters = new Map<string, { revision: number; body: VaultRoster }>();
 
   /**
    * How requests reach the server (v0.40). The global fetch by default; the
    * command line and the local MCP put torFetch() from "@cap/core/tor" here.
    */
   fetch: typeof fetch = (input, init) => globalThis.fetch(input, init);
+
+  /**
+   * 監査 T-59: sign in with a device key (src/proof.ts). The session is then bound to this client: each request
+   * is signed with a private key that cannot be read out, and a copied token is useless elsewhere. Off by
+   * default; an app that keeps the key along with the token (the web vault: IndexedDB) turns it on.
+   */
+  bindSessions = false;
+  /**
+   * With bindSessions: make the session key exportable once so the app can keep it outside memory
+   * (the command line and the local MCP put it in the OS credential store, proof.ts sessionKeyToStore).
+   * Apps that can keep a CryptoKey itself (IndexedDB) leave this off.
+   */
+  storableSessionKeys = false;
+  /** The key the open session is bound to; null for an unbound session. */
+  sessionKey: CryptoKeyPair | null = null;
+  /** Server clock minus this device's clock (ms), learnt at sign-in and from a "proof expired" answer. */
+  private clockSkew = 0;
 
   constructor(baseUrl: string, token: string | null = null) {
     this.baseUrl = checkServerUrl(baseUrl);
@@ -411,9 +665,13 @@ export class CapClient {
     return this.call("GET", "/api/sessions");
   }
 
-  /** Signs out one session by id, or every OTHER session when id is omitted. */
-  async revokeSessions(id?: string): Promise<number> {
-    const r = await this.call<{ revoked: number }>("DELETE", id ? `/api/sessions/${encodeURIComponent(id)}` : "/api/sessions");
+  /**
+   * Signs out one session by id, or every OTHER session when id is omitted. ASVS V7.5.2: needs the
+   * master password (its AK is sent; a wrong one is 403).
+   */
+  async revokeSessions(email: string, password: string, id?: string): Promise<number> {
+    const ak = await this.authKeyOf(email, password);
+    const r = await this.call<{ revoked: number }>("POST", "/api/sessions/revoke", { ak: toB64url(ak), ...(id ? { id } : {}) });
     return r.revoked;
   }
 
@@ -426,13 +684,16 @@ export class CapClient {
     if (this.keys) {
       this.keys.ak?.fill(0);
       this.keys.sk?.fill(0);
+      this.keys.seed2?.fill(0);
       for (const v of this.keys.vaults.values()) v.key.fill(0);
       this.keys.vk.fill(0);
     }
     this.keys = null;
+    this.service = false;
     this.rows.clear();
     this.rowsComplete.clear();
     this.heads.clear();
+    this.rosters.clear();
     this.verified.clear();
     this.rollback = null;
     this.offline = null;
@@ -447,7 +708,7 @@ export class CapClient {
    */
   exportSession(): KeptSession | null {
     const k = this.keys;
-    if (!k || this.offline || !this.token) return null;
+    if (!k || this.offline || !this.token || this.service) return null;
     return {
       v: 1,
       origin: this.baseUrl,
@@ -457,14 +718,20 @@ export class CapClient {
       vk: toB64url(k.vk),
       kdf: k.kdf,
       sk: k.sk ? toB64url(k.sk) : null,
+      ...(k.seed2 ? { sk2: toB64url(k.seed2) } : {}),
       vaults: [...k.vaults.values()].map(({ key, ...v }) => ({ ...v, key: toB64url(key) })),
       dk: this.dkInUse,
+      ...(this.sessionKey ? { bound: true } : {}),
     };
   }
 
-  /** Opens a session kept by exportSession(); false (and still locked) when it cannot be used. */
-  restoreSession(s: KeptSession): boolean {
+  /**
+   * Opens a session kept by exportSession(); false (and still locked) when it cannot be used. A bound session
+   * (s.bound) needs the device key it was bound to (`sessionKey`, kept by the app).
+   */
+  restoreSession(s: KeptSession, sessionKey: CryptoKeyPair | null = null): boolean {
     if (!s || s.v !== 1 || s.origin !== this.baseUrl || typeof s.token !== "string" || typeof s.accountId !== "string") return false;
+    if (s.bound === true && !sessionKey?.privateKey) return false;
     if (typeof s.vk !== "string" || !isKdfParams(s.kdf) || !Array.isArray(s.vaults)) return false;
     this.lock();
     const vaults = new Map<string, VaultEntry>();
@@ -479,7 +746,9 @@ export class CapClient {
       personal.key = vk;
     }
     this.keys = { accountId: s.accountId, ak: s.ak ? fromB64url(s.ak) : null, vk, kdf: s.kdf, sk: s.sk ? fromB64url(s.sk) : null, vaults };
+    if (typeof s.sk2 === "string") this.keys.seed2 = fromB64url(s.sk2);
     this.token = s.token;
+    this.sessionKey = s.bound === true ? sessionKey : null;
     this.dkInUse = typeof s.dk === "string" ? s.dk : null;
     return true;
   }
@@ -517,8 +786,10 @@ export class CapClient {
     const k = this.need();
     if (this.offline) throw new Error("the offline copy is open: connect and sign in to refresh it");
     const pre = await this.call<{ salt: string; kdf: KdfParams; device_key?: boolean }>("POST", "/api/prelogin", { email });
-    const acct = await this.call<{ account_id: string; wrapped_vk: string }>("GET", "/api/account");
+    const acct = await this.call<{ account_id: string; wrapped_vk: string; key_only?: boolean }>("GET", "/api/account");
     if (acct.account_id !== k.accountId) throw new Error("the server answered for another account");
+    // #1656: the offline copy is opened with the master password, which opens nothing in key-only mode
+    if (acct.key_only || !acct.wrapped_vk) throw new KeyOnlyRequired();
     let vr: VaultsResponse | null = null;
     try {
       vr = await this.call<VaultsResponse>("GET", "/api/vaults");
@@ -530,6 +801,14 @@ export class CapClient {
       const same = toB64url(await publicKeyOf(sk)) === toB64url(await publicKeyOf(k.sk)) && vr.public_key === toB64url(await publicKeyOf(k.sk));
       sk.fill(0);
       if (!same) throw new Error("the server's key pair for this account does not match this device");
+    }
+    // #1761: the same for the X-Wing pair, against the seed in memory
+    if (vr?.wrapped_private_key_v2 && k.seed2) {
+      const seed = await unwrapPrivateKeyV2(k.vk, vr.wrapped_private_key_v2, k.accountId);
+      const mine = toB64url(xwingPublicKey(k.seed2));
+      const same = toB64url(xwingPublicKey(seed)) === mine && vr.public_key_v2 === mine;
+      seed.fill(0);
+      if (!same) throw new Error("the server's post-quantum key pair for this account does not match this device");
     }
     if (this.rollback) throw this.rollback;
     const rows: Record<string, OfflineRow[]> = {};
@@ -560,6 +839,8 @@ export class CapClient {
       wrapped_vk: acct.wrapped_vk,
       public_key: vr?.public_key ?? null,
       wrapped_private_key: vr?.wrapped_private_key ?? null,
+      ...(vr?.public_key_v2 && vr.wrapped_private_key_v2 && k.seed2 ? { public_key_v2: vr.public_key_v2, wrapped_private_key_v2: vr.wrapped_private_key_v2 } : {}),
+      ...(k.vaults.get(k.accountId)?.keyGen ? { key_gen: k.vaults.get(k.accountId)!.keyGen } : {}),
       vaults: shared.map((v) => ({ id: v.id, ...(v.key_gen ? { key_gen: v.key_gen } : {}), role: v.role, wrapped_vault_key: v.wrapped_vault_key })),
       rows,
       cursors,
@@ -592,9 +873,16 @@ export class CapClient {
     } finally {
       mk.fill(0);
     }
-    const vaults = new Map<string, VaultEntry>([[snap.account_id, { id: snap.account_id, kind: "personal", role: "owner", key: vk }]]);
+    const ownGen = Number.isSafeInteger(snap.key_gen) && snap.key_gen! > 0 ? { keyGen: snap.key_gen! } : {};
+    const vaults = new Map<string, VaultEntry>([[snap.account_id, { id: snap.account_id, kind: "personal", role: "owner", key: vk, ...ownGen }]]);
     let sk: Bytes | null = null;
+    let seed2: Bytes | null = null;
     try {
+      // #1761: the X-Wing seed, checked against the copy's public key as the v1 pair is
+      if (snap.wrapped_private_key_v2) {
+        seed2 = await unwrapPrivateKeyV2(vk, snap.wrapped_private_key_v2, snap.account_id);
+        if (toB64url(xwingPublicKey(seed2)) !== snap.public_key_v2) throw new Error("the offline copy's post-quantum key pair does not match");
+      }
       if (snap.wrapped_private_key) {
         sk = await unwrapPrivateKey(vk, snap.wrapped_private_key, snap.account_id);
         if (toB64url(await publicKeyOf(sk)) !== snap.public_key) throw new Error("the offline copy's key pair does not match");
@@ -603,10 +891,12 @@ export class CapClient {
           snap.account_id,
           { public_key: snap.public_key, wrapped_private_key: snap.wrapped_private_key, vaults: snap.vaults.map((v) => ({ ...v, kind: "shared" as const, role: isRole(v.role) ? v.role : ("read" as const) })) },
           vaults,
+          seed2,
         );
       }
     } catch (e) {
       sk?.fill(0);
+      seed2?.fill(0);
       for (const v of vaults.values()) v.key.fill(0);
       throw e;
     }
@@ -614,10 +904,11 @@ export class CapClient {
       await checkOfflineManifests(snap, vaults);
     } catch (e) {
       sk?.fill(0);
+      seed2?.fill(0);
       for (const v of vaults.values()) v.key.fill(0);
       throw e;
     }
-    this.keys = { accountId: snap.account_id, ak: null, vk, kdf: snap.kdf, sk, vaults };
+    this.keys = { accountId: snap.account_id, ak: null, vk, kdf: snap.kdf, sk, seed2, vaults };
     this.offline = snap;
     this.pending = readPending(snap.pending, vaults);
     this.dkInUse = dk;
@@ -685,7 +976,7 @@ export class CapClient {
   private async changeOffline(op: "put" | "delete", id: string, currentRevision: number, body: unknown, vaultId: string | undefined): Promise<number> {
     const k = this.need();
     if (this.rollback) throw this.rollback;
-    const vid = vaultId ?? k.accountId;
+    const vid = vaultId ?? this.defaultVault(k);
     const v = k.vaults.get(vid);
     if (!v) throw new Error("unknown vault");
     if (v.role === "read") throw new Error("this vault is read only for you");
@@ -711,7 +1002,20 @@ export class CapClient {
 
   /** The personal vault's id (= the account id). */
   get personalVaultId(): string | null {
-    return this.keys?.accountId ?? null;
+    return this.service ? null : (this.keys?.accountId ?? null);
+  }
+
+  /** True while signed in with a service account token (no personal vault, no master password). */
+  get isService(): boolean {
+    return this.service && this.keys !== null;
+  }
+
+  /** The vault a change goes to when none is named: the personal vault, or for a service account the first it may write. */
+  private defaultVault(k: Keys): string {
+    if (!this.service) return k.accountId;
+    const v = [...k.vaults.values()].find((x) => x.kind === "shared" && x.role !== "read");
+    if (!v) throw new Error("this service account may only read: no vault it may write to");
+    return v.id;
   }
 
   /**
@@ -721,7 +1025,7 @@ export class CapClient {
    * by the VK.
    */
   private async openVaults(accountId: string, ak: Bytes | null, vk: Bytes, kdf: KdfParams): Promise<void> {
-    const personal = { id: accountId, kind: "personal" as const, role: "owner" as const, key: vk };
+    const personal: VaultEntry = { id: accountId, kind: "personal", role: "owner", key: vk };
     const vaults = new Map<string, VaultEntry>([[accountId, personal]]);
     let r: VaultsResponse;
     try {
@@ -757,18 +1061,71 @@ export class CapClient {
         throw new Error("the server's public key for this account does not match its private key");
       }
     }
-    await this.openShared(sk, accountId, r, vaults);
-    this.keys = { accountId, ak, vk, kdf, sk, vaults };
+    let seed2: Bytes | null;
+    try {
+      seed2 = await this.openKeysV2(accountId, vk, r);
+    } catch (e) {
+      sk.fill(0);
+      throw e;
+    }
+    // Audit T-11: a recovery makes a new VK and raises the personal vault's key generation.
+    const own = r.vaults.find((v) => v.id === accountId);
+    if (own?.key_gen) personal.keyGen = own.key_gen;
+    await this.openShared(sk, accountId, r, vaults, seed2);
+    this.keys = { accountId, ak, vk, kdf, sk, seed2, vaults };
   }
 
-  private async openShared(sk: Bytes, accountId: string, r: VaultsResponse, vaults: Map<string, VaultEntry>): Promise<void> {
+  /**
+   * #1761 (audit T-60, PQ_SHARING.md §2.1 / §3.5 phase 1): the account's X-Wing key pair.
+   * The first unlock against a server that stores v2 keys makes the seed here, wraps it
+   * under the VK and uploads it once (PUT /api/account/keys/v2; another device that was
+   * first wins, 409, and its pair is used). Afterwards the device refuses to unlock when
+   * the server's public key is not the one its seed makes — as for the v1 key, since
+   * others will seal vault keys to it. null against a server from before v2 keys.
+   */
+  private async openKeysV2(accountId: string, vk: Bytes, r: VaultsResponse, again = false): Promise<Bytes | null> {
+    // a server before #1759 does not send the fields at all
+    if (r.public_key_v2 === undefined && r.wrapped_private_key_v2 === undefined) return null;
+    if (r.public_key_v2 && r.wrapped_private_key_v2) {
+      const seed = await unwrapPrivateKeyV2(vk, r.wrapped_private_key_v2, accountId);
+      if (toB64url(xwingPublicKey(seed)) !== r.public_key_v2) {
+        seed.fill(0);
+        throw new Error("the server's post-quantum public key for this account does not match its private key");
+      }
+      return seed;
+    }
+    if (r.public_key_v2 || r.wrapped_private_key_v2) throw new Error("the server holds half of this account's post-quantum key pair");
+    if (again) throw new Error("the server refused this account's post-quantum key pair but has none on file");
+    const kp = xwingKeyPair();
+    try {
+      await this.call("PUT", "/api/account/keys/v2", {
+        public_key_v2: toB64url(kp.publicKey),
+        wrapped_private_key_v2: await wrapPrivateKeyV2(vk, kp.seed, accountId),
+      });
+      return kp.seed;
+    } catch (e) {
+      kp.seed.fill(0);
+      if (!(e instanceof ApiError && e.status === 409)) throw e;
+      // Another device set it first: use that one (checked like any other).
+      return this.openKeysV2(accountId, vk, await this.call<VaultsResponse>("GET", "/api/vaults"), true);
+    }
+  }
+
+  /** #1761: this account's X-Wing public key (from the seed on this device, never from the server); null when it has none. */
+  myPublicKeyV2(): Bytes | null {
+    const k = this.need();
+    return k.seed2 ? xwingPublicKey(k.seed2) : null;
+  }
+
+  private async openShared(sk: Bytes, accountId: string, r: VaultsResponse, vaults: Map<string, VaultEntry>, seed2: Bytes | null = null): Promise<void> {
     for (const v of r.vaults) {
       if (v.id === accountId) continue;
       if (v.kind !== "shared" || !v.wrapped_vault_key) continue;
       try {
-        const key = await openVaultKey(sk, v.wrapped_vault_key, v.id, accountId);
+        // #1762: a v1 or v2 (X-Wing) seal, each opened with the matching own key
+        const key = await openVaultKeyAny({ privateKey: sk, ...(seed2 ? { seed: seed2 } : {}) }, v.wrapped_vault_key, v.id, accountId);
         vaults.get(v.id)?.key.fill(0);
-        vaults.set(v.id, { id: v.id, kind: "shared", role: v.role, key, keyGen: v.key_gen ?? 0 });
+        vaults.set(v.id, { id: v.id, kind: "shared", role: v.role, key, keyGen: v.key_gen ?? 0, seal2: v.wrapped_vault_key.startsWith("x2."), v1Off: !!v.v1_off });
       } catch {
         // A key that does not open is skipped; the rest of the vault still works.
       }
@@ -791,7 +1148,7 @@ export class CapClient {
         k.vaults.delete(id);
       }
     }
-    await this.openShared(k.sk, k.accountId, r, k.vaults);
+    await this.openShared(k.sk, k.accountId, r, k.vaults, k.seed2 ?? null);
   }
 
   /** Creates a shared vault owned by this account; add members with addVaultMember. */
@@ -800,11 +1157,12 @@ export class CapClient {
     if (!k.sk) throw new Error("this server does not support vaults");
     const id = newId();
     const key = newVaultKey();
+    // #1811 (PQ_SHARING.md §3.5 phase 2): a new vault's key is sealed to this account's own X-Wing key when it has one
     await this.call("POST", "/api/vaults", {
       vault_id: id,
-      wrapped_vault_key: await sealVaultKey(await publicKeyOf(k.sk), key, id, k.accountId),
+      wrapped_vault_key: k.seed2 ? await sealVaultKeyV2(xwingPublicKey(k.seed2), key, id, k.accountId) : await sealVaultKey(await publicKeyOf(k.sk), key, id, k.accountId),
     });
-    k.vaults.set(id, { id, kind: "shared", role: "owner", key, keyGen: 0 });
+    k.vaults.set(id, { id, kind: "shared", role: "owner", key, keyGen: 0, seal2: !!k.seed2 });
     return id;
   }
 
@@ -814,7 +1172,38 @@ export class CapClient {
   async myFingerprint(): Promise<string> {
     const k = this.need();
     if (!k.sk) throw new Error("this server does not support vaults");
-    return keyFingerprint(await publicKeyOf(k.sk));
+    // #1763: the fingerprint of the key others seal to: X-Wing once this account has one
+    return k.seed2 ? keyFingerprintV2(xwingPublicKey(k.seed2)) : keyFingerprint(await publicKeyOf(k.sk));
+  }
+
+  /**
+   * The account a contact code names, with its keys (#1763). v1: the key is the one in the code and the
+   * server only confirms the account holds it. v2: the code carries the hash of the X-Wing key; the key
+   * comes from the server and is refused unless it hashes to that value (ContactKeyMismatch), so the server
+   * can only answer with the key the code commits to. The v1 key the server lists with it is kept for the
+   * server's rows; nothing is sealed to it when the v2 key is there.
+   */
+  private async resolveContact(code: string): Promise<{ version: 1 | 2; accountId: string; email: string; pk1: Bytes; pk2: Bytes | null }> {
+    const c = parseAnyContactCode(code);
+    if (c.version === 1) {
+      const pub = toB64url(c.publicKey);
+      const r = await this.call<{ email: string }>("GET", `/api/contacts/${encodeURIComponent(c.accountId)}?public_key=${pub}`);
+      return { version: 1, accountId: c.accountId, email: r.email, pk1: c.publicKey, pk2: null };
+    }
+    const r = await this.call<{ email: string; public_key: string | null; public_key_v2: string | null }>(
+      "GET",
+      `/api/contacts/${encodeURIComponent(c.accountId)}?key_hash=${toB64url(c.keyHash)}`,
+    );
+    let pk1: Bytes;
+    let pk2: Bytes;
+    try {
+      pk1 = fromB64url(r.public_key ?? "");
+      pk2 = fromB64url(r.public_key_v2 ?? "");
+    } catch {
+      throw new ContactKeyMismatch();
+    }
+    if (pk1.length !== 32 || !(await contactKeyMatches(c.keyHash, pk2))) throw new ContactKeyMismatch();
+    return { version: 2, accountId: c.accountId, email: r.email, pk1, pk2 };
   }
 
   /**
@@ -824,16 +1213,126 @@ export class CapClient {
    * account holds that key and tells its email.
    */
   async previewContact(code: string): Promise<ContactPreview> {
-    const { accountId, publicKey } = parseContactCode(code);
-    const pub = toB64url(publicKey);
-    const r = await this.call<{ email: string }>("GET", `/api/contacts/${encodeURIComponent(accountId)}?public_key=${pub}`);
-    return { accountId, email: r.email, publicKey: pub, fingerprint: await keyFingerprint(publicKey) };
+    const c = await this.resolveContact(code);
+    return {
+      accountId: c.accountId,
+      email: c.email,
+      publicKey: toB64url(c.pk1),
+      publicKeyV2: c.pk2 ? toB64url(c.pk2) : null,
+      fingerprint: c.pk2 ? await keyFingerprintV2(c.pk2) : await keyFingerprint(c.pk1),
+      version: c.version,
+    };
   }
 
-  /** Members of a shared vault, each with a fingerprint computed on this device. */
+  /**
+   * Members of a shared vault, each with a fingerprint computed on this device and the state of the
+   * listed key against the vault's roster (監査 T-60): ✔ checked, ⚠ changed since it was checked, or
+   * not checked. The roster is read under the vault manifest, so an older copy is RollbackDetected.
+   */
   async vaultMembers(vaultId: string): Promise<VaultMember[]> {
-    const r = await this.call<{ members: Omit<VaultMember, "fingerprint">[] }>("GET", `/api/vaults/${encodeURIComponent(vaultId)}/members`);
-    return Promise.all(r.members.map(async (m) => ({ ...m, fingerprint: await keyFingerprint(fromB64url(m.public_key)) })));
+    const k = this.need();
+    const r = await this.call<{ members: (Omit<VaultMember, "fingerprint" | "fingerprint_version" | "check" | "checked_by" | "checked_at" | "public_key_v2"> & { public_key_v2?: string | null })[] }>(
+      "GET",
+      `/api/vaults/${encodeURIComponent(vaultId)}/members`,
+    );
+    const v = k.vaults.get(vaultId);
+    const pins = v?.kind === "shared" ? (await this.freshRoster(v)).body.members : {};
+    const own = k.sk ? toB64url(await publicKeyOf(k.sk)) : null;
+    const own2 = k.seed2 ? toB64url(xwingPublicKey(k.seed2)) : null;
+    return Promise.all(
+      r.members.map(async (m) => {
+        const pin = Object.hasOwn(pins, m.account_id) ? pins[m.account_id] : undefined;
+        const pk2 = typeof m.public_key_v2 === "string" ? m.public_key_v2 : null;
+        let fp2: string | null = null;
+        try {
+          fp2 = pk2 ? await keyFingerprintV2(fromB64url(pk2)) : null;
+        } catch {
+          fp2 = null; // a malformed v2 key: shown with the v1 fingerprint; a v2 pin then reads as changed
+        }
+        return {
+          ...m,
+          public_key_v2: fp2 ? pk2 : null,
+          fingerprint: fp2 ?? (await keyFingerprint(fromB64url(m.public_key))),
+          fingerprint_version: fp2 ? (2 as const) : (1 as const),
+          check: memberCheck(m.account_id, m.public_key, pin, k.accountId, own, fp2 ? pk2 : null, own2),
+          checked_by: pin?.checked_by ?? null,
+          checked_at: pin?.checked_by ? pin.checked_at : null,
+        };
+      }),
+    );
+  }
+
+  /**
+   * Owner: records that `publicKey` (base64url, the key shown with the fingerprint that was just compared
+   * aloud) is this member's checked key (監査 T-60). For members of vaults made before the roster, and to
+   * accept a key that changed after comparing the new fingerprint again. Only the key that was shown is
+   * pinned: when the server lists another one by now, this refuses.
+   */
+  async confirmVaultMember(vaultId: string, accountId: string, publicKey: string, publicKeyV2: string | null = null): Promise<void> {
+    const k = this.need();
+    const v = this.sharedVault(vaultId);
+    if (v.role !== "owner") throw new Error("only an owner of the vault can confirm a member's key");
+    if (accountId === k.accountId) throw new Error("your own key is checked by this device");
+    const listed = (await this.vaultMembers(vaultId)).find((m) => m.account_id === accountId);
+    if (!listed) throw new Error("not a member of this vault");
+    if (listed.public_key !== publicKey || (publicKeyV2 !== null && listed.public_key_v2 !== publicKeyV2))
+      throw new Error("the member's key changed while you were comparing: compare the fingerprint again");
+    // #1763: the fingerprint shown covers the v2 key when there is one; only then is that key pinned
+    await this.pinMember(vaultId, accountId, publicKey, "code+voice", listed.fingerprint_version === 2 ? publicKeyV2 : null);
+  }
+
+  /** Writes one member's pin into the vault's roster (sealed key first, then this; see addVaultMember). */
+  private async pinMember(vaultId: string, accountId: string, publicKey: string, how: PinHow, publicKeyV2: string | null = null, opts: { sealed2?: boolean } = {}): Promise<void> {
+    const k = this.need();
+    const own = k.sk ? toB64url(await publicKeyOf(k.sk)) : null;
+    await this.writeRoster(vaultId, (r) => {
+      const was = Object.hasOwn(r.members, accountId) ? r.members[accountId] : undefined;
+      const at = Math.floor(Date.now() / 1000);
+      r.members[accountId] = { pk1: publicKey, pk2: publicKeyV2 ?? (was?.pk1 === publicKey ? was.pk2 : null), checked_by: k.accountId, checked_at: at, how };
+      // #1811: the vault key was just sealed with v2 to this key (a v2 contact code), at the current key generation
+      if (opts.sealed2 && publicKeyV2) r.sealed2 = [...new Set([...(r.sealed2 ?? []), accountId])];
+      // the pinning owner's own key, from its private key (never from the server), so that other members
+      // (who never compared it) can still rotate to it; a device writes only its own entry this way (§3.4)
+      if (own && !(Object.hasOwn(r.members, k.accountId) && r.members[k.accountId]!.pk1 === own))
+        r.members[k.accountId] = { pk1: own, pk2: null, checked_by: k.accountId, checked_at: at, how: "code" };
+    });
+  }
+
+  /** Reads one roster row as sync / pullHeads see it. A deleted or unreadable row counts as an empty roster (its revision is kept for the next write). */
+  private async readRosterRow(
+    v: VaultEntry,
+    it: { revision: number; deleted: boolean; wrapped_ik?: string | null; body?: string | null; trashed?: boolean },
+  ): Promise<{ revision: number; body: VaultRoster }> {
+    if (it.deleted || it.trashed || !it.wrapped_ik || !it.body) return { revision: it.revision, body: emptyRoster() };
+    try {
+      return { revision: it.revision, body: parseRoster(await decryptItem(v.key, ROSTER_ID, it.revision, { wrapped_ik: it.wrapped_ik, body: it.body })) };
+    } catch {
+      return { revision: it.revision, body: emptyRoster() };
+    }
+  }
+
+  /** The vault's roster as the server has it now, checked against the vault manifest. */
+  private async freshRoster(v: VaultEntry): Promise<{ revision: number; body: VaultRoster }> {
+    await this.pullHeads(v);
+    const r = this.rosters.get(v.id);
+    return r ? { revision: r.revision, body: parseRoster(structuredClone(r.body)) } : { revision: 0, body: emptyRoster() };
+  }
+
+  /** Changes the roster (read fresh, changed here, written back; a concurrent write starts over, up to 3 times). */
+  private async writeRoster(vaultId: string, change: (r: VaultRoster) => void): Promise<void> {
+    if (this.rollback) throw this.rollback;
+    for (let attempt = 0; ; attempt++) {
+      const v = this.sharedVault(vaultId);
+      const cur = await this.freshRoster(v);
+      change(cur.body);
+      try {
+        const revision = await this.putItem(ROSTER_ID, cur.revision, cur.body, vaultId);
+        if (this.heads.has(vaultId)) this.rosters.set(vaultId, { revision, body: cur.body });
+        return;
+      } catch (e) {
+        if (!(e instanceof ApiError && e.status === 409) || attempt >= 2) throw e;
+      }
+    }
   }
 
   /**
@@ -842,10 +1341,15 @@ export class CapClient {
    * reads from their own screen. The vault key is sealed here, to the key in
    * the code.
    */
-  async addVaultMember(vaultId: string, code: string, role: VaultRole): Promise<void> {
+  async addVaultMember(vaultId: string, code: string, role: VaultRole, opts: { how?: "code+voice" | "code" } = {}): Promise<void> {
     const k = this.need();
-    const { accountId, publicKey } = parseContactCode(code);
-    if (accountId === k.accountId) throw new Error("you are already a member");
+    // #1763: a v2 code is checked against the key the server answers with before anything is sealed
+    const parsed = parseAnyContactCode(code);
+    if (parsed.accountId === k.accountId) throw new Error("you are already a member");
+    const c = parsed.version === 1 ? { accountId: parsed.accountId, pk1: parsed.publicKey, pk2: null } : await this.resolveContact(code);
+    const { accountId, pk1: publicKey, pk2 } = c;
+    // #1765: an all-v2 vault takes no v1 seal — refused here, before anything is sealed or sent
+    if (!pk2 && (await this.vaultV1Off(vaultId))) throw new OldKeyMembers([{ accountId, email: "" }]);
     for (let attempt = 0; ; attempt++) {
       const v = this.sharedVault(vaultId);
       try {
@@ -854,13 +1358,19 @@ export class CapClient {
           public_key: toB64url(publicKey),
           role,
           key_gen: v.keyGen ?? 0,
-          wrapped_vault_key: await sealVaultKey(publicKey, v.key, vaultId, accountId),
+          wrapped_vault_key: pk2 ? await sealVaultKeyV2(pk2, v.key, vaultId, accountId) : await sealVaultKey(publicKey, v.key, vaultId, accountId),
         });
-        return;
+        break;
       } catch (e) {
         if (!isKeyChanged(e) || attempt >= 2) throw e;
         await this.reloadVaults();
       }
+    }
+    // 監査 T-60: the key from the code (the one sealed to) goes into the roster, under the vault key
+    try {
+      await this.pinMember(vaultId, accountId, toB64url(publicKey), opts.how ?? "code", pk2 ? toB64url(pk2) : null, { sealed2: !!pk2 });
+    } catch (e) {
+      throw new PinNotSaved(accountId, e);
     }
   }
 
@@ -871,24 +1381,34 @@ export class CapClient {
 
   /**
    * Owner: removes a member and rotates the vault key. A new key is made here,
-   * sealed to every remaining member (to the keys the server lists — they were
-   * checked by fingerprint when each member was added), and every live item's
-   * IK is re-wrapped under it. The server applies it all at once or not at
-   * all; when the vault changed meanwhile this starts over (up to 3 times).
+   * sealed to every remaining member and every live item's IK is re-wrapped
+   * under it. The server applies it all at once or not at all; when the vault
+   * changed meanwhile this starts over (up to 3 times).
+   *
+   * 監査 T-60: the new key is sealed to the key pinned in the vault's roster
+   * (the one an owner checked), never to the key the server lists. When the
+   * listed key of a remaining member differs from the pin, nothing is sent
+   * (MemberKeyChanged). Members without a pin are sealed to the listed key only
+   * with `allowUnchecked` (after the person ticked "continue without checking");
+   * otherwise UncheckedMembers is thrown before anything is sent.
    */
-  async removeVaultMember(vaultId: string, accountId: string): Promise<void> {
+  async removeVaultMember(vaultId: string, accountId: string, opts: { allowUnchecked?: boolean } = {}): Promise<void> {
     const k = this.need();
+    const own = k.sk ? toB64url(await publicKeyOf(k.sk)) : null;
     for (let attempt = 0; ; attempt++) {
       const v = this.sharedVault(vaultId);
-      const members = await this.vaultMembers(vaultId);
+      // vaultMembers reads the roster fresh (under the manifest check) and compares each listed key
+      const members = (await this.vaultMembers(vaultId)).filter((m) => m.account_id !== accountId);
+      const pins = this.rosters.get(vaultId)?.body.members ?? {};
+      const changed = members.filter((m) => m.check === "changed");
+      if (changed.length) throw new MemberKeyChanged(changed.map((m) => ({ accountId: m.account_id, email: m.email })));
+      const unchecked = members.filter((m) => m.check === "unchecked");
+      if (unchecked.length && !opts.allowUnchecked) throw new UncheckedMembers(unchecked.map((m) => ({ accountId: m.account_id, email: m.email })));
       const items = await this.rawItems(vaultId);
+      const v2Only = !!v.v1Off || this.allV2(v, members, this.rosters.get(vaultId)?.body ?? emptyRoster());
       const next = newVaultKey();
       try {
-        const sealed: Record<string, string> = {};
-        for (const m of members) {
-          if (m.account_id === accountId) continue;
-          sealed[m.account_id] = await sealVaultKey(fromB64url(m.public_key), next, vaultId, m.account_id);
-        }
+        const { sealed, v2 } = await this.sealToMembers(vaultId, members, pins, own, next, v2Only);
         const rewrapped = [];
         for (const it of items) {
           const ik = await unwrap(v.key, it.wrapped_ik, LABEL.ikAad(it.id));
@@ -901,10 +1421,195 @@ export class CapClient {
           { key_gen: v.keyGen ?? 0, members: sealed, items: rewrapped },
         );
         v.key.fill(0);
-        k.vaults.set(vaultId, { ...v, key: next, keyGen: r.key_gen });
+        k.vaults.set(vaultId, { ...v, key: next, keyGen: r.key_gen, seal2: !!k.seed2 });
         // the manifest is signed again under the new key (old members keep only the old one)
         await this.updateManifest(vaultId);
+        // the removed member's pin is no longer needed, and the roster records who is sealed with v2 now
+        // (best effort: a stale pin of a non-member is ignored; a missing sealed2 only costs one more rotation)
+        try {
+          await this.writeRoster(vaultId, (r) => {
+            delete r.members[accountId];
+            r.sealed2 = v2;
+          });
+        } catch {
+          /* left as is */
+        }
         return;
+      } catch (e) {
+        next.fill(0);
+        if (!isKeyChanged(e) || attempt >= 2) throw e;
+        await this.reloadVaults();
+      }
+    }
+  }
+
+  /**
+   * Seals a new vault key to each member for a rotation (監査 T-60). Pinned keys only, never the listed
+   * ones: the v2 (X-Wing) key of the roster where the member upgraded (§3.4 — written by the member's own
+   * device), the pinned v1 key otherwise; this device's own keys come from its private keys. A key the
+   * server lists for a member (v1 or v2) is used only for an unchecked member the caller allowed.
+   */
+  private async sealToMembers(
+    vaultId: string,
+    members: VaultMember[],
+    pins: VaultRoster["members"],
+    own: string | null,
+    next: Bytes,
+    v2Only = false,
+  ): Promise<{ sealed: Record<string, string>; v2: string[] }> {
+    const k = this.need();
+    const sealed: Record<string, string> = {};
+    const v2: string[] = [];
+    // #1765 (phase 3): in an all-v2 vault nobody gets a v1 seal — #1818: service accounts included (one made
+    // before #1818 has no X-Wing key: it stops here, and the owner makes a new one)
+    if (v2Only) {
+      const old = members.filter((m) => {
+        if (m.check === "self") return !k.seed2;
+        const pin = Object.hasOwn(pins, m.account_id) ? pins[m.account_id] : undefined;
+        return m.check === "checked" ? !pin?.pk2 : !m.public_key_v2;
+      });
+      if (old.length) throw new OldKeyMembers(old.map((m) => ({ accountId: m.account_id, email: m.email })));
+    }
+    for (const m of members) {
+      const pin = Object.hasOwn(pins, m.account_id) ? pins[m.account_id] : undefined;
+      if (m.check === "self" && k.seed2) {
+        sealed[m.account_id] = await sealVaultKeyV2(xwingPublicKey(k.seed2), next, vaultId, m.account_id);
+        v2.push(m.account_id);
+        continue;
+      }
+      // a pk2 appears in the roster only from a device holding the vault key (normally the member's own: §3.4)
+      if (m.check === "checked" && pin?.pk2) {
+        sealed[m.account_id] = await sealVaultKeyV2(fromB64url(pin.pk2), next, vaultId, m.account_id);
+        v2.push(m.account_id);
+        continue;
+      }
+      // unchecked (allowed by the caller) in an all-v2 vault: the listed v2 key, as the listed v1 key otherwise
+      if (v2Only && m.check !== "self" && m.check !== "checked" && m.public_key_v2) {
+        sealed[m.account_id] = await sealVaultKeyV2(fromB64url(m.public_key_v2), next, vaultId, m.account_id);
+        continue;
+      }
+      const key = m.check === "self" ? own! : m.check === "checked" ? (pin?.pk1 ?? null) : m.public_key; // unchecked, allowed by the caller
+      if (!key) throw new MemberKeyChanged([{ accountId: m.account_id, email: m.email }]);
+      sealed[m.account_id] = await sealVaultKey(fromB64url(key), next, vaultId, m.account_id);
+    }
+    return { sealed, v2 };
+  }
+
+  /**
+   * Member (#1762, PQ_SHARING.md §3.4): writes this account's own X-Wing key into the roster of every
+   * shared vault it can write, as its own entry (`how: "upgrade"`, `checked_by` = itself) next to the v1
+   * key it already has. Only a device holding the vault key can write the roster, and it writes only its
+   * own entry, so a v2 key the server invents for someone never gets here. Returns the vaults changed.
+   */
+  async upgradeMyRosterKeys(): Promise<string[]> {
+    const k = this.need();
+    if (!k.sk || !k.seed2) return [];
+    const pk1 = toB64url(await publicKeyOf(k.sk));
+    const pk2 = toB64url(xwingPublicKey(k.seed2));
+    const done: string[] = [];
+    for (const v of [...k.vaults.values()]) {
+      if (v.kind !== "shared" || v.role === "read") continue;
+      const cur = (await this.freshRoster(v)).body.members;
+      const mine = Object.hasOwn(cur, k.accountId) ? cur[k.accountId] : undefined;
+      if (mine?.pk1 === pk1 && mine.pk2 === pk2) continue;
+      await this.writeRoster(v.id, (r) => {
+        r.members[k.accountId] = { pk1, pk2, checked_by: k.accountId, checked_at: Math.floor(Date.now() / 1000), how: "upgrade" };
+      });
+      done.push(v.id);
+    }
+    return done;
+  }
+
+  /**
+   * Owner (#1762, PQ_SHARING.md §3.5 phase 2): re-seals the vault key to the v2 keys pinned in the roster
+   * by rotating it once with nobody removed — the old key was sealed with X25519 and may already be
+   * harvested, so items written afterwards are under a key that never was. Members without a v2 pin stay
+   * on v1. Does nothing (false) when every member with a v2 pin is already sealed with v2. The same
+   * checks as removeVaultMember: a listed key that differs from its pin stops it (MemberKeyChanged),
+   * unchecked members need `allowUnchecked`.
+   */
+  /**
+   * #1811: whether upgradeVault would re-seal anything — some member with a checked v2 key (or this account,
+   * with its own) still holds a v1 seal of the current key. For the owner's screen; reads the members and the roster.
+   */
+  async vaultUpgradePending(vaultId: string): Promise<boolean> {
+    const v = this.sharedVault(vaultId);
+    if (v.role !== "owner") return false;
+    const members = await this.vaultMembers(vaultId);
+    return this.v2Pending(v, members, this.rosters.get(vaultId)?.body ?? emptyRoster());
+  }
+
+  /**
+   * #1765 (PQ_SHARING.md §3.5 phase 3): every person in the vault holds a v2 seal of the current key, by the
+   * roster (written under the vault key, so the server cannot fake it) — this account by its own seal. #1818: a
+   * service account in the vault must hold one too (it is not counted towards V1_OFF_MIN_PEOPLE, but one made
+   * before #1818, on v1 only, keeps the vault open to v1 — the server's V1_OFF_SQL is the same). The server's
+   * `v1_off` flag only ever adds to this. A vault with only its owner does not count (V1_OFF_MIN_PEOPLE): it
+   * stays open to members on older apps.
+   */
+  private allV2(v: VaultEntry, members: VaultMember[], roster: VaultRoster): boolean {
+    const has2 = new Set(roster.sealed2 ?? []);
+    const people = members.filter((m) => !isServiceMember(m));
+    return people.length >= V1_OFF_MIN_PEOPLE && members.every((m) => (m.check === "self" ? !!v.seal2 : has2.has(m.account_id)));
+  }
+
+  /** #1765: whether the vault takes only v2 seals now (for the screens: an old contact code is refused). */
+  async vaultV1Off(vaultId: string): Promise<boolean> {
+    const v = this.sharedVault(vaultId);
+    if (v.v1Off) return true;
+    const members = await this.vaultMembers(vaultId);
+    return this.allV2(v, members, this.rosters.get(vaultId)?.body ?? emptyRoster());
+  }
+
+  private v2Pending(v: VaultEntry, members: VaultMember[], roster: VaultRoster): boolean {
+    const k = this.need();
+    const has2 = new Set(roster.sealed2 ?? []);
+    return members.some((m) => {
+      const pin = Object.hasOwn(roster.members, m.account_id) ? roster.members[m.account_id] : undefined;
+      if (m.check === "self") return !!k.seed2 && !has2.has(m.account_id) && !v.seal2;
+      return m.check === "checked" && !!pin?.pk2 && !has2.has(m.account_id);
+    });
+  }
+
+  async upgradeVault(vaultId: string, opts: { allowUnchecked?: boolean } = {}): Promise<boolean> {
+    const k = this.need();
+    const own = k.sk ? toB64url(await publicKeyOf(k.sk)) : null;
+    for (let attempt = 0; ; attempt++) {
+      const v = this.sharedVault(vaultId);
+      if (v.role !== "owner") throw new Error("only an owner of the vault can re-seal its key");
+      const members = await this.vaultMembers(vaultId);
+      const roster = this.rosters.get(vaultId)?.body ?? emptyRoster();
+      const pins = roster.members;
+      if (!this.v2Pending(v, members, roster)) return false;
+      const changed = members.filter((m) => m.check === "changed");
+      if (changed.length) throw new MemberKeyChanged(changed.map((m) => ({ accountId: m.account_id, email: m.email })));
+      const unchecked = members.filter((m) => m.check === "unchecked");
+      if (unchecked.length && !opts.allowUnchecked) throw new UncheckedMembers(unchecked.map((m) => ({ accountId: m.account_id, email: m.email })));
+      const items = await this.rawItems(vaultId);
+      const v2Only = !!v.v1Off || this.allV2(v, members, this.rosters.get(vaultId)?.body ?? emptyRoster());
+      const next = newVaultKey();
+      try {
+        const { sealed, v2 } = await this.sealToMembers(vaultId, members, pins, own, next, v2Only);
+        const rewrapped = [];
+        for (const it of items) {
+          const ik = await unwrap(v.key, it.wrapped_ik, LABEL.ikAad(it.id));
+          rewrapped.push({ id: it.id, revision: it.revision, wrapped_ik: await wrap(next, ik, LABEL.ikAad(it.id)) });
+          ik.fill(0);
+        }
+        const r = await this.call<{ key_gen: number }>("POST", `/api/vaults/${encodeURIComponent(vaultId)}/rotate`, {
+          key_gen: v.keyGen ?? 0,
+          members: sealed,
+          items: rewrapped,
+        });
+        v.key.fill(0);
+        k.vaults.set(vaultId, { ...v, key: next, keyGen: r.key_gen, seal2: !!k.seed2 });
+        await this.updateManifest(vaultId);
+        try {
+          await this.writeRoster(vaultId, (ro) => void (ro.sealed2 = v2));
+        } catch {
+          /* a missing record only costs one more rotation */
+        }
+        return true;
       } catch (e) {
         next.fill(0);
         if (!isKeyChanged(e) || attempt >= 2) throw e;
@@ -942,20 +1647,30 @@ export class CapClient {
 
   // ---------- emergency access (v0.7) ----------
 
-  /** The code a trusted contact hands to the grantor: "<account id>.<public key>". */
-  async myContactCode(): Promise<string> {
+  /**
+   * The code others use to add this account to a shared vault or name it a trusted contact.
+   * #1763: v2 "c2.<account id>.<hash of the X-Wing key>" once this account has an X-Wing key;
+   * v1 "<account id>.<X25519 key>" before (or with `version: 1`, the code an older app shows).
+   */
+  async myContactCode(version?: 1 | 2): Promise<string> {
     const k = this.need();
     if (!k.sk) throw new Error("this server does not support emergency access");
+    if (version !== 1 && k.seed2) return contactCodeV2(k.accountId, xwingPublicKey(k.seed2));
+    if (version === 2) throw new Error("this account has no post-quantum key yet");
     return contactCode(k.accountId, await publicKeyOf(k.sk));
   }
 
   /** Contacts this account trusts, and accounts that trust this one. */
   async emergencyAccess(): Promise<{ trusted: EmergencyContact[]; trustedBy: EmergencyContact[] }> {
-    const r = await this.call<{ trusted: EmergencyContact[]; trusted_by: (EmergencyContact & { wrapped_vk: string | null })[] }>(
-      "GET",
-      "/api/emergency",
-    );
-    return { trusted: r.trusted, trustedBy: r.trusted_by.map(({ wrapped_vk: _w, ...rest }) => rest) };
+    const r = await this.call<{
+      trusted: (EmergencyContact & { grantee_pin?: string | null; upgrade?: unknown })[];
+      trusted_by: (EmergencyContact & { wrapped_vk: string | null })[];
+    }>("GET", "/api/emergency");
+    return {
+      // #1811: the grantee offered its X-Wing key (resealEmergencyContacts checks and re-seals)
+      trusted: r.trusted.map(({ grantee_pin: _p, upgrade, ...rest }) => (upgrade ? { ...rest, upgrade_offered: true as const } : rest)),
+      trustedBy: r.trusted_by.map(({ wrapped_vk: _w, ...rest }) => rest),
+    };
   }
 
   /**
@@ -964,8 +1679,11 @@ export class CapClient {
    */
   async addTrustedContact(code: string, access: EmergencyAccessKind, waitDays: number): Promise<string> {
     const k = this.need();
-    const { accountId: granteeId, publicKey } = parseContactCode(code);
-    if (granteeId === k.accountId) throw new Error("you cannot be your own trusted contact");
+    const parsed = parseAnyContactCode(code);
+    if (parsed.accountId === k.accountId) throw new Error("you cannot be your own trusted contact");
+    // #1763: a v2 code — the X-Wing key from the server, checked against the code's hash, is sealed to
+    const c = parsed.version === 1 ? { accountId: parsed.accountId, pk1: parsed.publicKey, pk2: null } : await this.resolveContact(code);
+    const { accountId: granteeId, pk1: publicKey, pk2 } = c;
     const id = newId();
     await this.call("POST", "/api/emergency", {
       id,
@@ -973,9 +1691,79 @@ export class CapClient {
       grantee_public_key: toB64url(publicKey),
       access,
       wait_days: waitDays,
-      wrapped_vk: await sealEmergencyKey(publicKey, k.vk, k.accountId, granteeId),
+      wrapped_vk: pk2 ? await sealEmergencyKeyV2(pk2, k.vk, k.accountId, granteeId) : await sealEmergencyKey(publicKey, k.vk, k.accountId, granteeId),
+      // #1762: the v1 key from the code, kept under our own VK, so a later upgrade is checked against it.
+      // A v2 seal needs no upgrade, and its v1 key came from the server: nothing to pin.
+      grantee_pin: pk2 ? null : await wrapEmergencyPin(k.vk, publicKey, k.accountId, granteeId),
     });
     return id;
+  }
+
+  /**
+   * Grantee (#1762, PQ_SHARING.md §3.4): offers this account's X-Wing key to every grantor whose seal is
+   * still v1, bound to the v1 key the grantor sealed to by the upgrade tag (static-static X25519 MAC).
+   * The grantor's device checks it and re-seals (resealEmergencyContacts). Returns how many were offered.
+   */
+  async offerEmergencyUpgrades(): Promise<number> {
+    const k = this.need();
+    if (!k.sk || !k.seed2) return 0;
+    const pk2 = xwingPublicKey(k.seed2);
+    const r = await this.call<{ trusted_by: (EmergencyContact & { grantor_public_key?: string | null; upgrade_sent?: boolean })[] }>("GET", "/api/emergency");
+    let n = 0;
+    for (const e of r.trusted_by) {
+      if (e.seal === 2 || e.upgrade_sent || e.stale || !e.grantor_public_key) continue;
+      const tag = await emergencyUpgradeTag(k.sk, k.accountId, e.account_id, fromB64url(e.grantor_public_key), pk2);
+      await this.call("POST", `/api/emergency/${encodeURIComponent(e.id)}/upgrade`, { public_key_v2: toB64url(pk2), tag });
+      n++;
+    }
+    return n;
+  }
+
+  /**
+   * Grantor (#1762): for each trusted contact that offered its X-Wing key, checks the upgrade tag against
+   * the contact's v1 key as pinned under our VK when it was named (never the key the server lists), and
+   * only then seals the VK to the X-Wing key, replacing the v1 seal. A tag that does not verify is
+   * refused (nothing sent); a contact named before the pin needs a new code.
+   */
+  async resealEmergencyContacts(): Promise<EmergencyResealResult> {
+    const k = this.need();
+    const out: EmergencyResealResult = { resealed: [], refused: [], needCode: [] };
+    if (!k.sk) return out;
+    const r = await this.call<{ trusted: (EmergencyContact & { grantee_pin?: string | null; upgrade?: { public_key_v2: string; tag: string } | null })[] }>(
+      "GET",
+      "/api/emergency",
+    );
+    for (const e of r.trusted) {
+      if (!e.upgrade || e.seal === 2 || e.stale) continue;
+      if (!e.grantee_pin) {
+        out.needCode.push(e.id);
+        continue;
+      }
+      let pk1: Bytes;
+      try {
+        pk1 = await unwrapEmergencyPin(k.vk, e.grantee_pin, k.accountId, e.account_id);
+      } catch {
+        out.refused.push(e.id);
+        continue;
+      }
+      let pk2: Bytes;
+      try {
+        pk2 = fromB64url(e.upgrade.public_key_v2);
+      } catch {
+        out.refused.push(e.id);
+        continue;
+      }
+      if (!(await verifyEmergencyUpgradeTag(k.sk, k.accountId, e.account_id, pk1, pk2, e.upgrade.tag).catch(() => false))) {
+        out.refused.push(e.id);
+        continue;
+      }
+      await this.call("PUT", `/api/emergency/${encodeURIComponent(e.id)}/seal`, {
+        public_key_v2: e.upgrade.public_key_v2,
+        wrapped_vk: await sealEmergencyKeyV2(pk2, k.vk, k.accountId, e.account_id),
+      });
+      out.resealed.push(e.id);
+    }
+    return out;
   }
 
   /** Grantee: ask for access. */
@@ -1006,19 +1794,26 @@ export class CapClient {
   async openEmergencyVault(id: string): Promise<string> {
     const k = this.need();
     if (!k.sk) throw new Error("this server does not support emergency access");
-    const r = await this.call<{ trusted_by: (EmergencyContact & { wrapped_vk: string | null })[] }>("GET", "/api/emergency");
+    const r = await this.call<{ trusted_by: (EmergencyContact & { wrapped_vk: string | null; key_gen?: number })[] }>("GET", "/api/emergency");
     const e = r.trusted_by.find((x) => x.id === id);
     if (!e) throw new Error("unknown emergency access");
+    if (e.stale) throw new Error("this account was recovered since: ask its owner to name you as a trusted contact again");
     if (e.state !== "granted" || !e.wrapped_vk) throw new Error("emergency access is not granted yet");
-    const key = await openEmergencyKey(k.sk, e.wrapped_vk, e.account_id, k.accountId);
+    const key = await openEmergencyKeyAny({ privateKey: k.sk, ...(k.seed2 ? { seed: k.seed2 } : {}) }, e.wrapped_vk, e.account_id, k.accountId);
     k.vaults.get(e.account_id)?.key.fill(0);
-    k.vaults.set(e.account_id, { id: e.account_id, kind: "emergency", role: e.access === "takeover" ? "write" : "read", key });
+    k.vaults.set(e.account_id, {
+      id: e.account_id,
+      kind: "emergency",
+      role: e.access === "takeover" ? "write" : "read",
+      key,
+      ...(e.key_gen ? { keyGen: e.key_gen } : {}),
+    });
     return e.account_id;
   }
 
   private vaultKey(vaultId: string | undefined): { id: string; key: Bytes; keyGen: number } {
     const k = this.need();
-    const id = vaultId ?? k.accountId;
+    const id = vaultId ?? this.defaultVault(k);
     const v = k.vaults.get(id);
     if (!v) throw new Error("unknown vault");
     return { id, key: v.key, keyGen: v.keyGen ?? 0 };
@@ -1046,6 +1841,15 @@ export class CapClient {
     await this.call("POST", `/api/support/${encodeURIComponent(id)}/close`, {});
   }
 
+  /**
+   * #1671: the whole list of sites that accept passkeys (the server refreshes it daily). Matching items
+   * against it is done on the device (passkeyOffers): no item URL is sent.
+   */
+  async passkeySites(): Promise<{ updated_at: number | null; sites: PasskeySites }> {
+    const r = await this.call<{ updated_at?: unknown; sites?: unknown }>("GET", "/api/passkey-sites");
+    return { updated_at: typeof r.updated_at === "number" ? r.updated_at : null, sites: r.sites ? normalizePasskeySites(passkeySitesRaw(r.sites)) : {} };
+  }
+
   /** For an edition's own endpoints (signed in as this client). */
   request<T>(method: string, path: string, body?: unknown): Promise<T> {
     return this.call<T>(method, path, body);
@@ -1056,11 +1860,18 @@ export class CapClient {
     const h: Record<string, string> = { ...headers };
     if (body !== undefined) h["content-type"] = "application/json";
     if (this.token) h["authorization"] = `Bearer ${this.token}`;
-    const res = await this.fetch(this.baseUrl + path, {
-      method,
-      headers: h,
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
+    const text0 = body === undefined ? undefined : JSON.stringify(body);
+    await this.prove(h, method, this.baseUrl + path, text0);
+    let res = await this.fetch(this.baseUrl + path, { method, headers: h, body: text0 });
+    if (await this.skewed(res)) {
+      await this.prove(h, method, this.baseUrl + path, text0);
+      res = await this.fetch(this.baseUrl + path, { method, headers: h, body: text0 });
+    }
+    if (await this.reauthAsked(res, h)) {
+      await this.prove(h, method, this.baseUrl + path, text0);
+      res = await this.fetch(this.baseUrl + path, { method, headers: h, body: text0 });
+      delete h[REAUTH_HEADER];
+    }
     const text = await res.text();
     // A proxy or an error page may answer with something that is not JSON: report the status, not a SyntaxError.
     let data: { error?: string } = {};
@@ -1069,8 +1880,49 @@ export class CapClient {
     } catch {
       throw new ApiError(res.status, res.ok ? "unexpected response" : res.statusText);
     }
+    if (!res.ok && res.status === 403 && (data as { key_only?: unknown }).key_only === true) throw new KeyOnlyRequired(data as Record<string, unknown>);
     if (!res.ok) throw new ApiError(res.status, data.error ?? res.statusText, data as Record<string, unknown>);
     return data as T;
+  }
+
+  /** Adds x-cap-proof when the session is bound (監査 T-59). */
+  private async prove(h: Record<string, string>, method: string, url: string, body: string | Uint8Array | undefined): Promise<void> {
+    if (this.token && this.sessionKey) h[PROOF_HEADER] = await makeProof(this.sessionKey.privateKey, method, url, body ?? null, Date.now() + this.clockSkew);
+  }
+
+  /** A "proof expired" 401 (this device's clock is off, or jumped after sleep): learn the server's time. true = sign again. */
+  private async skewed(res: Response): Promise<boolean> {
+    if (res.status !== 401 || !this.sessionKey) return false;
+    const d = (await res.clone().json().catch(() => null)) as { error?: string; server_time?: unknown } | null;
+    if (d?.error !== "proof expired" || typeof d.server_time !== "number") return false;
+    this.clockSkew = d.server_time - Date.now();
+    return true;
+  }
+
+  /** A 403 "reauth required" (ASVS V8.2.4): asks reauthPrompt and puts the auth key in the header. true = send again. */
+  private async reauthAsked(res: Response, h: Record<string, string>): Promise<boolean> {
+    if (res.status !== 403 || !this.reauthPrompt || h[REAUTH_HEADER]) return false;
+    const d = (await res.clone().json().catch(() => null)) as { error?: string } | null;
+    if (d?.error !== "reauth required") return false;
+    const who = await this.reauthPrompt();
+    if (!who) return false;
+    const ak = await this.authKeyOf(who.email, who.password);
+    h[REAUTH_HEADER] = toB64url(ak);
+    ak.fill(0);
+    return true;
+  }
+
+  /** At sign-in: the server's clock, so the first requests are signed with its time. */
+  private learnClock(t: unknown): void {
+    if (typeof t === "number" && Number.isFinite(t)) this.clockSkew = t - Date.now();
+  }
+
+  /** A new device key for the next sign-in, when bindSessions is on: the pair and the field to send. */
+  private async newSessionKeyField(): Promise<{ pair: CryptoKeyPair | null; field: { session_key?: SessionJwk } }> {
+    this.sessionKey = null;
+    if (!this.bindSessions) return { pair: null, field: {} };
+    const { keys, jwk } = await (this.storableSessionKeys ? newStorableSessionKey() : newSessionKey());
+    return { pair: keys, field: { session_key: jwk } };
   }
 
   async prelogin(email: string): Promise<{ salt: Bytes; kdf: KdfParams; deviceKey: boolean }> {
@@ -1124,10 +1976,21 @@ export class CapClient {
     invite?: string,
     ssoTicket?: string,
     turnstile?: string,
-  ): Promise<{ accountId: string; recoveryCode: string; emailCheck?: "sent" | "failed" }> {
+    opts: { deviceKey?: boolean } = {},
+  ): Promise<{ accountId: string; recoveryCode: string; emailCheck?: "sent" | "failed"; deviceKey?: string }> {
     const accountId = newId();
     const salt = newSalt();
-    const mk = await deriveMasterKey(password, salt, kdf);
+    // audit T-12: with deviceKey, a new device key is mixed into MK from the start (MK' = HKDF(MK ∥ DK)),
+    // so a copy of the server's database cannot test password guesses. It is kept on this device and
+    // returned to be written down (emergency kit).
+    if (opts.deviceKey && !this.deviceKeys) throw new Error("this app cannot keep a device key");
+    const dk = opts.deviceKey ? newDeviceKey() : null;
+    const plain = await deriveMasterKey(password, salt, kdf);
+    let mk: Bytes;
+    if (dk) {
+      mk = await applyDeviceKey(plain, dk);
+      plain.fill(0);
+    } else mk = plain;
     const vk = newVaultKey();
     const recovery = newRecoveryCode();
     const r = await this.call<{ email_check?: "sent" | "failed" }>("POST", "/api/register", {
@@ -1142,10 +2005,14 @@ export class CapClient {
       ...(invite ? { invite } : {}),
       ...(ssoTicket ? { sso_ticket: ssoTicket } : {}),
       ...(turnstile ? { turnstile } : {}),
+      ...(dk ? { device_key: true } : {}),
     });
     mk.fill(0);
     vk.fill(0);
-    return { accountId, recoveryCode: recovery.code, ...(r?.email_check ? { emailCheck: r.email_check } : {}) };
+    // never over another key kept for this email: with EMAIL_VERIFY a taken address also answers 201
+    // (nothing was created), and that key belongs to the existing account
+    if (dk && !(await this.deviceKeys!.get(email))) await this.deviceKeys!.set(email, dk);
+    return { accountId, recoveryCode: recovery.code, ...(r?.email_check ? { emailCheck: r.email_check } : {}), ...(dk ? { deviceKey: dk } : {}) };
   }
 
   /** prelogin → Argon2id → AK → session; unwraps VK locally with KEK. */
@@ -1153,12 +2020,13 @@ export class CapClient {
     const { mk, dk, kdf } = await this.keyFromPassword(email, password);
     const ak = await deriveAuthKey(mk);
     this.token = null;
-    let r = await this.call<LoginAnswer>("POST", "/api/login", { email, ak: toB64url(ak), ...(opts.ssoTicket ? { sso_ticket: opts.ssoTicket } : {}) });
+    const sk = await this.newSessionKeyField();
+    let r = await this.call<LoginAnswer>("POST", "/api/login", { email, ak: toB64url(ak), ...(opts.ssoTicket ? { sso_ticket: opts.ssoTicket } : {}), ...sk.field });
     if (r.second_factor) {
       const sf = r.second_factor;
       if (!opts.secondFactor) {
         mk.fill(0);
-        throw new SecondFactorRequired(sf.approve_url);
+        throw new SecondFactorRequired(sf.approve_url, sf.match ?? null);
       }
       try {
         r = await opts.secondFactor({
@@ -1166,6 +2034,7 @@ export class CapClient {
           kinds: sf.kinds ?? ["security_key"],
           options: sf.options ?? {},
           approveUrl: sf.approve_url,
+          match: sf.match ?? null,
           finish: (credential) => this.call<LoginAnswer>("POST", "/api/login/2fa", { challenge_id: sf.challenge_id, credential }),
           finishCode: (kind, code) => this.call<LoginAnswer>("POST", "/api/login/2fa", { challenge_id: sf.challenge_id, kind, code }),
           poll: async (signal) => {
@@ -1182,8 +2051,17 @@ export class CapClient {
         throw e;
       }
     }
+    if (r.second_factor_setup && r.token) {
+      mk.fill(0);
+      this.token = r.token;
+      this.sessionKey = r.bound ? sk.pair : null;
+      this.learnClock(r.server_time);
+      throw new SecondFactorSetupRequired(r.second_factor_setup.kinds ?? ["security_key"]);
+    }
     if (!r.token || !r.wrapped_vk || !r.account_id) throw new Error("sign-in was not finished");
     this.token = r.token;
+    this.sessionKey = r.bound ? sk.pair : null;
+    this.learnClock(r.server_time);
     const vk = await unwrapVaultKey(await deriveKek(mk), r.wrapped_vk, r.account_id);
     mk.fill(0);
     await this.openVaults(r.account_id, ak, vk, kdf);
@@ -1211,18 +2089,25 @@ export class CapClient {
     await this.call("POST", `/api/security-keys/${encodeURIComponent(id)}/remove`, { ak: toB64url(ak) });
   }
 
-  /** The approve page (/#approve=<id>): what is signing in, which second steps it takes, and the options to touch the key with. */
-  async pendingSignIn(id: string): Promise<{ ip: string | null; ua: string | null; created_at: number; expires_at: number; kinds?: SecondKind[]; options?: Record<string, unknown> }> {
+  /**
+   * The approve page (/#approve=<id>): what is signing in (a coarse address and place, the browser and OS),
+   * which second steps it takes, the three numbers to pick from, and the options to touch the key with.
+   */
+  async pendingSignIn(id: string): Promise<{
+    ip: string | null; place?: string | null; ua: string | null; created_at: number; expires_at: number;
+    kinds?: SecondKind[]; choices?: number[]; options?: Record<string, unknown>;
+  }> {
     return this.call("GET", `/api/login/2fa/${encodeURIComponent(id)}`);
   }
 
-  async approveSignIn(id: string, credential: unknown): Promise<void> {
-    await this.call("POST", `/api/login/2fa/${encodeURIComponent(id)}/approve`, { credential });
+  /** match: the number the owner picked (the one the device that started the sign-in shows). */
+  async approveSignIn(id: string, credential: unknown, match: number): Promise<void> {
+    await this.call("POST", `/api/login/2fa/${encodeURIComponent(id)}/approve`, { credential, match });
   }
 
   /** Approves with a code from the authenticator app or a backup code instead of the key. */
-  async approveSignInCode(id: string, kind: "totp" | "backup", code: string): Promise<void> {
-    await this.call("POST", `/api/login/2fa/${encodeURIComponent(id)}/approve`, { kind, code });
+  async approveSignInCode(id: string, kind: "totp" | "backup", code: string, match: number): Promise<void> {
+    await this.call("POST", `/api/login/2fa/${encodeURIComponent(id)}/approve`, { kind, code, match });
   }
 
   // ----- authenticator app (TOTP) and backup codes (more second steps) -----
@@ -1259,15 +2144,57 @@ export class CapClient {
     return ak;
   }
 
-  /** With an existing session token: re-derive keys from the password without a new login. */
+  /**
+   * With an existing session token: re-derive keys from the password without a new login. With renewOnUnlock
+   * (ASVS V7.2.4, #1476) the password is also proven to the server, which answers with a new token and ends
+   * the old one; a server without /api/session/renew (404) keeps the old token.
+   */
   async unlock(email: string, password: string): Promise<void> {
     const { mk, dk, kdf } = await this.keyFromPassword(email, password);
     const ak = await deriveAuthKey(mk);
-    const r = await this.call<{ account_id: string; wrapped_vk: string }>("GET", "/api/account");
-    const vk = await unwrapVaultKey(await deriveKek(mk), r.wrapped_vk, r.account_id);
-    mk.fill(0);
-    await this.openVaults(r.account_id, ak, vk, kdf);
+    let vk: Bytes;
+    let accountId: string;
+    try {
+      const r = await this.call<{ account_id: string; wrapped_vk: string; key_only?: boolean }>("GET", "/api/account");
+      // #1656: no password-wrapped VK to open
+      if (r.key_only || !r.wrapped_vk) throw new KeyOnlyRequired();
+      // a wrong password fails here ("decryption failed"), before anything is sent with it
+      vk = await unwrapVaultKey(await deriveKek(mk), r.wrapped_vk, r.account_id);
+      accountId = r.account_id;
+    } finally {
+      mk.fill(0);
+    }
+    if (this.renewOnUnlock) {
+      try {
+        await this.renewSession(ak);
+      } catch (e) {
+        vk.fill(0);
+        ak.fill(0);
+        throw e;
+      }
+    }
+    await this.openVaults(accountId, ak, vk, kdf);
     this.dkInUse = dk;
+  }
+
+  /**
+   * True (default): unlock() renews the session token. The command line and the local MCP turn it off: they
+   * share one session kept in the OS credential store, and each command's unlock is a local decryption of it.
+   */
+  renewOnUnlock = true;
+
+  /** A new token for this session with the AK (POST /api/session/renew); the old token stops working. */
+  private async renewSession(ak: Bytes): Promise<void> {
+    let r: { token?: string; server_time?: number };
+    try {
+      r = await this.call("POST", "/api/session/renew", { ak: toB64url(ak) });
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) return; // an older server
+      throw e;
+    }
+    if (typeof r.token !== "string") throw new Error("session renewal was not finished");
+    this.token = r.token;
+    this.learnClock(r.server_time);
   }
 
   private need(): Keys {
@@ -1281,6 +2208,7 @@ export class CapClient {
       if (this.token) await this.call("POST", "/api/logout", {});
     } finally {
       this.token = null;
+      this.sessionKey = null;
       this.lock();
     }
   }
@@ -1311,6 +2239,9 @@ export class CapClient {
       const known = this.heads.get(v.id);
       const revs = cursor === 0 ? new Map<string, number>() : known && known.cursor >= cursor ? new Map(known.revs) : null;
       let manifest: unknown = null;
+      // the roster is tracked only while this read covers the whole vault (the same rule as `revs`)
+      const roster = revs ? (cursor === 0 ? null : (this.rosters.get(v.id) ?? null)) : null;
+      let rosterSeen = roster;
       for (;;) {
         const r = await this.call<{
           cursor: number;
@@ -1331,6 +2262,13 @@ export class CapClient {
         for (const it of r.items) {
           if (it.deleted) revs?.delete(it.id);
           else revs?.set(it.id, it.revision);
+          if (it.id === ROSTER_ID && v.kind === "shared") {
+            // 監査 T-60: the roster is kept for the member list and never listed as an item
+            rosterSeen = await this.readRosterRow(v, it);
+            if (it.deleted || !it.wrapped_ik || !it.body) keep?.delete(it.id);
+            else keep?.set(it.id, { id: it.id, revision: it.revision, wrapped_ik: it.wrapped_ik, body: it.body, updated_at: it.updated_at });
+            continue;
+          }
           let body: T | null = null;
           if (it.trashed && !it.deleted && it.wrapped_ik && it.body) {
             // in the trash: decrypted for the trash list, never kept in the offline copy
@@ -1362,7 +2300,11 @@ export class CapClient {
       }
       cursors[v.id] = cursor;
       await this.checkManifest(v, cursor, manifest, revs);
-      if (revs && this.keys === k) this.heads.set(v.id, { cursor, revs });
+      if (revs && this.keys === k) {
+        this.heads.set(v.id, { cursor, revs });
+        if (rosterSeen) this.rosters.set(v.id, rosterSeen);
+        else this.rosters.delete(v.id);
+      }
       // stored only after the whole vault went through: a half-read vault is never kept
       if (keep && this.keys === k) {
         this.rows.set(v.id, keep);
@@ -1389,6 +2331,7 @@ export class CapClient {
         else rows.set(p.id, { id: p.id, revision: p.rev!, wrapped_ik: p.wrapped_ik!, body: p.body!, updated_at: p.at });
       }
       for (const it of rows.values()) {
+        if (it.id === ROSTER_ID) continue;
         try {
           const body = await decryptItem<T>(v.key, it.id, it.revision, { wrapped_ik: it.wrapped_ik, body: it.body });
           items.push({ vault_id: v.id, id: it.id, revision: it.revision, deleted: false, updated_at: it.updated_at, body });
@@ -1448,11 +2391,13 @@ export class CapClient {
     const h: Record<string, string> = { "content-type": "application/octet-stream" };
     if (this.token) h["authorization"] = `Bearer ${this.token}`;
     if (opts.acceptCharge) h["x-cap-accept-charge"] = "1";
-    const res = await this.fetch(`${this.baseUrl}/api/attachments/${ref.id}?vault=${encodeURIComponent(v.id)}&item=${encodeURIComponent(itemId)}`, {
-      method: "PUT",
-      headers: h,
-      body: blob,
-    });
+    const upUrl = `${this.baseUrl}/api/attachments/${ref.id}?vault=${encodeURIComponent(v.id)}&item=${encodeURIComponent(itemId)}`;
+    await this.prove(h, "PUT", upUrl, blob);
+    let res = await this.fetch(upUrl, { method: "PUT", headers: h, body: blob });
+    if (await this.skewed(res)) {
+      await this.prove(h, "PUT", upUrl, blob);
+      res = await this.fetch(upUrl, { method: "PUT", headers: h, body: blob });
+    }
     if (!res.ok) {
       const d = (await res.json().catch(() => ({}))) as { error?: string };
       throw new ApiError(res.status, d.error ?? res.statusText);
@@ -1465,7 +2410,13 @@ export class CapClient {
     const v = this.vaultKey(vaultId);
     const h: Record<string, string> = {};
     if (this.token) h["authorization"] = `Bearer ${this.token}`;
-    const res = await this.fetch(`${this.baseUrl}/api/attachments/${ref.id}?vault=${encodeURIComponent(v.id)}`, { headers: h });
+    const downUrl = `${this.baseUrl}/api/attachments/${ref.id}?vault=${encodeURIComponent(v.id)}`;
+    await this.prove(h, "GET", downUrl, undefined);
+    let res = await this.fetch(downUrl, { headers: h });
+    if (await this.skewed(res)) {
+      await this.prove(h, "GET", downUrl, undefined);
+      res = await this.fetch(downUrl, { headers: h });
+    }
     if (!res.ok) {
       const d = (await res.json().catch(() => ({}))) as { error?: string };
       throw new ApiError(res.status, d.error ?? res.statusText);
@@ -1587,7 +2538,7 @@ export class CapClient {
     }
     if (!isManifest(m)) throw this.rolledBack(v.id, "mac");
     if (m.key_gen !== (v.keyGen ?? 0)) {
-      // A personal vault's key never rotates. A shared vault's key was rotated and the member who did
+      // A personal vault's key changes only with a recovery (audit T-11), which signs anew. A shared vault's key was rotated and the member who did
       // it has not signed under the new key yet (or this device has not reloaded it): nothing to check.
       if (v.kind !== "shared") throw this.rolledBack(v.id, "mac");
       return;
@@ -1615,9 +2566,15 @@ export class CapClient {
     const known = this.heads.get(v.id);
     let cursor = known?.cursor ?? 0;
     const revs = new Map(known?.revs ?? []);
+    let roster = known ? (this.rosters.get(v.id) ?? null) : null;
     let manifest: unknown = null;
     for (;;) {
-      const r = await this.call<{ cursor: number; has_more: boolean; manifest?: unknown; items: { id: string; revision: number; deleted: boolean }[] }>(
+      const r = await this.call<{
+        cursor: number;
+        has_more: boolean;
+        manifest?: unknown;
+        items: { id: string; revision: number; deleted: boolean; wrapped_ik?: string | null; body?: string | null; trashed?: boolean }[];
+      }>(
         "GET",
         `/api/sync?since=${cursor}&vault=${encodeURIComponent(v.id)}&trash=1`,
       );
@@ -1625,6 +2582,7 @@ export class CapClient {
       for (const it of r.items) {
         if (it.deleted) revs.delete(it.id);
         else revs.set(it.id, it.revision);
+        if (it.id === ROSTER_ID && v.kind === "shared") roster = await this.readRosterRow(v, it);
       }
       if (r.has_more && r.cursor <= cursor) throw new Error("sync did not advance");
       cursor = r.cursor;
@@ -1632,7 +2590,11 @@ export class CapClient {
     }
     await this.checkManifest(v, cursor, manifest, revs);
     const head = { cursor, revs };
-    if (this.keys === k) this.heads.set(v.id, head);
+    if (this.keys === k) {
+      this.heads.set(v.id, head);
+      if (roster) this.rosters.set(v.id, roster);
+      else this.rosters.delete(v.id);
+    }
     return head;
   }
 
@@ -1829,6 +2791,46 @@ export class CapClient {
     }
   }
 
+  // ---------- key-only mode (#1656) ----------
+
+  /** Whether the account is in key-only mode (GET /api/account). */
+  async keyOnly(): Promise<boolean> {
+    const r = await this.call<{ key_only?: boolean }>("GET", "/api/account");
+    return r.key_only === true;
+  }
+
+  /**
+   * Turns key-only mode on: the server drops the password-wrapped VK. Needs the master password, the
+   * recovery code (proof it is written down) and two security keys registered as passkeys (409 otherwise).
+   */
+  async enableKeyOnly(email: string, password: string, recoveryCode: string): Promise<void> {
+    this.need();
+    const ak = await this.authKeyOf(email, password);
+    const rak = await deriveRecoveryAuthKey(recoveryCode);
+    try {
+      await this.call("POST", "/api/account/key-only", { ak: toB64url(ak), rak: toB64url(rak) });
+    } finally {
+      ak.fill(0);
+      rak.fill(0);
+    }
+  }
+
+  /** Turns key-only mode off: the VK this device holds is wrapped under the master password again. */
+  async disableKeyOnly(email: string, password: string): Promise<void> {
+    const k = this.need();
+    const { mk } = await this.keyFromPassword(email, password);
+    try {
+      const ak = await deriveAuthKey(mk);
+      await this.call("POST", "/api/account/key-only/off", {
+        ak: toB64url(ak),
+        wrapped_vk: await wrapVaultKey(await deriveKek(mk), k.vk, k.accountId),
+      });
+      ak.fill(0);
+    } finally {
+      mk.fill(0);
+    }
+  }
+
   // ---------- recovery code ----------
 
   /**
@@ -1837,29 +2839,81 @@ export class CapClient {
    * used one. Every session is signed out; this client is then signed in.
    * Returns the new recovery code (show it once).
    */
-  async recover(email: string, code: string, newPassword: string): Promise<{ recoveryCode: string; unlocked: boolean }> {
+  async recover(email: string, code: string, newPassword: string, second: RecoverySecond = {}): Promise<{ recoveryCode: string; unlocked: boolean }> {
     const rak = toB64url(await deriveRecoveryAuthKey(code));
     this.token = null;
-    const r = await this.call<{ account_id: string; recovery_wrapped_vk: string; kdf: KdfParams }>("POST", "/api/recovery/start", {
-      email,
-      rak,
-    });
-    const vk = await unwrapVaultKeyWithRecovery(code, r.recovery_wrapped_vk, r.account_id);
     const salt = newSalt();
-    const mk = await deriveMasterKey(newPassword, salt, r.kdf);
+    let mk: Bytes | null = null;
+    let vk: Bytes | null = null;
     const next = newRecoveryCode();
-    await this.call("POST", "/api/recovery/reset", {
-      email,
-      rak,
-      new_salt: toB64url(salt),
-      new_kdf: r.kdf,
-      new_ak: toB64url(await deriveAuthKey(mk)),
-      new_wrapped_vk: await wrapVaultKey(await deriveKek(mk), vk, r.account_id),
-      new_recovery_wrapped_vk: await wrapVaultKeyForRecovery(next.code, vk, r.account_id),
-      new_recovery_auth: toB64url(await deriveRecoveryAuthKey(next.code)),
-    });
-    mk.fill(0);
-    vk.fill(0);
+    let grant: string | null = null;
+    // Audit T-11: whoever took the account over may have read the VK. The reset makes a NEW VK:
+    // every live item's IK and the private key are re-wrapped under it here, and the server
+    // refuses a reset that leaves anything under the old one (409: the vault changed, start over).
+    for (let attempt = 0; ; attempt++) {
+      // a TOTP or backup code is good once: after the first start, the grant it gave stands for it
+      const proof: Record<string, unknown> = grant
+        ? { grant }
+        : { ...(second.totp ? { totp: second.totp } : {}), ...(second.backupCode ? { backup_code: second.backupCode } : {}), ...(second.hold ? { hold: true } : {}) };
+      const r = await this.call<RecoveryStart>("POST", "/api/recovery/start", { email, rak, ...proof });
+      grant = r.grant ?? null;
+      const oldVk = await unwrapVaultKeyWithRecovery(code, r.recovery_wrapped_vk, r.account_id);
+      vk?.fill(0);
+      vk = newVaultKey();
+      try {
+        mk ??= await deriveMasterKey(newPassword, salt, r.kdf);
+        const live = r.items ?? [];
+        const items = await rewrapItemKeys(oldVk, vk, live);
+        let newWpk: string | null = null;
+        if (r.wrapped_private_key) {
+          const sk = await unwrapPrivateKey(oldVk, r.wrapped_private_key, r.account_id);
+          newWpk = await wrapPrivateKey(vk, sk, r.account_id);
+          sk.fill(0);
+        }
+        // #1761: the X-Wing seed moves to the new VK too (the server refuses a reset that leaves it behind)
+        let newWpk2: string | null = null;
+        if (r.wrapped_private_key_v2) {
+          const seed = await unwrapPrivateKeyV2(oldVk, r.wrapped_private_key_v2, r.account_id);
+          newWpk2 = await wrapPrivateKeyV2(vk, seed, r.account_id);
+          seed.fill(0);
+        }
+        const keyGen = r.key_gen ?? 0;
+        // the vault as it will be, signed under the new key (the old manifest's MAC used the old VK)
+        const manifest = await signManifest(vk, r.account_id, keyGen + 1, r.seq ?? 0, await itemsHash(live.map((it) => [it.id, it.revision] as const)));
+        // a large vault goes to the stage in parts first; the reset applies them all at once
+        const last = items.splice(Math.max(0, items.length - RECOVERY_CHUNK));
+        for (let i = 0; i < items.length; i += RECOVERY_CHUNK) {
+          await this.call("POST", "/api/recovery/stage", { email, rak, grant, key_gen: keyGen, items: items.slice(i, i + RECOVERY_CHUNK) });
+        }
+        await this.call("POST", "/api/recovery/reset", {
+          email,
+          rak,
+          grant,
+          new_salt: toB64url(salt),
+          new_kdf: r.kdf,
+          new_ak: toB64url(await deriveAuthKey(mk)),
+          new_wrapped_vk: await wrapVaultKey(await deriveKek(mk), vk, r.account_id),
+          new_recovery_wrapped_vk: await wrapVaultKeyForRecovery(next.code, vk, r.account_id),
+          new_recovery_auth: toB64url(await deriveRecoveryAuthKey(next.code)),
+          key_gen: keyGen,
+          items: last,
+          new_wrapped_private_key: newWpk,
+          ...(newWpk2 ? { new_wrapped_private_key_v2: newWpk2 } : {}),
+          manifest,
+        });
+        break;
+      } catch (e) {
+        if (!isKeyChanged(e) || attempt >= 2) {
+          mk?.fill(0);
+          vk.fill(0);
+          throw e;
+        }
+      } finally {
+        oldVk.fill(0);
+      }
+    }
+    mk!.fill(0);
+    vk!.fill(0);
     // The reset turned the device key off (the server clears it): forget it here.
     try {
       await this.deviceKeys?.remove(email);
@@ -1884,10 +2938,13 @@ export class CapClient {
    * Asks for the master password again (the server checks it at each step);
    * the derived key is kept only until addPasskey for this challenge.
    */
-  async passkeyRegistrationOptions(email: string, password: string): Promise<PasskeyChallenge> {
+  async passkeyRegistrationOptions(email: string, password: string, kind: PasskeyKind = "platform"): Promise<PasskeyChallenge> {
     this.need();
     const ak = await this.authKeyOf(email, password);
-    const ch = await this.call<PasskeyChallenge>("POST", "/api/passkeys/register/options", { ak: toB64url(ak) });
+    const ch = await this.call<PasskeyChallenge>("POST", "/api/passkeys/register/options", {
+      ak: toB64url(ak),
+      ...(kind === "security_key" ? { kind } : {}),
+    });
     this.passkeyAk.set(ch.challenge_id, ak);
     return ch;
   }
@@ -1909,7 +2966,8 @@ export class CapClient {
     }
   }
 
-  listPasskeys(): Promise<{ passkeys: { id: string; created_at: number }[] }> {
+  /** kind: this device's own authenticator ("platform") or a removable security key such as a YubiKey ("security_key"). */
+  listPasskeys(): Promise<{ passkeys: { id: string; created_at: number; kind: PasskeyKind; transports: string[] }[] }> {
     return this.call("GET", "/api/passkeys");
   }
 
@@ -1932,11 +2990,15 @@ export class CapClient {
   async loginWithPasskey(challengeId: string, credential: unknown, prf: Uint8Array | null): Promise<boolean> {
     this.lock();
     this.token = null;
-    const r = await this.call<{ token: string; account_id: string; wrapped_vk: string; kdf: KdfParams }>("POST", "/api/passkey/login", {
+    const sk = await this.newSessionKeyField();
+    const r = await this.call<{ token: string; account_id: string; wrapped_vk: string; kdf: KdfParams; bound?: boolean; server_time?: number }>("POST", "/api/passkey/login", {
       challenge_id: challengeId,
       credential,
+      ...sk.field,
     });
     this.token = r.token;
+    this.sessionKey = r.bound ? sk.pair : null;
+    this.learnClock(r.server_time);
     if (!prf) return false;
     const vk = await unwrapVaultKeyWithPasskey(prf, r.wrapped_vk, r.account_id);
     await this.openVaults(r.account_id, null, vk, r.kdf);
@@ -1970,6 +3032,14 @@ export class CapClient {
   /** Mails the account's confirmation link again (at most once a minute). */
   async resendEmailLink(): Promise<void> {
     await this.call("POST", "/api/account/email/resend");
+  }
+
+  /**
+   * From the sign-in screen, before any sign-in (監査 T-08, #1547): asks for a new confirmation link for this
+   * address. The server answers the same whatever the address is; a link goes out only to an unproven account.
+   */
+  async resendEmailLinkTo(email: string): Promise<void> {
+    await this.call("POST", "/api/email/resend", { email: email.trim().toLowerCase() });
   }
 
   /** Relay mode: mails the destination's confirmation link again (at most once a minute). */
@@ -2071,6 +3141,177 @@ export class CapClient {
    * again (audit T-05). days: 1–365 (server default 90). scope: "alias" (every tool, the default)
    * or "read" (no create_alias).
    */
+  // ---------- service accounts (v1.1): tokens for the command line, the local MCP and CI ----------
+
+  /**
+   * Signs in with a service account token. No master password: the token itself
+   * holds what opens the vaults it was given (and nothing else). The keys stay on
+   * this machine; the server only checks the token's auth key.
+   */
+  async loginService(token: string): Promise<void> {
+    const t = parseServiceToken(token);
+    const keys = await serviceKeys(t.secret);
+    t.secret.fill(0);
+    this.lock();
+    this.token = null;
+    try {
+      const sk = await this.newSessionKeyField();
+      const r = await this.call<LoginAnswer>("POST", "/api/service-accounts/login", { account_id: t.accountId, ak: toB64url(keys.ak), ...sk.field });
+      if (!r.token || r.account_id !== t.accountId) throw new Error("sign-in was not finished");
+      this.token = r.token;
+      this.sessionKey = r.bound ? sk.pair : null;
+      this.learnClock(r.server_time);
+      const vr = await this.call<VaultsResponse>("GET", "/api/vaults");
+      // vault keys are sealed to this public key: the server must not have another one on file
+      if (vr.public_key !== toB64url(keys.publicKey)) throw new Error("the server's public key for this service account does not match its token");
+      // #1818: one made since has an X-Wing key on file (its vault keys are sealed "x2." to it); it must be the token's.
+      // One made before has none and keeps its v1 seals (the owner is told to make a new one).
+      const has2 = typeof vr.public_key_v2 === "string" && vr.public_key_v2 !== "";
+      if (has2 && vr.public_key_v2 !== toB64url(keys.publicKeyV2)) throw new Error("the server's post-quantum key for this service account does not match its token");
+      if (!has2) keys.seed2.fill(0);
+      const vaults = new Map<string, VaultEntry>();
+      await this.openShared(keys.privateKey, t.accountId, vr, vaults, has2 ? keys.seed2 : null);
+      this.keys = { accountId: t.accountId, ak: null, vk: new Uint8Array(32) as Bytes, kdf: { ...DEFAULT_KDF }, sk: keys.privateKey, seed2: has2 ? keys.seed2 : null, vaults };
+      this.service = true;
+    } catch (e) {
+      keys.privateKey.fill(0);
+      keys.seed2.fill(0);
+      this.token = null;
+      throw e;
+    } finally {
+      keys.ak.fill(0);
+    }
+  }
+
+  /** Service accounts this account made, with the vaults each may open. */
+  async serviceAccounts(): Promise<ServiceAccountInfo[]> {
+    return (await this.call<{ service_accounts: ServiceAccountInfo[] }>("GET", "/api/service-accounts")).service_accounts;
+  }
+
+  /**
+   * Makes a service account and gives it the shared vaults named (this account must own
+   * each). Asks for the master password again. The token is returned once and never
+   * kept: it is the only thing that opens what it was given.
+   */
+  async createServiceAccount(
+    name: string,
+    email: string,
+    password: string,
+    opts: { days?: number; vaults: { vaultId: string; role: "read" | "write" }[]; kind?: "machine" },
+  ): Promise<{ id: string; token: string; expires_at: number | null }> {
+    const k = this.need();
+    if (this.service) throw new Error("not allowed for a service account");
+    if (!opts.vaults.length) throw new Error("give the service account at least one vault");
+    if (opts.kind === "machine" && (opts.vaults.length !== 1 || opts.vaults[0]!.role !== "read")) throw new Error("a machine key opens one vault, read only");
+    const ownerAk = await this.authKeyOf(email, password);
+    const sa = await newServiceAccount(this.baseUrl);
+    try {
+      const pub = toB64url(sa.keys.publicKey);
+      const pub2 = toB64url(sa.keys.publicKeyV2);
+      for (let attempt = 0; ; attempt++) {
+        const grants = [];
+        for (const g of opts.vaults) {
+          const v = this.sharedVault(g.vaultId);
+          if (v.role !== "owner") throw new Error("only an owner of the vault can give it to a service account");
+          // #1818: sealed with X-Wing (v2) to the key made on this device just now
+          grants.push({ vault_id: g.vaultId, role: g.role, key_gen: v.keyGen ?? 0, wrapped_vault_key: await sealVaultKeyV2(sa.keys.publicKeyV2, v.key, g.vaultId, sa.accountId) });
+        }
+        try {
+          const r = await this.call<{ expires_at: number | null }>("POST", "/api/service-accounts", {
+            account_id: sa.accountId,
+            name,
+            public_key: pub,
+            public_key_v2: pub2,
+            // the owner keeps both public keys under its own VK: a later grant checks the server did not swap them
+            key_seal: await sealServiceKeys(k.vk, sa.accountId, sa.keys.publicKey, sa.keys.publicKeyV2),
+            ak: toB64url(sa.keys.ak),
+            owner_ak: toB64url(ownerAk),
+            ...(opts.days ? { days: opts.days } : {}),
+            ...(opts.kind ? { kind: opts.kind } : {}),
+            grants,
+          });
+          // 監査 T-60: the key was made on this device; pin it in each vault given
+          for (const g of opts.vaults) {
+            try {
+              await this.pinMember(g.vaultId, sa.accountId, pub, "service", pub2, { sealed2: true });
+            } catch {
+              /* shown as "not checked" in the member list, where the owner can confirm it */
+            }
+          }
+          return { id: sa.accountId, token: sa.token, expires_at: r.expires_at };
+        } catch (e) {
+          if (!isKeyChanged(e) || attempt >= 2) throw e;
+          await this.reloadVaults();
+        }
+      }
+    } finally {
+      ownerAk.fill(0);
+      sa.keys.ak.fill(0);
+      sa.keys.privateKey.fill(0);
+      sa.keys.seed2.fill(0);
+    }
+  }
+
+  /** Gives one more shared vault (owned by this account) to a service account, or changes its role there. */
+  async grantServiceAccount(serviceId: string, vaultId: string, role: "read" | "write"): Promise<void> {
+    const k = this.need();
+    if (this.service) throw new Error("not allowed for a service account");
+    const sa = (await this.serviceAccounts()).find((x) => x.id === serviceId);
+    if (!sa) throw new Error("unknown service account");
+    if (sa.vaults.some((v) => v.vault_id === vaultId)) return this.setVaultMemberRole(vaultId, serviceId, role);
+    const publicKey = fromB64url(sa.public_key);
+    let kept: { pk1: Bytes; pk2: Bytes | null };
+    try {
+      kept = await openServiceKeys(k.vk, sa.key_seal, serviceId);
+    } catch {
+      throw new Error("this service account's key cannot be checked here: make a new one");
+    }
+    if (toB64url(kept.pk1) !== sa.public_key) throw new Error("the server's public key for this service account was changed: refused");
+    // #1818: the X-Wing key comes from the owner's own sealed copy, never from the server
+    const pk2 = kept.pk2;
+    for (let attempt = 0; ; attempt++) {
+      const v = this.sharedVault(vaultId);
+      if (!pk2 && (v.v1Off || (await this.vaultV1Off(vaultId))))
+        throw new OldKeyMembers([{ accountId: serviceId, email: "" }]);
+      try {
+        await this.call("POST", `/api/vaults/${encodeURIComponent(vaultId)}/members`, {
+          account_id: serviceId,
+          public_key: sa.public_key,
+          role,
+          key_gen: v.keyGen ?? 0,
+          wrapped_vault_key: pk2 ? await sealVaultKeyV2(pk2, v.key, vaultId, serviceId) : await sealVaultKey(publicKey, v.key, vaultId, serviceId),
+        });
+        break;
+      } catch (e) {
+        if (!isKeyChanged(e) || attempt >= 2) throw e;
+        await this.reloadVaults();
+      }
+    }
+    // 監査 T-60: the key was checked against the owner's own sealed copy above
+    try {
+      await this.pinMember(vaultId, serviceId, sa.public_key, "service", pk2 ? toB64url(pk2) : null, { sealed2: !!pk2 });
+    } catch (e) {
+      throw new PinNotSaved(serviceId, e);
+    }
+  }
+
+  /** Takes a vault away from a service account: the vault key is rotated, as for any member who leaves. */
+  async revokeServiceVault(serviceId: string, vaultId: string, opts: { allowUnchecked?: boolean } = {}): Promise<void> {
+    await this.removeVaultMember(vaultId, serviceId, opts);
+  }
+
+  /**
+   * Deletes a service account. Every vault it could open gets a new key first, so
+   * a copy of the token (or of a vault key it held) opens nothing written after.
+   */
+  async deleteServiceAccount(serviceId: string, opts: { allowUnchecked?: boolean } = {}): Promise<void> {
+    if (this.service) throw new Error("not allowed for a service account");
+    const sa = (await this.serviceAccounts()).find((x) => x.id === serviceId);
+    if (!sa) throw new Error("unknown service account");
+    for (const v of sa.vaults) if (this.need().vaults.has(v.vault_id)) await this.removeVaultMember(v.vault_id, serviceId, opts);
+    await this.call("DELETE", `/api/service-accounts/${encodeURIComponent(serviceId)}`);
+  }
+
   async createMcpToken(
     name: string,
     email: string,
@@ -2086,10 +3327,53 @@ export class CapClient {
   }
 }
 
+const serviceSealAad = (id: string) => `cap/v1/sa-pub|${id}`;
+/** #1818: the owner's sealed copy of both public keys (X25519 ∥ X-Wing), under its VK. */
+const serviceSealAadV2 = (id: string) => `cap/v2/sa-pub|${id}`;
+
+async function sealServiceKeys(vk: Uint8Array, id: string, pk1: Uint8Array, pk2: Uint8Array): Promise<string> {
+  const both = new Uint8Array(pk1.length + pk2.length);
+  both.set(pk1);
+  both.set(pk2, pk1.length);
+  return wrap(vk, both, serviceSealAadV2(id));
+}
+
+/** The keys in a service account's key_seal: v2 (both keys; #1818) or v1 (X25519 only, made before #1818). */
+async function openServiceKeys(vk: Uint8Array, seal: string, id: string): Promise<{ pk1: Bytes; pk2: Bytes | null }> {
+  try {
+    const both = await unwrap(vk, seal, serviceSealAadV2(id));
+    if (both.length !== 32 + XWING.publicKey) throw new Error("bad key seal");
+    return { pk1: both.slice(0, 32) as Bytes, pk2: both.slice(32) as Bytes };
+  } catch {
+    return { pk1: await unwrap(vk, seal, serviceSealAad(id)), pk2: null };
+  }
+}
+
+export interface ServiceAccountInfo {
+  id: string;
+  name: string;
+  public_key: string;
+  /** the public key wrapped by the owner's VK when it was made (checked before a later grant) */
+  key_seal: string;
+  created_at: number;
+  expires_at: number | null;
+  last_used_at: number | null;
+  /** #1628: "machine" = a machine key (one vault, read only); null = a service account */
+  kind?: "machine" | null;
+  /** the address it last signed in from (with last_used_at) */
+  last_used_ip?: string | null;
+  /** #1818: false = made before service accounts had an X-Wing key (v1 seals only): make a new one */
+  pq?: boolean;
+  vaults: { vault_id: string; role: "read" | "write" }[];
+}
+
 interface VaultsResponse {
   public_key: string | null;
   wrapped_private_key: string | null;
-  vaults: { id: string; kind: "personal" | "shared"; key_gen?: number; role: VaultRole; wrapped_vault_key: string | null }[];
+  /** #1761: absent from a server before #1759; null until the account has an X-Wing pair */
+  public_key_v2?: string | null;
+  wrapped_private_key_v2?: string | null;
+  vaults: { id: string; kind: "personal" | "shared"; key_gen?: number; role: VaultRole; wrapped_vault_key: string | null; v1_off?: number | boolean }[];
 }
 
 export interface PlanLimits {
@@ -2156,6 +3440,9 @@ export interface McpTokenInfo {
 }
 
 
+/** #1655: what unlocks the vault — this device's own authenticator, or a removable security key (YubiKey). */
+export type PasskeyKind = "platform" | "security_key";
+
 export interface PasskeyChallenge {
   challenge_id: string;
   /** PublicKeyCredentialCreationOptionsJSON or PublicKeyCredentialRequestOptionsJSON */
@@ -2207,4 +3494,15 @@ function readPending(list: unknown, vaults: Map<string, VaultEntry>): PendingCha
     Number.isInteger(p.base) && p.base >= 0 && Number.isFinite(p.at) &&
     (p.op === "delete" || (Number.isInteger(p.rev) && typeof p.wrapped_ik === "string" && typeof p.body === "string"));
   return (list as PendingChange[]).filter(ok).map((p) => ({ ...p }));
+}
+
+/** The server's stored form ({login, mfa, doc}) back into the upstream shape, so the same checks run on it. */
+function passkeySitesRaw(v: unknown): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (!v || typeof v !== "object" || Array.isArray(v)) return out;
+  for (const [d, e] of Object.entries(v as Record<string, { login?: unknown; mfa?: unknown; doc?: unknown }>)) {
+    if (!e || typeof e !== "object") continue;
+    out[d] = { ...(e.login === true ? { passwordless: "allowed" } : {}), ...(e.mfa === true ? { mfa: "allowed" } : {}), ...(typeof e.doc === "string" ? { documentation: e.doc } : {}) };
+  }
+  return out;
 }

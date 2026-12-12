@@ -23,17 +23,22 @@ function sql<T>(query: string): T[] {
 
 const newEmail = (tag: string) => `sso-${tag}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@corp.example.test`;
 
+/** The flow cookie /api/sso/start set (#1479), as a Cookie header the browser would send back. */
+const flowCookieOf = (start: Response) => (start.headers.get("set-cookie") ?? "").split(";")[0]!;
+
 /** Runs the browser part: /api/sso/start → fake IdP → /api/sso/callback. Returns the final fragment. */
 async function signIn(email: string, extra: Record<string, string> = {}, mode = "web"): Promise<string> {
   const start = await fetch(`${ssoUrl}/api/sso/start?mode=${mode}`, { redirect: "manual" });
   expect(start.status).toBe(302);
   const authz = new URL(start.headers.get("location")!);
   expect(authz.searchParams.get("code_challenge_method")).toBe("S256");
+  // #1474: every sign-in asks the provider for a sign-in no older than 10 minutes
+  expect(authz.searchParams.get("max_age")).toBe("600");
   authz.searchParams.set("test_email", email);
   for (const [k, v] of Object.entries(extra)) authz.searchParams.set(k, v);
   const idp = await fetch(authz, { redirect: "manual" });
   expect(idp.status).toBe(302);
-  const cb = await fetch(idp.headers.get("location")!, { redirect: "manual" });
+  const cb = await fetch(idp.headers.get("location")!, { redirect: "manual", headers: { cookie: flowCookieOf(start) } });
   expect(cb.status).toBe(302);
   return new URL(cb.headers.get("location")!, ssoUrl).hash.slice(1);
 }
@@ -93,12 +98,56 @@ describe("SSO (OpenID Connect)", () => {
   it("refuses what the provider did not vouch for properly", async () => {
     expect(await signIn(newEmail("deny"), { test_deny: "1" })).toBe("sso-error=denied");
     expect(await signIn(newEmail("unverified"), { test_verified: "false" })).toBe("sso-error=provider");
+    // audit T-22: only email_verified true counts, and only the email claim
+    expect(await signIn(newEmail("unverified-str"), { test_verified: '"false"' })).toBe("sso-error=provider");
+    expect(await signIn(newEmail("no-claim"), { test_verified: "none" })).toBe("sso-error=provider");
+    expect(await signIn(newEmail("upn-only"), { test_no_email: "1" })).toBe("sso-error=provider");
     expect(await signIn(newEmail("aud"), { test_aud: "someone-else" })).toBe("sso-error=provider");
     expect(await signIn(newEmail("nonce"), { test_nonce: "wrong" })).toBe("sso-error=provider");
     expect(await signIn(newEmail("kid"), { test_kid: "unknown" })).toBe("sso-error=provider");
+    // #1474 (ASVS V6.8.4・V7.1.3): a sign-in at the provider older than max_age, or one with no auth_time
+    expect(await signIn(newEmail("stale"), { test_auth_age: "3600" })).toBe("sso-error=provider");
+    expect(await signIn(newEmail("no-auth-time"), { test_auth_age: "none" })).toBe("sso-error=provider");
+    expect((await signIn(newEmail("fresh"), { test_auth_age: "300" })).split("=")[0]).toBe("sso");
+    // #1480 (ASVS V9.2.1): nbf in the future beyond the 60 s skew is refused; within it, or in the past, accepted
+    expect(await signIn(newEmail("nbf-future"), { test_nbf: "3600" })).toBe("sso-error=provider");
+    expect((await signIn(newEmail("nbf-skew"), { test_nbf: "30" })).split("=")[0]).toBe("sso");
+    expect((await signIn(newEmail("nbf-past"), { test_nbf: "-60" })).split("=")[0]).toBe("sso");
     // a state that was never started, or is used twice
     const cb = await fetch(`${ssoUrl}/api/sso/callback?state=nope&code=x`, { redirect: "manual" });
     expect(new URL(cb.headers.get("location")!, ssoUrl).hash).toBe("#sso-error=expired");
+  });
+
+  it("the state is bound to the browser that started it (ASVS V10.1.2・V10.2.1, #1479)", async () => {
+    const email = newEmail("bound");
+    // the attacker starts a flow and signs in at the provider in their own browser
+    const start = await fetch(`${ssoUrl}/api/sso/start?mode=web`, { redirect: "manual" });
+    const set = start.headers.get("set-cookie") ?? "";
+    expect(set).toMatch(/^(__Host-)?cap_sso=[0-9a-f]{64};/);
+    expect(set).toMatch(/HttpOnly/);
+    expect(set).toMatch(/SameSite=Lax/);
+    expect(set).toMatch(/Max-Age=600/);
+    const authz = new URL(start.headers.get("location")!);
+    expect(set.split(";")[0]!.split("=")[1]).toBe(
+      Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(authz.searchParams.get("state")!))).toString("hex"),
+    );
+    authz.searchParams.set("test_email", email);
+    const idp = await fetch(authz, { redirect: "manual" });
+    const cbUrl = idp.headers.get("location")!;
+    const at = (r: Response) => new URL(r.headers.get("location")!, ssoUrl).hash;
+    // the victim's browser opens that callback: no cookie, or the cookie of a flow of its own
+    expect(at(await fetch(cbUrl, { redirect: "manual" }))).toBe("#sso-error=expired");
+    const own = await fetch(`${ssoUrl}/api/sso/start?mode=web`, { redirect: "manual" });
+    expect(at(await fetch(cbUrl, { redirect: "manual", headers: { cookie: flowCookieOf(own) } }))).toBe("#sso-error=expired");
+    // the refusal did not spend the flow: the browser that started it still finishes it, once
+    const ok = await fetch(cbUrl, { redirect: "manual", headers: { cookie: flowCookieOf(start) } });
+    expect(at(ok).split("=")[0]).toBe("#sso");
+    expect(ok.headers.get("set-cookie") ?? "").toMatch(/Max-Age=0/);
+    expect(at(await fetch(cbUrl, { redirect: "manual", headers: { cookie: flowCookieOf(start) } }))).toBe("#sso-error=expired");
+  });
+
+  it("email_verified given as the string \"true\" counts as verified (audit T-22)", async () => {
+    expect((await signIn(newEmail("verified-str"), { test_verified: '"true"' })).split("=")[0]).toBe("sso");
   });
 
   it("sign-up needs a ticket for the same email and a SCIM user; the ticket works once", async () => {
@@ -194,5 +243,29 @@ describe("SCIM 2.0", () => {
     const ok = await scim("PUT", `/Users/${u.id}`, { userName: to, active: true });
     expect(ok.status).toBe(200);
     expect(((await ok.json()) as { userName: string }).userName).toBe(to);
+  });
+});
+
+describe("SSO_TRUST_EMAIL=1 (a provider that never says email_verified, audit T-22)", () => {
+  const trustUrl = inject("ssoTrustUrl");
+  async function signInAt(base: string, email: string, extra: Record<string, string>): Promise<string> {
+    const start = await fetch(`${base}/api/sso/start?mode=web`, { redirect: "manual" });
+    const authz = new URL(start.headers.get("location")!);
+    authz.searchParams.set("test_email", email);
+    for (const [k, v] of Object.entries(extra)) authz.searchParams.set(k, v);
+    const idp = await fetch(authz, { redirect: "manual" });
+    const cb = await fetch(idp.headers.get("location")!, { redirect: "manual", headers: { cookie: flowCookieOf(start) } });
+    expect(cb.status).toBe(302);
+    return new URL(cb.headers.get("location")!, base).hash.slice(1);
+  }
+
+  it("accepts a token with an email and no email_verified", async () => {
+    expect((await signInAt(trustUrl, newEmail("trust-none"), { test_verified: "none" })).split("=")[0]).toBe("sso");
+    expect((await signInAt(trustUrl, newEmail("trust-true"), {})).split("=")[0]).toBe("sso");
+  });
+
+  it("still refuses email_verified false and a token without the email claim", async () => {
+    expect(await signInAt(trustUrl, newEmail("trust-false"), { test_verified: "false" })).toBe("sso-error=provider");
+    expect(await signInAt(trustUrl, newEmail("trust-upn"), { test_verified: "none", test_no_email: "1" })).toBe("sso-error=provider");
   });
 });

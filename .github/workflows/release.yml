@@ -16,6 +16,20 @@
 #                              made: it runs the hosted edition, which adds billing pages,
 #                              so its hashes differ from the open build
 #
+#   cap-security-{chrome,firefox,safari}-<v>.zip
+#                              the browser extension, as uploaded to the stores
+#   cap-security-cli-<v>.tgz   the command-line client (npm pack)
+#   SHA256SUMS                 the SHA-256 of every file above
+#
+# Every file also gets a SLSA build provenance attestation (監査 T-19): who built
+# it, from which commit, with which workflow. Check one with
+#   gh attestation verify <file> --repo caplogue/cap-security
+#
+# Nothing is published until a second person approves it (監査 T-19): the build
+# job has no write access to the repository, and the publish job runs in the
+# environment "release", whose required reviewer is not the person who pushed the
+# tag (prevent self-review). An unapproved run stops at the publish job.
+#
 # Anyone can check a release with cosign verify-blob and compare an instance with
 # apps/web/scripts/verify-release.mjs (README → "Check a running instance against
 # a signed release"). workflow_dispatch makes a draft release for a trial run.
@@ -38,17 +52,17 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  release:
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     permissions:
-      contents: write # create the release and upload its files
-      id-token: write # the OIDC token Sigstore's keyless signing is issued against
+      contents: read
+      id-token: write # the OIDC token Sigstore's keyless signing and the attestation are issued against
+      attestations: write # record the build provenance
     env:
       # inputs reach the shell only through the environment (never pasted into a script)
       TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
       HOSTED: ${{ github.event_name == 'workflow_dispatch' && inputs.hosted || vars.HOSTED_INSTANCE }}
-      DRAFT: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
     steps:
       - name: Check the release name
         run: |
@@ -63,6 +77,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build -w @cap/web
+      - run: npm run build -w @cap/extension
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: v3.1.6
@@ -78,7 +93,13 @@ jobs:
             node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); for (const [k,v] of Object.entries(j)) if (!/^[0-9a-f]{64}$/.test(v)) throw new Error("not a build.json: "+k)' "$out/build-hosted.json"
           fi
           for f in "$out"/build*.json; do
-            cosign sign-blob --yes --bundle "$f.sigstore.json" "$f"
+            # the public transparency log (rekor) sometimes answers 500: try again a few times before giving up
+            for try in 1 2 3 4; do
+              cosign sign-blob --yes --bundle "$f.sigstore.json" "$f" && break
+              [ "$try" -lt 4 ] || exit 1
+              echo "signing failed (try $try), retrying in $((try * 15))s"
+              sleep $((try * 15))
+            done
             # the signature and the certificate on their own as well, for tools that do not read bundles
             jq -r '.messageSignature.signature' "$f.sigstore.json" > "$f.sig"
             jq -r '.verificationMaterial.certificate.rawBytes // .verificationMaterial.x509CertificateChain.certificates[0].rawBytes' "$f.sigstore.json" \
@@ -88,14 +109,53 @@ jobs:
               --certificate-identity-regexp "^https://github\.com/${GITHUB_REPOSITORY}/\.github/workflows/release\.yml@" \
               --certificate-oidc-issuer https://token.actions.githubusercontent.com
           done
-          (cd "$out" && sha256sum build*.json* | tee SHA256SUMS)
 
+      - name: Collect the extension and the CLI
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/release"
+          cp apps/extension/dist/cap-security-*.zip "$out/"
+          v=$(node -p 'require("./apps/cli/package.json").version')
+          npm pack -w @cap/cli --pack-destination "$RUNNER_TEMP" >/dev/null
+          mv "$RUNNER_TEMP"/cap-cli-*.tgz "$out/cap-security-cli-$v.tgz"
+          (cd "$out" && sha256sum * | tee SHA256SUMS)
+
+      # SLSA build provenance for every file of the release (gh attestation verify)
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/release/*
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/release/
+          retention-days: 7
+          if-no-files-found: error
+
+  # Waits for the required reviewer of the environment "release" (not the person who started the run).
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: write # create the release and upload its files
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      DRAFT: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+      - name: Check the files against SHA256SUMS
+        run: cd "$RUNNER_TEMP/release" && sha256sum -c SHA256SUMS
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          notes="Signed hashes of the web vault built from $TAG. Check them as described in README → \"Check a running instance against a signed release\"."
+          notes="Signed hashes of the web vault, the browser extension and the CLI built from $TAG, each with SLSA build provenance (gh attestation verify <file> --repo $GITHUB_REPOSITORY). Check the web vault as described in README → \"Check a running instance against a signed release\"."
           # a tag push publishes the release of that tag; a trial run makes a draft on this commit
           if [ -n "$DRAFT" ]; then extra=(--draft --target "$GITHUB_SHA"); else extra=(--verify-tag); fi
           gh release create "$TAG" "$RUNNER_TEMP"/release/* --repo "$GITHUB_REPOSITORY" --title "$TAG" --notes "$notes" "${extra[@]}"

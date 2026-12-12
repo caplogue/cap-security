@@ -74,9 +74,13 @@ export async function sendDestLink(c: C, accountId: string, force = false): Prom
   return "sent";
 }
 
+/** Text for HTML content or a quoted attribute (ASVS V1.2.1): & < > " ' become character references. */
+const HTML_REF: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+export const escHtml = (s: string) => s.replace(/[&<>"']/g, (ch) => HTML_REF[ch]!);
+
 export const page = (title: string, body: string) =>
   `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
-  `<meta name="robots" content="noindex"><title>${title}</title><style>` +
+  `<meta name="robots" content="noindex"><title>${escHtml(title)}</title><style>` +
   "body{font:16px/1.6 system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem;color:#111}" +
   "h1{font-size:1.3rem}button{font:inherit;padding:.6rem 1.2rem;border:0;border-radius:.4rem;background:#111;color:#fff;cursor:pointer}" +
   ".ja{color:#444}</style></head><body>" +
@@ -109,9 +113,9 @@ export function destRoutes(app: Hono<App>) {
     return c.html(
       page(
         "Confirm address",
-        `<h1>${cfg.appName}</h1>` +
+        `<h1>${escHtml(cfg.appName)}</h1>` +
           msg("Press the button to receive alias mail at this address.", "ボタンを押すと、このアドレスで別名メールあてのメールを受け取れるようになります。") +
-          `<form method="post" action="${VERIFY_PATH}"><input type="hidden" name="t" value="${t}"><button type="submit">Confirm / 確認する</button></form>`,
+          `<form method="post" action="${VERIFY_PATH}"><input type="hidden" name="t" value="${escHtml(t ?? "")}"><button type="submit">Confirm / 確認する</button></form>`,
       ),
     );
   });

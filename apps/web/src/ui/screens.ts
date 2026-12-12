@@ -1,7 +1,8 @@
 // ---------- screens ----------
 
-import { ApiError, DeviceKeyRequired, ITEM_KINDS, folderNames, folderOf, hasTotp, type ItemBody, itemKey, itemKind, itemSummary, type VaultItem } from "@cap/core";
+import { ApiError, DeviceKeyRequired, KeyOnlyRequired, SecondFactorSetupRequired, ITEM_KINDS, folderNames, folderOf, hasPasskey, hasTotp, type ItemBody, itemKey, itemKind, itemSummary, type VaultItem } from "@cap/core";
 import { MIN_MASTER_PASSWORD } from "../config.ts";
+import { newMasterPasswordError } from "./masterpw.ts";
 import { loadSnapshot } from "../offline.ts";
 import { createPasskey, passkeysAvailable } from "../webauthn.ts";
 import { busy, type Child, download, errorBox, explain, field, h, show, subLine } from "./dom.ts";
@@ -19,6 +20,7 @@ import { exportSection } from "./transfer.ts";
 import { deleteAccountSection } from "./account.ts";
 import { emergencySection, mcpSection } from "./mcp.ts";
 import { securityKeysSection, webSecondFactor } from "./seckeys.ts";
+import { renderEnroll } from "./second.ts";
 import { deviceKeySection } from "./devicekey.ts";
 import { emailBanner, turnstileBox } from "./emailcheck.ts";
 import { trashLink } from "./trash.ts";
@@ -84,6 +86,21 @@ export function renderAuth(mode: "signin" | "register", notice = "") {
     autofocus: !!state.email,
   });
   const pw2In = h("input", { type: "password", name: "password2", autocomplete: "new-password", required: true });
+  // audit T-12: a new vault gets a device key by default (off = the master password alone, as before)
+  const dkOn = h("input", { type: "checkbox", name: "register-device-key", checked: true });
+  const dkOnField =
+    mode === "register" && client.deviceKeys
+      ? h(
+          "div",
+          { "data-testid": "register-device-key" },
+          h("label", { class: "check" }, dkOn, h("span", {}, "Keep a second key on this device (recommended)")),
+          h(
+            "p",
+            { class: "muted" },
+            "Then a copy of the server's data is useless for guessing your master password. A new device asks for this key once; it is in the emergency kit you save next.",
+          ),
+        )
+      : null;
   const dkIn = h("input", { type: "text", name: "device-key", autocomplete: "off", spellcheck: false });
   const dkField = field("Device key", dkIn);
   dkField.hidden = true;
@@ -98,85 +115,47 @@ export function renderAuth(mode: "signin" | "register", notice = "") {
 
   // open sign-up on a server with Turnstile asks for the check
   const check = mode === "register" && state.signup === "open" && state.turnstile && !needInvite ? turnstileBox() : null;
-  const form = h(
-    "form",
+  // 監査 T-08 (#1547): with the email check an unconfirmed account cannot sign in; its link can be sent again from here
+  const unconfirmedHint = h(
+    "p",
+    { class: "muted", hidden: true, "data-testid": "signin-unconfirmed" },
+    "If you have just created the account, open the link in the confirmation email first, then sign in.",
+  );
+  const resendStatus = h("p", { role: "status", "data-testid": "signin-resend-status" });
+  const resendBtn = h(
+    "button",
     {
-      class: "card",
-      onsubmit: async (e: Event) => {
-        e.preventDefault();
+      type: "button",
+      class: "link",
+      "data-testid": "signin-resend",
+      onclick: async () => {
         err.set("");
+        resendStatus.textContent = "";
         const em = emailIn.value.trim().toLowerCase();
-        const pw = pwIn.value;
-        if (mode === "register") {
-          if (pw.length < MIN_MASTER_PASSWORD) return err.set(`Use at least ${MIN_MASTER_PASSWORD} characters.`);
-          if (pw !== pw2In.value) return err.set("The two passwords do not match.");
-        }
-        if (check && !check.token()) return err.set("Complete the security check first.");
-        const done = busy(submit, mode === "register" ? "Creating…" : "Unlocking…");
+        if (!em) return err.set("Enter your email first.");
+        const done = busy(resendBtn, "Sending…");
         try {
-          let recovery = "";
-          let mailed = false;
-          if (mode === "register")
-            try {
-              const reg = await client.register(em, pw, undefined, needInvite ? inviteIn.value.trim() : undefined, ticket || undefined, check?.token());
-              recovery = reg.recoveryCode;
-              mailed = reg.emailCheck === "sent";
-            } finally {
-              // a check is good once: a refused sign-up needs a new one
-              check?.reset();
-            }
-          state.email = em;
-          // EMAIL_VERIFY servers answer a taken address like a new one (監査 T-08): the screens that follow
-          // must be the same too, so no sign-in here (it would fail only for a taken address).
-          if (mailed) {
-            pwIn.value = "";
-            pw2In.value = "";
-            renderRecovery(recovery, false, true);
-            return;
-          }
-          if (!dkField.hidden && dkIn.value.trim()) await client.rememberDeviceKey(em, dkIn.value);
-          try {
-            await client.login(em, pw, { secondFactor: webSecondFactor, ssoTicket: ticket || undefined });
-            state.ssoTicket = "";
-            pwIn.value = "";
-            pw2In.value = "";
-            await afterUnlock();
-          } catch (e2) {
-            // The account exists now and its recovery code is shown only once: show it even if signing in failed.
-            if (!recovery) throw e2;
-          }
-          if (recovery) renderRecovery(recovery);
-          else resume();
-        } catch (e2) {
+          await client.resendEmailLinkTo(em);
+          resendStatus.textContent = "If this address has an account that is not confirmed yet, a new link is on its way. It can be sent once a minute.";
+        } catch (e) {
+          err.set(explain(e));
+        } finally {
           done();
-          if (e2 instanceof DeviceKeyRequired) {
-            dkField.hidden = false;
-            dkIn.focus();
-          }
-          err.set(explain(e2));
         }
       },
     },
-    h("h1", {}, mode === "register" ? "Create your vault" : "Unlock your vault"),
-    notice ? h("p", { class: "notice" }, notice) : null,
-    field("Email", emailIn),
-    field("Master password", pwIn),
-    mode === "register" ? field("Repeat master password", pw2In) : null,
-    mode === "signin" ? dkField : null,
-    needInvite ? field("Invite code", inviteIn) : null,
-    check ? check.node : null,
-    mode === "register"
-      ? h("p", { class: "muted" }, "Your master password never leaves this device. Nobody, including the server owner, can reset it.")
-      : null,
-    err,
-    submit,
-    state.sso.on && !ticket ? ssoButton(false) : null,
+    "Send the confirmation link again",
+  );
+  const resendLink = mode === "signin" && state.emailVerify ? h("p", { class: "switch" }, resendBtn, resendStatus) : null;
+  const pwField = field("Master password", pwIn);
+  const keyBtn =
     mode === "signin" && passkeysAvailable() && !state.sso.required
       ? h(
           "button",
           {
             type: "button",
             class: "ghost full",
+            "data-testid": "signin-passkey",
             onclick: async (e: Event) => {
               err.set("");
               const em = emailIn.value.trim().toLowerCase();
@@ -192,7 +171,115 @@ export function renderAuth(mode: "signin" | "register", notice = "") {
           },
           passkeyLabel("signin"),
         )
+      : null;
+  const forgotBtn = h("button", { type: "button", class: "link", "data-testid": "signin-forgot", onclick: () => renderRecover(emailIn.value) }, "Forgot your master password?");
+  /** #1657: the account opens only with a security key: no password field, the key's button, the recovery code small below */
+  const keyOnlyMode = () => {
+    state.keyOnly = true;
+    pwIn.value = "";
+    pwIn.required = false;
+    pwField.hidden = true;
+    submit.hidden = true;
+    if (keyBtn) {
+      keyBtn.className = "primary full";
+      keyBtn.textContent = "Open with a security key";
+    }
+    forgotBtn.textContent = "Lost every key? Use the recovery code";
+  };
+  const form = h(
+    "form",
+    {
+      class: "card",
+      onsubmit: async (e: Event) => {
+        e.preventDefault();
+        err.set("");
+        const em = emailIn.value.trim().toLowerCase();
+        const pw = pwIn.value;
+        if (mode === "register") {
+          if (pw.length < MIN_MASTER_PASSWORD) return err.set(`Use at least ${MIN_MASTER_PASSWORD} characters.`);
+          if (pw !== pw2In.value) return err.set("The two passwords do not match.");
+          const bad = await newMasterPasswordError(pw, em, submit);
+          if (bad) return err.set(bad);
+        }
+        if (check && !check.token()) return err.set("Complete the security check first.");
+        const done = busy(submit, mode === "register" ? "Creating…" : "Unlocking…");
+        try {
+          let recovery = "";
+          let mailed = false;
+          let newDeviceKey = "";
+          let enroll: SecondFactorSetupRequired["kinds"] | null = null;
+          if (mode === "register")
+            try {
+              const reg = await client.register(em, pw, undefined, needInvite ? inviteIn.value.trim() : undefined, ticket || undefined, check?.token(), {
+                deviceKey: !!dkOnField && dkOn.checked,
+              });
+              recovery = reg.recoveryCode;
+              newDeviceKey = reg.deviceKey ?? "";
+              mailed = reg.emailCheck === "sent";
+            } finally {
+              // a check is good once: a refused sign-up needs a new one
+              check?.reset();
+            }
+          state.email = em;
+          // EMAIL_VERIFY servers answer a taken address like a new one (監査 T-08): the screens that follow
+          // must be the same too, so no sign-in here (it would fail only for a taken address).
+          if (mailed) {
+            pwIn.value = "";
+            pw2In.value = "";
+            renderRecovery(recovery, false, true, newDeviceKey);
+            return;
+          }
+          if (!dkField.hidden && dkIn.value.trim()) await client.rememberDeviceKey(em, dkIn.value);
+          try {
+            await client.login(em, pw, { secondFactor: webSecondFactor, ssoTicket: ticket || undefined });
+            state.ssoTicket = "";
+            pwIn.value = "";
+            pw2In.value = "";
+            await afterUnlock();
+          } catch (e2) {
+            // The account exists now and its recovery code is shown only once: show it even if signing in failed.
+            if (!recovery) throw e2;
+            // REQUIRE_SECOND_FACTOR: after the recovery code, set up the second step
+            if (e2 instanceof SecondFactorSetupRequired) enroll = e2.kinds;
+          }
+          if (recovery) renderRecovery(recovery, false, false, newDeviceKey, enroll);
+          else resume();
+        } catch (e2) {
+          done();
+          // ASVS V6.3.3: the server asks for a second step and the account has none yet
+          if (e2 instanceof SecondFactorSetupRequired) {
+            pwIn.value = "";
+            pw2In.value = "";
+            return renderEnroll(e2.kinds);
+          }
+          if (e2 instanceof DeviceKeyRequired) {
+            dkField.hidden = false;
+            dkIn.focus();
+          }
+          if (e2 instanceof KeyOnlyRequired && mode === "signin") keyOnlyMode();
+          err.set(explain(e2));
+          // 監査 T-08 (#1547): an address not yet confirmed gets the wrong password's answer, so say both
+          unconfirmedHint.hidden = !(mode === "signin" && state.emailVerify && e2 instanceof ApiError && e2.status === 401);
+        }
+      },
+    },
+    h("h1", {}, mode === "register" ? "Create your vault" : "Unlock your vault"),
+    notice ? h("p", { class: "notice" }, notice) : null,
+    field("Email", emailIn),
+    pwField,
+    mode === "register" ? field("Repeat master password", pw2In) : null,
+    dkOnField,
+    mode === "signin" ? dkField : null,
+    needInvite ? field("Invite code", inviteIn) : null,
+    check ? check.node : null,
+    mode === "register"
+      ? h("p", { class: "muted" }, "Your master password never leaves this device. Nobody, including the server owner, can reset it.")
       : null,
+    err,
+    unconfirmedHint,
+    submit,
+    state.sso.on && !ticket ? ssoButton(false) : null,
+    keyBtn,
     // Tor Browser (and any browser without WebAuthn): no passkey button, so say how to get in instead
     mode === "signin" && !passkeysAvailable() && !state.sso.required
       ? h(
@@ -201,9 +288,8 @@ export function renderAuth(mode: "signin" | "register", notice = "") {
           "This browser cannot use passkeys or security keys (Tor Browser turns them off). Sign in with your master password. If your account also asks for a security key, you get a link to approve the sign-in on another device.",
         )
       : null,
-    mode === "signin"
-      ? h("p", { class: "switch" }, h("button", { type: "button", class: "link", onclick: () => renderRecover(emailIn.value) }, "Forgot your master password?"))
-      : null,
+    mode === "signin" ? h("p", { class: "switch" }, forgotBtn) : null,
+    resendLink,
     offlineLink,
     state.signup === "closed" && mode === "signin"
       ? null
@@ -233,41 +319,68 @@ function passkeyLabel(kind: "signin" | "unlock"): string {
   return kind === "signin" ? "Sign in with a passkey" : "Unlock with a passkey";
 }
 
-function renderRecovery(code: string, replaced = false, mailed = false) {
+/**
+ * The emergency kit, shown once: the recovery code, and after sign-up with a device key (audit T-12) the
+ * device key too. Continue appears only after the file was downloaded and the owner ticked that it is kept.
+ */
+function renderRecovery(code: string, replaced = false, mailed = false, deviceKey = "", enroll: SecondFactorSetupRequired["kinds"] | null = null) {
   plainNext();
   // Shown once: the idle timer must not replace this screen before the code is stored.
   disarmAutoLock();
   const next = () => {
-    if (mailed) return renderAuth("signin", "We sent you a confirmation email. Sign in with your new master password.");
+    if (enroll) return renderEnroll(enroll);
+    if (mailed) return renderAuth("signin", "We sent you a confirmation email. Open the link in it, then sign in with your new master password.");
     if (!client.accountId) return renderAuth("signin", "Sign in with your new master password.");
     armAutoLock();
     resume();
   };
-  // The copy is one text file. "Continue" appears only after it was downloaded.
+  // The copy is one text file. "Continue" appears only after it was downloaded (and, with a device key, ticked).
   const go = h("button", { type: "button", class: "primary", hidden: true, onclick: next }, "Continue");
+  const kept = h("input", { type: "checkbox", name: "kit-kept" });
+  const keptField = deviceKey
+    ? h("label", { class: "check", hidden: true, "data-testid": "kit-kept" }, kept, h("span", {}, "I saved the recovery code and the device key somewhere I can find them"))
+    : null;
+  kept.addEventListener("change", () => {
+    go.disabled = !kept.checked;
+    if (kept.checked) go.focus();
+  });
   const save: HTMLButtonElement = h("button", {
     type: "button",
     class: "primary",
     "data-testid": "recovery-download",
     onclick: () => {
-      const text = [t("CAP SECURITY recovery code"), "", code, "", t("Keep this file offline. Anyone who has it can reset your master password.")].join("\r\n");
-      download(new Blob([text + "\r\n"], { type: "text/plain;charset=utf-8" }), "cap-security-recovery-code.txt");
+      const lines = [t("CAP SECURITY recovery code"), "", code, "", t("Keep this file offline. Anyone who has it can reset your master password.")];
+      if (deviceKey) lines.push("", t("Device key (a new device asks for it once, with the master password)"), "", deviceKey);
+      download(new Blob([lines.join("\r\n") + "\r\n"], { type: "text/plain;charset=utf-8" }), deviceKey ? "cap-security-emergency-kit.txt" : "cap-security-recovery-code.txt");
       save.textContent = "Download again";
       save.className = "";
       go.hidden = false;
-      go.focus();
+      if (keptField) {
+        keptField.hidden = false;
+        go.disabled = !kept.checked;
+        kept.focus();
+      } else go.focus();
     },
-  }, "Download the recovery code") as HTMLButtonElement;
+  }, deviceKey ? "Download the emergency kit" : "Download the recovery code") as HTMLButtonElement;
   show(
     header(),
     h(
       "section",
       { class: "card" },
-      h("h1", {}, replaced ? "Your new recovery code" : "Your recovery code"),
+      h("h1", {}, replaced ? "Your new recovery code" : deviceKey ? "Your emergency kit" : "Your recovery code"),
       replaced ? h("p", { class: "notice" }, "Your master password was changed and the old recovery code no longer works.") : null,
       mailed ? h("p", { class: "notice", "data-testid": "signup-mailed" }, "We sent a confirmation email. Open the link in it to confirm your address.") : null,
       h("p", {}, "This is shown once. It is the only way back in if you forget your master password. Download it as a text file and keep it offline."),
       h("code", { class: "recovery", "data-testid": "recovery-code" }, code),
+      deviceKey
+        ? h(
+            "div",
+            { "data-testid": "kit-device-key" },
+            h("p", {}, "Your device key. This device keeps it; any other phone or computer asks for it once, together with the master password. Without it (and without the recovery code) a new device cannot open the vault."),
+            h("code", { class: "recovery", translate: "no", "data-testid": "device-key" }, deviceKey),
+          )
+        : null,
+      keptField,
       h("div", { class: "actions start" }, save, go),
     ),
   );
@@ -279,7 +392,24 @@ function renderRecover(prefill = "") {
   const codeIn = h("input", { type: "text", autocomplete: "off", spellcheck: "false", required: true, placeholder: "XXXX-XXXX-…" });
   const pwIn = h("input", { type: "password", autocomplete: "new-password", required: true });
   const pw2In = h("input", { type: "password", autocomplete: "new-password", required: true });
+  // ASVS V6.4.3: with two-step sign-in on, the recovery code alone is not enough
+  const secondIn = h("input", { type: "text", autocomplete: "one-time-code", spellcheck: "false", placeholder: "123456 / xxxxx-xxxxx" });
   const submit = h("button", { type: "submit", class: "primary" }, "Set new master password");
+  let wantHold = false;
+  const holdNote = h("p", { class: "muted", hidden: true, "data-testid": "recovery-hold" });
+  const holdBtn = h(
+    "button",
+    {
+      type: "button",
+      class: "link",
+      hidden: true,
+      onclick: () => {
+        wantHold = true;
+        (submit.closest("form") as HTMLFormElement).requestSubmit();
+      },
+    },
+    "I have neither: recover without it after 72 hours",
+  );
   show(
     header(),
     h(
@@ -292,9 +422,14 @@ function renderRecover(prefill = "") {
           const em = emailIn.value.trim().toLowerCase();
           if (pwIn.value.length < MIN_MASTER_PASSWORD) return err.set(`Use at least ${MIN_MASTER_PASSWORD} characters.`);
           if (pwIn.value !== pw2In.value) return err.set("The two passwords do not match.");
+          const bad = await newMasterPasswordError(pwIn.value, em, submit);
+          if (bad) return err.set(bad);
           const done = busy(submit, "Recovering…");
           try {
-            const { recoveryCode, unlocked } = await client.recover(em, codeIn.value, pwIn.value);
+            const sv = secondIn.value.replace(/\s/g, "");
+            const second = /^\d{6}$/.test(sv) ? { totp: sv } : sv ? { backupCode: sv } : wantHold ? { hold: true } : {};
+            wantHold = false;
+            const { recoveryCode, unlocked } = await client.recover(em, codeIn.value, pwIn.value, second);
             state.email = em;
             codeIn.value = pwIn.value = pw2In.value = "";
             // The old code is gone: the new one is shown whatever happens to the first sync.
@@ -302,6 +437,16 @@ function renderRecover(prefill = "") {
             renderRecovery(recoveryCode, true);
           } catch (e2) {
             done();
+            if (e2 instanceof ApiError && e2.body.error === "invalid second factor")
+              return err.set("That code from the authenticator app (or backup code) is not right.");
+            if (e2 instanceof ApiError && e2.body.error === "second factor required") {
+              const at = typeof e2.body.hold_ready_at === "number" ? e2.body.hold_ready_at : null;
+              holdBtn.hidden = at !== null;
+              holdNote.hidden = at === null;
+              if (at !== null)
+                holdNote.textContent = `Recovery without two-step sign-in opens at ${new Date(at).toLocaleString()}. A mail with a link to cancel it went to the account's address. Come back then with the same recovery code.`;
+              return err.set("Two-step sign-in is on for this account. Enter a code from your authenticator app or a backup code.");
+            }
             if (e2 instanceof ApiError && e2.status === 401) return err.set("That email and recovery code do not match.");
             err.set(e2 instanceof Error && e2.message === "invalid recovery code" ? "That is not a valid recovery code." : explain(e2));
           }
@@ -311,10 +456,13 @@ function renderRecover(prefill = "") {
       h("p", { class: "muted" }, "Your recovery code unlocks the vault on this device and sets a new master password. You will get a new recovery code."),
       field("Email", emailIn),
       field("Recovery code", codeIn),
+      field("Authenticator app code or backup code (only if two-step sign-in is on)", secondIn),
       field("New master password", pwIn),
       field("Repeat new master password", pw2In),
       err,
+      holdNote,
       submit,
+      holdBtn,
       h("p", { class: "switch" }, h("button", { type: "button", class: "link", onclick: () => renderAuth("signin") }, "Back to sign in")),
     ),
   );
@@ -358,8 +506,10 @@ export function deviceName(ua: string | null): string {
 
 export function renderLocked(reason = "") {
   const err = errorBox();
-  const pwIn = h("input", { type: "password", autocomplete: "current-password", required: true, autofocus: true });
-  const submit = h("button", { type: "submit", class: "primary" }, "Unlock");
+  // #1657: a key-only account has no password to type here: only the key opens it
+  const keyOnly = state.keyOnly && passkeysAvailable();
+  const pwIn = h("input", { type: "password", autocomplete: "current-password", required: !keyOnly, autofocus: !keyOnly });
+  const submit = h("button", { type: "submit", class: "primary", hidden: keyOnly }, "Unlock");
   show(
     header(h("button", { type: "button", class: "ghost", onclick: () => void signOut() }, "Sign out")),
     h(
@@ -388,7 +538,7 @@ export function renderLocked(reason = "") {
       h("h1", { "data-testid": "locked" }, "Vault locked"),
       reason ? h("p", { class: "notice" }, reason) : null,
       h("p", { class: "muted", translate: "no" }, state.email),
-      field("Master password", pwIn),
+      keyOnly ? h("p", { class: "muted", "data-testid": "locked-key-only" }, "This vault opens only with a security key.") : field("Master password", pwIn),
       err,
       submit,
       passkeysAvailable()
@@ -396,7 +546,7 @@ export function renderLocked(reason = "") {
             "button",
             {
               type: "button",
-              class: "ghost full",
+              class: keyOnly ? "primary full" : "ghost full",
               onclick: async (e: Event) => {
                 err.set("");
                 const done = busy(e.currentTarget as HTMLButtonElement, "Waiting for passkey…");
@@ -408,7 +558,7 @@ export function renderLocked(reason = "") {
                 }
               },
             },
-            passkeyLabel("unlock"),
+            keyOnly ? "Open with a security key" : passkeyLabel("unlock"),
           )
         : null,
     ),
@@ -432,6 +582,8 @@ export function matches(it: VaultItem, q: string): boolean {
 
 /** v0.31: the list shows only favorites (kept while the page is open). */
 let favOnly = false;
+/** #1665: the list shows only items holding a site passkey. */
+let passkeyOnly = false;
 /** v0.32: the folder shown ("" = all, NO_FOLDER = items without one). */
 let folderPick = "";
 const NO_FOLDER = " none"; // folder names are trimmed, so none starts with a space
@@ -456,6 +608,12 @@ export function renderList() {
     favOnly = !favOnly;
     draw();
   });
+  const passkeyFilter = h("button", { type: "button", class: "ghost fav-filter", "aria-pressed": String(passkeyOnly), "data-testid": "passkey-filter" }, "Has passkey");
+  passkeyFilter.addEventListener("click", () => {
+    passkeyOnly = !passkeyOnly;
+    draw();
+  });
+  const isPasskey = (it: VaultItem) => hasPasskey(it.body as ItemBody | null);
   const folderSel = h("select", { "aria-label": "Folder", "data-testid": "folder-filter", class: "folder-filter" });
   folderSel.addEventListener("change", () => {
     folderPick = folderSel.value;
@@ -500,6 +658,10 @@ export function renderList() {
     if (!anyFav) favOnly = false;
     favFilter.hidden = !anyFav;
     favFilter.setAttribute("aria-pressed", String(favOnly));
+    const anyPasskey = [...items.values()].some(isPasskey);
+    if (!anyPasskey) passkeyOnly = false;
+    passkeyFilter.hidden = !anyPasskey;
+    passkeyFilter.setAttribute("aria-pressed", String(passkeyOnly));
     const names = folderNames([...items.values()].map((it) => it.body as ItemBody));
     if (folderPick && folderPick !== NO_FOLDER && !names.some((n) => n.toLowerCase() === folderPick.toLowerCase())) folderPick = "";
     if (!names.length) folderPick = "";
@@ -511,7 +673,7 @@ export function renderList() {
     );
     folderSel.value = folderPick;
     const rows = [...items.values()]
-      .filter((it) => it.body && matches(it, q) && (!favOnly || isFav(it)) && inFolder(it))
+      .filter((it) => it.body && matches(it, q) && (!favOnly || isFav(it)) && (!passkeyOnly || isPasskey(it)) && inFolder(it))
       .sort((a, b) => Number(isFav(b)) - Number(isFav(a)) || String((a.body as ItemBody).title).localeCompare(String((b.body as ItemBody).title)));
     list.replaceChildren(
       ...rows.map((it) => {
@@ -529,6 +691,7 @@ export function renderList() {
               [hostOf(b.url), true],
               [folderPick || !folderOf(b) ? "" : `📁 ${folderOf(b)}`, true],
               [hasTotp(b) ? "2FA" : "", false],
+              [isPasskey(it) ? "Passkey" : "", false],
               [it.vault_id === client.personalVaultId ? "" : vaultLabel(vaultOf(it.vault_id)), false],
             ]),
           ),
@@ -560,7 +723,7 @@ export function renderList() {
   }
   if (offline)
     return show(
-      h("section", { class: "card wide" }, h("h1", { class: "visually-hidden" }, "Items"), snapNote, h("div", { class: "row" }, search, folderSel, favFilter, newBtn()), count, list),
+      h("section", { class: "card wide" }, h("h1", { class: "visually-hidden" }, "Items"), snapNote, h("div", { class: "row" }, search, folderSel, favFilter, passkeyFilter, newBtn()), count, list),
     );
   const sent = sentNotice.lines;
   sentNotice.lines = [];
@@ -571,7 +734,7 @@ export function renderList() {
       h("h1", { class: "visually-hidden" }, "Items"),
       sent.length ? h("div", { class: "notice", "data-testid": "offline-sent" }, ...sent.map((l) => h("p", {}, l))) : null,
       emailBanner(),
-      h("div", { class: "row" }, search, folderSel, favFilter, newBtn()),
+      h("div", { class: "row" }, search, folderSel, favFilter, passkeyFilter, newBtn()),
       count,
       list,
       trashLink(),

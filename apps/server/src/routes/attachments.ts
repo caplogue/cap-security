@@ -61,7 +61,14 @@ export function attachmentRoutes(app: Hono<App>) {
     if ("res" in a) return a.res;
     const obj = await c.env.FILES!.get(objectKey(a.row.id));
     if (!obj) return c.json({ error: "attachment not found" }, 404);
-    return new Response(obj.body, { headers: { "content-type": "application/octet-stream", "content-length": String(obj.size) } });
+    // ASVS V5.4.1 (#1466): always a download, never shown inline; the name is our internal id only (the real one is encrypted).
+    return new Response(obj.body, {
+      headers: {
+        "content-type": "application/octet-stream",
+        "content-length": String(obj.size),
+        "content-disposition": `attachment; filename="${a.row.id}.bin"`,
+      },
+    });
   });
 
   app.delete("/api/attachments/:id", requireSession, async (c) => {

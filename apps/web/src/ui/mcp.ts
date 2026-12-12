@@ -7,6 +7,8 @@ import { emergencyVaults, load } from "./autolock.ts";
 import { guarded } from "./install.ts";
 import { hostOf, matches } from "./screens.ts";
 import { copy } from "./pwcheck.ts";
+import { qrSvg } from "./qr.ts";
+import { OLD_KEY_NOTICE, contactError } from "./contact.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const CLOCK_SKEW_MS = 10 * 60 * 1000;
@@ -32,6 +34,19 @@ export function emergencySection(): { el: HTMLElement; load: () => Promise<void>
   const myCode = h("code", { class: "recovery", "data-testid": "contact-code" });
   const copyCode = h("button", { type: "button", class: "ghost" }, "Copy");
   copyCode.addEventListener("click", () => void copy(myCode.textContent ?? "", copyCode));
+  // #1763: the v2 code is short enough for a QR code another phone can scan
+  const myQr = h("div", { class: "qr-box", hidden: true, "data-testid": "contact-qr" });
+  const showQr = h("button", { type: "button", class: "ghost", "aria-expanded": "false" }, "Show QR code");
+  showQr.addEventListener("click", () => {
+    const open = myQr.hidden;
+    myQr.replaceChildren(open && myCode.textContent ? qrSvg(myCode.textContent, 200, "QR code of your contact code") : "");
+    myQr.hidden = !open;
+    showQr.setAttribute("aria-expanded", String(open));
+    showQr.textContent = open ? "Hide QR code" : "Show QR code";
+  });
+  const oldKey = h("p", { class: "notice", hidden: true, "data-testid": "old-key-notice" }, OLD_KEY_NOTICE);
+  const resealBtn = h("div", { "data-testid": "emergency-reseal" });
+  const reseal = h("div", {});
   const code = h("input", { type: "text", name: "contact-code", "aria-label": "Their contact code", placeholder: "Their contact code", autocomplete: "off", spellcheck: "false" });
   const access = h("select", { name: "emergency-access", "aria-label": "What they may do" }, h("option", { value: "view" }, "View only"), h("option", { value: "takeover" }, "Take over"));
   const wait = h("input", { type: "number", name: "emergency-wait", min: "1", max: "90", value: "7", "aria-label": "Waiting period in days" });
@@ -67,6 +82,19 @@ export function emergencySection(): { el: HTMLElement; load: () => Promise<void>
         h("strong", {}, e.email),
         h("span", { class: "tag" }, accessLabel(e.access)),
         h("span", { class: "sub" }, `${e.wait_days}-day wait · ${emergencyStateText(e, asGrantor)}`),
+        // #1811: sealed to the contact's X25519 key only (not yet post-quantum)
+        e.seal === 1 && !e.stale ? h("span", { class: "tag", "data-testid": "emergency-old-key", title: OLD_KEY_NOTICE }, "Old key") : null,
+        asGrantor && e.upgrade_offered ? h("span", { class: "tag ok", "data-testid": "emergency-upgrade-offered" }, "New key offered") : null,
+        // audit T-11: a recovery made a new vault key; the contact still holds the old one
+        e.stale
+          ? h(
+              "span",
+              { class: "sub", "data-testid": "emergency-stale" },
+              asGrantor
+                ? "Your account was recovered since. Remove this contact and add them again to give them the new key."
+                : "This account was recovered since. Its owner has to name you as a trusted contact again.",
+            )
+          : null,
       ),
       h("span", { class: "row end" }, ...buttons),
     );
@@ -104,6 +132,8 @@ export function emergencySection(): { el: HTMLElement; load: () => Promise<void>
     } catch {
       myCode.textContent = "";
     }
+    // #1811: offer this account's post-quantum key to the grantors that still seal to its old one
+    await client.offerEmergencyUpgrades().catch(() => 0);
     const r = await guarded(() => client.emergencyAccess());
     if (!r) return;
     trusted.replaceChildren(
@@ -118,6 +148,37 @@ export function emergencySection(): { el: HTMLElement; load: () => Promise<void>
       ),
     );
     if (!r.trusted.length) trusted.append(h("li", { class: "muted pk" }, "No trusted contacts."));
+    // #1811 (PQ_SHARING.md §3.4): contacts that offered their post-quantum key; the key is checked against
+    // the one you sealed to before (the upgrade tag), and only then is your vault key sealed to it
+    const offered = r.trusted.filter((e) => e.upgrade_offered);
+    if (offered.length) {
+      const b = h("button", { type: "button", class: "primary" }, "Seal to their new keys");
+      b.addEventListener("click", async () => {
+        err.set("");
+        reseal.replaceChildren();
+        const done = busy(b, "Sealing…");
+        try {
+          const res = await guarded(() => client.resealEmergencyContacts());
+          if (res) {
+            const who = (ids: string[]) => ids.map((id) => r.trusted.find((e) => e.id === id)?.email ?? id).join(", ");
+            reseal.replaceChildren(
+              res.resealed.length ? h("p", { class: "notice", "data-testid": "reseal-done" }, `Sealed to the new key of ${who(res.resealed)}.`) : "",
+              res.refused.length
+                ? h("p", { class: "error", role: "alert", "data-testid": "reseal-refused" }, `The new key of ${who(res.refused)} could not be verified, so nothing was sealed to it. Ask them for a new contact code.`)
+                : "",
+              res.needCode.length
+                ? h("p", { class: "notice", "data-testid": "reseal-need-code" }, `${who(res.needCode)} was named before keys could be checked. Ask them for a new contact code, remove them and add them again.`)
+                : "",
+            );
+          }
+        } catch (e) {
+          err.set(explain(e));
+        }
+        done();
+        await load();
+      });
+      resealBtn.replaceChildren(h("p", { class: "muted" }, "Some trusted contacts offered a post-quantum key. It is checked against the key you named them with before your vault key is sealed to it."), h("div", { class: "row end" }, b));
+    } else resealBtn.replaceChildren();
     trustedBy.replaceChildren(
       ...r.trustedBy.map((e) =>
         row(
@@ -157,18 +218,22 @@ export function emergencySection(): { el: HTMLElement; load: () => Promise<void>
     if (!code.value.trim()) return err.set("Paste the contact code your trusted contact gave you.");
     if (!Number.isInteger(days) || days < 1 || days > 90) return err.set("The waiting period is 1 to 90 days.");
     const done = busy(add, "Adding…");
+    oldKey.hidden = true;
+    // #1763: a v1 code (an app from before the post-quantum keys) still works; say so
+    const v1 = !code.value.trim().startsWith("c2.");
     try {
       await guarded(() => client.addTrustedContact(code.value.trim(), access.value as EmergencyContact["access"], days));
       code.value = "";
+      oldKey.hidden = !v1;
     } catch (e) {
       err.set(
-        e instanceof ApiError && e.status === 404
-          ? "No account matches this contact code. Ask them to copy it again."
-          : e instanceof ApiError && e.status === 409
-            ? e.message
-            : e instanceof Error && /contact code|own trusted/.test(e.message)
+        contactError(e, (x) =>
+          x instanceof ApiError && x.status === 409
+            ? x.message
+            : x instanceof Error && /contact code|own trusted/.test(x.message)
               ? "That is not a valid contact code (or it is your own)."
-              : explain(e),
+              : explain(x),
+        ),
       );
     }
     done();
@@ -187,9 +252,13 @@ export function emergencySection(): { el: HTMLElement; load: () => Promise<void>
     h("h3", {}, "Your contact code"),
     h("p", { class: "muted" }, "Give this to someone who wants to name you as their trusted contact."),
     myCode,
-    h("div", { class: "row end" }, copyCode),
+    h("div", { class: "row end" }, showQr, copyCode),
+    myQr,
     h("h3", {}, "People you trust"),
     trusted,
+    resealBtn,
+    reseal,
+    oldKey,
     field("Contact code", code),
     h("div", { class: "row" }, access, wait, h("span", { class: "muted" }, "days"), add),
     h("h3", {}, "People who trust you"),

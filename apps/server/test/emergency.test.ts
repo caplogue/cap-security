@@ -52,7 +52,7 @@ describe("emergency access", () => {
     const itemId = newId();
     await grantor.putItem(itemId, 0, { title: "for my family" });
 
-    const id = await grantor.addTrustedContact(await grantee.myContactCode(), "view", 3);
+    const id = await grantor.addTrustedContact(await grantee.myContactCode(1), "view", 3);
     const list = await grantee.emergencyAccess();
     expect(list.trustedBy).toMatchObject([{ id, account_id: grantor.accountId, access: "view", wait_days: 3, state: "idle" }]);
     expect((await grantor.emergencyAccess()).trusted).toMatchObject([{ id, account_id: grantee.accountId, state: "idle" }]);
@@ -92,7 +92,7 @@ describe("emergency access", () => {
   it("the grantor approving early grants at once; takeover may write", async () => {
     const grantor = await account("early");
     const grantee = await account("early-g");
-    const id = await grantor.addTrustedContact(await grantee.myContactCode(), "takeover", 30);
+    const id = await grantor.addTrustedContact(await grantee.myContactCode(1), "takeover", 30);
     // approve needs a pending request
     expect((await api(grantor.token!, "POST", `/api/emergency/${id}/approve`, {})).status).toBe(409);
     await grantee.requestEmergency(id);
@@ -110,7 +110,7 @@ describe("emergency access", () => {
   it("a rejection or removal stops the grantee, even after the wait", async () => {
     const grantor = await account("rej");
     const grantee = await account("rej-g");
-    const id = await grantor.addTrustedContact(await grantee.myContactCode(), "view", 1);
+    const id = await grantor.addTrustedContact(await grantee.myContactCode(1), "view", 1);
 
     // rejected during the wait: the clock passing afterwards does not grant anything
     await grantee.requestEmergency(id);
@@ -143,7 +143,7 @@ describe("emergency access", () => {
     const grantor = await account("seal");
     const grantee = await account("seal-g");
     const outsider = await account("seal-o");
-    const id = await grantor.addTrustedContact(await grantee.myContactCode(), "view", 1);
+    const id = await grantor.addTrustedContact(await grantee.myContactCode(1), "view", 1);
     const [row] = sql<{ wrapped_vk: string }>(`SELECT wrapped_vk FROM emergency_access WHERE id = '${id}'`);
     // ephemeral public key "." version ∥ nonce ∥ AES-GCM(32-byte VK) ∥ tag
     const [epk, ct] = row!.wrapped_vk.split(".");
@@ -161,7 +161,7 @@ describe("emergency access", () => {
     const raw = {
       id: newId(),
       grantee_id: outsider.accountId,
-      grantee_public_key: (await outsider.myContactCode()).split(".")[1],
+      grantee_public_key: (await outsider.myContactCode(1)).split(".")[1],
       access: "view",
       wait_days: 1,
       wrapped_vk: "A".repeat(43),
@@ -173,11 +173,11 @@ describe("emergency access", () => {
     const a = await account("bad");
     const b = await account("bad-b");
     const c = await account("bad-c");
-    const code = await b.myContactCode();
-    await expect(a.addTrustedContact(await a.myContactCode(), "view", 3)).rejects.toThrow(/own/);
+    const code = await b.myContactCode(1);
+    await expect(a.addTrustedContact(await a.myContactCode(1), "view", 3)).rejects.toThrow(/own/);
     await expect(a.addTrustedContact("not a code", "view", 3)).rejects.toThrow(/contact code/);
     // a code whose key is not the account's (typo, or a key the server would like you to use)
-    const wrongKey = `${b.accountId}.${(await c.myContactCode()).split(".")[1]}`;
+    const wrongKey = `${b.accountId}.${(await c.myContactCode(1)).split(".")[1]}`;
     await expect(a.addTrustedContact(wrongKey, "view", 3)).rejects.toMatchObject({ status: 404 });
     await expect(a.addTrustedContact(code, "view", 0)).rejects.toMatchObject({ status: 400 });
     await expect(a.addTrustedContact(code, "view", 91)).rejects.toMatchObject({ status: 400 });

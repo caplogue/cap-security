@@ -1,10 +1,17 @@
-// CAP SECURITY for Android. Two libraries beyond the Android SDK: Google Play Billing (plans bought in the app)
-// and androidx.webkit (the store bridge as a WebMessageListener: the vault's origin, top frame only).
+// CAP SECURITY for Android. Five libraries beyond the Android SDK: Google Play Billing (plans bought in the app),
+// androidx.webkit (the store and device key bridges as WebMessageListeners: the vault's origin, top frame only),
+// androidx.biometric (the fingerprint / PIN prompt before the vault is shown, audit T-37), Yubico's yubikit
+// (a YubiKey opens the vault over NFC or USB, #1659), and androidx.credentials (the vault's passkeys for other apps
+// and browsers, #1660).
 plugins {
     id "com.android.application"
 }
 
 def pkg = new groovy.json.JsonSlurper().parse(file("../package.json"))
+def signingCerts = { ->
+    def f = file(System.getenv("CAP_ANDROID_SIGNING") ?: "${System.getProperty('user.home')}/.config/cap-security/android-upload.json")
+    f.exists() ? new groovy.json.JsonSlurper().parse(f).cert_sha256 : null
+}()
 
 android {
     namespace "com.caplogue.capsecurity"
@@ -12,24 +19,34 @@ android {
 
     defaultConfig {
         applicationId "com.caplogue.capsecurity"
-        minSdk 26
+        // MASVS-CODE-1 (#1518): only Android versions that still get security updates (仮決め: Android 13 = API 33; ?ask)
+        minSdk 33
         targetSdk 36
         versionName pkg.version
         // 0.37.0 -> 3700, 1.2.3 -> 1000203
         versionCode pkg.version.tokenize(".").with { it[0].toInteger() * 1000000 + it[1].toInteger() * 100 + it[2].toInteger() }
+        // MASVS-RESILIENCE-2 (#1519): SHA-256 of the certificates a real copy is signed with (the upload key and Google Play's
+        // app signing key, from Play Console), comma separated. From CAP_ANDROID_CERTS or the signing JSON's "cert_sha256";
+        // empty in public builds of the source = the signature is not checked
+        buildConfigField "String", "CAP_CERTS", "\"${(System.getenv("CAP_ANDROID_CERTS") ?: (signingCerts ?: "")).replaceAll('[^0-9A-Fa-f:,]', '')}\""
     }
 
-    // Google Play upload key. Read from a JSON outside the repository (CAP_ANDROID_SIGNING, or the default path on the
-    // release machine). Without it the release build stays unsigned (public builds of the source still work).
+    // Google Play upload key (audit T-37). The JSON outside the repository (CAP_ANDROID_SIGNING, or the default path on
+    // the release machine) names only the keystore and the alias; the two passwords come from the environment
+    // (CAP_ANDROID_STORE_PASSWORD, CAP_ANDROID_KEY_PASSWORD), which scripts/release-sign.py fills from the Windows
+    // Credential Manager. Without them the release build stays unsigned (public builds of the source still work).
     def signingJson = file(System.getenv("CAP_ANDROID_SIGNING") ?: "${System.getProperty('user.home')}/.config/cap-security/android-upload.json")
     def signing = signingJson.exists() ? new groovy.json.JsonSlurper().parse(signingJson) : null
+    def storePass = System.getenv("CAP_ANDROID_STORE_PASSWORD")
+    def keyPass = System.getenv("CAP_ANDROID_KEY_PASSWORD")
+    if (signing && !(storePass && keyPass)) signing = null
     signingConfigs {
         if (signing) {
             upload {
                 storeFile file(signing.keystore)
-                storePassword signing.store_password
+                storePassword storePass
                 keyAlias signing.alias
-                keyPassword signing.key_password
+                keyPassword keyPass
             }
         }
     }
@@ -67,4 +84,11 @@ android {
 dependencies {
     implementation "com.android.billingclient:billing:8.0.0"
     implementation "androidx.webkit:webkit:1.12.1"
+    implementation "androidx.biometric:biometric:1.1.0"
+    // #1659: the YubiKey over NFC and USB (CTAP2), Yubico's own library. 3.1.0 = the last one built for compileSdk 36
+    // (3.2.0 and later need 37 and a newer Android Gradle plugin)
+    implementation "com.yubico.yubikit:android:3.1.0"
+    implementation "com.yubico.yubikit:fido:3.1.0"
+    // #1660: the phone's passkey provider (CredentialProviderService, Android 14+), Google's own library
+    implementation "androidx.credentials:credentials:1.3.0"
 }

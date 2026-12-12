@@ -96,12 +96,36 @@ export function parseAuthResults(header: string | null | undefined, trusted = TR
   return out;
 }
 
+const ADDR_SEP = /[\s,;<>]/;
+/**
+ * The first run of characters other than space , ; < > that has an "@" with something on both
+ * sides — what /[^\s,;<>]+@[^\s,;<>]+/.exec(s)?.[0] finds, in one pass (ASVS V1.3.12: that regex
+ * is quadratic on a long run without a usable "@").
+ */
+export function firstAddressToken(s: string): string {
+  let i = 0;
+  while (i < s.length) {
+    if (ADDR_SEP.test(s[i]!)) {
+      i++;
+      continue;
+    }
+    const start = i;
+    let at = false;
+    while (i < s.length && !ADDR_SEP.test(s[i]!)) {
+      if (s[i] === "@" && i > start && i + 1 < s.length && !ADDR_SEP.test(s[i + 1]!)) at = true;
+      i++;
+    }
+    if (at) return s.slice(start, i);
+  }
+  return "";
+}
+
 /** The domain of the From header's (first) address, lower-cased. */
 export function fromDomain(fromHeader: string | null | undefined): string | null {
   if (!fromHeader) return null;
   const s = fromHeader.replace(/"(?:[^"\\]|\\.)*"/g, '""'); // a display name may contain "@" or "<"
   const angle = /<([^<>]*)>/.exec(s);
-  const addr = angle ? angle[1]! : (/[^\s,;<>]+@[^\s,;<>]+/.exec(s)?.[0] ?? "");
+  const addr = angle ? angle[1]! : firstAddressToken(s);
   const at = addr.lastIndexOf("@");
   return at > 0 ? normHost(addr.slice(at + 1)) : null;
 }

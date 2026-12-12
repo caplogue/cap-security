@@ -1,0 +1,187 @@
+{
+ "strings": {
+  "set the instance URL and email in the extension options first": "Сначала укажите URL хранилища и адрес почты в настройках расширения",
+  "allow access to the instance in the extension options first": "Сначала разрешите доступ к хранилищу в настройках расширения",
+  "item not found": "Запись не найдена",
+  "no active page": "Нет активной страницы",
+  "this page is not served over https": "Эта страница открыта не по https",
+  "this item belongs to a different site": "Эта запись относится к другому сайту",
+  "the browser does not allow filling on this page": "Браузер не разрешает заполнение на этой странице",
+  "the page changed; try again": "Страница изменилась, попробуйте ещё раз",
+  "this item is not a card or an address": "Эта запись не карта и не адрес",
+  "no card form on this page (forms inside a payment provider's frame cannot be filled)": "На этой странице нет формы карты (формы внутри окна платёжной системы заполнить нельзя)",
+  "no address form on this page": "На этой странице нет формы адреса",
+  "this request is no longer waiting": "Этот запрос больше не ожидает",
+  "you cannot save a passkey to that vault": "В это хранилище нельзя сохранить ключ доступа",
+  "choose one of the passkeys for this site": "Выберите один из ключей доступа для этого сайта",
+  "this item has no TOTP secret": "У этой записи нет секрета TOTP",
+  "open the site's page over https first": "Сначала откройте страницу сайта по https",
+  "saved, but the vault locked meanwhile; unlock to use it": "Сохранено, но хранилище тем временем заблокировалось; разблокируйте его, чтобы пользоваться",
+  "this item already has an alias": "У этой записи уже есть псевдоним",
+  "the item has no website": "У записи нет сайта",
+  "this account opens only with a security key: open it with your security key in the web vault": "Эта учётная запись открывается только ключом безопасности: откройте её ключом безопасности в веб-хранилище",
+  "wrong email or master password": "Неверная почта или мастер-пароль",
+  "email aliases are not enabled on this instance": "Псевдонимы почты не включены в этом хранилище",
+  "the item changed elsewhere; reopen the popup": "Запись изменилась в другом месте; откройте окно заново",
+  "too many attempts; wait a moment": "Слишком много попыток; подождите немного",
+  "this account uses a device key: enter it below": "Эта учётная запись использует ключ устройства: введите его ниже",
+  "cannot reach the instance": "Не удаётся связаться с хранилищем",
+  "the frame navigated away": "Фрейм перешёл на другую страницу",
+  "no visible login form on this page": "На этой странице нет видимой формы входа",
+  "no visible code field on this page": "На этой странице нет видимого поля кода",
+  "no visible card form on this page": "На этой странице нет видимой формы карты",
+  "no visible address form on this page": "На этой странице нет видимой формы адреса",
+  "The vault's code differs from every signed release. Do not enter your master password on that page; tell the server's operator.": "Код хранилища не совпадает ни с одним подписанным выпуском. Не вводите мастер-пароль на этой странице и сообщите оператору сервера.",
+  "no signed release is known yet": "Подписанные выпуски пока неизвестны",
+  "enter the email address of your account": "Введите адрес почты вашей учётной записи",
+  "the extension needs access to the instance to sign in": "Для входа расширению нужен доступ к хранилищу",
+  "Saved. Open the toolbar button to unlock.": "Сохранено. Нажмите кнопку на панели инструментов, чтобы разблокировать.",
+  "not allowed: only the releases inside the extension are used": "Не разрешено: используются только выпуски внутри расширения",
+  "No sites yet: passkeys are off.": "Сайтов пока нет: ключи доступа выключены.",
+  "Enter one website's address, like login.example.com (https only, no * or IP address).": "Введите адрес одного сайта, например login.example.com (только https, без * и IP-адреса).",
+  "Save a passkey?": "Сохранить ключ доступа?",
+  "Sign in with a passkey?": "Войти с ключом доступа?",
+  "Use another passkey (browser or phone)": "Использовать другой ключ доступа (браузер или телефон)",
+  "Unlock the vault to continue.": "Разблокируйте хранилище, чтобы продолжить.",
+  "None of your vaults can take a new passkey (read only).": "Ни одно из ваших хранилищ не может принять новый ключ доступа (только чтение).",
+  "Save to": "Сохранить в",
+  "Saved to:": "Сохранено в:",
+  "Account:": "Учётная запись:",
+  "(no name)": "(без имени)",
+  "The passkey is kept encrypted in the vault and only used for this site. Everyone who can open a shared vault can use a passkey kept there.": "Ключ доступа хранится в хранилище в зашифрованном виде и используется только для этого сайта. Ключом в общем хранилище может воспользоваться любой, кто может его открыть.",
+  "No passkey for this site in your vault.": "В вашем хранилище нет ключа доступа для этого сайта.",
+  "could not fill": "Не удалось заполнить",
+  "Only on https pages": "Только на страницах https",
+  "Fill": "Заполнить",
+  "Card": "Карта",
+  "Only on this item's own site": "Только на сайте этой записи",
+  "Copy user": "Копировать логин",
+  "Fill code": "Ввести код",
+  "could not fill the code": "Не удалось ввести код",
+  "code copied": "Код скопирован",
+  "Create alias": "Создать псевдоним",
+  "username or email": "Логин или почта",
+  "New password": "Новый пароль",
+  "Save and fill": "Сохранить и заполнить",
+  "generate or enter a password first": "Сначала создайте или введите пароль",
+  "New login for this site": "Новый вход для этого сайта",
+  "Use a new email alias as the username": "Использовать новый псевдоним почты как логин",
+  "no website": "Нет сайта",
+  "This tab is not a website.": "Эта вкладка не сайт.",
+  "Logins now match the exact address (login.example.com is not www.example.com). Search for the item and choose “Use on all of …” to share it across a domain.": "Входы теперь сопоставляются по точному адресу (login.example.com — не www.example.com). Найдите запись и выберите «Использовать на всём …», чтобы применять её для всего домена.",
+  "Press Enter to fill": "Нажмите Enter, чтобы заполнить",
+  "this page is not served over https; filling is off": "Эта страница открыта не по https; заполнение выключено",
+  "Search all items": "Искать по всем записям",
+  "Device key (CAPK-…)": "Ключ устройства (CAPK-…)",
+  "Set your instance URL and email first.": "Сначала укажите URL хранилища и почту.",
+  "The server returned an older state of the vault. Writing is stopped and the vault was locked: do not trust what it shows, and tell the server's operator.": "Сервер вернул более старое состояние хранилища. Запись остановлена, хранилище заблокировано: не доверяйте тому, что оно показывает, и сообщите оператору сервера.",
+  "Instance URL": "URL хранилища",
+  "Vault code check": "Проверка кода хранилища",
+  "Also compare the vault's code with the latest signed releases on GitHub": "Также сравнивать код хранилища с последними подписанными выпусками на GitHub",
+  "Each time the vault's page opens, the extension hashes its script and page and looks them up in the signed releases it carries. With this on it also reads the newest releases from GitHub, so a server updated after this extension is not reported.": "Каждый раз при открытии страницы хранилища расширение вычисляет хеш её скрипта и страницы и ищет их среди подписанных выпусков, которые содержит. Если включить, оно также читает новейшие выпуски с GitHub, чтобы не сообщать о сервере, обновлённом после этого расширения.",
+  "Site passkeys": "Ключи доступа для сайтов",
+  "When a website asks to create or use a passkey, a CAP SECURITY window asks you first; nothing is saved or signed without your click. The passkey is stored encrypted in your vault and works only on the site it was made for. Passkeys work only on the sites you add here: adding a site asks the browser for access to that one site.": "Когда сайт просит создать или использовать ключ доступа, сначала появляется окно CAP SECURITY; без вашего нажатия ничего не сохраняется и не подписывается. Ключ доступа хранится в хранилище в зашифрованном виде и работает только на сайте, для которого создан. Ключи доступа работают только на сайтах, добавленных здесь: при добавлении сайта браузер запрашивает доступ к этому сайту.",
+  "Add site": "Добавить сайт",
+  "The master password is never stored. The extension keeps the vault in memory only and locks after 15 minutes without use, when the computer is idle or locked, and whenever the browser stops its background.": "Мастер-пароль никогда не сохраняется. Расширение держит хранилище только в памяти и блокирует его после 15 минут без использования, когда компьютер простаивает или заблокирован, и всякий раз, когда браузер останавливает фоновую работу.",
+  "username": "логин",
+  "password": "пароль",
+  "alias": "псевдоним",
+  "Get started": "С чего начать",
+  "Create your account in the web vault:": "Создайте учётную запись в веб-хранилище:",
+  "Enter the email address of that account below and press Save.": "Введите ниже адрес почты этой учётной записи и нажмите «Сохранить».",
+  "Open the extension from the toolbar and unlock it with your master password.": "Откройте расширение с панели инструментов и разблокируйте его мастер-паролем.",
+  "Using a vault you run yourself? Replace the Instance URL with its address.": "Пользуетесь собственным хранилищем? Замените URL хранилища на его адрес.",
+  "About CAP SECURITY:": "О CAP SECURITY:",
+  "On the web vault page, choose “Create account”.": "На странице веб-хранилища выберите «Создать учётную запись»."
+ },
+ "patterns": [
+  [
+   "^the instance answered (\\d+)$",
+   "Хранилище ответило $1"
+  ],
+  [
+   "^GitHub answered (\\d+)$",
+   "GitHub ответил $1"
+  ],
+  [
+   "^(.+): the instance answered (\\d+)$",
+   "$1: хранилище ответило $2"
+  ],
+  [
+   "^(.+) could not be downloaded$",
+   "Не удалось загрузить $1"
+  ],
+  [
+   "^Passkeys turned off on (.+)\\. Site access can also be removed in the browser's extension settings\\.$",
+   "Ключи доступа выключены на $1. Доступ к сайту можно также убрать в настройках расширений браузера."
+  ],
+  [
+   "^Passkeys need access to (.+)\\.$",
+   "Ключам доступа нужен доступ к $1."
+  ],
+  [
+   "^Passkeys turned on for (.+)\\. Reload its open tabs to use them there\\.$",
+   "Ключи доступа включены для $1. Перезагрузите открытые вкладки, чтобы пользоваться ими там."
+  ],
+  [
+   "^Emergency access (.+)$",
+   "Экстренный доступ $1"
+  ],
+  [
+   "^(.+) copied; the clipboard is cleared in (\\d+) s$",
+   "$t1: скопировано; буфер обмена очистится через $2 с"
+  ],
+  [
+   "^no (.+) saved$",
+   "$t1 не сохранён"
+  ],
+  [
+   "^(.+) copied$",
+   "$t1: скопировано"
+  ],
+  [
+   "^Used on every host of (.+)$",
+   "Используется на всех хостах $1"
+  ],
+  [
+   "^Used on (.+) only$",
+   "Используется только на $1"
+  ],
+  [
+   "^Only on (.+)$",
+   "Только на $1"
+  ],
+  [
+   "^Use on all of (.+)$",
+   "Использовать на всём $1"
+  ],
+  [
+   "^“(.+)” is now used on every host of (.+)$",
+   "«$1» теперь используется на всех хостах $2"
+  ],
+  [
+   "^“(.+)” is now used on (.+) only$",
+   "«$1» теперь используется только на $2"
+  ],
+  [
+   "^alias (.+) saved in “(.+)”$",
+   "Псевдоним $1 сохранён в «$2»"
+  ],
+  [
+   "^all of (.+)$",
+   "весь $1"
+  ],
+  [
+   "^No saved login for (.+)\\. Check the address bar: a look-alike name is a different site\\.$",
+   "Для $1 нет сохранённого входа. Проверьте адресную строку: похожее имя — это другой сайт."
+  ],
+  [
+   "^Cards and addresses \\((\\d+)\\)$",
+   "Карты и адреса ($1)"
+  ],
+  [
+   "^On the approve page, pick (.+)$",
+   "На странице подтверждения выберите $1"
+  ]
+ ]
+}

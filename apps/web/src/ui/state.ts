@@ -1,5 +1,6 @@
 // ---------- state ----------
 
+import { sealedDeviceKeys } from "./dkstore.ts";
 import { CapClient, type DeviceKeyStore, itemKey, type PlanInfo, type SyncCursors, type VaultItem } from "@cap/core";
 import { browserManifestSeqs } from "../manifests.ts";
 
@@ -67,13 +68,20 @@ export const state = {
   email: rememberedEmail.get(),
   /** open sign-up asks for a Turnstile check (v0.28) */
   turnstile: false,
+  /** "" = the check (/turnstile) is on this origin; otherwise its own origin */
+  turnstileOrigin: "",
   /** this server checks new addresses; emailUnverified = the signed-in account has not yet */
   emailVerify: false,
   emailUnverified: false,
+  /** #1656/#1657: the account opens only with a security key (read after each unlock; the lock screen shows no password field) */
+  keyOnly: false,
   cursors: {} as SyncCursors,
   query: "",
 };
 export const client = new CapClient(location.origin);
+// 監査 T-59: every session of the web vault is bound to a key made in this browser (its private half cannot be
+// read out). keepopen.ts keeps that key in IndexedDB with the rest of a kept session.
+client.bindSessions = typeof crypto !== "undefined" && !!crypto.subtle;
 
 type Can = typeof state.can;
 const canSlot = (email: string) => `cap.can:${email.trim().toLowerCase()}`;
@@ -102,14 +110,32 @@ export function setCan(p: PlanInfo): boolean {
   return !same;
 }
 
-const dkSlot = (email: string) => `cap.dk:${email.trim().toLowerCase()}`;
-/** Device keys (v0.22) kept in this browser, per account email. */
-export const browserDeviceKeys: DeviceKeyStore = {
-  get: (email) => localStorage.getItem(dkSlot(email)),
-  set: (email, key) => localStorage.setItem(dkSlot(email), key),
-  remove: (email) => localStorage.removeItem(dkSlot(email)),
+/** Device keys (v0.22) kept in this browser, per account email: sealed in IndexedDB under a non-extractable key (監査 T-24, dkstore.ts). */
+export const browserDeviceKeys: DeviceKeyStore = sealedDeviceKeys;
+/**
+ * 監査 T-37 / T-38: in the Android app the device key lives in the app (Keystore, fingerprint or PIN), in the
+ * iOS app in the Keychain (Face ID or passcode, this phone only); never in the web view's storage. A key the
+ * iOS web view kept before (browserDeviceKeys) moves into the Keychain on the first read.
+ */
+// The app's store comes from the edition (the hosted apps): main.ts hands it over with useAppDeviceKeys
+// before anything runs. This file does not import the edition: the edition's modules import the screens,
+// which read this file's state as they load. The store is made right there, not at first use: the Android
+// store moves keys an older app left in localStorage as it is made, and after a reload nothing may read a
+// device key until the owner unlocks with one (#1802).
+let chosenKeys: DeviceKeyStore | null = null;
+let appKeys: ((before: DeviceKeyStore) => DeviceKeyStore | null) | null = null;
+export function useAppDeviceKeys(f: ((before: DeviceKeyStore) => DeviceKeyStore | null) | undefined) {
+  appKeys = f ?? null;
+  chosenKeys = null;
+  keyStore();
+}
+const keyStore = (): DeviceKeyStore => (chosenKeys ??= appKeys?.(browserDeviceKeys) ?? browserDeviceKeys);
+export const deviceKeys: DeviceKeyStore = {
+  get: (email) => keyStore().get(email),
+  set: (email, key) => keyStore().set(email, key),
+  remove: (email) => keyStore().remove(email),
 };
-client.deviceKeys = browserDeviceKeys;
+client.deviceKeys = deviceKeys;
 // 監査 T-10: the manifest seqs this browser verified survive a reload
 client.manifestSeqs = browserManifestSeqs;
 /** Decrypted items, keyed by itemKey() = "<vault id>/<item id>". */
