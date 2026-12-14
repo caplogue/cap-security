@@ -2,7 +2,7 @@
 import { type Context, type MiddlewareHandler } from "hono";
 import { fromB64url, ID_RE, toB64url, utf8 } from "@cap/core/encoding";
 import { isKdfOnLadder, type KdfParams } from "@cap/core/params";
-import { type AdminKey, type AdminScope, type Config, type Env, POLICY } from "./config.ts";
+import { ADMIN_SCOPES, type AdminKey, type AdminScope, type Config, type Env, POLICY } from "./config.ts";
 import { checkAccessJwt } from "./access.ts";
 import { constantTimeEqual, matchesAuth, randomToken, sha256Hex } from "./util.ts";
 import { auditKey, sealAudit } from "./auditchain.ts";
@@ -14,7 +14,7 @@ export interface Session {
   accountId: string;
 }
 
-export type App = { Bindings: Env; Variables: { cfg: Config; session: Session; audited?: boolean } };
+export type App = { Bindings: Env; Variables: { cfg: Config; session: Session; audited?: boolean; admin?: { name: string; scope: readonly AdminScope[] } } };
 export type C = Context<App>;
 
 /** JSON endpoints: the REST API and the remote MCP endpoint. */
@@ -607,6 +607,9 @@ export async function releaseAttempts(c: Context) {
 /** An invite code as issued by POST /api/admin/invites: 256 bits, base64url. */
 export const inviteCodeOf = (v: unknown): string | null => (typeof v === "string" && /^[A-Za-z0-9_-]{43}$/.test(v) ? v : null);
 
+/** The name the all-scope ADMIN_TOKEN goes by in admin_approval (parentheses: not a valid ADMIN_TOKENS name). */
+export const ADMIN_TOKEN_NAME = "(ADMIN_TOKEN)";
+
 /** Told of every call that passed ADMIN_TOKEN (the edition's operator alert; none in the open edition). Set once by index.ts. */
 let onAdmin: ((c: C) => void) | undefined;
 export const setAdminHook = (f: ((c: C) => void) | undefined) => {
@@ -619,7 +622,7 @@ export const setAdminHook = (f: ((c: C) => void) | undefined) => {
  * the Cloudflare Access assertion is checked first (403 without a good one). A wrong token is 401 and counted;
  * an expired one 401; a good token without the scope 403.
  */
-export const requireAdmin = (scope: AdminScope): MiddlewareHandler<App> => async (c, next) => {
+export const requireAdmin = (scope: AdminScope | "any"): MiddlewareHandler<App> => async (c, next) => {
   const cfg = c.get("cfg");
   if (!cfg.adminToken && cfg.adminTokens.length === 0) return c.json({ error: "not found" }, 404);
   const ip = ipOf(c);
@@ -653,11 +656,13 @@ export const requireAdmin = (scope: AdminScope): MiddlewareHandler<App> => async
       await audit(c, null, "admin_token_expired");
       return unauthorized(c);
     }
-    if (!hit.scope.includes(scope)) {
+    if (scope !== "any" && !hit.scope.includes(scope)) {
       await audit(c, null, "admin_scope_denied");
       return c.json({ error: "forbidden" }, 403);
     }
   }
+  // who called (src/approval.ts): the all-scope ADMIN_TOKEN has a name no ADMIN_TOKENS entry can have
+  c.set("admin", all ? { name: ADMIN_TOKEN_NAME, scope: ADMIN_SCOPES } : { name: hit!.name, scope: hit!.scope });
   try {
     onAdmin?.(c);
   } catch (e) {

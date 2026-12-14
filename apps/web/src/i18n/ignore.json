@@ -103,7 +103,8 @@
     "this login is not for this site",
     "Credential Exchange (CXF)",
     "noopener noreferrer",
-    "SecurityError"
+    "SecurityError",
+    "set up two-step verification first"
   ],
   "prefix": [
     "Other URLs:",

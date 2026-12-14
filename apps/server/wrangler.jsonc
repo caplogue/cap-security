@@ -56,6 +56,7 @@
   // /api/admin/invites (see README, "Invite-only signup"). Unset = admin API off.
   // Optional secret ADMIN_TOKENS: scoped, expiring admin tokens (docs/THREAT_MODEL.md, "Admin tokens").
   // Optional vars ADMIN_ACCESS_AUD + ADMIN_ACCESS_TEAM: require Cloudflare Access on /api/admin/*.
+  // Optional var ADMIN_TWO_PERSON=1: high-value admin calls need a second ADMIN_TOKENS key to approve (src/approval.ts).
   // Daily 03:00 JST: housekeeping of the edition in use (src/edition.ts).
   "triggers": { "crons": ["0 18 * * *"] },
 

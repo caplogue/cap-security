@@ -64,6 +64,11 @@ export interface Env {
    * Works beside ADMIN_TOKEN (which keeps every scope) or alone.
    */
   ADMIN_TOKENS?: string;
+  /**
+   * Var (#1639, ASVS V2.3.5). "1" = the high-value admin calls (account delete, review-plan, PRO site add and
+   * accept, backup run) need a second admin key with another name to approve (src/approval.ts). Unset = off.
+   */
+  ADMIN_TWO_PERSON?: string;
   /** Var (監査 T-14). The Cloudflare Access application's AUD tag: set, every /api/admin/* call needs a valid Cf-Access-Jwt-Assertion (else 403). */
   ADMIN_ACCESS_AUD?: string;
   /** Var, with ADMIN_ACCESS_AUD: the Access team name (<team>.cloudflareaccess.com). */

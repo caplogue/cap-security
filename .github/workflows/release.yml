@@ -16,6 +16,8 @@
 #                              made: it runs the hosted edition, which adds billing pages,
 #                              so its hashes differ from the open build
 #
+#   build-extension.json (+ the same three)
+#                              the SHA-256 of the extension zips below (cws-publish.mjs)
 #   cap-security-{chrome,firefox,safari}-<v>.zip
 #                              the browser extension, as uploaded to the stores
 #   cap-security-cli-<v>.tgz   the command-line client (npm pack)
@@ -88,6 +90,8 @@ jobs:
           out="$RUNNER_TEMP/release"
           mkdir -p "$out"
           cp apps/web/dist/build.json "$out/build.json"
+          # the extension zips as uploaded to the stores (apps/extension/scripts/cws-publish.mjs checks against it)
+          cp apps/extension/dist/build.json "$out/build-extension.json"
           if [ -n "$HOSTED" ]; then
             curl -fsS --proto '=https' --max-time 30 "$HOSTED/build.json" -o "$out/build-hosted.json"
             node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); for (const [k,v] of Object.entries(j)) if (!/^[0-9a-f]{64}$/.test(v)) throw new Error("not a build.json: "+k)' "$out/build-hosted.json"

@@ -8,6 +8,7 @@ import { POLICY } from "../config.ts";
 import { randomToken, sha256Hex } from "../util.ts";
 import { type App, audit, idParam, requireAdmin } from "../http.ts";
 import { removeAccount } from "./account.ts";
+import { twoPerson } from "../approval.ts";
 
 export function inviteRoutes(app: Hono<App>) {
   app.post("/api/admin/invites", requireAdmin("invites"), async (c) => {
@@ -94,6 +95,6 @@ export function inviteRoutes(app: Hono<App>) {
     const id = idParam(c);
     if (!id) return c.json({ error: "invalid account id" }, 400);
     if (!(await c.env.DB.prepare("SELECT 1 AS x FROM account WHERE id = ?").bind(id).first())) return c.json({ error: "not found" }, 404);
-    return removeAccount(c, id, "admin_account_delete");
+    return twoPerson(c, "account_delete", id, () => removeAccount(c, id, "admin_account_delete"));
   });
 }

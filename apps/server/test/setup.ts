@@ -24,6 +24,7 @@ function writeTestConfig() {
     .replace(/\r\n/g, "\n")
     .replace(/,\n {4}\/\/ --- hosted edition[^\n]*\n[\s\S]*? {4}\/\/ --- end hosted edition ---\n/, "\n")
     .replace(/ {2}\/\/ --- hosted send_email ---\n[\s\S]*? {2}\/\/ --- end hosted send_email ---\n/, "")
+    .replace(/ {2}\/\/ --- hosted wp lab ---\n[\s\S]*? {2}\/\/ --- end hosted wp lab ---\n/, "")
     .replace(/"SIGNUP": "[^"]*"/, '"SIGNUP": "invite"')
     .replace(/"ALIAS_DOMAIN": "[^"]*"/, '"ALIAS_DOMAIN": ""');
   if (t.includes("--- hosted") || t.includes("send_email")) throw new Error("test config: could not take out the hosted block of wrangler.jsonc");
@@ -70,6 +71,13 @@ declare module "vitest" {
     gatePersist: string;
     /** SIGNUP=open with REQUIRE_SECOND_FACTOR=hardware (ASVS V6.3.3, test/require-second.test.ts) */
     mfaUrl: string;
+    /**
+     * ADMIN_TWO_PERSON=1 (#1639, test/two-person.test.ts), SIGNUP=open (CLOUD=1 when the hosted edition is here).
+     * ADMIN_TOKENS (accounts + pro): "alice" = twoTokens[0], "bob" = twoTokens[1], "test-smoke" = twoTokens[2]; "desk" (support) = twoTokens[3]
+     */
+    twoUrl: string;
+    twoPersist: string;
+    twoTokens: string[];
     serverDir: string;
     wrangler: string;
   }
@@ -336,13 +344,17 @@ export default async function setup(project: TestProject) {
     { name: "helpdesk", scope: ["support"], hash: sha(supportToken), expires: "2099-01-01T00:00:00Z" },
     { name: "old-invites", scope: ["invites"], hash: sha(expiredToken), expires: Date.now() - 1000 },
   ]);
+  const twoTokens = [0, 1, 2, 3].map(() => randomBytes(32).toString("base64url"));
+  const twoAdminTokens = JSON.stringify(
+    ["alice", "bob", "test-smoke", "desk"].map((name, i) => ({ name, scope: i === 3 ? ["support"] : ["accounts", "pro"], hash: sha(twoTokens[i]!), expires: "2099-01-01T00:00:00Z" })),
+  );
   const accessAud = randomBytes(16).toString("hex");
   const onionKey = randomBytes(32).toString("base64url");
   const onionOrigin = `http://${"a".repeat(50)}234567.onion`;
   const cloud: CloudTests | null = existsSync(join(cloudDir, "servers.ts")) ? await import(pathToFileURL(join(cloudDir, "servers.ts")).href) : null;
   const fakeCf = await fakeServices(port + 3, cloud?.fakes);
   try {
-    const [open, invite, sso, relay, gate, ssoTrust, access, mfa] = await Promise.all([
+    const [open, invite, sso, relay, gate, ssoTrust, access, mfa, two] = await Promise.all([
       // the vars the tests rely on are given here, not read from wrangler.jsonc (the open export blanks them)
       start(port, { PEPPER: randomBytes(32).toString("hex"), SIGNUP: "open", ALIAS_DOMAIN: "alias.example.com",
         PUBLIC_ORIGIN: "https://vault.example.test", SECURITY_CONTACT: "mailto:security@example.test",
@@ -401,10 +413,14 @@ export default async function setup(project: TestProject) {
         ADMIN_ACCESS_CERTS_URL: `${fakeCf.url}/access/certs`,
       }),
       start(port + 10, { PEPPER: randomBytes(32).toString("hex"), SIGNUP: "open", PUBLIC_ORIGIN: "https://mfa.example.test", REQUIRE_SECOND_FACTOR: "hardware" }),
+      start(port + 11, { PEPPER: randomBytes(32).toString("hex"), SIGNUP: "open", ADMIN_TWO_PERSON: "1", ADMIN_TOKENS: twoAdminTokens, ...(cloud ? { CLOUD: "1" } : {}) }),
       cloud?.servers(project, (p, vars) => start(p, { PEPPER: randomBytes(32).toString("hex"), ...vars }), [port + 2, port + 4], fakeCf.url),
     ]);
     project.provide("gateUrl", gate.url);
     project.provide("mfaUrl", mfa.url);
+    project.provide("twoUrl", two.url);
+    project.provide("twoPersist", two.persist);
+    project.provide("twoTokens", twoTokens);
     project.provide("gatePersist", gate.persist);
     project.provide("relayUrl", relay.url);
     project.provide("relayPersist", relay.persist);

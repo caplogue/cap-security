@@ -1,6 +1,7 @@
 // CAP SECURITY server: stores ciphertext, sessions and an audit log. Nothing more.
 // This file wires the middleware and registers the routes (src/routes/) in their original order.
 import { edition } from "./edition.ts";
+export * from "./classes.ts";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { type Config, ConfigError, type Env, ONION_ORIGIN_RE, POLICY, loadConfig } from "./config.ts";
@@ -10,6 +11,7 @@ import { updateRequired } from "./appversion.ts";
 import { type App, isApiPath, releaseAttempts, requireClientIp, securityEvents, setAdminHook, viaRelay } from "./http.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { inviteRoutes } from "./routes/invites.ts";
+import { approvalRoutes } from "./approval.ts";
 import { accountRoutes } from "./routes/account.ts";
 import { vaultRoutes } from "./routes/vaults.ts";
 import { memberRoutes } from "./routes/members.ts";
@@ -157,6 +159,7 @@ app.notFound((c) => c.json({ error: "not found" }, 404));
 for (const register of [
   authRoutes,
   inviteRoutes,
+  approvalRoutes,
   accountRoutes,
   vaultRoutes,
   memberRoutes,

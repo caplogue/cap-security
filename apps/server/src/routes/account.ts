@@ -322,7 +322,9 @@ export async function removeAccount(c: C, accountId: string, kind: "account_dele
     by("DELETE FROM alias_sender WHERE alias_id IN (SELECT id FROM alias WHERE account_id = ?)"),
     by("DELETE FROM alias WHERE account_id = ?"),
     db.prepare("DELETE FROM emergency_access WHERE grantor_id = ? OR grantee_id = ?").bind(accountId, accountId),
-    ...["session", "passkey", "mcp_token", "webauthn_challenge", "account_plan", "user_domain", "forward_domain", "domain_notice", "security_key", "login_pending", "support_msg", "support_ticket", "alias_lapse", "alias_lapsed_use", "promo_use"].map((tbl) =>
+    // CAP SECURITY PRO for WordPress (#1849): the sites of the account's keys, then the keys
+    by("DELETE FROM wp_site WHERE license_id IN (SELECT id FROM wp_license WHERE account_id = ?)"),
+    ...["session", "passkey", "mcp_token", "webauthn_challenge", "account_plan", "user_domain", "forward_domain", "domain_notice", "security_key", "login_pending", "support_msg", "support_ticket", "alias_lapse", "alias_lapsed_use", "promo_use", "wp_license", "wp_checkout"].map((tbl) =>
       by(`DELETE FROM ${tbl} WHERE account_id = ?`),
     ),
     // Family plan (#1449): the person's membership, the members of a family they own, and their open invites.
@@ -331,7 +333,7 @@ export async function removeAccount(c: C, accountId: string, kind: "account_dele
     // Payment records stay 7 years (privacy policy; tax law) without the account (#1449, migration 0047):
     // amounts, dates and the provider's numbers only. account_plan above held the card digits and the
     // customer id, and is gone. The daily cron removes them after 7 years (src/cloud/retention.ts).
-    ...["plan_payment", "domain_purchase", "store_sub"].map((tbl) => by(`UPDATE ${tbl} SET account_id = NULL WHERE account_id = ?`)),
+    ...["plan_payment", "domain_purchase", "store_sub", "wp_payment"].map((tbl) => by(`UPDATE ${tbl} SET account_id = NULL WHERE account_id = ?`)),
     // An open crypto invoice can no longer be paid; money that already came but was not applied goes to the
     // operator (status 'late' = refund by hand, the hosted edition's payment code tells the operator).
     by(

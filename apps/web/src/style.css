@@ -368,3 +368,11 @@ html.has-rollback .asbar { top: calc(var(--hh) + var(--rbh, 0px)); }
 .ko-steps li { display: flex; gap: 10px; align-items: baseline; padding: 4px 0; }
 .ko-steps .mark { flex: none; width: 1.2em; text-align: center; opacity: 0.6; }
 .ko-steps li.done .mark { opacity: 1; color: #3ecf6e; font-weight: 700; }
+/* #1897 the watch of each WordPress site (plan screen) */
+.wp-site { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 8px; }
+.wp-site h4 { margin: 4px 0; overflow-wrap: anywhere; }
+.wp-pages { list-style: none; padding: 0; margin: 0; }
+.wp-pages > li { padding: 6px 0; overflow-wrap: anywhere; }
+.wp-accept { margin-top: 6px; }
+.wp-accept .row { flex-wrap: wrap; }
+.wp-accept input { flex: 1 1 12em; min-width: 0; }

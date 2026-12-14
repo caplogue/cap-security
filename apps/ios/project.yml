@@ -11,7 +11,7 @@ name: CAPSecurity
 options:
   bundleIdPrefix: com.example
   deploymentTarget:
-    iOS: "18.0" # MASVS-CODE-1 (#1518): only iOS versions Apple still patches (仮決め; ?ask)
+    iOS: "18.0" # MASVS-CODE-1 (#1518): only iOS versions Apple still patches (?568 で決定 2026-12-13)
   createIntermediateGroups: true
 packages:
   CapBundle:

@@ -10,6 +10,7 @@
     {"file": "apps/desktop/src/serve.mjs", "kinds": ["node:crypto.createHash"], "use": "Desktop: SHA-256 of the served web vault files (integrity check against build.json)"},
     {"file": "apps/desktop/src/sigstore.mjs", "kinds": ["node:crypto.X509Certificate", "node:crypto.createHash", "node:crypto.createPublicKey", "node:crypto.verify"], "use": "Desktop: verifies the Sigstore bundle of a release (X.509 chain, ECDSA signature, SHA-256)"},
     {"file": "apps/extension/scripts/build.mjs", "kinds": ["node:crypto.createHash"], "use": "Build: SHA-256 hashes of the extension's files"},
+    {"file": "apps/extension/scripts/cws-publish.mjs", "kinds": ["node:crypto.createHash", "node:crypto.createSign"], "use": "Store release: SHA-256 of the built zip against the signed build-extension.json; RS256 JWT of the store's service account (OAuth token)"},
     {"file": "apps/extension/src/device-keys.ts", "kinds": ["subtle.encrypt", "subtle.decrypt", "subtle.generateKey", "getRandomValues"], "use": "Extension: device key sealed in storage.local with AES-256-GCM under a non-extractable key (IndexedDB), random IV, slot as AAD (T-35)"},
     {"file": "apps/extension/src/integrity.ts", "kinds": ["subtle.digest"], "use": "Extension: SHA-256 of the web vault's scripts compared with build.json (H-02)"},
     {"file": "apps/extension/src/passkey-page.ts", "kinds": ["Math.random"], "use": "Math.random only in a message correlation id between page and extension (not a secret)"},
