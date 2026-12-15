@@ -103,6 +103,7 @@ const USAGE = `usage:
   cap edit <id-or-title> [--title T] [--user NAME] [--url URL] [--password [-] | --generate [LEN]] [--totp URI-OR-KEY]
   cap rm <id-or-title>               move the item to the trash
   cap vaults                         the vaults you (or the service account) can open
+  cap vaults new                     make a shared vault owned by you (prints its id)
   cap get <id-or-title> [--show]
   cap totp <id-or-title>            current two-step code and seconds left
   cap totp set <id-or-title> [-]     store the otpauth:// URI or setup key, typed without echo
@@ -117,6 +118,7 @@ const USAGE = `usage:
   cap env set <title> NAME…          add or change variables, each value typed without echo
                                      (makes the item if needed; NAME=value is refused)
   cap env import <title> <.env|->    read variables from a .env file or standard input
+                                     (set and import take --vault ID to make a new item in a shared vault)
   cap env unset <title> NAME…
   cap run [--env TITLE[,TITLE…]] -- <command> [args…]
                                      start a program with the variables; any variable whose
@@ -532,6 +534,11 @@ async function main() {
     case "vaults": {
       const { client } = await unlocked();
       try {
+        if (pos[0] === "new") {
+          // a shared vault owned by this account (no name: it is shown by its id; members are added in the web vault)
+          stdout.write(`${await client.createSharedVault()}  shared  owner\n`);
+          return;
+        }
         for (const v of client.vaults()) stdout.write(`${v.id}  ${v.kind}  ${v.role}${v.id === client.personalVaultId ? "  (personal)" : ""}\n`);
       } finally {
         client.lock();

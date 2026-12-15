@@ -19,7 +19,7 @@ android {
 
     defaultConfig {
         applicationId "com.caplogue.capsecurity"
-        // MASVS-CODE-1 (#1518): only Android versions that still get security updates (仮決め: Android 13 = API 33; ?ask)
+        // MASVS-CODE-1 (#1518): only Android versions that still get security updates (Android 13 = API 33; ?568 で決定 2026-12-13)
         minSdk 33
         targetSdk 36
         versionName pkg.version

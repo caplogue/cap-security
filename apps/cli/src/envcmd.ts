@@ -77,7 +77,12 @@ export async function envCommand(pos: string[], flags: Flags, deps: EnvDeps) {
       const text = editEnvText(hit ? String(hit.body!.env_vars ?? "") : "", set, unset);
       const n = parseEnvText(text).length;
       if (hit) await client.putItem(hit.id, hit.revision, { ...hit.body!, env_vars: text }, hit.vault_id);
-      else await client.putItem(newId(), 0, { title, kind: "env", env_vars: text });
+      else {
+        // --vault ID puts a new item into a shared vault (cap vaults lists them); an existing item stays where it is
+        const vault = typeof flags.vault === "string" ? flags.vault : undefined;
+        if (flags.vault !== undefined && !client.vaults().some((v) => v.id === vault)) throw new Error("unknown vault: see cap vaults");
+        await client.putItem(newId(), 0, { title, kind: "env", env_vars: text }, vault);
+      }
       stdout.write(`${hit ? "Updated" : "Added"} ${title}: ${n} variable${n === 1 ? "" : "s"}\n`);
     } finally {
       client.lock();

@@ -133,4 +133,14 @@ describe("secrets never from the command line (監査 T-33)", () => {
     expect(body.env_vars).toMatch(/^NEWVAR=/m);
     expect(body.env_vars).toContain("s3cret value");
   });
+
+  it("cap env set --vault ID makes the new item in that shared vault; an unknown vault is refused", async () => {
+    const put: unknown[][] = [];
+    const client = { personalVaultId: "pv", vaults: () => [{ id: "pv" }, { id: "shared1" }], lock: () => {}, putItem: async (...a: unknown[]) => void put.push(a) } as unknown as CapClient;
+    const d: EnvDeps = { ...deps, unlocked: async () => ({ client }), io: io("v") };
+    await envCommand(["set", "cloudflare", "token"], { vault: "shared1" }, d);
+    expect(put[0]![3]).toBe("shared1");
+    await expect(envCommand(["set", "other", "token"], { vault: "nope" }, d)).rejects.toThrow(/unknown vault/);
+    expect(put.length).toBe(1);
+  });
 });

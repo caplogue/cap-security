@@ -1,5 +1,6 @@
 // Production check for v1.1 service accounts (the same walk as the local check, on the real server).
 //   BASE=https://vault.example.com ADMIN_TOKEN=... node apps/web/test/prod-service.mjs
+// With ADMIN_TWO_PERSON=1 on the server (#1639), give a test- ADMIN_TOKENS key: only it deletes the test accounts (made in the last 24 hours) without a second approval.
 // ADMIN_TOKEN needs the "invites" and "accounts" scopes. Behind Cloudflare Access give CF_ACCESS_CLIENT_ID and
 // CF_ACCESS_CLIENT_SECRET as for prod-check.
 // Makes one invite and a throwaway owner (@example.test) with two shared vaults, then:

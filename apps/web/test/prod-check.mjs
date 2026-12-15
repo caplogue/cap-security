@@ -1,6 +1,8 @@
 // After a deploy: look at the real instance in a real browser, at PC and phone width.
 //
 //   BASE=https://vault.example.com ADMIN_TOKEN=... node apps/web/test/prod-check.mjs --shots DIR
+// Add PROMO_TOKEN=<an ADMIN_TOKENS key with the "pro" scope> to also make, refuse, use and revoke two 1-day promo codes (#1577).
+// With ADMIN_TWO_PERSON=1 on the server (#1639), give a test- ADMIN_TOKENS key: only it deletes the test accounts (made in the last 24 hours) without a second approval.
 //
 // ADMIN_TOKEN may be ADMIN_TOKEN itself or a scoped token (ADMIN_TOKENS) with the "invites" scope (監査 T-14).
 // Behind Cloudflare Access (ADMIN_ACCESS_AUD), also give the Access service token: CF_ACCESS_CLIENT_ID and
@@ -23,6 +25,36 @@ const { chromium } = require("playwright");
 
 const base = (process.env.BASE ?? "").replace(/\/$/, "");
 const admin = process.env.ADMIN_TOKEN ?? "";
+const promoToken = process.env.PROMO_TOKEN ?? "";   // #1577: an ADMIN_TOKENS key with the "pro" scope turns on the promo-code check
+  // #1577 promo codes (only with PROMO_TOKEN, an ADMIN_TOKENS key with the "pro" scope): make two 1-day codes,
+  // revoke one and see the plan page refuse it, use the other and see Premium, then revoke it too (nothing left open).
+async function promoCheck(pg) {
+    const pa = (method, path, body) =>
+      fetch(base + path, { method, headers: { authorization: `Bearer ${promoToken}`, "content-type": "application/json", ...accessHeaders }, body: body && JSON.stringify(body) });
+    const made = await pa("POST", "/api/admin/promo-codes", { days: 1, max_uses: 1, ttl_days: 1, count: 2 });
+    const mb = await made.json().catch(() => ({}));
+    ok(made.status === 201 && mb.codes?.length === 2, `promo: two 1-day codes made (${made.status})`);
+    const [use, dead] = mb.codes ?? [];
+    const seen = problems.length;
+    try {
+      ok((await pa("DELETE", `/api/admin/promo-codes/${dead.id}`)).status === 200, "promo: one code revoked");
+      const box = pg.getByTestId("plan-promo");
+      await box.getByTestId("promo-code").fill(dead.code);
+      await box.getByTestId("promo-redeem").click();
+      ok(await box.getByText("This code is not valid or has expired.").waitFor({ timeout: 30_000 }).then(() => true, () => false), "promo: the revoked code is refused");
+      await box.getByTestId("promo-code").fill(use.code);
+      await box.getByTestId("promo-redeem").click();
+      ok(await pg.getByText(/Code accepted\. Premium until/).waitFor({ timeout: 30_000 }).then(() => true, () => false), "promo: the open code turns the account Premium");
+      if (shots) await pg.screenshot({ path: join(shots, "phone-plan-promo.png"), fullPage: true });
+    } finally {
+      await pa("DELETE", `/api/admin/promo-codes/${use.id}`);
+      const list = await (await pa("GET", "/api/admin/promo-codes")).json().catch(() => ({ codes: [] }));
+      const mine = list.codes.filter((c) => c.id === use.id || c.id === dead.id);
+      ok(mine.length === 2 && mine.every((c) => c.status === "revoked"), `promo: both test codes are revoked (${mine.map((c) => `${c.status}/${c.used_count}`).join(", ")})`);
+      // each code entry logs 4 "%c… font-size:0" lines (not from app.js), and the refused code is the 400 we asked for: not faults
+      problems.push(...problems.splice(seen).filter((p) => !/status of 400|^\w+: %c%[do] font-size:0/.test(p)));
+    }
+  }
 if (!base || !admin) throw new Error("set BASE and ADMIN_TOKEN");
 const accessHeaders = process.env.CF_ACCESS_CLIENT_ID
   ? { "cf-access-client-id": process.env.CF_ACCESS_CLIENT_ID, "cf-access-client-secret": process.env.CF_ACCESS_CLIENT_SECRET ?? "" }
@@ -148,6 +180,10 @@ try {
     const posted = [];
     const onReq = (r) => r.method() === "POST" && new URL(r.url()).pathname.startsWith("/api/") && posted.push(r.url());
     p.on("request", onReq);
+    // on an invite-only server the form opened without the link (the phone) has a required, empty Invite code:
+    // the browser stops the submit there, before the password check runs (#1903). Nothing is sent either way.
+    const inv = p.getByLabel("Invite code");
+    if ((await inv.count()) && !(await inv.inputValue())) await inv.fill(invite ?? "prodcheck-weak");
     for (const [weak, says, name] of [
       ["capsecurity2026", "easy-to-guess words", "context"],
       ["password123456", "most common passwords", "common"],
@@ -202,6 +238,9 @@ try {
   await pc.getByTestId("premium-plan").click();
   await pc.getByTestId("plan").waitFor({ timeout: 30_000 });
   ok(await pc.getByTestId("plan-trial").isVisible(), "pc: the plan page offers the free switch to Premium");
+  // #1908: the WordPress box is on the plan page as before; a new account watches no site, so no "Site watch"
+  ok(await pc.getByTestId("plan-wp").waitFor({ timeout: 15_000 }).then(() => true, () => false), "pc: the plan page shows the WordPress box");
+  ok((await pc.getByTestId("wp-sites").count()) === 0, "pc: no Site watch without a watched site");
   if (shots) await pc.screenshot({ path: join(shots, "pc-plan.png"), fullPage: true });
   await go(pc, "Account/Delete account");
   await pc.getByTestId("delete-account").waitFor({ timeout: 30_000 });
@@ -337,12 +376,20 @@ try {
   await signIn(phone);
 
   // ---------- the free switch to Premium: the band goes at once ----------
+  // With PROMO_TOKEN the account turns Premium by a promo code (#1577) instead of the free switch.
   await phone.getByTestId("band-aliases").click();
   await phone.getByTestId("premium").waitFor({ timeout: 30_000 });
-  await phone.getByTestId("premium-trial").click();
+  await phone.getByTestId(promoToken ? "premium-plan" : "premium-trial").click();
   await phone.getByTestId("plan").waitFor({ timeout: 30_000 });
+  if (promoToken) await promoCheck(phone);
   ok(await phone.getByTestId("premium-band").waitFor({ state: "detached", timeout: 15_000 }).then(() => true, () => false), "phone: after the free switch the Premium band is gone");
   if (shots) await phone.screenshot({ path: join(shots, "phone-after-switch.png") });
+  // #1942: the WordPress box at phone width, inside the screen (no sideways overflow)
+  const wpBox = phone.getByTestId("plan-wp");
+  ok(await wpBox.waitFor({ timeout: 15_000 }).then(() => true, () => false), "phone: the plan page shows the WordPress box");
+  const wpOver = await wpBox.evaluate((el) => el.getBoundingClientRect().right - document.documentElement.clientWidth);
+  ok(wpOver <= 1, `phone: the WordPress box fits the screen (${Math.round(wpOver)} px over)`);
+  if (shots) { await wpBox.scrollIntoViewIfNeeded(); await phone.screenshot({ path: join(shots, "phone-plan-wp.png") }); }
   await go(phone, "Account/Delete account");
   await phone.getByTestId("delete-account").waitFor({ timeout: 30_000 });
   ok((await phone.getByTestId("premium-band").count()) === 0, "phone: the band stays gone on other screens");
@@ -429,6 +476,22 @@ try {
     await fresh.getByTestId("master-password-section").waitFor({ timeout: 60_000 });
     if (shots) await fresh.screenshot({ path: join(shots, "pc-change-master.png"), fullPage: true });
     await fresh.context().close();
+    await go(phone, "Account/Delete account");
+    await phone.getByTestId("delete-account").waitFor({ timeout: 30_000 });
+  }
+
+  // ASVS V14.3.1 (#1494): signing out clears the item draft and the logout answers Clear-Site-Data: "cache"
+  {
+    await phone.evaluate(() => sessionStorage.setItem("cap.itemDraft", JSON.stringify({ title: "draft from prod-check" })));
+    const logout = phone.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/logout", { timeout: 30_000 });
+    await phone.getByTestId("account-menu").click();
+    await phone.getByRole("button", { name: "Sign out", exact: true }).click();
+    const lr = await logout;
+    const csd = (await lr.allHeaders())["clear-site-data"] ?? "";
+    ok(lr.status() === 200 && csd.includes('"cache"'), `POST /api/logout answers clear-site-data: "cache" (${lr.status()} ${csd || "none"})`);
+    await phone.getByLabel("Email").waitFor({ timeout: 30_000 });
+    ok((await phone.evaluate(() => sessionStorage.getItem("cap.itemDraft"))) === null, "sign out removed the item draft from sessionStorage");
+    await signIn(phone);
     await go(phone, "Account/Delete account");
     await phone.getByTestId("delete-account").waitFor({ timeout: 30_000 });
   }
