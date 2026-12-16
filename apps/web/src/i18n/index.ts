@@ -57,6 +57,16 @@ const misses = new Set<string>();
 
 export const currentLang = () => lang;
 
+/** Adds translations to the locales ({code: {English: translation}}): the hosted edition keeps its operator's text with its own code. */
+export function addStrings(extra: Record<string, Record<string, string>>): void {
+  for (const [code, map] of Object.entries(extra)) {
+    const loc = LOCALES[code]?.locale;
+    if (!loc) continue;
+    Object.assign(loc.strings, map);
+    if (code === lang) for (const [k, v] of Object.entries(map)) strings.set(k.trim(), v);
+  }
+}
+
 function pick(): string {
   try {
     const saved = localStorage.getItem(STORE);

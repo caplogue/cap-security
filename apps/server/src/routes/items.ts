@@ -1,11 +1,16 @@
 import { type Hono } from "hono";
 import { removeForItem as removeItemAttachments } from "../attachments.ts";
+import { ID_RE } from "@cap/core/encoding";
 import { POLICY } from "../config.ts";
 import { isBlob } from "../util.ts";
 import { type App, audit, type C, idParam, json, overLimit, parseIfMatch, requireSession } from "../http.ts";
 import { vaultAccess } from "./vaults.ts";
 
 const SYNC_PAGE = 500;
+
+/** #2321: POST /api/items/batch takes at most this many new items, and this much ciphertext (body), at once. */
+export const IMPORT_BATCH_MAX = 100;
+export const IMPORT_BATCH_BYTES = 1536 * 1024; // under POLICY.maxBodyBytes (2 MiB) with the JSON around it
 
 /** An item stays in the trash this long, then the daily cron wipes it (v0.29). */
 export const TRASH_MS = 30 * 24 * 3600_000;
@@ -143,6 +148,61 @@ export function itemRoutes(app: Hono<App>) {
     await audit(c, accountId, "item_put"); // no item id: the audit log must not say which items change
     // seq: the client signs the vault manifest for it (監査 T-10)
     return c.json({ id, revision, seq: res.results[0]?.seq });
+  });
+
+  /**
+   * #2321: many new items in one request (an import of thousands). Same rules as PUT /api/items/:id
+   * with If-Match 0 — each body encrypted on the client for revision 1, under the vault's current key
+   * generation — but one D1 batch (one transaction) for up to IMPORT_BATCH_MAX items, so an import is
+   * a few dozen requests instead of two per item. Each item gets its own seq, in order; an item whose
+   * id is already taken (or all of them, when the key generation moved) comes back with seq null and
+   * the client writes it the ordinary way.
+   */
+  app.post("/api/items/batch", requireSession, async (c) => {
+    const accountId = c.get("session").accountId;
+    const b = await json(c);
+    const list = b?.items;
+    if (!Array.isArray(list) || !list.length || list.length > IMPORT_BATCH_MAX) return c.json({ error: "invalid request" }, 400);
+    let bytes = 0;
+    const ids = new Set<string>();
+    for (const it of list as Record<string, unknown>[]) {
+      if (!it || typeof it !== "object" || typeof it.id !== "string" || !ID_RE.test(it.id) || ids.has(it.id)) return c.json({ error: "invalid request" }, 400);
+      if (!isBlob(it.wrapped_ik, 128) || !isBlob(it.body, POLICY.maxItemBytes)) return c.json({ error: "invalid request" }, 400);
+      ids.add(it.id);
+      bytes += (it.body as string).length;
+    }
+    if (bytes > IMPORT_BATCH_BYTES) return c.json({ error: "batch too large" }, 413);
+    const v = await vaultAccess(c, true);
+    if ("res" in v) return v.res;
+    const genRaw = c.req.query("key_gen") ?? "0";
+    if (!/^\d{1,9}$/.test(genRaw)) return c.json({ error: "invalid key_gen" }, 400);
+    const gen = Number(genRaw);
+    const full = await c.env.DB.prepare(
+      "SELECT 1 FROM vault WHERE id = ? AND kind = 'shared' AND (SELECT COUNT(*) FROM item WHERE vault_id = ? AND deleted_at IS NULL) + ? > ?",
+    )
+      .bind(v.vaultId, v.vaultId, list.length, POLICY.maxSharedVaultItems)
+      .first();
+    if (full) return c.json({ error: "vault is full" }, 413);
+    const now = Date.now();
+    const stmt = c.env.DB.prepare(
+      `INSERT INTO item (vault_id, id, account_id, revision, seq, wrapped_ik, body, updated_at, deleted_at)
+       SELECT ?, ?, ?, 1, ${NEXT_SEQ}, ?, ?, ?, NULL WHERE ${KEY_GEN_IS}
+       ON CONFLICT(vault_id, id) DO NOTHING RETURNING seq`,
+    );
+    const res = await c.env.DB.batch<{ seq: number }>(
+      (list as { id: string; wrapped_ik: string; body: string }[]).map((it) =>
+        stmt.bind(v.vaultId, it.id, accountId, v.vaultId, it.wrapped_ik, it.body, now, v.vaultId, gen),
+      ),
+    );
+    const out = (list as { id: string }[]).map((it, i) => ({ id: it.id, seq: res[i]?.results[0]?.seq ?? null }));
+    const added = out.filter((o) => o.seq !== null).length;
+    if (added) await audit(c, accountId, "item_put");
+    if (!added) {
+      // nothing went in: tell the client why, as PUT does (key changed → reload and write again)
+      const kg = await c.env.DB.prepare("SELECT key_gen FROM vault WHERE id = ?").bind(v.vaultId).first<{ key_gen: number }>();
+      if ((kg?.key_gen ?? 0) !== gen) return c.json({ error: "vault key changed", key_gen: kg?.key_gen ?? 0 }, 409);
+    }
+    return c.json({ items: out });
   });
 
   // 監査 T-09: the earlier versions of one item, newest first, as ciphertext (each bound to its revision).

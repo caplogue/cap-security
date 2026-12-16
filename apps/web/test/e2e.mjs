@@ -128,7 +128,7 @@ const child = spawn(
     "--var", `PEPPER:${pepper}`, "--var", "SIGNUP:open",
     "--var", "ALIAS_DOMAIN:alias.example.com",
     // wrangler.jsonc carries the hosted operator values; this test runs the open edition
-    ...["CLOUD", "FREE_PREMIUM_DAYS", "EMAIL_VERIFY", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY", "TURNSTILE_ORIGIN", "ONION_ORIGIN"].flatMap((k) => ["--var", `${k}:`]), "--var", `PUBLIC_ORIGIN:http://localhost:${port}`,
+    ...["CLOUD", "FREE_PREMIUM_DAYS", "EMAIL_VERIFY", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY", "TURNSTILE_ORIGIN", "ONION_ORIGIN", "ONION_RELAY_CERT"].flatMap((k) => ["--var", `${k}:`]), "--var", `PUBLIC_ORIGIN:http://localhost:${port}`,
     "--var", `PASSKEY_SITES_URL:http://127.0.0.1:${port + 500}/all.json`, "--test-scheduled", "--show-interactive-dev-session=false"],
   { cwd: serverDir, env, stdio: ["ignore", "pipe", "pipe"] },
 );
@@ -1124,6 +1124,26 @@ try {
   await ex.getByText("Chrome / Edge (CSV): 1 added, 1 not imported (personal vault).").waitFor({ timeout: 60_000 });
   await ex.getByTestId("import-skipped").locator("summary").click();
   ok(await ex.getByText("row 3: the row is empty").isVisible(), "import lists the rows it could not use, with the reason");
+  // #2321: a big file goes in batches and the screen counts n / all while it runs
+  {
+    let big = "folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n";
+    for (let i = 0; i < 250; i++) big += `,,login,Bulk ${i},,,,https://bulk${i}.example,u${i},bulk-${i}-${randomBytes(4).toString("hex")},\n`;
+    await page.evaluate(() => {
+      window.__prog = [];
+      const el = document.querySelector('[data-testid="import-progress"]');
+      new MutationObserver(() => window.__prog.push(el.textContent)).observe(el, { childList: true, characterData: true, subtree: true });
+    });
+    const posts0 = sent.filter((r) => r.url.includes("/api/items/batch")).length;
+    await ex.getByLabel("File", { exact: true }).setInputFiles({ name: "bitwarden_export.csv", mimeType: "text/csv", buffer: Buffer.from(big) });
+    await ex.getByLabel("Same URL and username as an item already there").selectOption("keep");
+    await ex.getByRole("button", { name: "Import", exact: true }).click();
+    await ex.getByText(/Bitwarden \(CSV\): 250 added/).waitFor({ timeout: 60_000 });
+    const prog = await page.evaluate(() => window.__prog);
+    ok(["Imported 0 of 250 items (0%)… Estimating the time left…", "Imported 3 of 250 items (1%)… ", "Imported 103 of 250 items (41%)… ", "Imported 250 of 250 items (100%)…"].every((w) => prog.some((t) => t?.startsWith(w))) && prog.some((t) => /\(1%\)… (Less than a minute left\.|About \d+ min left\.)$/.test(t ?? "")),
+      `import shows n of all while it runs (${prog.filter(Boolean).join(" | ")})`);
+    ok(sent.filter((r) => r.url.includes("/api/items/batch")).length - posts0 === 4, "250 new items go in 4 batch requests (3 first, for the time left, then 100 at a time)");
+    ok(await ex.getByTestId("import-progress").isHidden(), "the progress line goes away when the import is done");
+  }
   ok(!sent.slice(before).some((r) => `${r.url} ${r.body}`.includes(chromeSecret) || `${r.url} ${r.body}`.includes("chrome-import.example")),
     "Chrome CSV import sends no plaintext");
   // a Safari CSV whose one-time code is counter-based (HOTP): imported, the code kept in the notes, and said so

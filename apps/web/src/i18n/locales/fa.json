@@ -1075,9 +1075,24 @@
     "Audit log": "گزارش ممیزی",
     "State": "وضعیت",
     "Sign-ins (24 h)": "ورودها (۲۴ ساعت)",
-    "Country alert": "هشدار کشور"
+    "Country alert": "هشدار کشور",
+    "Less than a minute left.": "کمتر از یک دقیقه مانده",
+    "Estimating the time left…": "در حال برآورد زمان باقی‌مانده…",
+    "Import progress": "پیشرفت وارد کردن"
   },
   "patterns": [
+    [
+      "^Importing… (\\d+) / (\\d+)$",
+      "در حال وارد کردن… $1 / $2"
+    ],
+    [
+      "^Imported (\\d+) of (\\d+) items \\((\\d+)%\\)…$",
+      "$1 از $2 مورد وارد شد ($3%)…"
+    ],
+    [
+      "^About (\\d+) min left\\.$",
+      "حدود $1 دقیقه مانده"
+    ],
     [
       "^Remove the passkey for (.+)\\? The item and its password stay\\. Make sure you can sign in to this site another way first \\(a password or another passkey\\)\\.$",
       "کلید عبور $1 حذف شود؟ مورد و گذرواژه‌اش می‌مانند. ابتدا مطمئن شوید که می‌توانید به روش دیگری (گذرواژه یا کلید عبور دیگر) وارد این سایت شوید."

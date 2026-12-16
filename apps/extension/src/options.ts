@@ -9,8 +9,14 @@ import { INLINE_KEY, INLINE_ORIGINS, SAVE_KEY, grantedInlineOrigins, inlineSetti
 import { RELEASE_ORIGINS } from "./integrity.ts";
 import { startI18n } from "./i18n.ts";
 
-/** Prefilled instance: the vault run by CAP SECURITY. Self-hosted users replace it. */
-export const DEFAULT_SERVER = "https://vault.example.com";
+/** Set by scripts/build.mjs from CAP_DEFAULT_SERVER (absent when the source runs unbundled, as in the tests). */
+declare const __CAP_DEFAULT_SERVER__: string | undefined;
+/**
+ * Prefilled instance. The source carries no operator's address: a store build gets its vault from
+ * CAP_DEFAULT_SERVER at build time (release.yml: the repository variable), the open build keeps the
+ * placeholder. Self-hosted users replace it.
+ */
+export const DEFAULT_SERVER: string = typeof __CAP_DEFAULT_SERVER__ === "string" ? __CAP_DEFAULT_SERVER__ : "https://vault.example.com";
 
 startI18n(document.getElementById("lang-slot") ?? undefined);
 

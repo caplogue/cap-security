@@ -62,6 +62,15 @@ async function open(browser, pageInfo) {
         }),
       },
     };
+    // what the popup reads besides the port (the icon-in-login-fields offer, #2176): storage and permissions
+    const store = {};
+    window.chrome.storage = {
+      local: {
+        get: async (keys) => Object.fromEntries([].concat(keys).filter((k) => k in store).map((k) => [k, store[k]])),
+        set: async (o) => void Object.assign(store, o),
+      },
+    };
+    window.chrome.permissions = { contains: async () => false, request: async () => false, onAdded: { addListener: () => {} } };
     window.close = () => (window.__closed = true);
   }, pageInfo);
   await page.goto(popup);
@@ -77,6 +86,7 @@ try {
     await page.waitForSelector("[data-testid=selected-fill]");
     const focused = await page.evaluate(() => document.activeElement?.getAttribute("data-testid"));
     ok(focused === "selected-fill", `the single matching login's Fill button has the focus (${focused})`);
+    ok(await page.isVisible("[data-testid=inline-offer]"), "the recommended-setting card shows (icon in login fields not granted) without taking the focus");
     ok(!(await sent()).includes("fill:i1"), "nothing is filled before a key is pressed");
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => window.__sent.some((r) => r.op === "fill"));

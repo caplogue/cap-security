@@ -1074,9 +1074,24 @@
     "Audit log": "Журнал аудита",
     "State": "Состояние",
     "Sign-ins (24 h)": "Входы (24 ч)",
-    "Country alert": "Смена страны"
+    "Country alert": "Смена страны",
+    "Less than a minute left.": "Осталось меньше минуты",
+    "Estimating the time left…": "Оцениваем оставшееся время…",
+    "Import progress": "Ход импорта"
   },
   "patterns": [
+    [
+      "^Importing… (\\d+) / (\\d+)$",
+      "Импорт… $1 / $2"
+    ],
+    [
+      "^Imported (\\d+) of (\\d+) items \\((\\d+)%\\)…$",
+      "Импортировано $1 из $2 ($3%)…"
+    ],
+    [
+      "^About (\\d+) min left\\.$",
+      "Осталось около $1 мин"
+    ],
     [
       "^Remove the passkey for (.+)\\? The item and its password stay\\. Make sure you can sign in to this site another way first \\(a password or another passkey\\)\\.$",
       "Удалить ключ доступа для $1? Запись и её пароль останутся. Сначала убедитесь, что можете войти на этот сайт другим способом (паролем или другим ключом доступа)."

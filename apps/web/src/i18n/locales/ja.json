@@ -1074,9 +1074,24 @@
     "Audit log": "監査ログ",
     "State": "状態",
     "Sign-ins (24 h)": "ログイン（24 時間）",
-    "Country alert": "国の変化"
+    "Country alert": "国の変化",
+    "Less than a minute left.": "残り 1 分足らず",
+    "Estimating the time left…": "残りの時間を見積もっています…",
+    "Import progress": "取り込みの進み具合"
   },
   "patterns": [
+    [
+      "^Importing… (\\d+) / (\\d+)$",
+      "取り込んでいます… $1 / $2"
+    ],
+    [
+      "^Imported (\\d+) of (\\d+) items \\((\\d+)%\\)…$",
+      "$2 件のうち $1 件を取り込みました（$3%）…"
+    ],
+    [
+      "^About (\\d+) min left\\.$",
+      "残り約 $1 分"
+    ],
     [
       "^Remove the passkey for (.+)\\? The item and its password stay\\. Make sure you can sign in to this site another way first \\(a password or another passkey\\)\\.$",
       "$1 のパスキーを消しますか？アイテムとパスワードは残ります。先に、このサイトに別の方法（パスワードや別のパスキー）でログインできるようにしてください。"

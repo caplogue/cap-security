@@ -426,6 +426,11 @@ async function rewrapItemKeys(oldVk: Bytes, vk: Bytes, items: { id: string; revi
   return out;
 }
 
+/** #2321: an import sends new items this many at a time, and at most this much ciphertext per request (the server's limits, apps/server/src/routes/items.ts). */
+export const IMPORT_BATCH_MAX = 100;
+/** The first batch of an import: small, so the page can estimate the time left within seconds. */
+export const IMPORT_FIRST_BATCH = 3;
+const IMPORT_BATCH_BYTES = 1400 * 1024;
 const isKeyChanged = (e: unknown) => e instanceof ApiError && e.status === 409 && /vault (key )?changed/.test(e.message);
 
 interface Keys {
@@ -2627,7 +2632,11 @@ export class CapClient {
    * left alone, and the next write catches up. A rollback found while catching up is thrown, so a
    * client never signs over an older copy.
    */
-  private async updateManifest(vaultId: string, change?: { id: string; revision: number | null; seq?: number }): Promise<void> {
+  private async updateManifest(
+    vaultId: string,
+    change?: { id: string; revision: number | null; seq?: number } | { id: string; revision: number | null; seq?: number }[],
+  ): Promise<void> {
+    const changes = change === undefined ? [] : Array.isArray(change) ? change : [change];
     const k = this.keys;
     const v = k?.vaults.get(vaultId);
     if (!k || !v || v.role === "read" || v.kind === "emergency") return;
@@ -2635,12 +2644,14 @@ export class CapClient {
       for (let attempt = 0; attempt < 3; attempt++) {
         const known = this.heads.get(vaultId);
         let head: Head;
-        if (attempt === 0 && known && change?.seq !== undefined && change.seq === known.cursor + 1) {
-          // nobody else wrote in between: the list is the known one plus this change
+        if (attempt === 0 && known && changes.length && changes.every((ch, i) => ch.seq === known.cursor + 1 + i)) {
+          // nobody else wrote in between: the list is the known one plus these changes (seqs in a row)
           const revs = new Map(known.revs);
-          if (change.revision === null) revs.delete(change.id);
-          else revs.set(change.id, change.revision);
-          head = { cursor: change.seq, revs };
+          for (const ch of changes) {
+            if (ch.revision === null) revs.delete(ch.id);
+            else revs.set(ch.id, ch.revision);
+          }
+          head = { cursor: known.cursor + changes.length, revs };
           if (this.keys === k) this.heads.set(vaultId, head);
         } else head = await this.pullHeads(v);
         const m = await signManifest(v.key, vaultId, v.keyGen ?? 0, head.cursor, await itemsHash(head.revs));
@@ -2655,6 +2666,65 @@ export class CapClient {
       }
     } catch (e) {
       if (e instanceof RollbackDetected) throw e;
+    }
+  }
+
+  /**
+   * #2321: creates many items (new ids) in one vault with as few requests as the server's limits allow, then signs
+   * the vault manifest once. Offline, or on a server without /api/items/batch (404), it falls back to putItem.
+   */
+  private async putNewItems(bodies: unknown[], vaultId: string): Promise<void> {
+    if (this.rollback) throw this.rollback;
+    if (this.offline) {
+      for (const b of bodies) await this.changeOffline("put", newId(), 0, b, vaultId);
+      return;
+    }
+    for (let attempt = 0; ; attempt++) {
+      const v = this.vaultKey(vaultId);
+      const gen = v.keyGen ? `&key_gen=${v.keyGen}` : "";
+      const enc: { id: string; wrapped_ik: string; body: string; i: number }[] = [];
+      for (const [i, b] of bodies.entries()) {
+        const id = newId();
+        enc.push({ id, i, ...(await encryptItem(v.key, id, 1, b)) });
+      }
+      // split by size: the server takes IMPORT_BATCH_BYTES of ciphertext per request
+      const groups: (typeof enc)[] = [];
+      let size = Infinity;
+      for (const e of enc) {
+        const n = e.body.length + e.wrapped_ik.length;
+        if (size + n > IMPORT_BATCH_BYTES) {
+          groups.push([]);
+          size = 0;
+        }
+        groups[groups.length - 1]!.push(e);
+        size += n;
+      }
+      let sent = 0;
+      try {
+        for (const g of groups) {
+          const r = await this.call<{ items: { id: string; seq: number | null }[] }>(
+            "POST",
+            `/api/items/batch?vault=${encodeURIComponent(v.id)}${gen}`,
+            { items: g.map(({ id, wrapped_ik, body }) => ({ id, wrapped_ik, body })) },
+          );
+          sent++;
+          const ok = r.items.filter((x): x is { id: string; seq: number } => x.seq !== null);
+          if (ok.length) await this.updateManifest(v.id, ok.map((x) => ({ id: x.id, revision: 1, seq: x.seq })));
+          // an id already taken (practically never with random ids): that one goes the ordinary way
+          for (const [j, x] of r.items.entries()) if (x.seq === null) await this.putItem(newId(), 0, bodies[g[j]!.i], vaultId);
+        }
+        return;
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404 && sent === 0) {
+          // a server before #2321
+          for (const g of groups) for (const x of g) await this.putItem(newId(), 0, bodies[x.i], vaultId);
+          return;
+        }
+        if (!isKeyChanged(e) || attempt >= 2) throw e;
+        await this.reloadVaults();
+        // groups already in are not sent again
+        bodies = groups.slice(sent).flat().map((x) => bodies[x.i]);
+      }
     }
   }
 
@@ -2702,7 +2772,12 @@ export class CapClient {
    * (default: personal), handling items with the same URL and username as
    * `mode` says. Items are encrypted here before upload, like putItem.
    */
-  async importWithDuplicates(items: ExportItem[], mode: DuplicateMode, vaultId?: string): Promise<{ added: number; replaced: number; duplicates: number }> {
+  async importWithDuplicates(
+    items: ExportItem[],
+    mode: DuplicateMode,
+    vaultId?: string,
+    onProgress?: (done: number, total: number) => void,
+  ): Promise<{ added: number; replaced: number; duplicates: number }> {
     const target = this.vaultKey(vaultId).id;
     const existing =
       mode === "keep"
@@ -2711,8 +2786,23 @@ export class CapClient {
             .filter((i) => i.vault_id === target && !i.deleted && i.body)
             .map((i) => ({ vault_id: i.vault_id, id: i.id, revision: i.revision, body: i.body! }));
     const plan: ImportPlan = planImport(items, existing, mode);
-    for (const r of plan.replace) await this.putItem(r.id, r.revision, r.body, r.vault_id);
-    for (const b of plan.add) await this.putItem(newId(), 0, b, target);
+    const total = plan.replace.length + plan.add.length;
+    let done = 0;
+    onProgress?.(0, total);
+    for (const r of plan.replace) {
+      await this.putItem(r.id, r.revision, r.body, r.vault_id);
+      onProgress?.(++done, total);
+    }
+    // #2321: new items go IMPORT_BATCH_MAX at a time (POST /api/items/batch) and the manifest is signed once per
+    // batch, not twice per item: 1,500 items are ~30 requests. What went in before a closed tab stays signed.
+    // The first batch is IMPORT_FIRST_BATCH items: the page times it and shows the time left from it.
+    for (let i = 0; i < plan.add.length; ) {
+      const chunk = plan.add.slice(i, i + (i === 0 ? IMPORT_FIRST_BATCH : IMPORT_BATCH_MAX));
+      i += chunk.length;
+      await this.putNewItems(chunk, target);
+      done += chunk.length;
+      onProgress?.(done, total);
+    }
     return { added: plan.add.length, replaced: plan.replace.length, duplicates: plan.duplicates };
   }
 

@@ -916,6 +916,7 @@ if it did not exist (no hint that it exists).
 | `GET /api/contacts/:id` | person | email of the account only when the given public key matches (v1 contact code), or with `?key_hash=` its X-Wing key only when it hashes to that value (v2 contact code, #1759) |
 | `GET /api/sync` | member (read, write, owner), service account with a grant | that vault's ciphertext rows and signed manifest |
 | `PUT /api/items/:id` | member with `write` or `owner` | that vault's item; `If-Match` revision and `key_gen` must match |
+| `POST /api/items/batch` | `write` / `owner` | up to 100 new items of that vault in one transaction (an import, #2321); `key_gen` must match |
 | `GET /api/items/:id/history` | any member | that item's earlier ciphertexts |
 | `POST /api/items/:id/trash` | `write` / `owner` | that vault's item |
 | `POST /api/items/:id/restore` | `write` / `owner` | that vault's item |

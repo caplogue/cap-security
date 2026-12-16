@@ -14,8 +14,8 @@ import { LARGE_BLOB_MAX, type StoredPasskey } from "./passkey.ts";
 import { parseTotp } from "./totp.ts";
 
 export const CXF_VERSION = { major: 1, minor: 0 } as const;
-// the exporter's domain: the host the vault runs on (each operator's own)
-export const CXF_EXPORTER_RP_ID = globalThis.location?.hostname || "localhost";
+/** The exporter's domain (CXF exporterRpId). A function, so bundles that never export (the extension) drop it. */
+export const cxfExporterRpId = (): string => globalThis.location?.hostname || "localhost";
 export const CXF_EXPORTER_NAME = "CAP SECURITY";
 
 interface Problem {
@@ -298,7 +298,7 @@ export async function exportCxf(items: ExportItem[], opts: { email?: string; now
   }
   const doc = {
     version: CXF_VERSION,
-    exporterRpId: CXF_EXPORTER_RP_ID,
+    exporterRpId: cxfExporterRpId(),
     exporterDisplayName: CXF_EXPORTER_NAME,
     timestamp: Math.floor((opts.now ?? Date.now()) / 1000),
     accounts: [{ id: toB64url(randomBytes(16)), username: "", email: opts.email ?? "", collections: [], items: out }],

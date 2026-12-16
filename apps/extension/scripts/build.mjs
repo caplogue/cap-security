@@ -6,6 +6,13 @@
 //   dist/cap-security-safari-<v>.zip
 // Deterministic: same source, same bytes (fixed zip timestamps, sorted
 // entries). Fails if any bundle contains eval or new Function.
+//
+// The operator's values are not in the source: the vault a new install points
+// at and the "About" link come from the environment, so the store build and the
+// signed release (release.yml) are built from the same tree:
+//   CAP_DEFAULT_SERVER=https://vault.host   (default: https://vault.example.com)
+//   CAP_ABOUT_URL=https://site/             (default: this repository)
+// Same source + same values = same zip.
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -19,6 +26,32 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const src = join(root, "src");
 const dist = join(root, "dist");
 const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+
+/** What the source carries (the open build). */
+export const OPEN_BRAND = { server: "https://vault.example.com", about: "https://github.com/caplogue/cap-security" };
+const brand = {
+  server: process.env.CAP_DEFAULT_SERVER || OPEN_BRAND.server,
+  about: process.env.CAP_ABOUT_URL || OPEN_BRAND.about,
+};
+if (!/^https:\/\/[a-z0-9.-]+(:\d+)?$/.test(brand.server)) throw new Error(`CAP_DEFAULT_SERVER must be https://host (no path): ${brand.server}`);
+if (!/^https:\/\/[a-z0-9.-]+(:\d+)?(\/[A-Za-z0-9._~\/-]*)?$/.test(brand.about)) throw new Error(`CAP_ABOUT_URL must be a plain https URL: ${brand.about}`);
+const shown = (url) => url.replace(/^https:\/\//, "").replace(/\/$/, "");
+
+/** options.html with the build's values in place of the source's (each spot must be found exactly once). */
+function brandOptions(html) {
+  const swaps = [
+    [`href="${OPEN_BRAND.server}/"`, `href="${brand.server}/"`],
+    [`>${shown(OPEN_BRAND.server)}<`, `>${shown(brand.server)}<`],
+    [`placeholder="${OPEN_BRAND.server}"`, `placeholder="${brand.server}"`],
+    [`href="${OPEN_BRAND.about}"`, `href="${brand.about}"`],
+    [`>${shown(OPEN_BRAND.about)}<`, `>${shown(brand.about)}<`],
+  ];
+  for (const [from, to] of swaps) {
+    if (html.split(from).length !== 2) throw new Error(`options.html: expected ${from} exactly once`);
+    html = html.replace(from, () => to);
+  }
+  return html;
+}
 
 rmSync(dist, { recursive: true, force: true });
 
@@ -36,6 +69,7 @@ for (const name of entries) {
     legalComments: "none",
     write: false,
     charset: "utf8",
+    define: { __CAP_DEFAULT_SERVER__: JSON.stringify(brand.server) },
   });
   const js = out.outputFiles[0].contents;
   const text = Buffer.from(js).toString("utf8");
@@ -44,6 +78,11 @@ for (const name of entries) {
 }
 
 const statics = ["popup.html", "popup.css", "options.html", "offscreen.html", "passkey.html"];
+
+// Text files are copied with LF line endings so a Windows checkout (CRLF via
+// core.autocrlf) builds the same zip bytes as a LF clone. Binary files (icons)
+// are copied as-is; esbuild output is already LF.
+const readText = (path) => Buffer.from(readFileSync(path, "utf8").replace(/\r\n?/g, "\n"), "utf8");
 
 // ---- minimal deterministic zip writer (deflate, no extra fields) ----
 function zip(files) {
@@ -107,13 +146,13 @@ for (const target of ["chrome", "firefox", "safari"]) {
   }
   for (const f of statics) {
     if (target !== "chrome" && f === "offscreen.html") continue;
-    files[f] = readFileSync(join(src, f));
+    files[f] = f === "options.html" ? Buffer.from(brandOptions(readText(join(src, f)).toString("utf8")), "utf8") : readText(join(src, f));
   }
   for (const size of [16, 32, 48, 128]) files[`icons/icon-${size}.png`] = readFileSync(join(src, "icons", `icon-${size}.png`));
   for (const lang of Object.keys(STORE_TEXT)) files[`_locales/${lang}/messages.json`] = JSON.stringify(messagesOf(lang), null, 2) + "\n";
   files["manifest.json"] = JSON.stringify(buildManifest(target, version), null, 2) + "\n";
   // GPL-3.0: the license text travels with every build that is handed out.
-  files["LICENSE"] = readFileSync(join(root, "LICENSE"));
+  files["LICENSE"] = readText(join(root, "LICENSE"));
   for (const [name, data] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, name)), { recursive: true });
     writeFileSync(join(dir, name), data);
@@ -124,4 +163,4 @@ for (const target of ["chrome", "firefox", "safari"]) {
   summary[zipName] = createHash("sha256").update(z).digest("hex");
 }
 writeFileSync(join(dist, "build.json"), JSON.stringify(summary, null, 2) + "\n");
-console.log("extension built:", summary);
+console.log(`extension built (vault ${brand.server}, about ${brand.about}):`, summary);

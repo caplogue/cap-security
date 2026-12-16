@@ -9,7 +9,7 @@
 // patterns matches it. Text that is not shown on screen (selectors, CSS, data
 // written into items) goes in src/i18n/ignore.json.
 
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -54,7 +54,10 @@ let missingTotal = 0;
 let broken = 0;
 for (const f of readdirSync(join(web, "src/i18n/locales")).filter((f) => f.endsWith(".json"))) {
   const loc = JSON.parse(readFileSync(join(web, "src/i18n/locales", f), "utf8"));
-  const strings = new Map(Object.entries(loc.strings).map(([k, v]) => [k.trim(), v]));
+  // the hosted edition's own text (src/cloud/locales.json, merged at run time by src/cloud/strings.ts)
+  const cloudFile = join(web, "src/cloud/locales.json");
+  const cloud = existsSync(cloudFile) ? JSON.parse(readFileSync(cloudFile, "utf8"))[f.replace(/\.json$/, "")] ?? {} : {};
+  const strings = new Map(Object.entries({ ...loc.strings, ...cloud }).map(([k, v]) => [k.trim(), v]));
   const pats = [];
   for (const [re, to] of loc.patterns) {
     try {

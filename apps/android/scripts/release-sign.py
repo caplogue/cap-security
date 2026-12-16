@@ -28,7 +28,7 @@ HERE = Path(__file__).resolve().parent
 APP = HERE.parent
 ROOT = APP.parent.parent
 TOOLS = Path.home() / "tools"
-SIGNING = Path(os.environ.get("CAP_ANDROID_SIGNING") or Path.home() / ".config/cap-security/android-upload.json")
+SIGNING = os.environ.get("CAP_ANDROID_SIGNING")  # 指定があればそのファイルを読む
 
 
 def store() -> None:
@@ -57,10 +57,13 @@ def main() -> None:
     if a.store:
         return store()
 
-    signing = json.loads(SIGNING.read_text(encoding="utf-8"))
-    left = [k for k in signing if "password" in k]
-    if left:
-        sys.exit(f"{SIGNING} still holds {left}: move them with --store and take them out of the JSON")
+    if SIGNING:
+        signing = json.loads(Path(SIGNING).read_text(encoding="utf-8"))
+        left = [k for k in signing if "password" in k]
+        if left:
+            sys.exit(f"{SIGNING} still holds {left}: move them with --store and take them out of the JSON")
+    else:
+        signing = json.loads((Path.home() / ".config" / "cap-security" / "android-upload.json").read_text(encoding="utf-8"))
     pw = {n: keyring.get_password(SERVICE, n) for n in NAMES}
     missing = [n for n, v in pw.items() if not v]
     if missing:

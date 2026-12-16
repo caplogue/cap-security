@@ -7,6 +7,7 @@ import { MIN_MASTER_PASSWORD } from "../config.ts";
 import { busy, download, errorBox, explain, field, h } from "./dom.ts";
 import { client, items, state } from "./state.ts";
 import { guarded, refresh } from "./install.ts";
+import { armAutoLock, lockTimer } from "./autolock.ts";
 
 /** The export page ("export") or the import page ("import") of Security: one form each. */
 export function exportSection(part: "export" | "import"): HTMLElement {
@@ -93,6 +94,15 @@ export function exportSection(part: "export" | "import"): HTMLElement {
   const ipwField = h("div", { hidden: true }, field("Export password of the file", ipw));
   const dup = h("select", { name: "import-duplicates" }, ...DUPLICATE_MODES.map((m) => h("option", { value: m.value }, m.label)));
   const skippedBox = h("details", { hidden: true, "data-testid": "import-skipped" });
+  const bar = h("progress", { max: "1", value: "0", class: "import-bar", "aria-label": "Import progress" }) as HTMLProgressElement;
+  const progressText = h("span", {});
+  const eta = h("span", { class: "muted" });
+  const progress = h(
+    "div",
+    { hidden: true, role: "status", "data-testid": "import-progress", class: "import-progress" },
+    bar,
+    h("p", {}, progressText, " ", eta),
+  );
   let data: Uint8Array | null = null;
   file.addEventListener("change", async () => {
     const f = file.files?.[0];
@@ -110,12 +120,34 @@ export function exportSection(part: "export" | "import"): HTMLElement {
         skippedBox.hidden = true;
         skippedBox.removeAttribute("open"); // each import's list starts folded
         skippedBox.replaceChildren();
+        progress.hidden = true;
         if (!data) return err.set("Choose a file to import first.");
         const stop = busy(imp, "Importing…");
+        // a running import is activity: without this the vault locked after 15 minutes mid-import
+        // and the rest of a large file was never written. Only re-arms while still unlocked.
+        const keepAlive = setInterval(() => {
+          if (lockTimer !== undefined) armAutoLock();
+        }, 60_000);
         try {
           // read and parsed here; items are encrypted on this device before upload
           const r = await readImport(data, importNeedsPassword(data) ? ipw.value : undefined);
-          const n = await guarded(() => client.importWithDuplicates(r.items, dup.value as DuplicateMode));
+          // #2321: n of all, on the button and in a line under the form (a big file takes a while)
+          // a bar with the percent, and the time left from the pace so far (the first batch is 3 items)
+          const started = Date.now();
+          const onProgress = (d: number, total: number) => {
+            const pct = total ? Math.floor((d / total) * 100) : 100;
+            imp.textContent = `Importing… ${d} / ${total}`;
+            bar.max = total || 1;
+            bar.value = d;
+            progressText.textContent = `Imported ${d} of ${total} items (${pct}%)…`;
+            if (d > 0 && d < total) {
+              const leftSec = Math.round(((Date.now() - started) / d) * (total - d) / 1000);
+              eta.textContent = leftSec < 60 ? "Less than a minute left." : `About ${Math.ceil(leftSec / 60)} min left.`;
+            } else eta.textContent = d === 0 ? "Estimating the time left…" : "";
+            progress.hidden = false;
+          };
+          const n = await guarded(() => client.importWithDuplicates(r.items, dup.value as DuplicateMode, undefined, onProgress));
+          progress.hidden = true;
           if (n === undefined) return;
           await guarded(refresh);
           const parts = [`${n.added} added`];
@@ -140,6 +172,8 @@ export function exportSection(part: "export" | "import"): HTMLElement {
         } catch (e2) {
           err.set(e2 instanceof Error && e2.message === "decryption failed" ? "Wrong export password." : explain(e2));
         } finally {
+          clearInterval(keepAlive);
+          armAutoLock();
           ipw.value = "";
           stop();
         }
@@ -150,6 +184,7 @@ export function exportSection(part: "export" | "import"): HTMLElement {
     ipwField,
     field("Same URL and username as an item already there", dup),
     imp,
+    progress,
     skippedBox,
   );
   sync();

@@ -386,3 +386,8 @@ html.has-rollback .asbar { top: calc(var(--hh) + var(--rbh, 0px)); }
 .wp-accept { margin-top: 6px; }
 .wp-accept .row { flex-wrap: wrap; }
 .wp-accept input { flex: 1 1 12em; min-width: 0; }
+
+/* import: a bar with the percent and the time left (transfer.ts) */
+.import-progress { margin-top: .75rem; }
+.import-progress p { margin: .35rem 0 0; }
+.import-bar { width: 100%; height: .75rem; accent-color: var(--accent); }

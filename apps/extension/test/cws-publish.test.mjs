@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { checkSignedZip, checkStoreVersion, compareVersions } from "../scripts/cws-publish.mjs";
+import { checkSignedZip, checkStoreVersion, compareVersions, placeholderBuild } from "../scripts/cws-publish.mjs";
 
 const zip = Buffer.from("zip bytes");
 const sha = createHash("sha256").update(zip).digest("hex");
@@ -22,6 +22,17 @@ describe("cws-publish", () => {
     expect(() => checkSignedZip({ ...base, list: Buffer.from("{}") })).toThrow(/not in the signed/);
     expect(() => checkSignedZip({ ...base, tag: "v0.41.0", list: list(sha) })).toThrow(/not v0.41.0/);
     expect(() => checkSignedZip({ ...base, list: list(sha), verify: () => { throw new Error("bad signature"); } })).toThrow(/bad signature/);
+  });
+  it("takes a trial run's branch identity only with trial", () => {
+    const main = () => ({ identity: "https://github.com/caplogue/cap-security/.github/workflows/release.yml@refs/heads/main" });
+    const trial = { ...base, tag: "v0.0.0-trial.1", list: list(sha), verify: main };
+    expect(() => checkSignedZip(trial)).toThrow(/not v0.0.0-trial.1/);
+    expect(checkSignedZip({ ...trial, trial: true }).sha256).toBe(sha);
+    expect(() => checkSignedZip({ ...base, list: list(sha), trial: true })).toThrow(/trial run on main/);
+  });
+  it("knows a build that still points at the placeholder vault", () => {
+    expect(placeholderBuild('var x="https://vault.example.com"')).toBe(true);
+    expect(placeholderBuild('var x="https://vault.operator.test"')).toBe(false);
   });
   it("stops unless the manifest is above the published version", () => {
     const st = (v, sub) => ({ publishedItemRevisionStatus: { state: "PUBLISHED", distributionChannels: [{ crxVersion: v }] }, submittedItemRevisionStatus: sub });
