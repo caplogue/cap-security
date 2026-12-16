@@ -25,6 +25,8 @@ import { renderUpdateRequired, type UpdateNeeded, updateFrom } from "./ui/update
 import "./ui/appfill.ts";
 // #1660: the Android app as the phone's passkey provider (/passkey): likewise only where the app gives its bridge
 import "./ui/apppasskey.ts";
+// #2187: "save this login?" after a sign-in in another app or a browser (/save): likewise only where the app gives its bridge
+import "./ui/appsave.ts";
 
 const SSO_ERRORS: Record<string, string> = {
   expired: "The company sign-in took too long or was already used. Try again.",
@@ -52,7 +54,7 @@ startI18n();
 
 addEventListener("pagehide", () => client.lock());
 // 監査 T-10: an action failed on a rollback (dom.ts explain): the band at the top
-document.addEventListener("cap-rollback", () => syncRollbackBand(true));
+document.addEventListener("cap-rollback", (ev) => syncRollbackBand((ev as CustomEvent).detail ?? true));
 // A page restored from the back/forward cache still has decrypted text in its DOM: load the page
 // again (it reopens from the session kept in this tab while within the 15 minutes), or lock it.
 addEventListener("pageshow", (e) => {

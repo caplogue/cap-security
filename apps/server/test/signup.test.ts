@@ -2,7 +2,7 @@
 import { CAP_VERSION } from "../src/version.ts";
 import { execFileSync } from "node:child_process";
 import { describe, expect, inject, it } from "vitest";
-import { ApiError, CapClient } from "@cap/core";
+import { ApiError, CapClient, newDeviceKey } from "@cap/core";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 // the CSP report address of this build (empty in an edition that reports nowhere)
@@ -107,8 +107,14 @@ describe("open sign-up, guarded", () => {
 
   it("監査 T-08 (#1547): an unproven account cannot sign in (the wrong password's answer) until the link is pressed", async () => {
     // the raw answer of a call, as the client got it
+    // the server answers about 8 % of unknown addresses as using a device key (FAKE_DK_PER_256 in
+    // src/prelogin.ts), and a client without one stops at DeviceKeyRequired before /api/login. This
+    // client holds a device key for every address, so every call reaches /api/login (an account without
+    // a device key never reads it)
+    const anyDeviceKey = newDeviceKey();
     const rawOf = async (path: string, run: (c: CapClient) => Promise<unknown>) => {
       const c = new CapClient(gateUrl);
+      c.deviceKeys = { get: () => anyDeviceKey, set: () => {}, remove: () => {} };
       let got: { status: number; body: Record<string, unknown> } | null = null;
       c.fetch = async (input, init) => {
         const r = await globalThis.fetch(input, init);

@@ -29,7 +29,7 @@ execFileSync(process.execPath, [wrangler, "d1", "migrations", "apply", "DB", "--
 const port = 22000 + Math.floor(Math.random() * 2000);
 const child = spawn(
   process.execPath,
-  [wrangler, "dev", "--port", String(port), "--ip", "127.0.0.1", "--local", "--persist-to", persist,
+  [wrangler, "dev", "--enable-containers=false", "--port", String(port), "--ip", "127.0.0.1", "--local", "--persist-to", persist,
     "--var", `PEPPER:${randomBytes(32).toString("hex")}`, "--var", "SIGNUP:open", "--var", "ALIAS_DOMAIN:alias.example.com",
     // LOOK_CLOUD=1: the hosted edition as it runs (plans on, a free Premium month, no name-server access)
     ...(process.env.LOOK_CLOUD ? ["--var", "CLOUD:1", "--var", "FREE_PREMIUM_DAYS:30"] : []),

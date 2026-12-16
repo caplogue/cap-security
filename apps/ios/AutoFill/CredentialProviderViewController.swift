@@ -14,6 +14,15 @@
 //                                      exactly one of the hosts iOS asked for
 //   cancel                          -> {ok} and the extension closes without a password
 // Only the vault's own page (main frame, the vault's origin) is answered.
+//
+// #2188, iOS 26.2+ (Info.plist SupportsSavePasswordCredentials): after a password was used on a site, iOS
+// can ask the chosen password manager to save it. Without a tap nothing is saved
+// (performWithoutUserInteractionIfPossible always answers userInteractionRequired); prepareInterface(for:)
+// opens the same vault page, and "context" answers {ok, mode: "save", hosts: [host], scheme, username,
+// password, title}. The page asks "Save this login?" / "Update the saved password?" and writes the item
+// itself after the person unlocked the vault and tapped; then "saved" -> completeSavePasswordRequest.
+// Plain http pages (other than this device) and the vault's own host are refused. The values stay in
+// this controller's memory only and are dropped when it closes.
 import AuthenticationServices
 import CapBundle
 import UIKit
@@ -31,6 +40,8 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     /// The hosts iOS asked for (exact match).
     private var hosts: [String] = []
     private var done = false
+    /// #2188: the sign-in iOS asks to save (nil for a fill)
+    private var pendingSave: (scheme: String, username: String, password: String, title: String)?
 
     // ---------- what iOS asks ----------
 
@@ -55,6 +66,31 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     override func prepareInterfaceForExtensionConfiguration() {
         // turning CAP SECURITY on in Settings > Passwords > AutoFill: nothing to set up here
         extensionContext.completeExtensionConfigurationRequest()
+    }
+
+    // ---------- #2188: saving a password iOS just saw used (iOS 26.2+) ----------
+
+    // never saved without the person: the vault is closed here, and the rule is "only on a tap"
+    @available(iOS 26.2, *)
+    override func performWithoutUserInteractionIfPossible(savePasswordRequest: ASSavePasswordRequest) {
+        extensionContext.cancelRequest(withError: NSError(domain: ASExtensionErrorDomain, code: ASExtensionError.userInteractionRequired.rawValue))
+    }
+
+    @available(iOS 26.2, *)
+    override func prepareInterface(for savePasswordRequest: ASSavePasswordRequest) {
+        let id = savePasswordRequest.serviceIdentifier
+        let vaultHost = Bundle.main.url(forResource: "web", withExtension: nil)
+            .flatMap { dir in try? VaultBundle.load { try? Data(contentsOf: dir.appendingPathComponent($0)) } }
+            .flatMap { URLComponents(string: $0.origin)?.host }
+        let c = savePasswordRequest.credential
+        guard let target = AutoFillMatch.saveTarget(identifier: id.identifier, isURL: id.type == .URL, vaultHost: vaultHost), !c.password.isEmpty else {
+            log.info("autofill: save not offered (not https, the vault itself, or no password)")
+            return finish(error: .failed)
+        }
+        hosts = [target.host]
+        pendingSave = (target.scheme, c.user, c.password, savePasswordRequest.title ?? "")
+        log.info("autofill: asked to save a password")
+        openVault()
     }
 
     // ---------- the vault page inside the extension ----------
@@ -135,8 +171,16 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         guard let m = message.body as? [String: Any], let op = m["op"] as? String else { return (["ok": false, "error": "bad request"], nil) }
         switch op {
         case "context":
+            if let p = pendingSave {
+                return (["ok": true, "mode": "save", "hosts": hosts, "scheme": p.scheme, "username": p.username, "password": p.password, "title": p.title], nil)
+            }
             return (["ok": true, "hosts": hosts, "match": "host"], nil)
+        case "saved":
+            guard pendingSave != nil else { return (["ok": false, "error": "nothing to save"], nil) }
+            completeSave()
+            return (["ok": true], nil)
         case "pick":
+            guard pendingSave == nil else { return (["ok": false, "error": "bad request"], nil) }
             guard let url = m["url"] as? String, let user = m["username"] as? String, let pw = m["password"] as? String, !pw.isEmpty else {
                 return (["ok": false, "error": "bad request"], nil)
             }
@@ -161,6 +205,19 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         extensionContext.completeRequest(withSelectedCredential: c, completionHandler: nil)
     }
 
+    /// #2188: the page saved the login in the vault; tell iOS and close.
+    private func completeSave() {
+        guard !done else { return }
+        done = true
+        log.info("autofill: password saved in the vault")
+        tearDown()
+        if #available(iOS 26.2, *) {
+            extensionContext.completeSavePasswordRequest(completionHandler: nil)
+        } else {
+            extensionContext.cancelRequest(withError: NSError(domain: ASExtensionErrorDomain, code: ASExtensionError.failed.rawValue))
+        }
+    }
+
     private func finish(error code: ASExtensionError.Code) {
         guard !done else { return }
         done = true
@@ -170,6 +227,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
 
     /// The decrypted vault lives only in the web view: drop it with the page.
     private func tearDown() {
+        pendingSave = nil
         webView?.configuration.userContentController.removeAllScriptMessageHandlers()
         webView?.stopLoading()
         webView?.removeFromSuperview()

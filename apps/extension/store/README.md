@@ -38,8 +38,8 @@ Fills and saves your logins and passkeys from your own CAP SECURITY vault, on th
 >
 > You unlock the vault in the extension's window with your email address and
 > master password. Nothing is filled when a page loads: a login is filled only
-> after you click Fill or press Alt+Shift+L, and only when the page's domain
-> matches the saved login. The extension can also save a new login after you
+> after you click Fill, press Alt+Shift+L or pick it from the CAP SECURITY icon
+> in a login field, and only when the page's domain matches the saved login. The extension can also save a new login after you
 > sign in somewhere, show a two-step code, make an email alias for a site and,
 > if you turn it on, keep website passkeys in your vault.
 >
@@ -67,13 +67,13 @@ end-to-end-encrypted CAP SECURITY vault.
 |---|---|
 | `activeTab` | Read the current tab's URL and fill its login form, only after the user clicks the toolbar button or presses the shortcut. No access to other tabs. |
 | `scripting` | Inject the fill script into the active tab (after the click) and, if the user turns site passkeys on, register the passkey bridge scripts. |
-| `storage` | Remember the vault URL and the email address. Nothing decrypted is ever stored. |
+| `storage` | Remember the vault URL, the email address, the settings and the sites where the user chose "never" for saving. Nothing decrypted is ever stored. |
 | `idle` | Lock the vault when the computer is idle or locked. |
 | `alarms` | The 15-minute auto-lock and clearing the clipboard 30 s after a copy. |
 | `clipboardWrite` | "Copy password / code" buttons. |
 | `offscreen` (Chrome only) | Clearing the clipboard from a service worker needs an offscreen document. |
 | optional host: the vault URL | Asked once, for the one origin the user typed in the options, to talk to the vault's API. |
-| optional host: `https://*/*`, `http://localhost/*` | Asked only if the user turns on "site passkeys" in the options: the extension then answers websites' passkey requests (a window asks before anything is created or used). |
+| optional host: `https://*/*`, `http://localhost/*` | Asked only if the user turns on "site passkeys" (one site at a time) or "icon in login fields" in the options. Passkeys: the extension answers that site's passkey requests (a window asks before anything is created or used). Icon: a script finds the login fields of the pages the user opens and puts a small icon in them; the list of matching logins appears only after a click on it, and a login is filled only when the user picks one. Nothing is filled on page load, and frames of another site get no icon. Save after signing in (same access): when the user sends a sign-in form on such a page, the username and password are kept in the extension's memory for that tab for 5 minutes and the toolbar button shows "+"; they are saved to the vault only if the user clicks Save in the popup. |
 
 No remote code: every script is in the package; the CSP allows
 `'self'` and `'wasm-unsafe-eval'` (Argon2id in WebAssembly) only.
@@ -102,7 +102,9 @@ the manifest (same reason).
 > CAP SECURITY is operated by <operator name>, <operator address>.
 >
 > The extension stores its settings in the browser: the address of your
-> vault, your email address, and whether site passkeys are turned on. Your
+> vault, your email address, the sites you turned passkeys on for, whether
+> the icon in login fields and saving after signing in are on, and the sites
+> where you chose not to be asked to save. Your
 > master password is never stored.
 >
 > Logins, passkeys and notes are encrypted on your device before they leave
@@ -112,8 +114,15 @@ the manifest (same reason).
 > third-party trackers in the extension, and we do not sell or share data.
 >
 > The extension reads the address and login form of a page only when you ask
-> it to fill or save, and only on that page. If you turn on site passkeys, it
-> answers passkey requests of the websites you visit, asking you each time.
+> it to fill or save, and only on that page. If you allow the icon in login
+> fields, it looks at the login fields of the pages you open to place the
+> icon there; nothing about the page is sent anywhere, the names of your
+> logins appear only after you click the icon, and a login is filled only when
+> you pick it. With saving after signing in on, when you send a sign-in form
+> the extension keeps that username and password in its memory for that tab
+> for five minutes and asks you in its window; they are saved to your vault
+> only if you click Save. If you turn on site passkeys, it answers passkey requests of
+> the websites you added, asking you each time.
 >
 > You can delete any item at any time. You can delete your account and all
 > its data yourself in the vault (Account → Delete account, https://vault.caplogue.com/account/delete): the items,

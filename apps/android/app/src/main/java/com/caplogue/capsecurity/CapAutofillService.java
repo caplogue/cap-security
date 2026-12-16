@@ -14,6 +14,7 @@ import android.service.autofill.FillContext;
 import android.service.autofill.FillRequest;
 import android.service.autofill.FillResponse;
 import android.service.autofill.SaveCallback;
+import android.service.autofill.SaveInfo;
 import android.service.autofill.SaveRequest;
 import android.text.InputType;
 import android.util.Log;
@@ -21,6 +22,7 @@ import android.util.Pair;
 import android.view.View;
 import android.view.ViewStructure.HtmlInfo;
 import android.view.autofill.AutofillId;
+import android.view.autofill.AutofillValue;
 import android.widget.RemoteViews;
 import java.util.ArrayList;
 import java.util.List;
@@ -38,6 +40,13 @@ import java.util.Locale;
  *
  * A page over plain http (other than this phone itself) gets no suggestion: a password is never typed
  * into a page someone on the network can read. CAP SECURITY's own screens are never filled.
+ *
+ * Save after signing in (#2187, the extension's #2175): the same answer carries a SaveInfo (the user name
+ * and password fields), so when the form is sent Android itself asks "Save to CAP SECURITY?". Only a tap
+ * on Save there runs onSaveRequest's answer: AutofillSaveActivity, the vault behind the fingerprint at
+ * /save, which asks once more ("Save this login?" / "Update the saved password?") and saves only on a
+ * tap there. The sent user name and password travel in that activity's Intent alone (never on disk, never
+ * in the log); the same http and own-screen rules apply, so those forms are never offered for saving.
  */
 public final class CapAutofillService extends AutofillService {
     static final String TAG = "cap-fill";
@@ -47,6 +56,11 @@ public final class CapAutofillService extends AutofillService {
     static final String EXTRA_WEB = "cap.fill.web";
     /** The app's package when the form is not a web page. */
     static final String EXTRA_APP = "cap.fill.app";
+    /** #2187: what the sent form held, and the app's name for a new login's title. */
+    static final String EXTRA_SAVE_USER = "cap.save.user";
+    static final String EXTRA_SAVE_PASSWORD = "cap.save.password";
+    static final String EXTRA_SCHEME = "cap.save.scheme";
+    static final String EXTRA_LABEL = "cap.save.label";
 
     @Override
     public void onFillRequest(FillRequest request, CancellationSignal cancel, FillCallback callback) {
@@ -87,7 +101,7 @@ public final class CapAutofillService extends AutofillService {
             for (AutofillId id : form.passwords) setEmpty(offer, id);
             offer.setAuthentication(sender);
             Log.i(TAG, "fill: offered for " + (web != null ? "web " + web : "app " + pkg) + " (" + form.users.size() + " user, " + form.passwords.size() + " password fields)");
-            callback.onSuccess(new FillResponse.Builder().addDataset(offer.build()).build());
+            callback.onSuccess(new FillResponse.Builder().addDataset(offer.build()).setSaveInfo(saveInfo(form)).build());
         } catch (Exception e) {
             Log.w(TAG, "fill: " + e);
             callback.onSuccess(null);
@@ -99,10 +113,106 @@ public final class CapAutofillService extends AutofillService {
         b.setValue(id, null);
     }
 
+    /**
+     * #2187: asks Android to offer saving when the password field was typed into and the form is sent (or the
+     * fields went away, as a WebView's page does on a sign-in). The user name fields are optional.
+     */
+    static SaveInfo saveInfo(Form form) {
+        int type = SaveInfo.SAVE_DATA_TYPE_PASSWORD | (form.users.isEmpty() ? 0 : SaveInfo.SAVE_DATA_TYPE_USERNAME);
+        SaveInfo.Builder b = new SaveInfo.Builder(type, form.passwords.toArray(new AutofillId[0]));
+        if (!form.users.isEmpty()) b.setOptionalIds(form.users.toArray(new AutofillId[0]));
+        b.setFlags(SaveInfo.FLAG_SAVE_ON_ALL_VIEWS_INVISIBLE);
+        return b.build();
+    }
+
+    /**
+     * #2187: the owner tapped Save in Android's "Save to CAP SECURITY?". Reads what the form held (the last
+     * screen's password, the user name from it or from an earlier screen of the same sign-in) and answers
+     * with AutofillSaveActivity, which the system starts at once. Nothing is written here.
+     */
     @Override
     public void onSaveRequest(SaveRequest request, SaveCallback callback) {
-        // nothing is saved from other apps (no SaveInfo is ever returned)
-        callback.onSuccess();
+        try {
+            List<FillContext> contexts = request.getFillContexts();
+            AssistStructure structure = contexts.get(contexts.size() - 1).getStructure();
+            String pkg = structure.getActivityComponent() == null ? "" : structure.getActivityComponent().getPackageName();
+            if (pkg.isEmpty() || pkg.equals(getPackageName())) {
+                callback.onSuccess();
+                return;
+            }
+            Form form = Form.read(structure);
+            String user = textOf(structure, form.users);
+            for (int k = contexts.size() - 2; k >= 0 && user.isEmpty(); k--) {
+                AssistStructure earlier = contexts.get(k).getStructure();
+                user = textOf(earlier, Form.read(earlier).users);
+            }
+            String password = textOf(structure, form.passwords);
+            Intent save = saveIntent(this, pkg, form.web, form.scheme, user, password);
+            if (save == null) {
+                callback.onSuccess();
+                return;
+            }
+            if (save.getStringExtra(EXTRA_APP) != null) save.putExtra(EXTRA_LABEL, appLabel(pkg));
+            PendingIntent pi = PendingIntent.getActivity(this, 2187, save, PendingIntent.FLAG_CANCEL_CURRENT | PendingIntent.FLAG_ONE_SHOT | PendingIntent.FLAG_IMMUTABLE);
+            Log.i(TAG, "save: asked for " + (save.getStringExtra(EXTRA_WEB) != null ? "web " + save.getStringExtra(EXTRA_WEB) : "app " + pkg));
+            callback.onSuccess(pi.getIntentSender());
+        } catch (Exception e) {
+            Log.w(TAG, "save: " + e);
+            callback.onSuccess();
+        }
+    }
+
+    /**
+     * The save screen's Intent, or null when nothing may be saved: no password, a plain http page (other than
+     * this phone itself), or CAP SECURITY's own screens.
+     */
+    static Intent saveIntent(android.content.Context c, String pkg, String rawWeb, String scheme, String user, String password) {
+        if (password == null || password.isEmpty() || pkg == null || pkg.isEmpty() || pkg.equals(c.getPackageName())) return null;
+        String web = rawWeb == null || rawWeb.isEmpty() ? null : rawWeb.toLowerCase(Locale.ROOT).replaceAll("\\.$", "");
+        boolean http = web != null && "http".equalsIgnoreCase(scheme);
+        if (http && !Match.loopback(web)) {
+            Log.i(TAG, "save: plain http page " + web + ": not offered");
+            return null;
+        }
+        Intent i = new Intent(c, AutofillSaveActivity.class)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(EXTRA_SAVE_USER, user == null ? "" : user.trim())
+            .putExtra(EXTRA_SAVE_PASSWORD, password);
+        if (web != null) i.putExtra(EXTRA_WEB, web).putExtra(EXTRA_SCHEME, http ? "http" : "https");
+        else i.putExtra(EXTRA_APP, pkg);
+        return i;
+    }
+
+    /** #2187: the first non-empty text that one of these fields holds ("" when none); read on a save request only, kept nowhere. */
+    static String textOf(AssistStructure s, List<AutofillId> ids) {
+        for (AutofillId want : ids) {
+            for (int i = 0; i < s.getWindowNodeCount(); i++) {
+                String v = textIn(s.getWindowNodeAt(i).getRootViewNode(), want);
+                if (v != null && !v.isEmpty()) return v;
+            }
+        }
+        return "";
+    }
+
+    private static String textIn(ViewNode n, AutofillId want) {
+        if (n == null) return null;
+        if (want.equals(n.getAutofillId())) {
+            AutofillValue v = n.getAutofillValue();
+            return v != null && v.isText() ? String.valueOf(v.getTextValue()) : null;
+        }
+        for (int i = 0; i < n.getChildCount(); i++) {
+            String v = textIn(n.getChildAt(i), want);
+            if (v != null) return v;
+        }
+        return null;
+    }
+
+    private String appLabel(String pkg) {
+        try {
+            return String.valueOf(getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(pkg, 0)));
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     /** The sign-in fields of a form and where it comes from. */

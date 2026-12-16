@@ -11,15 +11,20 @@
 // sign in to the computer; Quit is in the tray menu.
 // v0.36: Windows Hello (Touch ID on a Mac) opens the vault: the page remembers the last email
 // and names the button after the computer's own authenticator.
+// v0.41 (#1672): on Windows 11 the app is a passkey provider: the plugin exe (native/passkey-plugin) asks over a
+// named pipe, the vault page picks or saves the passkey at /passkey (window.CAPPasskey from preload.cjs), ospasskey.mjs signs.
 // v0.40 (#1658): opened with a YubiKey over USB, the vault locks when no Yubico key is plugged in any more
 // (keywatch.mjs; the page says how it was opened through preload.cjs; the switch is on the Security › Passkeys page).
 import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, net, powerMonitor, protocol, session, shell, Tray } from "electron";
-import { readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadBundle, respond, route } from "./serve.mjs";
 import { SHORTCUT, shortcutLabel, wordsFor } from "./words.mjs";
 import { keyWatch } from "./keywatch.mjs";
+import { ensurePlugin, passkeyBroker, servePipe } from "./ospasskey.mjs";
+import { execFile } from "node:child_process";
+import { syncPasskeyList } from "./ospasskey.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 /** The CAP_* switches (test server, log, test hooks) work only when running from source: a packaged app
@@ -99,6 +104,36 @@ async function startUsbEvents() {
     log("usb events off", String(e?.message ?? e));
   }
 }
+
+// ---------- #1672: Windows passkey provider ----------
+// The passkey steps (op, rpId, caller, error name only: no keys, no user names) also go to
+// <userData>/passkey.log, so a failed save on someone's PC can be read afterwards. Capped at 256 KB.
+const passkeyLog = (...a) => {
+  log(...a);
+  try {
+    const f = join(app.getPath("userData"), "passkey.log");
+    let size = 0;
+    try {
+      size = statSync(f).size;
+    } catch {}
+    if (size > 256 * 1024) writeFileSync(f, "");
+    appendFileSync(f, `${new Date().toISOString()} ${a.map(String).join(" ")}\n`);
+  } catch {}
+};
+const passkeys = passkeyBroker({
+  log: passkeyLog,
+  show: () => {
+    showWindow();
+    win?.webContents.executeJavaScript('history.pushState(null, "", "/passkey"); dispatchEvent(new PopStateEvent("popstate"))', true).catch(() => {});
+  },
+});
+const fromVault = (e) => {
+  try {
+    return new URL(e.senderFrame?.url ?? "").origin === ORIGIN && e.sender === win?.webContents;
+  } catch {
+    return false;
+  }
+};
 
 function lockNow(reason) {
   if (!win || win.isDestroyed()) return;
@@ -289,6 +324,18 @@ app.whenReady().then(async () => {
     if (same) void armKey(on === true);
   });
   void startUsbEvents();
+  // #1672: the vault page's side of a Windows passkey request (same messages as the Android bridge)
+  ipcMain.handle("cap:passkey", (e, m) => (fromVault(e) ? passkeys.handle(m) : { ok: false }));
+  if (process.platform === "win32" && !TEST) {
+    servePipe(passkeys, { log });
+    // the exe runs from the install folder; packaged builds only (dev runs have no resources/passkey)
+    const run = (exe, args) => new Promise((res) => execFile(exe, args, { timeout: 60_000, windowsHide: true }, (e, out) => res({ code: e ? (e.code ?? 1) : 0, out })));
+    // the vault page sends the ids and names of its passkeys after each unlock (never a private key): Windows lists
+    // only the passkeys a plugin added in its sign-in window
+    ipcMain.handle("cap:passkey-sync", (e, list) =>
+      fromVault(e) && app.isPackaged ? syncPasskeyList({ exe: join(process.resourcesPath, "passkey", "cap-passkey-plugin.exe"), list, log }) : false);
+    if (app.isPackaged) ensurePlugin({ dir: join(process.resourcesPath, "passkey"), appExe: process.execPath, run, log }).catch((e) => log("passkey plugin", String(e)));
+  }
 
   powerMonitor.on("lock-screen", () => lockNow("lock-screen"));
   powerMonitor.on("suspend", () => lockNow("suspend"));
@@ -332,6 +379,8 @@ if (TEST && devEnv("CAP_DESKTOP_CTL")) {
         fakeUsb = args.filter((a) => a !== "none").map((a) => ({ vendorId: parseInt(a, 16) }));
         void keys.changed();
       }
+      // #1672: a fake request from the plugin, as one JSON line; the answer is logged
+      else if (cmd === "passkey") passkeys.request(line.trim().slice(8), (a) => console.log("[cap-desktop] passkey-answer " + JSON.stringify(a)));
       else if (cmd === "traymenu") tray?.popUpContextMenu();
       else if (cmd === "report") {
         const p = win?.webContents.getLastWebPreferences() ?? {};

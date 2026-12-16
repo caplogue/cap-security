@@ -156,11 +156,95 @@ apps/extension    Browser extension, Manifest V3, one codebase built for
      passkey in a read-only vault signs in, but nothing is written there
      (no last-used mark, no Signal API mark, and a PRF secret it would have
      to create is refused).
+- **The icon in login fields (#2176, the Keeper shape).** With the setting
+  on (default) and the browser's access to websites granted in the options
+  page (`https://*/*`, plus `http://localhost` / `127.0.0.1` for development;
+  an optional host permission, never in the manifest), the background
+  registers `inline.js` (`inline-setup.ts`) for every frame. It puts a small
+  CAP SECURITY icon at the right end of the ID and password fields that a fill
+  would write. **The icon fills nothing by itself.** A click on it (a trusted
+  click, on the icon where it is on top, fully opaque and, where the browser
+  reports it, not covered: IntersectionObserver v2) opens a small list; only
+  then does the frame ask the background for titles and usernames, and only
+  picking one fills it, through the same `fill()` as the popup (probe every
+  frame, `chooseFillFrame`, origin re-checked in `content.js` right before
+  writing; the frame the icon was clicked in is preferred when it is a
+  candidate). The icon and the list live in closed shadow roots styled through
+  the CSSOM: the page's script gets the host element only, never the names.
+  The background answers from what the browser says about the sender
+  (`inlineSender`: tab URL, frame URL), not from the message: a frame of
+  another site than the tab, or a plain-http page, gets `{ show: false }`; a
+  page with no matching login gets no icon; while the vault is locked the list
+  offers only "Unlock", which opens the popup. Passwords never reach
+  `inline.js`. Turning the setting off unregisters the script.
+- **Save after signing in (#2175).** A second setting ("Offer to save a login
+  after you send a sign-in form", default on) rides on the same `inline.js`
+  and the same grant; the script stays registered while either setting is on.
+  On a trusted submit, Enter in a field, or click on a button of a frame
+  whose password field holds a value, `inline.js` sends that frame's username
+  and password (the fields a fill would write) to the background, and nothing
+  comes back. The background keeps it **in memory for that tab only** (never in
+  storage, dropped after 5 minutes or when the tab closes), only for a frame of
+  the tab's own site over https (`inlineFrameAllowed`, from what the browser
+  says about the sender), and only when it is not already saved with that
+  password and the site is not on the "never" list (`save-offer.ts`). It puts
+  "+" on that tab's toolbar button; the popup shows "Save this login?" (or
+  "Update the saved password?" for the same site and username) with the
+  username, never the password. **Nothing is saved without a click** on Save /
+  Update there; "Never for this site" adds the site to `askSaveNever` in
+  storage. Update changes only a login in a vault this account may write; a
+  read-only one is left alone and a new login goes to the personal vault.
+  A page cannot fake it (untrusted events are ignored) and learns nothing
+  (no answer, no DOM).
+  **Android (#2187).** The phone's autofill service (`CapAutofillService`)
+  adds a `SaveInfo` (password fields required, username fields optional,
+  saved when the fields go away) to every sign-in form it offers to fill, so
+  after the form is sent Android itself asks "Save to CAP SECURITY?". Only a
+  tap on Save there runs `onSaveRequest`, which reads the sent username and
+  password from the form and starts `AutofillSaveActivity` with them **in the
+  Intent only** (never on disk or in the log; the password extra is removed as
+  the screen starts and both values are dropped when it closes). That screen
+  is the vault behind the fingerprint at `/save` (`apps/web/src/ui/appsave.ts`,
+  bridge `CAPSave`, top frame of the vault origin only): after unlocking it
+  asks "Save this login?" or, for the same site and username in a vault this
+  account may change, "Update the saved password?", and writes only on a tap
+  of Save / Update; the same password asks nothing. A new login is
+  `https://<host>` (an app: `androidapp://<package>`, titled with the app's
+  name) in the personal vault. Plain http pages (other than the phone itself)
+  and CAP SECURITY's own screens get neither the fill nor the save offer.
+  There is no "never for this site" list on Android: Android's own prompt has
+  its "Not now".
+  **iOS (#2188).** iOS 26.2 added a save request for third-party password
+  managers: `ASSavePasswordRequest`, handed to the AutoFill extension through
+  `ASCredentialProviderViewController.prepareInterface(for:)` and
+  `performWithoutUserInteractionIfPossible(savePasswordRequest:)`, finished with
+  `ASCredentialProviderExtensionContext.completeSavePasswordRequest`, and
+  switched on with `SupportsSavePasswordCredentials` under
+  `ASCredentialProviderExtensionCapabilities` in the extension's Info.plist
+  (Apple: <https://developer.apple.com/documentation/authenticationservices/assavepasswordrequest>,
+  <https://developer.apple.com/documentation/authenticationservices/ascredentialproviderviewcontroller/prepareinterface(for:)-69elg>,
+  <https://developer.apple.com/documentation/authenticationservices/ascredentialproviderextensioncontext/completesavepasswordrequest(completionhandler:)>;
+  the key name as Bitwarden's iOS app uses it, Apple's page for it lists no
+  key: <https://community.bitwarden.com/t/support-ios-26-2-password-generation-and-save-password-apis/96773>).
+  Before iOS 26.2 there was no such request (an extension could only fill),
+  and the app (iOS 18 and later) keeps working there without it. The
+  extension (`AutoFill/CredentialProviderViewController.swift`) **never saves
+  without the person**: the no-interface call always answers
+  `userInteractionRequired`; the interface call opens the same checked vault
+  page, which after unlocking asks "Save this login?" / "Update the saved
+  password?" (`apps/web/src/ui/savelogin.ts`, the same rule as Android) and
+  writes only on a tap; then the extension completes the request. A plain http
+  page (other than the device itself) and the vault's own host are refused
+  (`AutoFillMatch.saveTarget`); the values stay in the extension's memory and
+  go with it. Safari on iOS also gets the browser extension's own offer (the
+  Safari build of `apps/extension`, same `inline.js` and popup).
 - **Not in the extension.** Passkey unlock: WebAuthn binds a credential to the
   instance's RP ID, and an extension page's origin
   (`chrome-extension://<id>`) is not that domain, so the browser refuses to
-  use it there. Autofill on page load, saving logins captured from forms and
-  filling cross-site iframes are deliberately absent.
+  use it there. Autofill on page load (the field icon fills only when a login
+  is picked from its list), saving a login from a form without the person's
+  click (#2175 only asks), and filling cross-site iframes (no icon there
+  either) are deliberately absent.
 
 ## 2. Key hierarchy
 

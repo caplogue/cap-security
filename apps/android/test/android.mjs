@@ -57,6 +57,9 @@ const ok = (cond, msg) => {
 const adb = (...a) => execFileSync(adbPath, a, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 const shot = (name) => {
   if (!shots) return;
+  // on the emulator the phone's own screencap aborts (hasReadColorBufferDma) and can take the system down with it:
+  // ask the emulator for the picture straight away (#2195)
+  if (/^emulator-/.test(adb("get-serialno"))) return void adb("emu", "screenrecord", "screenshot", join(shots, name));
   const png = execFileSync(adbPath, ["exec-out", "screencap", "-p"], { maxBuffer: 64 << 20 });
   // screencap aborts on some emulator images (the same RegionSampling bug, see below): ask the emulator itself
   if (png.subarray(0, 4).toString("hex") === "89504e47") writeFileSync(join(shots, name), png);
@@ -217,7 +220,7 @@ execFileSync(process.execPath, [wrangler, "d1", "migrations", "apply", "DB", "--
 const base = `http://localhost:${TEST_PORT}`;
 const child = spawn(
   process.execPath,
-  [wrangler, "dev", "--local", "--port", String(TEST_PORT), "--ip", "127.0.0.1", "--persist-to", persist,
+  [wrangler, "dev", "--local", "--enable-containers=false", "--port", String(TEST_PORT), "--ip", "127.0.0.1", "--persist-to", persist,
     ...["EMAIL_VERIFY", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY", "TURNSTILE_ORIGIN", "ONION_ORIGIN"].flatMap((k) => ["--var", `${k}:`]), "--var", `PEPPER:${randomBytes(32).toString("hex")}`, "--var", "SIGNUP:open", "--var", `PUBLIC_ORIGIN:${base}`,
     "--show-interactive-dev-session=false"],
   { cwd: serverDir, env, stdio: ["ignore", "pipe", "pipe"] },
@@ -241,9 +244,16 @@ const loginPage = `<!doctype html><html><head><meta name="viewport" content="wid
 <form onsubmit="return false"><label>Email <input id="user" name="username" type="email" autocomplete="username"></label><br>
 <label>Password <input id="pass" name="password" type="password" autocomplete="current-password"></label><br><button>Sign in</button></form>
 <p id="out">filled: none</p><script>const o=()=>{const u=document.getElementById("user").value,p=document.getElementById("pass").value;document.getElementById("out").textContent=u||p?"filled: user="+u+" pass="+p.length:"filled: none"};addEventListener("input",o,true);addEventListener("change",o,true);setInterval(o,500)</script></body></html>`;
+// #2187: a sign-in form that is really sent (POST to /done, a new page): Android asks to save it
+const signinPage = `<!doctype html><html><head><meta name="viewport" content="width=device-width"><title>Sign in</title></head><body>
+<form action="/done" method="post"><label>User <input id="suser" name="username" type="text" autocomplete="username"></label><br>
+<label>Password <input id="spass" name="password" type="password" autocomplete="current-password"></label><br><button id="sgo">Sign in</button></form>
+<p id="sout">typed: none</p><script>setInterval(()=>{const u=document.getElementById("suser").value,p=document.getElementById("spass").value;document.getElementById("sout").textContent="typed: user="+u+" pass="+p.length},300)</script></body></html>`;
 const fillServer = createServer((req, res) => {
   res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
-  res.end(loginPage);
+  if (req.url?.startsWith("/signin")) res.end(signinPage);
+  else if (req.url?.startsWith("/done")) (req.resume(), res.end(`<!doctype html><html><body><p id="done">signed in</p></body></html>`));
+  else res.end(loginPage);
 });
 await new Promise((r) => fillServer.listen(0, "127.0.0.1", r));
 const FILL_PORT = fillServer.address().port;
@@ -297,9 +307,21 @@ try {
   const passGate = async () => {
     if (!(await waitLog(/gate: asking/))) throw new Error(`the app did not ask for the fingerprint:\n${appLog()}`);
     await sleep(1500);
+    const count = (re) => (appLog().match(re) ?? []).length;
     for (let i = 0; i < 3; i++) {
       // the system can come back locked under the test (RegionSampling): unlock the phone, then the app asks again
       if (keyguardUp()) await wakeUnlock();
+      // a slow phone can cancel the prompt while the screen is still coming on (#2195): press the gate's own button,
+      // as the owner would, so the app asks again
+      if (count(/gate: (open|closed)/g) >= count(/gate: asking/g)) {
+        const asked = count(/gate: asking/g);
+        adb("shell", "uiautomator", "dump", "/sdcard/gate.xml");
+        const btn = /<node [^>]*class="android\.widget\.Button"[^>]*package="com\.caplogue\.capsecurity"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(adb("shell", "cat", "/sdcard/gate.xml"));
+        if (btn) adb("shell", "input", "tap", String((+btn[1] + +btn[3]) >> 1), String((+btn[2] + +btn[4]) >> 1));
+        else adb("shell", "am", "start", "-n", `${PKG}/.MainActivity`);
+        for (const deadline = Date.now() + 15_000; Date.now() < deadline && count(/gate: asking/g) <= asked; ) await sleep(300);
+        await sleep(1500);
+      }
       adb("emu", "finger", "touch", "1");
       if (await waitLog(/gate: open/, 8000)) return;
     }
@@ -748,7 +770,11 @@ try {
       for (let i = 0; i < 3; i++) {
         tap(/resource-id="user"/);
         if (await waitUi(/text="(Fill with CAP SECURITY|CAP SECURITY で入力)"/, 8000)) break;
-        adb("shell", "input", "keyevent", "KEYCODE_BACK");
+        // BACK would close Chrome's tab when no keyboard is up, and the app's gate comes to the front (#2195):
+        // leave the box by tapping the page's text instead, then tap the box again
+        adb("shell", "input", "keyevent", "KEYCODE_ESCAPE");
+        tap(/resource-id="out"/);
+        await sleep(1500);
       }
       const offered = /fill: offered for web /.test(fillLog()) && tap(/text="(Fill with CAP SECURITY|CAP SECURITY で入力)"/);
       ok(offered, `Chrome offers "Fill with CAP SECURITY" on ${url}`);
@@ -841,6 +867,87 @@ try {
     await sleep(1500);
     ok(/filled: none/.test(ui()) && !/pick: filled/.test(fillLog()), "nothing is filled on another site");
     shot("android-autofill-other.png");
+    // ---------- #2187: save after signing in ----------
+    // A sign-in sent in Chrome: Android asks "Save to CAP SECURITY?"; Save opens the vault at /save behind the
+    // fingerprint, which asks once more and saves (or updates the password of the login saved for that user).
+    const saveIn = async (user, pass) => {
+      adb("shell", "am", "force-stop", CHROME);
+      await wakeUnlock();
+      if (adb("shell", "settings", "get", "secure", "autofill_service") !== service) adb("shell", "settings", "put", "secure", "autofill_service", service);
+      adb("logcat", "-c");
+      // the fill offer is a popup that can take the typed keys (one box then stays empty): the page says what it
+      // holds, so open it again until both boxes hold what was typed (#2195)
+      const want = `typed: user=${user} pass=${pass.length}`;
+      for (let attempt = 0; ; attempt++) {
+        adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", `http://localhost:${FILL_PORT}/signin?t=${attempt}`, CHROME);
+        for (let i = 0; i < 20 && !/resource-id="suser"/.test(ui()); i++) await sleep(1000);
+        for (const [id, value] of [["suser", user], ["spass", pass]]) {
+          tap(new RegExp(`resource-id="${id}"`));
+          await sleep(1500);
+          // ESC closes the fill offer and with it the box's focus: tap the box again before typing
+          adb("shell", "input", "keyevent", "KEYCODE_ESCAPE");
+          await sleep(500);
+          tap(new RegExp(`resource-id="${id}"`));
+          await sleep(700);
+          adb("shell", "input", "text", value);
+        }
+        if (await waitUi(new RegExp(want.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), 3000)) break;
+        if (attempt >= 3) throw new Error(`the sign-in form did not take the typed login:\n${ui()}`);
+        console.log("note  a box of the sign-in form missed the typed keys (the fill offer took them): opening it again");
+        // a fresh Chrome: leaving the half-typed form by navigating could itself ask to save it
+        adb("shell", "am", "force-stop", CHROME);
+        await wakeUnlock();
+        adb("logcat", "-c");
+      }
+      const known = new Set(context.pages());
+      tap(/resource-id="sgo"/);
+      const asked = await waitUi(/text="(Save|保存)"/, 20_000);
+      shot("android-save-prompt.png");
+      ok(asked && /save: plain http/.test(fillLog()) === false, "after the sign-in is sent Android asks to save it to CAP SECURITY");
+      if (!asked) throw new Error(`no save prompt:\n${fillLog()}`);
+      tap(/text="(Save|保存)"/);
+      ok(await waitLog(/save: asked for web localhost/, 20_000, fillLog), "Save starts the vault's save screen for this site");
+      await passGate();
+      let saver = null;
+      for (let i = 0; i < 120 && !saver; i++) {
+        saver = context.pages().find((p) => !known.has(p) && !p.isClosed() && /\/save$/.test(new URL(p.url()).pathname)) ?? null;
+        if (!saver) await sleep(500);
+      }
+      if (!saver) throw new Error(`the save screen did not appear:\n${appLog()}\n${fillLog()}`);
+      saver.on("pageerror", (e) => problems.push(String(e)));
+      await saver.getByLabel("Master password", { exact: true }).or(saver.getByTestId("save")).first().waitFor({ timeout: 60_000 });
+      ok(!(await saver.getByTestId("save").isVisible()), "the save screen shows nothing before the vault is unlocked");
+      if (await saver.getByLabel("Master password", { exact: true }).isVisible()) {
+        const emailBox = saver.getByLabel("Email");
+        if (await emailBox.isVisible()) await emailBox.fill(email);
+        await saver.getByLabel("Master password", { exact: true }).fill(master);
+        const before = (keysLog().match(/asks for the owner again/g) ?? []).length;
+        await saver.getByRole("button", { name: /^(Sign in|Unlock)$/ }).click();
+        await fingerIfAsked(before);
+      }
+      await saver.getByTestId("save").waitFor({ timeout: 120_000 });
+      return saver;
+    };
+    // a new user name on the site: "Save this login?"
+    const s1 = await saveIn("new-user", "new-password-2187");
+    ok((await s1.getByTestId("save-site").innerText()) === "localhost" && (await s1.getByTestId("save-user").innerText()) === "new-user" && (await s1.getByTestId("save-save").innerText()) === "Save", "the save screen asks to save a new login for localhost with the sent user name");
+    ok(!(await s1.getByTestId("save").innerText()).includes("new-password-2187"), "the save screen never shows the password");
+    shot("android-save-ask.png");
+    await s1.getByTestId("save-save").click();
+    ok(await waitLog(/save: saved for localhost/, 20_000, fillLog), "Save puts the new login in the vault and closes");
+    // the user name saved before (Fill Site) with a new password: "Update the saved password?"
+    const s2 = await saveIn(fillUser, "changed-password-2187");
+    ok((await s2.getByTestId("save-save").innerText()) === "Update" && (await s2.getByTestId("save-update").isVisible()), "the same site and user name asks to update the saved password");
+    shot("android-save-update.png");
+    await s2.getByTestId("save-save").click();
+    ok(await waitLog(/save: updated for localhost/, 20_000, fillLog), "Update changes the saved password and closes");
+    // the same login again: nothing to save
+    const s3 = await saveIn(fillUser, "changed-password-2187");
+    ok(await s3.getByTestId("save-same").isVisible(), "a login already saved with this password asks nothing more");
+    await s3.getByTestId("save-cancel").click();
+    ok(await waitLog(/save: cancelled/, 10_000, fillLog), "closing the save screen saves nothing");
+    ok(!/new-password-2187|changed-password-2187|new-user/.test(fillLog() + appLog()), "neither the user name nor the password is in the log");
+
     // closing Chrome brings the app back to the front, and it asks for the fingerprint at once:
     // clear the log before, not after, or that line is lost and `am start` below only finds it on top (#1802)
     adb("logcat", "-c");

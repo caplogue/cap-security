@@ -17,8 +17,8 @@ const extLoc = join(ext, "src", "locales");
 const strict = process.argv.includes("--strict");
 const asJson = process.argv.includes("--json");
 
-/** Screens and the messages that reach them (errors thrown in the background are shown in the popup). */
-const SKIP = new Set(["manifest.ts", "config.ts", "protocol.ts", "i18n.ts", "ext.ts", "fields.ts", "site.ts", "device-keys.ts", "passkey-bridge.ts", "passkey-page.ts", "passkey-signal.ts", "offscreen.ts", "store-text.ts", "passkey-offer.ts"]);
+/** Screens and the messages that reach them (errors thrown in the background are shown in the popup). inline.ts carries its own four languages (it draws inside web pages, outside i18n.ts). */
+const SKIP = new Set(["manifest.ts", "config.ts", "protocol.ts", "i18n.ts", "ext.ts", "fields.ts", "site.ts", "device-keys.ts", "passkey-bridge.ts", "passkey-page.ts", "passkey-signal.ts", "offscreen.ts", "store-text.ts", "passkey-offer.ts", "inline.ts"]);
 const files = readdirSync(join(ext, "src")).filter((f) => f.endsWith(".ts") && !SKIP.has(f));
 
 const plain = new Map();

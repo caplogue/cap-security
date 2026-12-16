@@ -25,6 +25,7 @@ function writeTestConfig() {
     .replace(/,\n {4}\/\/ --- hosted edition[^\n]*\n[\s\S]*? {4}\/\/ --- end hosted edition ---\n/, "\n")
     .replace(/ {2}\/\/ --- hosted send_email ---\n[\s\S]*? {2}\/\/ --- end hosted send_email ---\n/, "")
     .replace(/ {2}\/\/ --- hosted wp lab ---\n[\s\S]*? {2}\/\/ --- end hosted wp lab ---\n/, "")
+    .replace(/ {4}\/\/ --- hosted geoip ---\n[\s\S]*? {4}\/\/ --- end hosted geoip ---\n/, "")
     .replace(/"SIGNUP": "[^"]*"/, '"SIGNUP": "invite"')
     .replace(/"ALIAS_DOMAIN": "[^"]*"/, '"ALIAS_DOMAIN": ""');
   if (t.includes("--- hosted") || t.includes("send_email")) throw new Error("test config: could not take out the hosted block of wrangler.jsonc");

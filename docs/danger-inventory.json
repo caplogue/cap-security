@@ -222,7 +222,7 @@
     },
     {
       "id": "D4",
-      "name": "Android JavaScript bridges (CAPStore, CAPKeys, CAPFill, CAPClip, CAPYubiKey, CAPPasskey)",
+      "name": "Android JavaScript bridges (CAPStore, CAPKeys, CAPFill, CAPClip, CAPYubiKey, CAPPasskey, CAPSave)",
       "files": [
         "apps/android/app/src/main/java/com/caplogue/capsecurity/MainActivity.java",
         "apps/android/app/src/main/java/com/caplogue/capsecurity/StoreBridge.java",
@@ -231,8 +231,10 @@
         "apps/android/app/src/main/java/com/caplogue/capsecurity/ClipBridge.java",
         "apps/android/app/src/main/java/com/caplogue/capsecurity/YubiKeyBridge.java",
         "apps/android/app/src/main/java/com/caplogue/capsecurity/PasskeyActivity.java",
+        "apps/android/app/src/main/java/com/caplogue/capsecurity/AutofillSaveActivity.java",
         "apps/web/src/ui/appfill.ts",
         "apps/web/src/ui/apppasskey.ts",
+        "apps/web/src/ui/appsave.ts",
         "apps/web/src/appkey.ts"
       ],
       "guards": [
@@ -290,6 +292,16 @@
           "file": "apps/android/app/src/main/java/com/caplogue/capsecurity/PasskeyActivity.java",
           "must": "Passkey\\.assertion\\(p, get, who\\.rpId, who\\.origin",
           "why": "the origin and rpId signed are the ones Caller worked out from the calling browser or app, never the page's (#1660)"
+        },
+        {
+          "file": "apps/android/app/src/main/java/com/caplogue/capsecurity/AutofillSaveActivity.java",
+          "must": "!isMainFrame \\|\\| source == null",
+          "why": "top frame of the vault origin only (#2187)"
+        },
+        {
+          "file": "apps/android/app/src/main/java/com/caplogue/capsecurity/CapAutofillService.java",
+          "must": "http && !Match\\.loopback\\(web\\)",
+          "why": "a sign-in on a plain http page (other than this phone) is never offered for saving (#2187)"
         }
       ]
     },
@@ -358,7 +370,7 @@
     },
     {
       "id": "D7",
-      "name": "Desktop: script run in the window, links opened outside",
+      "name": "Desktop: scripts run in the window, links opened outside",
       "files": [
         "apps/desktop/src/main.mjs"
       ],
@@ -376,7 +388,12 @@
         {
           "file": "apps/desktop/src/main.mjs",
           "must": "executeJavaScript\\('document\\.documentElement\\.classList\\.add\\(\"desktop\"\\)'",
-          "why": "the only script run is a fixed string"
+          "why": "the only scripts run are fixed strings (this one and the /passkey route below)"
+        },
+        {
+          "file": "apps/desktop/src/main.mjs",
+          "must": "executeJavaScript\\('history\\.pushState\\(null, \"\", \"/passkey\"\\)",
+          "why": "a passkey request opens a fixed route; the request itself goes through the bridge, never into a script"
         }
       ]
     },
@@ -391,6 +408,41 @@
           "file": "apps/ios/App/Sources/VaultViewController.swift",
           "must": "evaluateJavaScript\\(\"\\[innerWidth",
           "why": "a fixed string, no page data"
+        }
+      ]
+    },
+    {
+      "id": "D9",
+      "name": "Desktop on Windows 11: passkey provider (plugin exe -> named pipe -> vault window)",
+      "files": [
+        "apps/desktop/src/ospasskey.mjs",
+        "apps/desktop/src/main.mjs"
+      ],
+      "guards": [
+        {
+          "file": "apps/desktop/native/passkey-plugin/plugin.cpp",
+          "must": "HRESULT hr = verifyOp\\(req->pbEncodedRequest",
+          "why": "every request is checked against the operation key Windows gave at registration"
+        },
+        {
+          "file": "apps/desktop/native/passkey-plugin/plugin.cpp",
+          "must": "GetNamedPipeServerProcessId",
+          "why": "the exe talks only to the registered CAP SECURITY exe"
+        },
+        {
+          "file": "apps/desktop/src/ospasskey.mjs",
+          "must": "an rpId is a domain name",
+          "why": "the rpId must be a plain domain name"
+        },
+        {
+          "file": "apps/desktop/src/ospasskey.mjs",
+          "must": "why: \"busy\"",
+          "why": "one request at a time; each waits for the person's choice in the vault window"
+        },
+        {
+          "file": "apps/desktop/src/main.mjs",
+          "must": "fromVault\\(e\\) \\? passkeys\\.handle",
+          "why": "only the vault page in the app's window answers a request"
         }
       ]
     }

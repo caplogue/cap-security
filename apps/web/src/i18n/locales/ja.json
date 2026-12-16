@@ -333,7 +333,8 @@
     "Vault": "保管庫",
     "Compare with others": "他社と比べる",
     "Leak watch": "漏えいの見張り",
-    "Site": "サイトのメニュー",
+    "Site": "サイト",
+    "Site menu": "サイトのメニュー",
     "View only": "閲覧のみ",
     "Waiting for name servers": "ネームサーバー待ち",
     "Waiting for passkey…": "パスキーを待っています…",
@@ -839,6 +840,15 @@
     "This login could not be filled.": "このログインを入力できませんでした。",
     "This login is not saved for this site.": "このログインはこのサイトのものではありません。",
     "This login has no user name or password to fill.": "このログインには入力するユーザー名もパスワードもありません。",
+    "Save this login?": "このログインを保存しますか？",
+    "Update the saved password?": "保存してあるパスワードを更新しますか？",
+    "This login is already saved.": "このログインは保存済みです。",
+    "Your vault has this login with this password.": "保管庫にこのログインがこのパスワードで入っています。",
+    "Not now": "今回はしない",
+    "Saved as ": "保存してある名前：",
+    "Saved as": "保存してある名前：",
+    "The login could not be saved.": "ログインを保存できませんでした。",
+    "Update": "更新",
     "I have neither: recover without it after 72 hours": "どちらも無い：72 時間後に 2 段階目なしで取り戻す",
     "That code from the authenticator app (or backup code) is not right.": "認証アプリのコード（または回復用コード）が違います。",
     "Two-step sign-in is on for this account. Enter a code from your authenticator app or a backup code.": "このアカウントは 2 段階目のサインインが有効です。認証アプリのコードか回復用コードを入れてください。",
@@ -2010,6 +2020,14 @@
     [
       "^Matched (\\d+) of (\\d+) other customers' sites on the same versions, so it became the new reference automatically\\.$",
       "同じ版のほかのお客様のサイト $2 件中 $1 件と一致したため、自動で新しい手本にしました。"
+    ],
+    [
+      "^You: (.+) · (\\d+) items?$",
+      "あなた：$t1・$2 件"
+    ],
+    [
+      "^Fingerprint (.+)$",
+      "指紋 $1"
     ]
   ]
 }

@@ -126,7 +126,7 @@ export function explain(e: unknown): string {
   }
   if (e instanceof RollbackDetected) {
     // the band at the top says it too (rollback.ts); shown here as well where the action failed
-    document.dispatchEvent(new CustomEvent("cap-rollback"));
+    document.dispatchEvent(new CustomEvent("cap-rollback", { detail: e }));
     return "The server returned an older state. Writing is stopped.";
   }
   // 監査 T-60: a rotation refused before anything was sent

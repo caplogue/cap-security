@@ -116,6 +116,8 @@ export type Request =
   | { op: "create"; title: string; username: string; password: string; alias: boolean; fill: boolean }
   | { op: "alias"; id: string }
   | { op: "setMatch"; id: string; match: "host" | "domain" }
+  /** #2175: the answer to "save this login?" for the active tab (no password travels: the background kept it) */
+  | { op: "saveDecide"; decision: "save" | "later" | "never" }
   | { op: "pkPending"; id: string }
   | { op: "pkDecide"; id: string; decision: "approve" | "deny" | "browser"; item?: string; vault?: string };
 
@@ -185,6 +187,9 @@ export function parseEnvelope(msg: unknown): Envelope | null {
       )
         req = { op: "pkDecide", id: r.id, decision: r.decision, ...(r.item ? { item: r.item } : {}), ...(r.vault ? { vault: r.vault } : {}) };
       break;
+    case "saveDecide":
+      if (only("decision") && (r.decision === "save" || r.decision === "later" || r.decision === "never")) req = { op: "saveDecide", decision: r.decision };
+      break;
     case "generate":
       if (only("length") && typeof r.length === "number" && Number.isInteger(r.length) && r.length >= 8 && r.length <= 128)
         req = { op: "generate", length: r.length };
@@ -246,6 +251,16 @@ export interface PageInfo {
   items: ItemMeta[];
   /** payment cards and addresses (v0.17): fill into this tab's top frame, https only */
   forms: ItemMeta[];
+  /** #2175: a sign-in just sent in this tab that is not in the vault yet (or has a new password); never the password itself */
+  save?: SaveOffer;
+}
+
+export interface SaveOffer {
+  /** the origin the form was sent from (the item's website) */
+  origin: string;
+  username: string;
+  /** true: an item for this site and username exists, its password would be replaced */
+  update: boolean;
 }
 
 export type Response = { seq: number; ok: true; result: unknown } | { seq: number; ok: false; error: string };
@@ -495,4 +510,64 @@ export interface PasskeyPending {
   candidates: { id: string; title: string; userName: string; vault: string }[];
   /** create: the vaults this account may write to (personal first); the new passkey goes to one of them (#1669) */
   vaults: { id: string; label: string }[];
+}
+
+// ---------- #2176: the icon in login fields (inline.ts) ----------
+
+/** One short-lived port per question from a frame's inline.ts. */
+export const INLINE_PORT = "cap-inline";
+
+/**
+ * What a frame may ask. Nothing here carries a secret back: `status` answers
+ * whether to show the icon, `list` the titles and usernames after a click on
+ * it, `pick` fills one through the background's fill() (the page gets no
+ * value back), `unlock` opens the popup.
+ */
+export type InlineRequest =
+  | { op: "status" }
+  | { op: "list" }
+  | { op: "pick"; id: string }
+  | { op: "unlock" }
+  /** #2175: a sign-in form of this frame was sent (a trusted submit); the background may offer to save it. Nothing comes back but { ok }. */
+  | { op: "offer"; username: string; password: string };
+
+export function parseInlineRequest(msg: unknown): InlineRequest | null {
+  if (!msg || typeof msg !== "object") return null;
+  const m = msg as { op?: unknown; id?: unknown };
+  if (m.op === "status" || m.op === "list" || m.op === "unlock") return { op: m.op };
+  if (m.op === "pick" && typeof m.id === "string" && m.id.length > 0 && m.id.length <= 200) return { op: "pick", id: m.id };
+  const o = msg as { username?: unknown; password?: unknown };
+  if (m.op === "offer" && typeof o.username === "string" && o.username.length <= 512 && typeof o.password === "string" && o.password.length > 0 && o.password.length <= 1024)
+    return { op: "offer", username: o.username, password: o.password };
+  return null;
+}
+
+/** An entry of the list the icon shows (no password, no site key). */
+export interface InlineEntry {
+  id: string;
+  title: string;
+  username: string;
+}
+
+export interface InlineFrame {
+  tabId: number;
+  frameId: number;
+  /** the frame's URL as the browser reports it */
+  url: string;
+  /** the tab's top-level URL as the browser reports it */
+  tabUrl: string;
+}
+
+/**
+ * The frame an inline.ts port comes from, from what the browser says about
+ * the sender (never from the message). Refused: other extensions, the
+ * extension's own pages, senders without a tab, frame id or URLs.
+ */
+export function inlineSender(sender: SenderLike | undefined, extensionId: string): InlineFrame | null {
+  if (!sender || !extensionId || sender.id !== extensionId) return null;
+  const tab = sender.tab as { id?: unknown; url?: unknown } | undefined | null;
+  if (!tab || typeof tab.id !== "number" || typeof tab.url !== "string") return null;
+  if (typeof sender.frameId !== "number" || sender.frameId < 0 || typeof sender.url !== "string") return null;
+  if (!/^https?:/i.test(sender.url) || !/^https?:/i.test(tab.url)) return null;
+  return { tabId: tab.id, frameId: sender.frameId, url: sender.url, tabUrl: tab.url };
 }

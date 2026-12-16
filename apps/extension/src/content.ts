@@ -1,5 +1,6 @@
-// Injected into the active tab (all frames the browser lets us reach) only
-// when the person asks for a fill, via scripting.executeScript. It runs in the
+// Injected into the tab (all frames the browser lets us reach) only when the
+// person asks for a fill (popup, or a login picked from the field icon's list),
+// via scripting.executeScript. It runs in the
 // extension's isolated world: the page cannot see these functions or the
 // values passed to them, and nothing here opens a port or sends a message, so
 // a page has no channel back into the extension.
@@ -7,7 +8,8 @@
 // probe() reports what the frame looks like; fill() writes into visible
 // fields only after re-checking the frame's origin against the one the
 // background chose. No secret ever reaches a frame that was not chosen.
-import { type AddressData, type CardData, type FieldInfo, countFormFields, countLoginFields, isVisibleField, pickCodeTarget, pickFillTargets, planAddressFill, planCardFill } from "./fields.ts";
+import { collect } from "./collect.ts";
+import { type AddressData, type CardData, countFormFields, countLoginFields, isVisibleField, pickCodeTarget, pickFillTargets, planAddressFill, planCardFill } from "./fields.ts";
 
 interface Api {
   probe(): { url: string; top: boolean; passwords: number; usernames: number; codes: number; cards: number; addresses: number };
@@ -15,54 +17,6 @@ interface Api {
   fillCode(code: string, origin: string): { ok: boolean; filled: number; reason?: string };
   /** payment card or address (v0.17): top frame only, chosen by the background */
   fillForm(kind: "card" | "address", data: CardData | AddressData, origin: string): { ok: boolean; filled: number; reason?: string };
-}
-
-function collect(): { inputs: HTMLInputElement[]; fields: FieldInfo[] } {
-  // <select> too (card expiry, prefecture, country); the login pickers never choose one
-  const inputs = [...document.querySelectorAll("input, select")] as HTMLInputElement[];
-  const forms = [...document.forms];
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const fields = inputs.map((el, index): FieldInfo => {
-    const rect = el.getBoundingClientRect();
-    const cs = getComputedStyle(el);
-    let opacity = 1;
-    let hidden = false;
-    for (let n: Element | null = el; n; n = n.parentElement) {
-      opacity *= Number.parseFloat(getComputedStyle(n).opacity || "1");
-      if (n.getAttribute("aria-hidden") === "true" || (n as HTMLElement).inert) hidden = true;
-    }
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
-    let onTop: boolean | null = null;
-    if (cx >= 0 && cy >= 0 && cx < vw && cy < vh) {
-      const hit = document.elementFromPoint(cx, cy);
-      onTop = !!hit && (hit === el || el.contains(hit) || (el.labels ? [...el.labels].some((l) => l === hit || l.contains(hit)) : false));
-    }
-    return {
-      index,
-      type: (el.type || "").toLowerCase(),
-      autocomplete: el.getAttribute("autocomplete") ?? "",
-      name: el.name ?? "",
-      id: el.id ?? "",
-      form: el.form ? forms.indexOf(el.form) : -1,
-      disabled: el.disabled,
-      readOnly: el.readOnly,
-      width: rect.width,
-      height: rect.height,
-      left: rect.left + window.scrollX,
-      top: rect.top + window.scrollY,
-      display: cs.display,
-      visibility: cs.visibility,
-      opacity,
-      onTop,
-      hidden,
-      ...(el instanceof HTMLSelectElement ? { tag: "select" as const } : {}),
-      ...(el instanceof HTMLInputElement && el.maxLength > 0 ? { maxLength: el.maxLength } : {}),
-      ...(el.getAttribute("placeholder") ? { placeholder: el.getAttribute("placeholder")! } : {}),
-    };
-  });
-  return { inputs, fields };
 }
 
 const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;

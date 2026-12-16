@@ -71,7 +71,9 @@
 
   // Encrypted file attachments (v0.13; src/attachments.ts). Create once:
   // `npx wrangler r2 bucket create cap-security-files`. Remove this block to turn attachments off.
-  "r2_buckets": [{ "binding": "FILES", "bucket_name": "cap-security-files" }],
+  "r2_buckets": [
+    { "binding": "FILES", "bucket_name": "cap-security-files" }
+  ],
 
   "d1_databases": [
     {

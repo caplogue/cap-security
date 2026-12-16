@@ -12,6 +12,9 @@
 //   {id, op: "make"}     → {id, ok, stored}: a new key pair made in the app, to be saved in the vault
 //   {id, op: "saved", credentialId}  the item was saved: the app answers the site and closes
 //   {id, op: "cancel", error?}  closes; the site sees error (a WebAuthn error name) or NotAllowedError
+// #1672: the Windows desktop app gives the same bridge (apps/desktop/src/preload.cjs → ospasskey.mjs) when Windows 11's
+// passkey window chose CAP SECURITY. Windows passes the rpId only (the browser checked the origin), so origin is
+// https://<rpId> and caller is the asking program (msedge.exe…); the app signs from Windows' clientDataHash.
 // A web page's rpId is checked once more here with the public suffix list (allowedRpId, the extension's rule).
 // Only the chosen passkey leaves the page; nothing is written anywhere but the vault itself.
 import { allowedRpId, type ItemBody, itemKey, newId, registrableDomain, type StoredPasskey, type VaultItem } from "@cap/core";
@@ -65,7 +68,7 @@ export function rpOk(r: Pick<PasskeyRequest, "origin" | "rpId" | "app">): boolea
 }
 
 function bridge(): Bridge | null {
-  if (!/CAPSecurityAndroid\//.test(navigator.userAgent)) return null;
+  if (!/CAPSecurity(Android|Desktop)\//.test(navigator.userAgent)) return null;
   const b = (window as unknown as { CAPPasskey?: Bridge }).CAPPasskey;
   return b && typeof b.postMessage === "function" ? b : null;
 }
@@ -107,14 +110,22 @@ async function renderPasskey() {
     origin: str(got.origin), rpId: str(got.rpId), app: str(got.app), rpName: str(got.rpName), userName: str(got.userName),
     allow: strs(got.allow), exclude: strs(got.exclude),
   };
-  const cancel = (error = "") => void ask!({ op: "cancel", error });
+  const caller = str(got.caller);
+  // Android closes the screen itself; the desktop window goes back to the vault (#1672)
+  const leave = () => {
+    if (!/CAPSecurityDesktop\//.test(navigator.userAgent)) return;
+    history.replaceState(null, "", "/");
+    dispatchEvent(new PopStateEvent("popstate"));
+  };
+  const cancel = (error = "") => void ask!({ op: "cancel", error }).then(leave);
   if (got.ok !== true || !r.rpId) return cancel();
   if (!rpOk(r)) return cancel("SecurityError");
   const err = errorBox();
   const site = h("strong", { translate: "no", "data-testid": "passkey-site" }, r.rpId);
   const cancelButton = (error = "") => h("button", { type: "button", class: "ghost", "data-testid": "passkey-cancel", onclick: () => cancel(error) }, "Cancel");
   const cancelBtn = cancelButton();
-  const from = r.app ? h("p", { class: "muted" }, h("span", {}, "Asked by the app "), h("span", { translate: "no" }, r.app)) : null;
+  const who = r.app || caller;
+  const from = who ? h("p", { class: "muted", "data-testid": "passkey-from" }, h("span", {}, "Asked by the app "), h("span", { translate: "no" }, who)) : null;
 
   if (r.mode === "create") {
     const known = passkeysFor({ rpId: r.rpId, allow: [] }, items.values()).some((x) => r.exclude.includes(x.pk.credentialId));
@@ -128,20 +139,26 @@ async function renderPasskey() {
       if (busy) return;
       busy = true;
       err.set("");
+      let step = "make";
       try {
         const m = await ask!({ op: "make" });
         const stored = m.stored as StoredPasskey | undefined;
         if (m.ok !== true || !stored || stored.rpId !== r.rpId) throw new Error(str(m.error) || "no key");
         const body: ItemBody = { title: r.rpName || r.rpId, url: `https://${r.rpId}`, username: stored.userName, passkey: stored };
         const id = newId();
-        const vaultId = client.personalVaultId!;
+        step = "vault";
+        const vaultId = client.personalVaultId;
+        if (!vaultId) throw new Error("no personal vault");
         const rev = await client.putItem(id, 0, body, vaultId);
         const saved: VaultItem = { vault_id: vaultId, id, revision: rev, deleted: false, updated_at: Date.now(), body };
         items.set(itemKey(saved), saved);
+        step = "answer";
         const done = await ask!({ op: "saved", credentialId: stored.credentialId });
         if (done.ok !== true) throw new Error(str(done.error));
-      } catch {
-        err.set(t("The passkey could not be saved."));
+        leave();
+      } catch (e) {
+        // the step and the reason, so a failed save can be told apart (#1672): make = the app's key, vault = the save, answer = the reply to Windows
+        err.set(`${t("The passkey could not be saved.")} (${step}: ${str((e as Error)?.message ?? e) || "?"})`);
       } finally {
         busy = false;
       }
@@ -175,6 +192,7 @@ async function renderPasskey() {
       err.set("");
       const a = await ask!({ op: "use", passkey: JSON.stringify(pk) });
       if (a.ok !== true) err.set(t("This passkey could not be used."));
+      else leave();
     });
     list.append(h("li", {}, btn));
   }

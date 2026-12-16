@@ -236,3 +236,18 @@ describe("keyboard shortcut (監査 T-35)", () => {
     expect(handler).not.toMatch(/executeScript/);
   });
 });
+
+describe("chooseFillFrame: the frame the field icon was clicked in (#2176)", () => {
+  const frames = [
+    { frameId: 0, url: "https://example.com/", top: true, passwords: 1, usernames: 1 },
+    { frameId: 4, url: "https://example.com/frame", top: false, passwords: 1, usernames: 1 },
+    { frameId: 5, url: "https://evil.test/frame", top: false, passwords: 1, usernames: 1 },
+  ];
+  it("goes to the asked frame when it is a candidate", () => {
+    expect(chooseFillFrame("https://example.com", "https://example.com/", frames, "login", "host", 4)).toEqual({ ok: true, frameId: 4, url: "https://example.com/frame" });
+  });
+  it("never to a frame that is not a candidate", () => {
+    expect(chooseFillFrame("https://example.com", "https://example.com/", frames, "login", "host", 5)).toEqual({ ok: true, frameId: 0, url: "https://example.com/" });
+    expect(chooseFillFrame("https://example.com", "https://example.com/", frames)).toEqual({ ok: true, frameId: 0, url: "https://example.com/" });
+  });
+});
