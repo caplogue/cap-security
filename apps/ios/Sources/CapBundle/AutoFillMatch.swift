@@ -32,4 +32,24 @@ public enum AutoFillMatch {
         guard let h = host(ofSaved: savedURL) else { return false }
         return requested.contains(h)
     }
+
+    /// #2188: where a password iOS asks to save belongs, or nil when it may not be offered: a plain http page
+    /// (other than this device itself), the vault's own host, or nothing usable. scheme is "http" only for a
+    /// page on this device; a bare domain identifier is https.
+    public static func saveTarget(identifier: String, isURL: Bool, vaultHost: String?) -> (host: String, scheme: String)? {
+        let id = identifier.trimmingCharacters(in: .whitespaces)
+        var scheme = "https"
+        if isURL, id.contains("://") {
+            guard let s = URLComponents(string: id)?.scheme?.lowercased(), s == "https" || s == "http" else { return nil }
+            scheme = s
+        }
+        guard let host = isURL ? hosts(urls: [id], domains: []).first : hosts(urls: [], domains: [id]).first else { return nil }
+        if scheme == "http" && !loopback(host) { return nil }
+        if let v = vaultHost?.lowercased(), v == host { return nil }
+        return (host, scheme)
+    }
+
+    static func loopback(_ host: String) -> Bool {
+        host == "localhost" || host.hasPrefix("127.")
+    }
 }

@@ -5,6 +5,7 @@ import { checkServerUrl } from "@cap/core";
 import { ext } from "./ext.ts";
 import { addPasskeySite, normalizePasskeyHost, passkeyOrigin, passkeySites, removePasskeySite } from "./passkey-setup.ts";
 import { hostPattern } from "./site.ts";
+import { INLINE_KEY, INLINE_ORIGINS, SAVE_KEY, grantedInlineOrigins, inlineSetting, requestInline, saveSetting } from "./inline-setup.ts";
 import { RELEASE_ORIGINS } from "./integrity.ts";
 import { startI18n } from "./i18n.ts";
 
@@ -64,6 +65,67 @@ cc.addEventListener("change", () => {
     }
   });
 });
+
+// ---------- #2176: the icon in login fields (default on) ----------
+const inl = document.getElementById("inline") as HTMLInputElement;
+const inlAllow = document.getElementById("inline-allow") as HTMLButtonElement;
+const inlMsg = document.getElementById("inline-msg")!;
+
+// #2205: the recommended-setting card on top (opened right after install), shown while the icon is on but not granted
+const rec = document.getElementById("recommended")!;
+const recMsg = document.getElementById("recommended-msg")!;
+document.getElementById("recommended-on")!.addEventListener("click", () => {
+  recMsg.textContent = "";
+  void requestInline().then((ok) => {
+    if (!ok) recMsg.textContent = "Not allowed. You can turn it on later from the toolbar button or below.";
+    return Promise.all([showInline(), showAskSave()]);
+  });
+});
+
+async function showInline() {
+  const on = await inlineSetting();
+  const granted = (await grantedInlineOrigins()).includes(INLINE_ORIGINS[0]);
+  rec.hidden = !on || granted;
+  inl.checked = on;
+  inlAllow.hidden = !on || granted;
+  inlMsg.textContent = !on ? "" : granted ? "The icon is on. Reload open tabs to see it there." : "Not shown yet: the browser has not allowed access to websites.";
+}
+void showInline();
+
+/** In the click's user gesture: no await before the request. */
+function allowInline() {
+  void ext.permissions.request({ origins: [...INLINE_ORIGINS] }).then(() => showInline());
+}
+inl.addEventListener("change", () => {
+  inlMsg.textContent = "";
+  if (inl.checked) allowInline();
+  void ext.storage.local.set({ [INLINE_KEY]: inl.checked }).then(() => showInline());
+});
+inlAllow.addEventListener("click", allowInline);
+
+// ---------- #2175: offer to save after a sign-in (default on) ----------
+const ask = document.getElementById("asksave") as HTMLInputElement;
+const askAllow = document.getElementById("asksave-allow") as HTMLButtonElement;
+const askMsg = document.getElementById("asksave-msg")!;
+
+async function showAskSave() {
+  const on = await saveSetting();
+  const granted = (await grantedInlineOrigins()).includes(INLINE_ORIGINS[0]);
+  ask.checked = on;
+  askAllow.hidden = !on || granted;
+  askMsg.textContent = !on ? "" : granted ? "On. Reload open tabs to use it there." : "Not working yet: the browser has not allowed access to websites.";
+}
+void showAskSave();
+
+function allowAskSave() {
+  void ext.permissions.request({ origins: [...INLINE_ORIGINS] }).then(() => Promise.all([showAskSave(), showInline()]));
+}
+ask.addEventListener("change", () => {
+  askMsg.textContent = "";
+  if (ask.checked) allowAskSave();
+  void ext.storage.local.set({ [SAVE_KEY]: ask.checked }).then(() => showAskSave());
+});
+askAllow.addEventListener("click", allowAskSave);
 
 // ---------- site passkeys (監査 T-35: one site at a time) ----------
 const pkForm = document.getElementById("pk-add") as HTMLFormElement;

@@ -6,6 +6,7 @@ import type { ItemMeta, PageInfo, Request, Response, StateInfo } from "./protoco
 import { UI_PORT } from "./protocol.ts";
 import { ROLLBACK_TEXT } from "./rollback.ts";
 import { startI18n } from "./i18n.ts";
+import { inlineOfferView, markOfferAsked, noteOfferClosed, requestInline } from "./inline-setup.ts";
 
 startI18n();
 
@@ -217,6 +218,31 @@ function newLoginForm(page: PageInfo, rerender: () => void): HTMLElement {
   );
 }
 
+/** #2175: "save this login?" for a sign-in just sent in this tab (the password stays in the background). */
+function saveBanner(page: PageInfo, rerender: () => void): HTMLElement | "" {
+  const o = page.save;
+  if (!o) return "";
+  const decide = (decision: "save" | "later" | "never") =>
+    run(async () => {
+      const r = await call<{ saved: boolean; updated?: boolean }>({ op: "saveDecide", decision });
+      rerender();
+      if (r.saved) say(r.updated ? "Password updated" : "Login saved");
+    });
+  const save = h("button", { type: "button", "data-testid": "save-offer-save" }, o.update ? "Update" : "Save");
+  const later = h("button", { type: "button", class: "ghost", "data-testid": "save-offer-later" }, "Not now");
+  const never = h("button", { type: "button", class: "ghost", "data-testid": "save-offer-never" }, "Never for this site");
+  save.addEventListener("click", () => decide("save"));
+  later.addEventListener("click", () => decide("later"));
+  never.addEventListener("click", () => decide("never"));
+  return h(
+    "section",
+    { class: "save-offer", role: "region", "aria-label": "Save this login?", "data-testid": "save-offer" },
+    h("div", { class: "site" }, o.update ? "Update the saved password?" : "Save this login?"),
+    h("div", { class: "muted", translate: "no" }, o.username ? `${o.username} — ${o.origin}` : o.origin),
+    h("div", { class: "actions" }, save, later, never),
+  );
+}
+
 async function renderUnlocked() {
   const page = await call<PageInfo>({ op: "page" });
   const st = await call<StateInfo>({ op: "state" });
@@ -270,7 +296,7 @@ async function renderUnlocked() {
     ? h("details", { class: "new", "data-testid": "forms" }, h("summary", {}, `Cards and addresses (${formItems.length})`), h("ul", { class: "items" }, ...formItems.map((it) => formRow(it, page))))
     : "";
   const codeWarn = st.code ? h("p", { class: "rollback", role: "alert" }, st.code) : "";
-  root.replaceChildren(head, codeWarn, list, page.site && page.fillable ? newLoginForm(page, rerender) : "", forms, q, results, status);
+  root.replaceChildren(head, codeWarn, saveBanner(page, rerender), list, page.site && page.fillable ? newLoginForm(page, rerender) : "", forms, q, results, status);
   single?.focus();
 }
 
@@ -319,6 +345,39 @@ function renderLocked(state?: StateInfo) {
   showMatch(state?.approveMatch);
   pw.focus();
 }
+
+// ---------- #2205: recommended setting — the icon in login fields ----------
+const offerBox = h("div", { "data-testid": "inline-offer-box" });
+root.before(offerBox);
+
+async function renderOffer() {
+  const view = await inlineOfferView().catch(() => "none" as const);
+  if (view === "none") return void offerBox.replaceChildren();
+  const turnOn = h("button", { type: "button", "data-testid": "inline-offer-on" }, "Turn it on");
+  turnOn.addEventListener("click", () => void requestInline().then(() => renderOffer()));
+  if (view === "card") {
+    const later = h("button", { type: "button", class: "ghost", "data-testid": "inline-offer-later" }, "Not now");
+    later.addEventListener("click", () => void markOfferAsked().then(() => renderOffer()));
+    turnOn.classList.add("big");
+    return void offerBox.replaceChildren(
+      h(
+        "section",
+        { class: "inline-offer", role: "region", "aria-label": "Recommended setting", "data-testid": "inline-offer" },
+        h("div", { class: "kicker" }, "Recommended setting"),
+        h("div", { class: "site" }, "Icon in login fields"),
+        h("p", { class: "muted" }, "A CAP SECURITY icon appears in login fields. Click it and pick a saved login to fill it; nothing is filled until you pick one."),
+        turnOn,
+        h("div", { class: "actions" }, later),
+      ),
+    );
+  }
+  const close = h("button", { type: "button", class: "ghost x", "aria-label": "Close", title: "Close", "data-testid": "inline-offer-close" }, "×");
+  close.addEventListener("click", () => void noteOfferClosed().then(() => renderOffer()));
+  turnOn.classList.add("link");
+  offerBox.replaceChildren(h("p", { class: "inline-offer-line", "data-testid": "inline-offer-line" }, h("span", {}, "The icon in login fields is off."), turnOn, close));
+}
+void renderOffer();
+ext.permissions.onAdded?.addListener(() => void renderOffer());
 
 function renderSetup() {
   const b = h("button", { type: "button" }, "Open settings");

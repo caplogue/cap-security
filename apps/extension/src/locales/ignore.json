@@ -15,7 +15,8 @@
   "パスキーでログイン（CAP SECURITY）",
   "Sign in with a passkey (CAP SECURITY)",
   "vault.example.com",
-  "github.com/caplogue/cap-security"
+  "github.com/caplogue/cap-security",
+  "ghost x"
  ],
  "prefix": [
   "CAP SECURITY — "

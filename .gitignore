@@ -10,3 +10,4 @@ wrangler.*.local.jsonc
 .smoke/
 apps/desktop/web/
 apps/desktop/release/
+apps/desktop/native/passkey-plugin/out/

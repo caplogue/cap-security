@@ -1,6 +1,6 @@
 # CAP SECURITY
 
-A password manager service by CAPLOGUE: https://vault.caplogue.com
+A password manager service by CAPLOGUE: https://caplogue.com/en/
 (sign up with an email address). Your vault is encrypted on your device; the server only
 ever stores ciphertext.
 

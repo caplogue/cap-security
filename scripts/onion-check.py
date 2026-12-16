@@ -24,7 +24,8 @@ def get(url: str, tor: bool) -> tuple[bytes, str]:
 
 
 def main() -> int:
-    if len(sys.argv) != 3 or not re.fullmatch(r"http://[a-z2-7]{56}\.onion", sys.argv[1]) or not sys.argv[2].startswith("https://"):
+    # vault.<onion> when one onion carries several sites (docs/onion.md): the bare onion is then the public site
+    if len(sys.argv) != 3 or not re.fullmatch(r"http://(?:[a-z0-9-]+\.)*[a-z2-7]{56}\.onion", sys.argv[1]) or not sys.argv[2].startswith("https://"):
         print(__doc__)
         return 2
     onion, clear = sys.argv[1], sys.argv[2].rstrip("/")

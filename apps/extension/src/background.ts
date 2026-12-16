@@ -19,6 +19,7 @@ import { CODE_WARNING, RELEASE_ORIGINS, type HashList, type Verdict, bundledList
 import { AUTO_LOCK_MS, CLIPBOARD_CLEAR_MS, IDLE_DETECTION_SECONDS, KEEPALIVE_MS } from "./config.ts";
 import { type Port, type Tab, ext, uiPages } from "./ext.ts";
 import {
+  INLINE_PORT, type InlineEntry, type InlineFrame, inlineSender, parseInlineRequest,
   type ItemMeta, PASSKEY_PORT, type PageInfo, type PasskeyPending, type PasskeyRequest, type Request, type StateInfo, UI_PORT, isTrustedPasskeyWindow, isTrustedUiSender,
   parseEnvelope, parsePasskeyControl, parsePasskeyMessage, parsePasskeySignal, passkeySenderOrigin,
 } from "./protocol.ts";
@@ -28,7 +29,9 @@ import { type ConditionalOffer, conditionalOffer, matchPasskeys } from "./passke
 import { applySignal } from "./passkey-signal.ts";
 import { canWrite, saveTarget, vaultLabel, writableVaults } from "./passkey-vaults.ts";
 import { recordPasskeyUse } from "./passkey-use.ts";
-import { type FrameReport, chooseFillFrame, hostKey, hostPattern, isFillableOrigin, itemsForPage, matchModeOf, originOf, searchItems, siteKey, siteMatches } from "./site.ts";
+import { inlineActive, INLINE_KEY, SAVE_KEY, SAVE_NEVER_KEY, saveActive, saveNeverSites, syncInlineScript } from "./inline-setup.ts";
+import { type PendingSave, addNever, existingLogin, pendingFrom, saveVerdict } from "./save-offer.ts";
+import { type FrameReport, chooseFillFrame, hostKey, inlineFrameAllowed, inlineItems, hostPattern, isFillableOrigin, itemsForPage, matchModeOf, originOf, searchItems, siteKey, siteMatches } from "./site.ts";
 
 interface Settings {
   server: string | null;
@@ -243,14 +246,15 @@ interface ProbeResult {
 }
 
 /**
- * Fills one item into the active tab. Runs only on an explicit request (popup
- * button or keyboard shortcut), never on page load. The browser's tab URL
- * decides the site, every reachable frame is probed, and the credentials go
- * to one frame only: the one chooseFillFrame picked, whose origin the filler
- * re-checks right before it writes. With `activeTab`, frames of other origins
- * than the top page are not even reachable.
+ * Fills one item into a tab. Runs only on an explicit request (popup button,
+ * or a login picked from the field icon's list, #2176), never on page load.
+ * The browser's tab URL decides the site, every reachable frame is probed, and
+ * the credentials go to one frame only: the one chooseFillFrame picked, whose
+ * origin the filler re-checks right before it writes. Frames of another site
+ * are never candidates (with only `activeTab` they are not even reachable;
+ * with the field icon's website access they are, and still refused).
  */
-async function fill(id: string, tab: Tab | null, kind: "login" | "code" = "login"): Promise<FillOutcome> {
+async function fill(id: string, tab: Tab | null, kind: "login" | "code" = "login", preferFrame?: number): Promise<FillOutcome> {
   need();
   const it = item(id);
   const b = it.body as ItemBody;
@@ -270,7 +274,7 @@ async function fill(id: string, tab: Tab | null, kind: "login" | "code" = "login
   const frames: FrameReport[] = [];
   for (const p of probes) if (p.result) frames.push({ frameId: p.frameId, ...p.result });
   const current = await ext.tabs.get(tabId);
-  const choice = chooseFillFrame(b.url, current.url, frames, kind, matchModeOf(b));
+  const choice = chooseFillFrame(b.url, current.url, frames, kind, matchModeOf(b), preferFrame);
   if (!choice.ok) return { ok: false, reason: choice.reason };
   const origin = originOf(choice.url);
   if (!origin) return { ok: false, reason: "the page changed; try again" };
@@ -677,6 +681,160 @@ ext.runtime.onConnect.addListener((port: Port) => {
   });
 });
 
+// ---------- #2176: the icon in login fields (inline.ts) ----------
+
+/** The logins the icon of `f` may list: same items fill() accepts for that tab and frame. */
+function inlineLogins(f: InlineFrame): VaultItem[] {
+  return inlineItems(items.values(), f.url, f.tabUrl).filter((it) => itemKind(it.body as ItemBody) === "login");
+}
+
+// ---------- #2175: "save this login?" after a sign-in form is sent ----------
+
+/** Per tab, in memory only (never in storage): the last sign-in a frame of that tab sent. Gone on lock? No: kept for its 5 minutes, so the person can unlock and save. */
+const pendingSaves = new Map<number, PendingSave>();
+
+/** The sign-in waiting in `tabId` that is worth asking about (stale, already saved or "never" sites drop it). */
+async function saveOfferFor(tabId: number | undefined): Promise<{ p: PendingSave; update: boolean } | null> {
+  if (tabId === undefined) return null;
+  const p = pendingSaves.get(tabId);
+  if (!p) return null;
+  const v = saveVerdict(items.values(), p, await saveNeverSites(), Date.now());
+  if (!v.ask) {
+    pendingSaves.delete(tabId);
+    await showSaveBadge(tabId);
+    return null;
+  }
+  return { p, update: v.update };
+}
+
+/** "+" on the toolbar button of that tab while a sign-in waits; the warnings ("!" and the approve number) win. */
+async function showSaveBadge(tabId: number) {
+  if (approveMatch !== null || codeVerdict?.state === "differs") return;
+  const on = pendingSaves.has(tabId);
+  await ext.action?.setBadgeText({ tabId, text: on ? "+" : "" }).catch(() => {});
+  if (on) await ext.action?.setBadgeBackgroundColor?.({ tabId, color: "#0369a1" }).catch(() => {});
+  await ext.action?.setTitle?.({ tabId, title: on ? "CAP SECURITY — Save this login?" : "CAP SECURITY" }).catch(() => {});
+}
+
+/** A frame sent a sign-in form. Kept only for a frame of the tab's own site over https, while the setting is on. */
+async function offerSave(f: InlineFrame, username: string, password: string): Promise<{ ok: boolean }> {
+  if (!(await saveActive()) || !inlineFrameAllowed(f.url, f.tabUrl)) return { ok: false };
+  const p = pendingFrom(f.url, username, password, Date.now());
+  if (!p) return { ok: false };
+  // while unlocked, a login saved with this very password asks nothing
+  if (unlocked && !saveVerdict(items.values(), p, await saveNeverSites(), p.at).ask) return { ok: true };
+  pendingSaves.set(f.tabId, p);
+  await showSaveBadge(f.tabId);
+  return { ok: true };
+}
+
+ext.tabs.onRemoved?.addListener((tabId) => {
+  pendingSaves.delete(tabId);
+});
+// the browser clears a tab's badge when it navigates (a sign-in usually does): put the "+" back
+ext.tabs.onUpdated?.addListener((tabId, info) => {
+  if (info.status === "complete" && pendingSaves.has(tabId)) void showSaveBadge(tabId);
+});
+
+/** The popup's answer for the active tab. "save" adds the login, or replaces the password of the one saved for that username. */
+async function decideSave(decision: "save" | "later" | "never"): Promise<{ saved: boolean; updated?: boolean }> {
+  const tab = await activeTab();
+  const offer = await saveOfferFor(tab?.id);
+  if (!tab?.id || !offer) throw new Error("nothing to save in this tab");
+  const { p } = offer;
+  pendingSaves.delete(tab.id);
+  await showSaveBadge(tab.id);
+  if (decision === "later") return { saved: false };
+  if (decision === "never") {
+    await ext.storage.local.set({ [SAVE_NEVER_KEY]: addNever(await saveNeverSites(), p.origin) });
+    return { saved: false };
+  }
+  const c = need();
+  const since = epoch;
+  // a login in a vault this account cannot change (read-only share, emergency access) is left as is: a new one goes to the personal vault
+  const it = existingLogin([...items.values()].filter((x) => canWrite(vaultInfo(x.vault_id))), p);
+  if (it) {
+    const body: ItemBody = { ...(it.body as ItemBody), password: p.password };
+    const rev = await c.putItem(it.id, it.revision, body, it.vault_id);
+    if (since !== epoch) throw new Error("saved, but the vault locked meanwhile; unlock to use it");
+    items.set(itemKey(it), { ...it, revision: rev, updated_at: Date.now(), body });
+    return { saved: true, updated: true };
+  }
+  const body: ItemBody = { title: siteOf(p.origin) ?? p.origin, url: p.origin, password: p.password };
+  if (p.username) body.username = p.username;
+  const id = newId();
+  const rev = await c.putItem(id, 0, body);
+  if (since !== epoch) throw new Error("saved, but the vault locked meanwhile; unlock to use it");
+  const made: VaultItem = { vault_id: c.personalVaultId!, id, revision: rev, deleted: false, updated_at: Date.now(), body };
+  items.set(itemKey(made), made);
+  return { saved: true, updated: false };
+}
+
+/**
+ * Answers one question of a frame's inline.ts. The frame is what the browser
+ * says about the sender; a frame of another site than its tab, or a plain-http
+ * page, gets { show: false } and nothing else. Titles and usernames go out only
+ * for `list` (after a click on the icon), never a password: `pick` fills through
+ * fill(), which probes the tab, picks the frame and re-checks its origin itself.
+ */
+async function inlineAnswer(f: InlineFrame, req: NonNullable<ReturnType<typeof parseInlineRequest>>): Promise<unknown> {
+  if (req.op === "offer") return offerSave(f, req.username, req.password);
+  if (!(await inlineActive()) || !inlineFrameAllowed(f.url, f.tabUrl)) return { show: false };
+  if (req.op === "unlock") {
+    try {
+      await ext.action?.openPopup?.();
+      return { opened: true };
+    } catch {
+      return { opened: false };
+    }
+  }
+  if (!unlocked) return { show: true, locked: true };
+  if (req.op === "status") {
+    if (Date.now() - lastSync > 30_000) await sync().catch(() => {});
+    return { show: unlocked && inlineLogins(f).length > 0, locked: !unlocked };
+  }
+  touch();
+  if (req.op === "list") {
+    const list: InlineEntry[] = inlineLogins(f).map((it) => {
+      const b = it.body as ItemBody;
+      return { id: itemKey(it), title: String(b.title ?? ""), username: typeof b.username === "string" ? b.username : "" };
+    });
+    return { show: list.length > 0, locked: false, items: list };
+  }
+  // pick: only an item this frame was offered
+  if (!inlineLogins(f).some((it) => itemKey(it) === req.id)) return { ok: false, reason: "this item belongs to a different site" };
+  const tab = await ext.tabs.get(f.tabId).catch(() => null);
+  if (!tab?.url || !inlineFrameAllowed(f.url, tab.url)) return { ok: false, reason: "the page changed; try again" };
+  try {
+    return await fill(req.id, tab, "login", f.frameId);
+  } catch (e) {
+    return { ok: false, reason: explain(e) };
+  }
+}
+
+ext.runtime.onConnect.addListener((port: Port) => {
+  if (port.name !== INLINE_PORT) return;
+  const f = inlineSender(port.sender, ext.runtime.id);
+  if (!f) {
+    port.disconnect();
+    return;
+  }
+  port.onMessage.addListener((msg) => {
+    const req = parseInlineRequest(msg);
+    const seq = (msg as { seq?: unknown } | null)?.seq;
+    if (!req || typeof seq !== "number") return;
+    void inlineAnswer(f, req)
+      .catch(() => ({ show: false }))
+      .then((result) => {
+        try {
+          port.postMessage({ seq, result });
+        } catch {
+          /* the frame went away */
+        }
+      });
+  });
+});
+
 // ---------- requests from the popup ----------
 
 async function handle(req: Request): Promise<unknown> {
@@ -718,6 +876,8 @@ async function handle(req: Request): Promise<unknown> {
               .map((it) => meta(it, url))
           : [],
       };
+      const offer = await saveOfferFor(tab?.id);
+      if (offer) info.save = { origin: offer.p.origin, username: offer.p.username, update: offer.update };
       return info;
     }
     case "search": {
@@ -752,6 +912,9 @@ async function handle(req: Request): Promise<unknown> {
     }
     case "generate":
       return generatePassword({ length: req.length });
+    case "saveDecide":
+      if (req.decision === "save") need();
+      return decideSave(req.decision);
     case "pkPending":
       return pendingInfo(req.id);
     case "pkDecide":
@@ -830,9 +993,10 @@ function explain(e: unknown): string {
 }
 
 ext.runtime.onConnect.addListener((port: Port) => {
-  // Only the extension's own popup. Content code opens no ports; a page has
+  // Only the extension's own popup. The content scripts' ports (passkey bridge,
+  // field icon) are answered above and never reach handle(); a page has
   // no way to reach this (no externally_connectable, no external listeners).
-  if (port.name === PASSKEY_PORT) return; // handled above
+  if (port.name === PASSKEY_PORT || port.name === INLINE_PORT) return; // handled above
   // The approval window (windows.create) is a tab, so it is checked against the pending requests.
   const trusted =
     isTrustedUiSender(port.sender, ext.runtime.id, uiPages()) ||
@@ -922,6 +1086,14 @@ ext.tabs.onUpdated?.addListener((_id, info, tab) => {
 
 // ---------- passkey scripts: keep them in line with the setting ----------
 void syncPasskeyScripts().catch(() => {});
+// #2176: the field icon follows its setting and the browser's grant
+void syncInlineScript().catch(() => {});
+ext.permissions.onAdded?.addListener(() => void syncInlineScript().catch(() => {}));
+ext.permissions.onRemoved?.addListener(() => void syncInlineScript().catch(() => {}));
+// #2205: right after install, open the settings with the recommended-setting card on top
+ext.runtime.onInstalled?.addListener((d) => {
+  if (d.reason === "install") void ext.tabs.create({ url: ext.runtime.getURL("options.html#recommended") }).catch(() => {});
+});
 
 // ---------- auto-lock ----------
 
@@ -939,6 +1111,7 @@ ext.alarms.onAlarm.addListener((alarm) => {
 
 ext.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
+  if (INLINE_KEY in changes || SAVE_KEY in changes) void syncInlineScript().catch(() => {});
   if ("server" in changes || "email" in changes) {
     // A different instance or account: forget the session entirely.
     lock();

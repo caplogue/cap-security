@@ -1,5 +1,6 @@
 // ---------- auto-lock ----------
 
+import { syncOsPasskeys } from "./passkeysync.ts";
 import { type ItemBody, RollbackDetected, applySync, itemKey } from "@cap/core";
 import { syncRollbackBand } from "./rollback.ts";
 import { AUTO_LOCK_MS } from "../config.ts";
@@ -116,6 +117,7 @@ export async function load(full: boolean) {
   for (const it of r.items) unreadable.delete(itemKey(it));
   for (const u of r.unreadable) if (!emergencyVaults.has(u.vault_id)) unreadable.add(itemKey(u));
   state.cursors = r.cursors;
+  syncOsPasskeys();
   void keepOfflineCopy();
   // vault keys can change with a sync (a shared vault joined or re-keyed): seal them again
   void keepSession().catch(() => {});

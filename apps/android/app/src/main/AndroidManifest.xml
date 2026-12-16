@@ -27,6 +27,15 @@
             </intent-filter>
         </activity>
         <!-- audit T-37: the autofill picker (the vault opened at /fill for one form) and the autofill service -->
+        <!-- #2187/#2195: the save screen is started from the service with NEW_TASK; its own task (empty affinity)
+             keeps it off the vault's task, so closing it goes back to the site, not to the app's gate -->
+        <activity
+            android:name=".AutofillSaveActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".AutofillPickActivity"
             android:exported="false"

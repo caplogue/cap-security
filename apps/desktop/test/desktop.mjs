@@ -8,7 +8,7 @@
 // the window never leaves the vault's origin and opens no second window; a
 // changed file inside the app stops it from starting.
 import { execFileSync, spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { randomBytes , createHash} from "node:crypto";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -41,7 +41,7 @@ const child = spawn(
   process.execPath,
   [wrangler, "dev", "--local", "--port", String(port), "--ip", "127.0.0.1", "--persist-to", persist,
     ...["EMAIL_VERIFY", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY", "TURNSTILE_ORIGIN", "ONION_ORIGIN"].flatMap((k) => ["--var", `${k}:`]), "--var", `PEPPER:${randomBytes(32).toString("hex")}`, "--var", "SIGNUP:open", "--var", `PUBLIC_ORIGIN:http://localhost:${port}`,
-    "--show-interactive-dev-session=false"],
+    "--show-interactive-dev-session=false", "--enable-containers=false"],
   { cwd: serverDir, env, stdio: ["ignore", "pipe", "pipe"] },
 );
 let wlog = "";
@@ -296,6 +296,27 @@ ${out}`);
   send("usb none");
   await pause(2500);
   ok(await page.getByTestId("items").getByText("Desktop Bank").isVisible() && (await report()).keyArmed === false, "with the switch off, pulling the key out leaves the vault open");
+
+  // ---------- Windows passkey provider (#1672): the request the plugin exe sends over the pipe ----------
+  const cdh = createHash("sha256").update("e2e client data").digest("base64url");
+  const answers = () => [...out.matchAll(/passkey-answer (\{.*\})/g)].map((m) => JSON.parse(m[1]));
+  const nAnswers = answers().length;
+  send("passkey " + JSON.stringify({ v: 1, op: "create", rpId: "webauthn.io", rpName: "webauthn.io", userId: Buffer.from("e2e-user").toString("base64url"), userName: "e2e-alice", userDisplayName: "Alice", clientDataHash: cdh, algs: [-7], exclude: [], caller: "msedge.exe" }));
+  await page.getByTestId("passkey-save").waitFor({ timeout: 20_000 });
+  ok((await page.getByTestId("passkey-site").innerText()) === "webauthn.io" && /msedge\.exe/.test(await page.getByTestId("passkey-from").innerText()), "a Windows passkey request opens the vault at /passkey with the site and the asking app");
+  await page.getByTestId("passkey-save").click();
+  for (let i = 0; i < 60 && answers().length === nAnswers; i++) await pause(500);
+  const made = answers().at(-1);
+  ok(made?.ok === true && made.credentialId && Buffer.from(made.authenticatorData, "base64url").length > 37, "saving it answers Windows with a new credential (authenticator data with the key)");
+  await page.getByTestId("items").getByText("Desktop Bank").waitFor({ timeout: 20_000 });
+  send("passkey " + JSON.stringify({ v: 1, op: "get", rpId: "webauthn.io", clientDataHash: cdh, allow: [], caller: "msedge.exe" }));
+  await page.getByTestId("passkey-item").first().waitFor({ timeout: 20_000 });
+  await page.getByTestId("passkey-item").first().click();
+  for (let i = 0; i < 60 && answers().length === nAnswers + 1; i++) await pause(500);
+  const got = answers().at(-1);
+  ok(got?.ok === true && got.credentialId === made.credentialId && got.userName === "e2e-alice" && got.signature, "the saved passkey signs in: picking it answers Windows with a signature");
+  await page.getByTestId("items").getByText("Desktop Bank").waitFor({ timeout: 20_000 });
+  ok(true, "after answering, the window goes back to the open vault");
 
   // ---------- tray, start at sign-in, shortcut (v0.35) ----------
   let r = await report();

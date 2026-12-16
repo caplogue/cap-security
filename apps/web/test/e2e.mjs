@@ -124,7 +124,7 @@ const pkSites = (await import("node:http")).createServer((_req, res) => {
 await new Promise((r) => pkSites.listen(port + 500, "127.0.0.1", r));
 const child = spawn(
   process.execPath,
-  [wrangler, "dev", "--local", "--port", String(port), "--ip", "127.0.0.1", "--persist-to", persist,
+  [wrangler, "dev", "--local", "--enable-containers=false", "--port", String(port), "--ip", "127.0.0.1", "--persist-to", persist,
     "--var", `PEPPER:${pepper}`, "--var", "SIGNUP:open",
     "--var", "ALIAS_DOMAIN:alias.example.com",
     // wrangler.jsonc carries the hosted operator values; this test runs the open edition

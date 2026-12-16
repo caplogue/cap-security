@@ -27,8 +27,10 @@ export function syncRollbackBand(e?: unknown) {
     root.style.removeProperty("--rbh");
     return;
   }
+  // which check tripped (seq / missing / mac / items), for whoever reads the page's DOM when tracking it down
+  const reason = e instanceof RollbackDetected ? e.reason : (client.rollback?.reason ?? "");
   if (band) return;
-  const el = h("div", { id: BAND_ID, class: "rollback-band", role: "alert", "data-testid": "rollback-band" }, h("strong", {}, ROLLBACK_TEXT), " ", h("span", {}, ROLLBACK_MORE));
+  const el = h("div", { id: BAND_ID, class: "rollback-band", role: "alert", "data-testid": "rollback-band", "data-reason": reason, "data-vault": (e instanceof RollbackDetected ? e.vaultId : client.rollback?.vaultId) ?? "" }, h("strong", {}, ROLLBACK_TEXT), " ", h("span", {}, ROLLBACK_MORE));
   document.body.prepend(el);
   root.classList.add("has-rollback");
   // the band is fixed: the page moves down by its height (it changes with the width and the language)

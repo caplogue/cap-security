@@ -585,6 +585,12 @@ export type SupportMessage = { id: string; author: "user" | "staff"; body: strin
 /** The header that carries the auth key when the server asks for the master password again (server: src/http.ts stepUp). */
 export const REAUTH_HEADER = "x-cap-reauth";
 
+/** What a device knew of a vault before a read went out (#2030): heads' cursor (-1 = nothing yet) and the highest signed seq seen. */
+type ManifestBase = { cursor: number; seen: number };
+
+/** Byte-for-byte equality (both are this device's own keys; not compared against anything an attacker picks). */
+const sameBytes = (a: Bytes, b: Bytes): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
+
 export class CapClient {
   readonly baseUrl: string;
   token: string | null;
@@ -1123,8 +1129,14 @@ export class CapClient {
       if (v.kind !== "shared" || !v.wrapped_vault_key) continue;
       try {
         // #1762: a v1 or v2 (X-Wing) seal, each opened with the matching own key
-        const key = await openVaultKeyAny({ privateKey: sk, ...(seed2 ? { seed: seed2 } : {}) }, v.wrapped_vault_key, v.id, accountId);
-        vaults.get(v.id)?.key.fill(0);
+        let key = await openVaultKeyAny({ privateKey: sk, ...(seed2 ? { seed: seed2 } : {}) }, v.wrapped_vault_key, v.id, accountId);
+        const old = vaults.get(v.id);
+        if (old && sameBytes(old.key, key)) {
+          // the same key: a read or write still running holds the old entry's bytes, so they are kept, not
+          // zeroed (zeroing them made that read check the manifest with an all-zero key = a false "mac" rollback, #2030)
+          key.fill(0);
+          key = old.key;
+        } else old?.key.fill(0);
         vaults.set(v.id, { id: v.id, kind: "shared", role: v.role, key, keyGen: v.key_gen ?? 0, seal2: v.wrapped_vault_key.startsWith("x2."), v1Off: !!v.v1_off });
       } catch {
         // A key that does not open is skipped; the rest of the vault still works.
@@ -2242,6 +2254,8 @@ export class CapClient {
       // the roster is tracked only while this read covers the whole vault (the same rule as `revs`)
       const roster = revs ? (cursor === 0 ? null : (this.rosters.get(v.id) ?? null)) : null;
       let rosterSeen = roster;
+      // what this device knew before asking: the reply is judged against this, not against a read that finished meanwhile (#2030)
+      const base = await this.manifestBase(v.id);
       for (;;) {
         const r = await this.call<{
           cursor: number;
@@ -2299,14 +2313,16 @@ export class CapClient {
         if (!r.has_more) break;
       }
       cursors[v.id] = cursor;
-      await this.checkManifest(v, cursor, manifest, revs);
-      if (revs && this.keys === k) {
+      await this.checkManifest(v, cursor, manifest, revs, base);
+      // a read that overlapped a newer one (or this device's own write) must not move what is known back
+      const newer = (this.heads.get(v.id)?.cursor ?? -1) > cursor;
+      if (revs && this.keys === k && !newer) {
         this.heads.set(v.id, { cursor, revs });
         if (rosterSeen) this.rosters.set(v.id, rosterSeen);
         else this.rosters.delete(v.id);
       }
       // stored only after the whole vault went through: a half-read vault is never kept
-      if (keep && this.keys === k) {
+      if (keep && this.keys === k && !((this.rowsComplete.get(v.id) ?? -1) > cursor)) {
         this.rows.set(v.id, keep);
         this.rowsComplete.set(v.id, cursor);
       }
@@ -2526,11 +2542,12 @@ export class CapClient {
    * what this device saw: throws RollbackDetected when the server serves an
    * older or incomplete copy than one its members signed.
    */
-  private async checkManifest(v: VaultEntry, cursor: number, m: unknown, revs: Map<string, number> | null): Promise<void> {
-    const known = this.heads.get(v.id);
+  private async checkManifest(v: VaultEntry, cursor: number, m: unknown, revs: Map<string, number> | null, base: ManifestBase): Promise<void> {
+    // judged against what this client knew before the request went out: another read or this device's own write may
+    // have moved heads / manifestSeqs forward while the reply was on its way, and a reply older than that is not a rollback (#2030)
     // this client already had rows up to a later seq
-    if (known && known.cursor > cursor) throw this.rolledBack(v.id, "seq");
-    const seen = (await this.manifestSeqs.get(v.id)) ?? 0;
+    if (base.cursor > cursor) throw this.rolledBack(v.id, "seq");
+    const seen = base.seen;
     if (m == null) {
       // no manifest yet (a vault no new client wrote to, or an older server): fine until one was seen
       if (seen > 0) throw this.rolledBack(v.id, "missing");
@@ -2549,8 +2566,13 @@ export class CapClient {
     if (m.seq > cursor) throw this.rolledBack(v.id, "items");
     if (m.seq === cursor && revs && (await itemsHash(revs)) !== m.hash) throw this.rolledBack(v.id, "items");
     // m.seq < cursor: written after the manifest (another device mid-write, an older client, the trash purge)
-    this.verified.set(v.id, { manifest: { ...m }, cursor });
-    if (m.seq > seen) await this.manifestSeqs.set(v.id, m.seq);
+    if (!((this.verified.get(v.id)?.cursor ?? -1) > cursor)) this.verified.set(v.id, { manifest: { ...m }, cursor });
+    if (m.seq > ((await this.manifestSeqs.get(v.id)) ?? 0)) await this.manifestSeqs.set(v.id, m.seq);
+  }
+
+  /** The cursor and signed seq this device knew for a vault, taken before a read goes out (see checkManifest). */
+  private async manifestBase(vaultId: string): Promise<ManifestBase> {
+    return { cursor: this.heads.get(vaultId)?.cursor ?? -1, seen: (await this.manifestSeqs.get(vaultId)) ?? 0 };
   }
 
   /** Remembers a rollback for this session (writes stop until lock) and returns it to throw. */
@@ -2568,6 +2590,7 @@ export class CapClient {
     const revs = new Map(known?.revs ?? []);
     let roster = known ? (this.rosters.get(v.id) ?? null) : null;
     let manifest: unknown = null;
+    const base = await this.manifestBase(v.id);
     for (;;) {
       const r = await this.call<{
         cursor: number;
@@ -2588,9 +2611,9 @@ export class CapClient {
       cursor = r.cursor;
       if (!r.has_more) break;
     }
-    await this.checkManifest(v, cursor, manifest, revs);
+    await this.checkManifest(v, cursor, manifest, revs, base);
     const head = { cursor, revs };
-    if (this.keys === k) {
+    if (this.keys === k && !((this.heads.get(v.id)?.cursor ?? -1) > cursor)) {
       this.heads.set(v.id, head);
       if (roster) this.rosters.set(v.id, roster);
       else this.rosters.delete(v.id);

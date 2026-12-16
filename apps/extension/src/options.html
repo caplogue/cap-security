@@ -8,6 +8,13 @@
   <body class="options">
     <h1>CAP SECURITY</h1>
     <p id="lang-slot"></p>
+    <section id="recommended" class="inline-offer" hidden>
+      <div class="kicker">Recommended setting</div>
+      <div class="site">Icon in login fields</div>
+      <p class="muted">A CAP SECURITY icon appears in login fields. Click it and pick a saved login to fill it; nothing is filled until you pick one.</p>
+      <button type="button" id="recommended-on" class="big">Turn it on</button>
+      <p id="recommended-msg" class="status" role="status"></p>
+    </section>
     <section class="guide">
       <h2>Get started</h2>
       <ol>
@@ -29,6 +36,16 @@
       <label><input type="checkbox" id="codecheck" /> Also compare the vault's code with the latest signed releases on GitHub</label>
       <p class="muted">Each time the vault's page opens, the extension hashes its script and page and looks them up in the signed releases it carries. With this on it also reads the newest releases from GitHub, so a server updated after this extension is not reported.</p>
       <p id="cc-msg" class="status" role="status"></p>
+      <h2>Icon in login fields</h2>
+      <label><input type="checkbox" id="inline" /> Show the CAP SECURITY icon in login fields</label>
+      <p class="muted">The icon fills nothing by itself. Click it to see the logins saved for that site, then pick one to fill it. Nothing is filled when a page opens, and the icon never appears inside a frame of another site. Showing it asks the browser for access to the websites you open.</p>
+      <p><button type="button" id="inline-allow" class="ghost" hidden>Allow access to websites</button></p>
+      <p id="inline-msg" class="status" role="status"></p>
+      <h2>Save after signing in</h2>
+      <label><input type="checkbox" id="asksave" /> Offer to save a login after you send a sign-in form</label>
+      <p class="muted">When you sign in or sign up with a username and password that are not in your vault yet, a “+” appears on the CAP SECURITY button. Open it to save the login, update its password, or say never for that site. Nothing is saved without your click, and the password is kept only in the extension's memory for five minutes. This uses the same access to websites as the icon.</p>
+      <p><button type="button" id="asksave-allow" class="ghost" hidden>Allow access to websites</button></p>
+      <p id="asksave-msg" class="status" role="status"></p>
       <h2>Site passkeys</h2>
       <p class="muted">When a website asks to create or use a passkey, a CAP SECURITY window asks you first; nothing is saved or signed without your click. The passkey is stored encrypted in your vault and works only on the site it was made for. Passkeys work only on the sites you add here: adding a site asks the browser for access to that one site.</p>
       <form id="pk-add" class="pk-add">

@@ -82,7 +82,8 @@ claude mcp add --transport stdio cap -- node <path>/apps/mcp-local/src/index.ts 
    `CAP_SITE_HOST=<the public site's host>` in `/etc/caddy/relay.env` and the same relay key in
    the Worker secret `ONION_RELAY_KEY`. On Windows give it with `npx wrangler secret bulk <file.json>`: a
    pipe into `secret put` changes the value.
-5. `systemctl start caddy tor`, then `python scripts/onion-check.py http://<onion> https://<vault>` from a machine with Tor.
+5. `systemctl start caddy tor`, then `python scripts/onion-check.py http://vault.<onion> https://<vault>` from a machine with Tor (the relay's
+   own Tor will do: copy the script to it and run it there). The bare `<onion>` is the public site, not the vault.
 6. To publish, set `ONION_ORIGIN` (`http://vault.<onion>`) in `wrangler.jsonc` and deploy, and send
    `Onion-Location: http://<onion>/` from the public site.
 
@@ -106,7 +107,8 @@ without the key cannot make the handshake.
    `PUT /zones/<zone>/certificate_authorities/hostname_associations` with `{"hostnames": ["<CAP_VAULT_HOST>"]}`
    (dashboard: Client Certificates → Hosts). This only asks; a browser without such a certificate goes on as
    before, nothing is blocked.
-4. `systemctl reload caddy` with the Caddyfile of this repository (it has the `tls_client_auth` line).
+4. `systemctl restart caddy` with the Caddyfile of this repository (it has the `tls_client_auth` line).
+   Not `reload`: the Caddyfile turns the admin endpoint off, so a reload has nothing to talk to and fails.
 5. The fingerprint: `openssl x509 -in /etc/caddy/relay-client.crt -noout -fingerprint -sha256 | tr -d :`
    → put the hex in `vars.ONION_RELAY_CERT` of `apps/server/wrangler.jsonc` and deploy. From then on the
    header alone no longer counts as the relay.

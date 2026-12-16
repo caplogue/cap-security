@@ -539,6 +539,29 @@ Every other route goes through `requireSession` (bound sessions also need the
 device's signature, audit T-59). `apps/server/test/authn-doc.unit.test.ts`
 fails when a route without `requireSession` is missing from this section.
 
+## C19. Desktop on Windows 11: passkey provider (#1672)
+
+Windows asks CAP SECURITY for a site's passkey through the plugin-authenticator
+API: it starts `cap-passkey-plugin.exe` (a COM server whose package identity
+comes from a sparse package), which passes the request as one JSON line over
+the named pipe `\\.\pipe\cap-security-passkey-<user>` to the running app. The
+app shows the vault at `/passkey`; the person saves a new passkey or picks one,
+and the app signs with it. DANGEROUS.md D9.
+
+| STRIDE | threat | control | code / test |
+|---|---|---|---|
+| S | a program posing as Windows sends requests to the exe | each request's signature is checked against the operation-signing key Windows returned at registration (kept in HKCU) | `plugin.cpp` → `verifyOp`; `apps/desktop/test/plugin-pipe.test.mjs` |
+| S | a program posing as CAP SECURITY answers the exe on the pipe | the exe checks the pipe server's process path equals the registered app path | `plugin.cpp` → `GetNamedPipeServerProcessId` |
+| E | a passkey is used without the person | the app answers only after the person saves or picks it in the vault window; one request at a time; cancel answers `NotAllowedError` | `apps/desktop/src/ospasskey.mjs` → `passkeyBroker`; `apps/web/src/ui/apppasskey.ts`; e2e `apps/desktop/test/desktop.mjs` |
+| T | a request names a strange relying party | the rpId must be a plain domain name; the page shows the site and the asking program | `ospasskey.mjs` → `parseRequest` |
+| I | the private key leaves the vault | the exe holds no key; keys are signed in the app, the pipe carries only the signature and public data | `ospasskey.mjs` → `getAssertion` |
+
+**Residual risk:** another process of the same Windows user can open the pipe
+(its name is fixed and Node cannot see who the client is) and send a request
+that claims any rpId or caller. It still needs the person's choice in the CAP
+SECURITY window, which shows the site and the asking program; malware running
+as the same user is outside this model (A-level local compromise).
+
 # Part II — Attackers
 
 ## C16. Master password policy at sign-up and recovery (ASVS V6.1.2・V6.2.4・V6.2.11・V6.2.12)

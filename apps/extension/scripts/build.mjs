@@ -22,7 +22,7 @@ const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
 
 rmSync(dist, { recursive: true, force: true });
 
-const entries = ["background", "content", "popup", "options", "offscreen", "passkey", "passkey-page", "passkey-bridge"];
+const entries = ["background", "content", "inline", "popup", "options", "offscreen", "passkey", "passkey-page", "passkey-bridge"];
 const bundles = {};
 for (const name of entries) {
   const out = await build({

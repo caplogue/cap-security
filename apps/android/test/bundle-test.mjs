@@ -92,6 +92,22 @@ try {
     if (bad.length) throw new Error(`${f} keeps vault data in a field:\n${bad.join("\n")}`);
     console.log(`ok   ${f}: no field holds items or secrets (${fields.length} fields)`);
   }
+  {
+    // #2187: the save screen holds the one sign-in it was started for (from its Intent), nothing else, and drops it on close
+    const f = "AutofillSaveActivity.java";
+    const code = readFileSync(join(src, f), "utf8");
+    const fields = code.split("\n").filter((l) => /^ {4}(private|protected|public|static|final)\b[^(]*[;=]/.test(l) && !/\bstatic final String [A-Z_]+ = "/.test(l));
+    const bad = fields.filter((l) => !/^ {4}private (String (web|scheme|app|label|username|password)|boolean done);$/.test(l));
+    if (bad.length) throw new Error(`${f} keeps more than the sent sign-in in a field:\n${bad.join("\n")}`);
+    if (!/username = null;\s*password = null;/.test(code)) throw new Error(`${f} does not drop the sent sign-in when it closes`);
+    if (!/removeExtra\(CapAutofillService\.EXTRA_SAVE_PASSWORD\)/.test(code)) throw new Error(`${f} leaves the password in its Intent`);
+    if (/Log\.[a-z]\([^;]*(password|username)\b[^;]*\);/.test(code.replace(/"[^"]*"/g, '""'))) throw new Error(`${f} logs the sent sign-in`);
+    console.log(`ok   ${f}: holds only the sent sign-in, drops it on close, logs neither value (${fields.length} fields)`);
+    const svc = readFileSync(join(src, "CapAutofillService.java"), "utf8");
+    if (!/setSaveInfo\(saveInfo\(form\)\)/.test(svc) || !/http && !Match\.loopback\(web\)/.test(svc) || !/pkg\.equals\(c\.getPackageName\(\)\)/.test(svc))
+      throw new Error("CapAutofillService.java: the save offer lacks SaveInfo, the http rule or the own-screen rule");
+    console.log("ok   CapAutofillService.java: SaveInfo on each offer; no save from plain http pages or the app's own screens");
+  }
 } finally {
   rmSync(out, { recursive: true, force: true });
 }

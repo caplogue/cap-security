@@ -143,7 +143,9 @@ export type FrameChoice = { ok: true; frameId: number; url: string } | { ok: fal
  * - Frame 0 must report the same origin the browser gave for the tab.
  * - Candidate frames: fillable origin, same site as the item, at least one
  *   visible field. Cross-origin iframes of another site are never candidates.
- * - Prefer frames with a visible password field, then the top frame.
+ * - Prefer frames with a visible password field, then the top frame; a fill
+ *   asked from the field icon of one frame (#2176) goes to that frame when it is
+ *   a candidate.
  */
 export function chooseFillFrame(
   itemUrl: string | null | undefined,
@@ -151,6 +153,7 @@ export function chooseFillFrame(
   frames: readonly FrameReport[],
   kind: "login" | "code" = "login",
   mode: MatchMode = "host",
+  prefer?: number,
 ): FrameChoice {
   const site = keyFor(itemUrl, mode);
   if (!site) return { ok: false, reason: "the item has no website" };
@@ -166,6 +169,8 @@ export function chooseFillFrame(
       (f.frameId === 0) === f.top,
   );
   if (!candidates.length) return { ok: false, reason: kind === "code" ? "no visible code field on this page" : "no visible login form on this page" };
+  const asked = prefer === undefined ? undefined : candidates.find((f) => f.frameId === prefer);
+  if (asked) return { ok: true, frameId: asked.frameId, url: asked.url };
   candidates.sort((a, b) => Number(b.passwords > 0) - Number(a.passwords > 0) || Number(b.top) - Number(a.top) || a.frameId - b.frameId);
   const c = candidates[0]!;
   return { ok: true, frameId: c.frameId, url: c.url };
@@ -188,4 +193,21 @@ export function originOf(url: string): string | null {
 export function hostPattern(serverUrl: string): string {
   const u = new URL(serverUrl);
   return `${u.protocol}//${u.hostname}/*`;
+}
+
+/**
+ * #2176: whether a frame may show the field icon. Only frames of the tab's own
+ * site (registrable domain), each over a fillable origin: never an iframe of
+ * another site, never a plain-http page.
+ */
+export function inlineFrameAllowed(frameUrl: string | null | undefined, tabUrl: string | null | undefined): boolean {
+  if (!isFillableOrigin(frameUrl) || !isFillableOrigin(tabUrl)) return false;
+  const a = siteKey(frameUrl);
+  return a !== null && a === siteKey(tabUrl);
+}
+
+/** The items the icon of a frame lists: those that fit the tab's page and the frame (the same items fill() will accept). */
+export function inlineItems<T extends Matchable>(items: Iterable<T>, frameUrl: string | null | undefined, tabUrl: string | null | undefined): T[] {
+  if (!inlineFrameAllowed(frameUrl, tabUrl)) return [];
+  return itemsForPage(items, tabUrl).filter((it) => siteMatches(it.body!.url, frameUrl, matchModeOf(it.body)));
 }

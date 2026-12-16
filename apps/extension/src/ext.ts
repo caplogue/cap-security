@@ -22,8 +22,8 @@ export interface RegisteredScript {
   id: string;
   js: string[];
   matches: string[];
-  runAt: "document_start";
-  allFrames: false;
+  runAt: "document_start" | "document_idle";
+  allFrames: boolean;
   world: "MAIN" | "ISOLATED";
   persistAcrossSessions?: boolean;
 }
@@ -46,10 +46,13 @@ export interface Ext {
     getPlatformInfo(): Promise<unknown>;
     getContexts?(filter: { contextTypes: string[] }): Promise<unknown[]>;
     openOptionsPage(): Promise<void>;
+    /** #2205: "install" opens the recommended-setting card */
+    onInstalled?: Event<(d: { reason: string }) => void>;
   };
   tabs: {
     /** 監査 T-13: a tab of the instance finished loading (its URL is visible: the instance is a granted host) */
     onUpdated?: Event<(tabId: number, info: { status?: string }, tab: Tab) => void>;
+    onRemoved?: Event<(tabId: number) => void>;
     query(q: { active: boolean; currentWindow?: boolean; lastFocusedWindow?: boolean }): Promise<Tab[]>;
     get(id: number): Promise<Tab>;
     create(p: { url: string }): Promise<Tab>;
@@ -82,6 +85,8 @@ export interface Ext {
     onChanged: Event<(changes: Record<string, unknown>, area: string) => void>;
   };
   permissions: {
+    onAdded?: Event<(p: { origins?: string[] }) => void>;
+    onRemoved?: Event<(p: { origins?: string[] }) => void>;
     request(p: { origins: string[] }): Promise<boolean>;
     contains(p: { origins: string[] }): Promise<boolean>;
     remove(p: { origins: string[] }): Promise<boolean>;
@@ -101,9 +106,9 @@ export interface Ext {
   };
   action?: {
     openPopup?(): Promise<void>;
-    setBadgeText(d: { text: string }): Promise<void>;
-    setBadgeBackgroundColor?(d: { color: string }): Promise<void>;
-    setTitle?(d: { title: string }): Promise<void>;
+    setBadgeText(d: { text: string; tabId?: number }): Promise<void>;
+    setBadgeBackgroundColor?(d: { color: string; tabId?: number }): Promise<void>;
+    setTitle?(d: { title: string; tabId?: number }): Promise<void>;
   };
   offscreen?: {
     createDocument(p: { url: string; reasons: string[]; justification: string }): Promise<void>;

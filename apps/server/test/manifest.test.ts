@@ -91,6 +91,81 @@ describe("vault manifest (監査 T-10)", () => {
     expect(await reason(a.sync())).toBe("missing");
   });
 
+  // #2030: the web app's load() and a page's own read overlap right after login. A reply that left the server before
+  // this device's own write (or another read) moved what it knows forward is older, not rolled back.
+  it("does not take an overlapping older reply for a rollback", async () => {
+    const email = `manifest-overlap-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@example.test`;
+    const a = new CapClient(baseUrl);
+    a.manifestSeqs = memoryManifestSeqs();
+    await a.register(email, pw);
+    await a.login(email, pw);
+    await a.putItem(newId(), 0, { title: "one" });
+    await a.sync();
+    // hold the next /api/sync reply until the write below has gone through
+    let held!: () => void;
+    let arrived!: () => void;
+    const gate = new Promise<void>((r) => (held = r));
+    const got = new Promise<void>((r) => (arrived = r));
+    let hold = true;
+    const plain = a.fetch;
+    a.fetch = async (input, init) => {
+      const res = await plain(input, init);
+      if (hold && String(input).includes("/api/sync")) {
+        hold = false;
+        arrived();
+        await gate;
+      }
+      return res;
+    };
+    const slow = a.sync();
+    await got;
+    await a.putItem(newId(), 0, { title: "two" });
+    held();
+    expect(await reason(slow)).toBe(null);
+    expect(a.rollback).toBeNull();
+    // what the device knows did not move back: the next write and read go through
+    await a.putItem(newId(), 0, { title: "three" });
+    expect(await reason(a.sync())).toBe(null);
+    expect((await a.sync()).items.filter((i) => !i.deleted)).toHaveLength(3);
+  });
+
+  it("does not take a vault list reload during a read of a shared vault for a rollback", async () => {
+    const email = `manifest-reload-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@example.test`;
+    const a = new CapClient(baseUrl);
+    a.manifestSeqs = memoryManifestSeqs();
+    await a.register(email, pw);
+    await a.login(email, pw);
+    const vid = await a.createSharedVault();
+    await a.putItem(newId(), 0, { title: "shared one" }, vid);
+    // a fresh login, as the web vault does right after signing in: the read of the shared vault is held
+    // while the vault list is read again (the page reloads the list when the vault screen opens)
+    const b = new CapClient(baseUrl);
+    b.manifestSeqs = memoryManifestSeqs();
+    await b.login(email, pw);
+    let held!: () => void;
+    let arrived!: () => void;
+    const gate = new Promise<void>((r) => (held = r));
+    const got = new Promise<void>((r) => (arrived = r));
+    let hold = true;
+    const plain = b.fetch;
+    b.fetch = async (input, init) => {
+      const res = await plain(input, init);
+      if (hold && String(input).includes(`/api/sync?since=0&vault=${encodeURIComponent(vid)}`)) {
+        hold = false;
+        arrived();
+        await gate;
+      }
+      return res;
+    };
+    const slow = b.sync();
+    await got;
+    await b.reloadVaults();
+    held();
+    expect(await reason(slow)).toBe(null);
+    expect(b.rollback).toBeNull();
+    expect((await b.sync()).items.filter((i) => !i.deleted && i.vault_id === vid)).toHaveLength(1);
+  });
+
   it("cannot be stored for a vault the caller is not in", async () => {
     const email = `manifest-ro-${Date.now()}@example.test`;
     const a = new CapClient(baseUrl);
