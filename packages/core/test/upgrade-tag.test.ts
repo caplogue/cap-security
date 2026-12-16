@@ -35,9 +35,10 @@ describe("emergency upgrade tag", () => {
     // another grantor cannot use it
     const g2 = await generateAccountKeyPair();
     expect(await verifyEmergencyUpgradeTag(g2.privateKey, gId, mId, m.publicKey, pk2, tag)).toBe(false);
-    // malformed tags are refused, not thrown
+    // malformed tags are refused, not thrown (the flipped character is mid-tag: the last base64url character
+    // carries unused low bits, so changing it there could decode to the same bytes)
     expect(await verifyEmergencyUpgradeTag(g.privateKey, gId, mId, m.publicKey, pk2, "x")).toBe(false);
-    expect(await verifyEmergencyUpgradeTag(g.privateKey, gId, mId, m.publicKey, pk2, tag.slice(0, 42) + (tag[42] === "A" ? "B" : "A"))).toBe(false);
+    expect(await verifyEmergencyUpgradeTag(g.privateKey, gId, mId, m.publicKey, pk2, tag.slice(0, 10) + (tag[10] === "A" ? "B" : "A") + tag.slice(11))).toBe(false);
   });
 
   it("a wrong-sized X-Wing key is refused", async () => {
