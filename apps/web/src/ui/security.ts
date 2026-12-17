@@ -16,6 +16,7 @@ import { exportSection } from "./transfer.ts";
 import { deleteAccountSection } from "./account.ts";
 import { emergencySection, mcpSection } from "./mcp.ts";
 import { serviceSection } from "./service.ts";
+import { aiConnectSection } from "./aiconnect.ts";
 import { secondStepPage } from "./second.ts";
 import { deviceKeySection } from "./devicekey.ts";
 import { masterPasswordSection } from "./masterpw.ts";
@@ -31,6 +32,7 @@ export const SECURITY_PAGES = [
   ["device-key", "Device key"],
   ["devices", "Signed-in devices"],
   ["emergency", "Emergency access"],
+  ["ai", "Connect an AI"],
   ["agents", "AI agent access"],
   ["service-accounts", "Service accounts"],
 ] as const;
@@ -470,6 +472,12 @@ export async function renderSecurity(page: SecurityPage = "passkeys", notice = "
     case "emergency":
     case "agents": {
       const p = page === "emergency" ? emergencySection() : mcpSection();
+      body = bare(p.el);
+      load = p.load;
+      break;
+    }
+    case "ai": {
+      const p = aiConnectSection();
       body = bare(p.el);
       load = p.load;
       break;

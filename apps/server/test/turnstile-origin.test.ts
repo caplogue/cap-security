@@ -31,6 +31,10 @@ describe("the Turnstile check on its own origin", () => {
     const html = await r.text();
     expect(html).toContain(`parent.postMessage({capTurnstile:t},"${VAULT}")`);
     expect(html).not.toContain("location.origin");
+    // the frame's height goes to the vault only, and the compact form only for a vault that follows it (?fit=1)
+    expect(html).toContain(`parent.postMessage({capTurnstileHeight:Math.ceil(document.documentElement.scrollHeight)},"${VAULT}")`);
+    expect(html).toContain("fit=1");
+    expect((await call(`${CHECK}/turnstile?fit=1`)).status).toBe(200);
   });
 
   it("is not served on the vault's origin, and the check's host serves nothing else", async () => {

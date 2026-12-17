@@ -439,6 +439,29 @@ describe("confirmation page (no test hook)", () => {
     expect(JSON.parse((await env.call("fill", { id: ids.gh })).text).status).toBe("pending");
   });
 
+  it("#2329 approve each write: add_item and update_item wait for the master password on the page, every time", async () => {
+    const args = { title: "Approved Shop", username: "buyer2", url: "https://approved.example.test" };
+    const p = JSON.parse((await env.call("add_item", args)).text);
+    expect(p.status).toBe("pending");
+    expect(p.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/c\//);
+    const page = await httpReq(p.url, "GET");
+    expect(page.body).toContain("Approved Shop");
+    expect(page.body).toContain('type="password"');
+    // nothing is stored before the approval
+    expect(JSON.parse((await env.call("add_item", args)).text).status).toBe("pending");
+    await httpReq(p.url, "POST", `action=approve&password=${encodeURIComponent(master)}`);
+    const made = JSON.parse((await env.call("add_item", args)).text);
+    expect(made).toMatchObject({ title: "Approved Shop", password_generated: true });
+
+    const u = JSON.parse((await env.call("update_item", { id: made.id, username: "buyer3" })).text);
+    expect(u.status).toBe("pending");
+    expect((await httpReq(u.url, "GET")).body).toContain("Approved Shop");
+    await httpReq(u.url, "POST", `action=approve&password=${encodeURIComponent(master)}`);
+    expect(JSON.parse((await env.call("update_item", { id: made.id, username: "buyer3" })).text)).toEqual({ id: made.id, changed: ["username"] });
+    // the approval was used up: the next change asks again
+    expect(JSON.parse((await env.call("update_item", { id: made.id, username: "buyer4" })).text).status).toBe("pending");
+  });
+
   it("deny on the page → no secret", async () => {
     const p = JSON.parse((await env.call("reveal", { id: ids.mail, field: "username" })).text);
     await httpReq(p.url, "POST", "action=deny");

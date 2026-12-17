@@ -81,6 +81,15 @@ def main() -> None:
 
     env = {**os.environ, "JAVA_HOME": str(java_home), "ANDROID_HOME": os.environ.get("ANDROID_HOME") or str(TOOLS / "android-sdk"),
            "CAP_ANDROID_STORE_PASSWORD": pw["store_password"], "CAP_ANDROID_KEY_PASSWORD": pw["key_password"]}
+    if not SIGNING:
+        # Gradle reads the signing JSON from a file (CAP_ANDROID_SIGNING). Hand it the values read above in a
+        # temporary file so the build does not depend on the default path (#2341)
+        import atexit, tempfile
+        fd, tmp_signing = tempfile.mkstemp(prefix="cap-signing-", suffix=".json")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({k: v for k, v in signing.items() if "password" not in k}, f)
+        atexit.register(lambda: os.path.exists(tmp_signing) and os.remove(tmp_signing))
+        env["CAP_ANDROID_SIGNING"] = tmp_signing
     if not a.skip_web:
         # the shipping build: the server, its CA pins (MASVS-NETWORK-2) and the Turnstile frame's origin
         web_env = {**env, "CAP_VAULT_ORIGIN": a.origin,

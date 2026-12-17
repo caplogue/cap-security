@@ -1,0 +1,76 @@
+// #2329: how an AI on this computer (the local MCP, cap-mcp) may write to the vault.
+// The person chooses one of two, in the web vault ("Connect an AI") or with `cap mcp setup`:
+//
+// - "approve" (each write approved): the MCP signs in as the person (`cap login`). Every
+//   add_item, update_item, delete_item, fill and reveal waits for the master password on the
+//   local confirmation page (127.0.0.1). Nothing is made on the server.
+// - "auto" (automatic): a service account that may write only the shared vaults chosen for it.
+//   Its token goes in the MCP's env (CAP_SERVICE_TOKEN); writes need no page (the grant is the
+//   approval) and every use is still audited. The personal vault is never given to it.
+//
+// The service account made for the AI is told from the others by its name (AI_ACCOUNT_NAME at
+// the start), so the web and the CLI show the same choice without anything new on the server.
+// Switching back to "approve" deletes those accounts (each vault they held gets a new key).
+
+import type { ServiceAccountInfo } from "./client.ts";
+
+export type AiWriteMode = "approve" | "auto";
+
+/** The name of the service account an AI connection makes (a suffix after ": " names the computer). */
+export const AI_ACCOUNT_NAME = "AI (local MCP)";
+
+/** The MCP server's name in the generated settings. */
+export const MCP_SERVER_NAME = "cap-security";
+
+/** The command that starts the local MCP (apps/mcp-local, bin cap-mcp). */
+export const MCP_COMMAND = "cap-mcp";
+
+/** The name for a new AI service account: "AI (local MCP)" or "AI (local MCP): <label>". */
+export function aiAccountName(label?: string): string {
+  const l = (label ?? "").trim();
+  return l ? `${AI_ACCOUNT_NAME}: ${l}`.slice(0, 64) : AI_ACCOUNT_NAME;
+}
+
+/** Whether a service account was made for an AI connection (not a machine key, not a CI token). */
+export function isAiAccount(sa: Pick<ServiceAccountInfo, "name" | "kind">): boolean {
+  return sa.kind !== "machine" && (sa.name === AI_ACCOUNT_NAME || sa.name.startsWith(`${AI_ACCOUNT_NAME}:`));
+}
+
+export interface AiConnection {
+  mode: AiWriteMode;
+  /** the AI service accounts (empty in "approve") */
+  accounts: ServiceAccountInfo[];
+  /** vaults the AI may write without asking (every vault with role write of those accounts) */
+  writable: string[];
+}
+
+/** The current choice, read from the account's service accounts. */
+export function aiConnection(all: ServiceAccountInfo[]): AiConnection {
+  const accounts = all.filter(isAiAccount);
+  const writable = [...new Set(accounts.flatMap((a) => a.vaults.filter((v) => v.role === "write").map((v) => v.vault_id)))];
+  return { mode: accounts.length ? "auto" : "approve", accounts, writable };
+}
+
+export interface McpServerEntry {
+  command: string;
+  args?: string[];
+  env?: Record<string, string>;
+}
+
+/**
+ * The MCP settings to paste ({"mcpServers": {...}}, the shape Claude Desktop, Claude Code and
+ * most MCP clients read). "approve" has no secret in it; "auto" carries the service account token.
+ */
+export function mcpSettings(mode: AiWriteMode, opts: { token?: string; tor?: boolean } = {}): { mcpServers: Record<string, McpServerEntry> } {
+  const entry: McpServerEntry = { command: MCP_COMMAND };
+  if (opts.tor) entry.args = ["--tor"];
+  if (mode === "auto") {
+    if (!opts.token) throw new Error("automatic mode needs the service account token");
+    entry.env = { CAP_SERVICE_TOKEN: opts.token };
+  }
+  return { mcpServers: { [MCP_SERVER_NAME]: entry } };
+}
+
+/** The same as text, ready to paste. */
+export const mcpSettingsText = (mode: AiWriteMode, opts: { token?: string; tor?: boolean } = {}): string =>
+  JSON.stringify(mcpSettings(mode, opts), null, 2);

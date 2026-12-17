@@ -159,7 +159,7 @@ footer.lang select { font: inherit; font-size: .9rem; color: var(--muted); backg
 dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.35rem 1rem; margin: 1rem 0; }
 dl.facts dt { color: var(--muted, #666); }
 dl.facts dd { margin: 0; overflow-wrap: anywhere; }
-.turnstile { width: 100%; height: 84px; border: 0; display: block; color-scheme: normal; }
+.turnstile { width: 100%; min-width: 150px; height: 84px; border: 0; display: block; color-scheme: normal; }
 
 /* v0.30 password history */
 .pwhist-box { margin: -4px 0 12px; }
@@ -391,3 +391,11 @@ html.has-rollback .asbar { top: calc(var(--hh) + var(--rbh, 0px)); }
 .import-progress { margin-top: .75rem; }
 .import-progress p { margin: .35rem 0 0; }
 .import-bar { width: 100%; height: .75rem; accent-color: var(--accent); }
+/* #2329 Connect an AI */
+.ai-choice { border: 1px solid var(--line, #ccc); border-radius: 10px; padding: 10px 14px; margin: 12px 0; }
+.ai-choice legend { padding: 0 6px; font-weight: 600; }
+.ai-choice .check { display: flex; gap: 10px; align-items: flex-start; margin: 8px 0; }
+.ai-choice .check > span { display: flex; flex-direction: column; }
+.ai-settings { white-space: pre; font-family: ui-monospace, monospace; font-size: .85rem; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin: 6px 0; overflow-x: auto; text-align: start; direction: ltr; }
+[data-testid="ai-mode-now"] { display: flex; flex-direction: column; gap: 2px; }
+[data-testid="ai-account"] > span + span::before { content: " · "; }

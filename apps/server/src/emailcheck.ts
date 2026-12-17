@@ -80,7 +80,16 @@ function turnstilePage(siteKey: string, nonce: string, parent: string) {
     "function capGone(){cap('')}" +
     `</script><script nonce="${nonce}" src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script></head><body>` +
     `<div class="cf-turnstile" data-sitekey="${escHtml(siteKey)}" data-callback="cap" data-expired-callback="capGone" data-error-callback="capGone"` +
-    ` data-theme="auto" data-size="flexible" data-action="register"></div></body></html>`
+    ` data-theme="auto" data-size="flexible" data-action="register"></div>` +
+    // the frame's height follows the widget (a larger text size on Android, the compact form, a challenge that
+    // grows): the vault sets the frame to the height posted here. Narrower than the widget's 300 px minimum →
+    // the compact form, which fits 150 px.
+    `<script nonce="${nonce}">(function(){var d=document.querySelector('.cf-turnstile');` +
+    // only for a vault that follows the posted height (?fit=1): an older app keeps its fixed 84 px frame
+    `if(innerWidth<300&&/[?&]fit=1(&|$)/.test(location.search))d.setAttribute('data-size','compact');` +
+    `function h(){parent.postMessage({capTurnstileHeight:Math.ceil(document.documentElement.scrollHeight)},${to})}` +
+    `if(window.ResizeObserver)new ResizeObserver(h).observe(document.body);addEventListener('load',h);h()})()</script>` +
+    `</body></html>`
   );
 }
 

@@ -13,7 +13,8 @@ export function turnstileBox() {
   // on its own origin when the server says so (MASVS-PLATFORM-2): Cloudflare's script then runs
   // apart from this page's storage; the frame's message is taken from that origin only
   const from = state.turnstileOrigin || location.origin;
-  const src = `${state.turnstileOrigin}/turnstile`;
+  // fit=1: this vault sets the frame to the height the check posts, so the check may use its compact form
+  const src = `${state.turnstileOrigin}/turnstile?fit=1`;
   const frame = h("iframe", {
     src,
     title: "Security check",
@@ -24,8 +25,12 @@ export function turnstileBox() {
   });
   const onMsg = (e: MessageEvent) => {
     if (e.origin !== from || e.source !== frame.contentWindow) return;
-    const t = (e.data as { capTurnstile?: unknown } | null)?.capTurnstile;
+    const d = e.data as { capTurnstile?: unknown; capTurnstileHeight?: unknown } | null;
+    const t = d?.capTurnstile;
     if (typeof t === "string" && t.length <= 2048) token = t;
+    // the frame's own height (a larger text size, the compact form, a growing challenge): never cut it off
+    const ht = d?.capTurnstileHeight;
+    if (typeof ht === "number" && Number.isFinite(ht) && ht >= 40 && ht <= 800) frame.style.height = `${Math.ceil(ht)}px`;
   };
   addEventListener("message", onMsg);
   // the listener goes with the form

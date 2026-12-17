@@ -144,6 +144,10 @@ describe("local MCP with a service account token", () => {
     expect((it.body as ItemBody).password_history?.[0]?.password).toBe(DB_PW);
     expect(JSON.parse((await call("reveal", { id })).text)).toEqual({ value: "db-New-Password-8Zt4" });
     expect(await call("update_item", { id: `${ro}/${ids.ro}`, title: "x" })).toEqual({ text: "this vault is read only for this account", isError: true });
+    // #2329: a vault the token was not given (another shared vault, the personal vault) cannot change
+    expect((await call("update_item", { id: `${other}/${ids.other}`, title: "x" })).isError).toBe(true);
+    expect((await call("update_item", { id: ids.personal, title: "x" })).isError).toBe(true);
+    expect((await owner.sync()).items.find((i) => i.id === ids.other)!.body).toMatchObject({ title: "Other vault" });
     expect(await call("update_item", { id })).toEqual({ text: "nothing to change", isError: true });
     expect(auditLines().some((l) => l.includes("\tupdate\t") && l.includes("url,password"))).toBe(true);
   });

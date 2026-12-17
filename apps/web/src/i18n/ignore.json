@@ -104,7 +104,8 @@
     "Credential Exchange (CXF)",
     "noopener noreferrer",
     "SecurityError",
-    "set up two-step verification first"
+    "set up two-step verification first",
+    "cap login ${state.email}"
   ],
   "prefix": [
     "Other URLs:",

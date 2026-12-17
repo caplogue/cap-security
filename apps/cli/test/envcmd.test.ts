@@ -143,4 +143,16 @@ describe("secrets never from the command line (監査 T-33)", () => {
     await expect(envCommand(["set", "other", "token"], { vault: "nope" }, d)).rejects.toThrow(/unknown vault/);
     expect(put.length).toBe(1);
   });
+
+  it("cap env set --vault ID with a title that exists in another vault makes the copy in the named vault, not an update there", async () => {
+    const put: unknown[][] = [];
+    const client = { personalVaultId: "pv", vaults: () => [{ id: "pv" }, { id: "shared1" }], lock: () => {}, putItem: async (...a: unknown[]) => void put.push(a) } as unknown as CapClient;
+    const d: EnvDeps = { ...deps, unlocked: async () => ({ client }), io: io("v") };
+    await envCommand(["set", "Prod API", "NEWVAR"], { vault: "shared1" }, d);
+    expect(put[0]![0]).not.toBe("e1"); // a new item, not the one in pv
+    expect(put[0]![1]).toBe(0);
+    expect(put[0]![3]).toBe("shared1");
+    await envCommand(["set", "Prod API", "NEWVAR"], {}, d); // no --vault: the existing item is updated as before
+    expect(put[1]![0]).toBe("e1");
+  });
 });

@@ -66,9 +66,14 @@ export async function envCommand(pos: string[], flags: Flags, deps: EnvDeps) {
     const unset = sub === "unset" ? args : [];
     const { items, personal, client } = await snapshot(deps);
     try {
+      // --vault ID: look the title up in that vault only. Without this, an item with the same title in another
+      // vault was updated instead and the named vault never got its copy (2026-12-17: kuevico-cloud stayed empty)
+      const vault = typeof flags.vault === "string" ? flags.vault : undefined;
+      if (flags.vault !== undefined && !client.vaults().some((v) => v.id === vault)) throw new Error("unknown vault: see cap vaults");
+      const scope = vault ? items.filter((i) => i.vault_id === vault) : items;
       let hit: VaultItem<ItemBody> | undefined;
       try {
-        hit = findRefItem(items, title, personal);
+        hit = findRefItem(scope, title, personal);
       } catch (e) {
         if (!/^no item/.test((e as Error).message)) throw e;
       }
@@ -78,9 +83,7 @@ export async function envCommand(pos: string[], flags: Flags, deps: EnvDeps) {
       const n = parseEnvText(text).length;
       if (hit) await client.putItem(hit.id, hit.revision, { ...hit.body!, env_vars: text }, hit.vault_id);
       else {
-        // --vault ID puts a new item into a shared vault (cap vaults lists them); an existing item stays where it is
-        const vault = typeof flags.vault === "string" ? flags.vault : undefined;
-        if (flags.vault !== undefined && !client.vaults().some((v) => v.id === vault)) throw new Error("unknown vault: see cap vaults");
+        // --vault ID puts a new item into that vault (cap vaults lists them)
         await client.putItem(newId(), 0, { title, kind: "env", env_vars: text }, vault);
       }
       stdout.write(`${hit ? "Updated" : "Added"} ${title}: ${n} variable${n === 1 ? "" : "s"}\n`);

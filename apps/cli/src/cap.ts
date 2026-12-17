@@ -19,6 +19,7 @@ import { envCommand, injectCommand, readCommand, runCommand } from "./envcmd.ts"
 import { processIo, secretArg, secretOption } from "./secretarg.ts";
 import { machineToken, readMachine, removeMachine, writeMachine } from "./machine.ts";
 import { exportFormat, importReport, plaintextWarning } from "./transfer.ts";
+import { mcpCommand } from "./aimcp.ts";
 
 const DIR = join(homedir(), ".cap");
 /** Session file (no token) + token and device keys in the OS credential store. */
@@ -140,6 +141,12 @@ const USAGE = `usage:
   cap machine ls                     your machine keys: vault, last used (when and from where)
   cap machine rm <id>                revoke it (its next request is refused; the vault gets a new key)
   cap machine export <id>            print its token as one line for CAP_MACHINE_TOKEN (a cloud job)
+  cap mcp [status]                   how the AI (local MCP, cap-mcp) writes: approve each write or automatic
+  cap mcp setup --write approve      each add/change by the AI asks for the master password on a local page
+  cap mcp setup --write auto --vault <id>[,…] [--name LABEL] [--days N]
+                                     the AI writes only those shared vaults without asking (a service account)
+  cap mcp off                        back to approve each write (deletes the AI's service account)
+                                     setup prints the MCP settings to paste
   cap passwd                        change the master password (signs out other devices, removes MCP tokens)
   cap logout
 
@@ -346,7 +353,7 @@ function vaultFlag(client: CapClient, flags: Record<string, string | true>): str
 }
 
 /** Commands a service account cannot run: they need the master password or touch the whole account. */
-const NOT_FOR_SERVICE = new Set(["register", "login", "passwd", "export", "import", "service", "machine"]);
+const NOT_FOR_SERVICE = new Set(["register", "login", "passwd", "export", "import", "service", "machine", "mcp"]);
 
 async function main() {
   const [cmd, ...all] = process.argv.slice(2);
@@ -548,6 +555,16 @@ async function main() {
     case "service":
       await serviceCommand(pos, flags);
       return;
+    case "mcp": {
+      // #2329: the person chooses how the AI writes (approve each write / automatic)
+      const { client, saved } = await unlocked();
+      try {
+        await mcpCommand(pos, flags, { client, email: saved.email, tor: torFor(saved.server, saved) !== null, askPassword: askHidden, out: (t) => void stdout.write(t) });
+      } finally {
+        client.lock();
+      }
+      return;
+    }
     case "machine":
       await machineCommand(pos, flags);
       return;
