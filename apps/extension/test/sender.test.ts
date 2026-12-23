@@ -65,6 +65,9 @@ describe("parseEnvelope", () => {
     expect(parseEnvelope({ seq: 2, req: { op: "fill", id: "vaultvaultvault1/abcdefghijklmnop" } })?.req).toEqual({ op: "fill", id: "vaultvaultvault1/abcdefghijklmnop" });
     expect(parseEnvelope({ seq: 3, req: { op: "generate", length: 20 } })?.req).toEqual({ op: "generate", length: 20 });
     expect(parseEnvelope({ seq: 4, req: { op: "totp", id: "vaultvaultvault1/abcdefghijklmnop" } })?.req).toEqual({ op: "totp", id: "vaultvaultvault1/abcdefghijklmnop" });
+    // #2446: "Read from page" takes no arguments
+    expect(parseEnvelope({ seq: 6, req: { op: "readPage" } })?.req).toEqual({ op: "readPage" });
+    expect(parseEnvelope({ seq: 6, req: { op: "readPage", tab: 3 } })).toBeNull();
     expect(parseEnvelope({ seq: 5, req: { op: "fillCode", id: "vaultvaultvault1/abcdefghijklmnop" } })?.req).toEqual({ op: "fillCode", id: "vaultvaultvault1/abcdefghijklmnop" });
     // cards and addresses (v0.17): an item reference and nothing else (no data from the popup)
     expect(parseEnvelope({ seq: 6, req: { op: "fillForm", id: "vaultvaultvault1/abcdefghijklmnop" } })?.req).toEqual({ op: "fillForm", id: "vaultvaultvault1/abcdefghijklmnop" });

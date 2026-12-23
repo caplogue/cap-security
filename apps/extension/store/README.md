@@ -41,7 +41,9 @@ Fills and saves your logins and passkeys from your own CAP SECURITY vault, on th
 > after you click Fill, press Alt+Shift+L or pick it from the CAP SECURITY icon
 > in a login field, and only when the page's domain matches the saved login. The extension can also save a new login after you
 > sign in somewhere, show a two-step code, make an email alias for a site and,
-> if you turn it on, keep website passkeys in your vault.
+> if you turn it on, keep website passkeys in your vault. With the AI guard on, it
+> checks text you paste into ChatGPT, Gemini, Claude or Copilot for phone numbers,
+> email addresses and keys on your device, and asks before pasting.
 >
 > Your items are encrypted on your device before they are sent to the vault,
 > and the master password is never stored. Unlocked items stay in memory only,
@@ -58,8 +60,9 @@ Fills and saves your logins and passkeys from your own CAP SECURITY vault, on th
 
 ## Single purpose (Chrome)
 
-Fill and save the user's own logins and passkeys from the user's own
-end-to-end-encrypted CAP SECURITY vault.
+Keep the user's own credentials and secrets safe: fill and save the user's own logins and
+passkeys from the user's own end-to-end-encrypted CAP SECURITY vault, and (opt-in, AI guard)
+stop the user's personal data and keys from being pasted into AI chats by mistake.
 
 ## Permission justifications
 
@@ -74,6 +77,9 @@ end-to-end-encrypted CAP SECURITY vault.
 | `offscreen` (Chrome only) | Clearing the clipboard from a service worker needs an offscreen document. |
 | optional host: the vault URL | Asked once, for the one origin the user typed in the options, to talk to the vault's API. |
 | optional host: `https://*/*`, `http://localhost/*` | Asked only if the user turns on "site passkeys" (one site at a time) or "icon in login fields" in the options. Passkeys: the extension answers that site's passkey requests (a window asks before anything is created or used). Icon: a script finds the login fields of the pages the user opens and puts a small icon in them; the list of matching logins appears only after a click on it, and a login is filled only when the user picks one. Nothing is filled on page load, and frames of another site get no icon. Save after signing in (same access): when the user sends a sign-in form on such a page, the username and password are kept in the extension's memory for that tab for 5 minutes and the toolbar button shows "+"; they are saved to the vault only if the user clicks Save in the popup. |
+
+| optional host: `https://chatgpt.com/*`, `https://gemini.google.com/*`, `https://claude.ai/*`, `https://copilot.microsoft.com/*` | Asked only if the user turns on the AI guard in the options (0.11.0). The watcher reads text the user pastes or drops into the prompt box, checks it on the device and asks before pasting; the text is never sent. |
+| `storage` (managed, Chrome) | A company may set the AI guard's rules by browser policy (`managed-schema.json`); read only. |
 
 No remote code: every script is in the package; the CSP allows
 `'self'` and `'wasm-unsafe-eval'` (Argon2id in WebAssembly) only.
@@ -124,6 +130,8 @@ the manifest (same reason).
 > only if you click Save. If you turn on site passkeys, it answers passkey requests of
 > the websites you added, asking you each time.
 >
+> If you turn on the AI guard, the extension watches the prompt box of ChatGPT, Gemini, Claude and Copilot only: when you paste or drop text there, it looks for phone numbers, email addresses, keys and similar data on your device and asks before pasting. The text is never sent anywhere. If your account belongs to a company on the Business plan, only the number of findings of each kind per site and day is sent to your vault server for the company's admin; never the text.
+>
 > You can delete any item at any time. You can delete your account and all
 > its data yourself in the vault (Account → Delete account, https://vault.caplogue.com/account/delete): the items,
 > attached files, email aliases, passkeys and sessions are removed from the
@@ -152,3 +160,13 @@ Sent with 0.8.1 after the 2026-12-08 refusal (Yellow Nickel, spam and placement)
 > The summary now matches the manifest description word for word.
 > The screenshots are the real popup and options page only, with no added text.
 > Permissions and functionality are unchanged from 0.8.0.
+
+### Note to reviewers, 0.11.0
+
+> 0.11.0 adds the AI guard, off by default. Turning it on in the options asks for access to
+> chatgpt.com, gemini.google.com, claude.ai and copilot.microsoft.com only (optional host
+> permissions, granted at run time; the manifest's permissions are unchanged except the
+> managed-storage schema for company policies). When text is pasted or dropped into the
+> prompt box of those sites, it is checked on the device for phone numbers, email addresses,
+> keys and similar data, and the user is asked before pasting. The text is never sent. For a
+> company account, only counts per kind, site and day go to the user's own vault server.

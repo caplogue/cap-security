@@ -2,7 +2,7 @@
 // API → JSON for the server. The PRF output is returned separately and is
 // NEVER put into what goes to the server (clientExtensionResults is sent empty).
 import { type Bytes, type PasskeyChallenge, fromB64url, toB64url } from "@cap/core";
-import { appKey, askKey } from "./appkey.ts";
+import { appKey, askKey, UseWebAuthn } from "./appkey.ts";
 
 /** In the Android app a security key works through the app (#1659), whatever the WebView offers. */
 export const passkeysAvailable = () => !!appKey() || (typeof PublicKeyCredential !== "undefined" && !!navigator.credentials);
@@ -90,15 +90,20 @@ export async function createPasskey(ch: PasskeyChallenge): Promise<CreatedPasske
   const o = ch.options as Json;
   if (appKey()) {
     // #1659: in the Android app the key is registered through the app; PRF is evaluated with one get() after it
-    const made = await askKey({ op: "create", options: o });
-    const credential = made.credential as Json;
-    const id = String(credential.id);
-    let prf: Bytes | null = null;
-    if (made.enabled === true) {
-      const again = await appGet({ challenge: toB64url(crypto.getRandomValues(new Uint8Array(32))), rpId: o.rp.id, userVerification: "required" }, [id], { [id]: ch.prf_salts[""]! });
-      prf = again.prf;
+    // #1663: the iOS app asks first whether it is a security key; for a passkey on the iPhone it says UseWebAuthn
+    try {
+      const made = await askKey({ op: "create", options: o });
+      const credential = made.credential as Json;
+      const id = String(credential.id);
+      let prf: Bytes | null = null;
+      if (made.enabled === true) {
+        const again = await appGet({ challenge: toB64url(crypto.getRandomValues(new Uint8Array(32))), rpId: o.rp.id, userVerification: "required" }, [id], { [id]: ch.prf_salts[""]! });
+        prf = again.prf;
+      }
+      return { credential, prf, id };
+    } catch (e) {
+      if (!(e instanceof UseWebAuthn)) throw e;
     }
-    return { credential, prf, id };
   }
   const salt = buf(ch.prf_salts[""]!);
   const cred = (await navigator.credentials.create({
@@ -138,7 +143,13 @@ export async function createPasskey(ch: PasskeyChallenge): Promise<CreatedPasske
 
 /** navigator.credentials.get with PRF evaluated for every allowed credential. */
 export async function getPasskey(ch: PasskeyChallenge): Promise<{ credential: Json; prf: Bytes | null }> {
-  if (appKey()) return appGet(ch.options as Json, Object.keys(ch.prf_salts), ch.prf_salts);
+  if (appKey()) {
+    try {
+      return await appGet(ch.options as Json, Object.keys(ch.prf_salts), ch.prf_salts);
+    } catch (e) {
+      if (!(e instanceof UseWebAuthn)) throw e;
+    }
+  }
   const cred = (await navigator.credentials.get(getOptions(ch))) as PublicKeyCredential | null;
   if (!cred) throw new Error("No passkey was used.");
   return { credential: toJSON(cred), prf: prfFirst(cred) };

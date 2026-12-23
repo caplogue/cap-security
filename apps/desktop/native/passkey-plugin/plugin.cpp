@@ -25,6 +25,8 @@
 #include <webauthn.h>
 #include <webauthnplugin.h>
 #include <pluginauthenticator.h>
+#include <mutex>
+#include <set>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.ApplicationModel.h>
@@ -227,7 +229,16 @@ static HRESULT verifyOp(const BYTE* data, DWORD cb, const BYTE* sig, DWORD cbSig
 }
 
 // ---------- the pipe to the desktop app ----------
-static std::atomic<HANDLE> g_pipe{INVALID_HANDLE_VALUE};
+// #2468: one pipe per Windows transaction. Windows can run a page's autofill get and the explicit get side by side
+// and cancels them by transactionId; one shared pipe let the late cancel of the first close the second.
+static std::mutex g_mx;
+static std::map<std::string, HANDLE> g_pipes;
+static std::set<std::string> g_cancelled;  // cancelled before its pipe was open
+static std::string txnKey(const GUID& g) {
+  char b[40];
+  snprintf(b, sizeof b, "%08lx-%04x-%04x-%02x%02x", (unsigned long)g.Data1, g.Data2, g.Data3, g.Data4[0], g.Data4[1]);
+  return std::string(b) + std::string((const char*)g.Data4 + 2, 6);
+}
 static std::atomic<LONG> g_busy{0};
 static std::atomic<ULONGLONG> g_last{0};
 
@@ -243,8 +254,8 @@ static bool samePath(const std::wstring& a, const std::wstring& b) {
   return !a.empty() && CompareStringOrdinal(a.c_str(), -1, b.c_str(), -1, TRUE) == CSTR_EQUAL;
 }
 // Opens the pipe; starts the app when it is not running (the path written by `register`).
-static HANDLE openPipe() {
-  std::wstring name = pipeName(), app = regStr(L"App");
+static HANDLE openPipe(bool checkApp = true) {
+  std::wstring name = pipeName(), app = checkApp ? regStr(L"App") : L"";
   bool launched = false;
   for (int i = 0; i < 100; ++i) {  // ~20 s
     HANDLE h = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
@@ -262,7 +273,7 @@ static HANDLE openPipe() {
     }
     if (GetLastError() == ERROR_PIPE_BUSY) WaitNamedPipeW(name.c_str(), 200);
     else {
-      if (!launched && !app.empty()) {
+      if (!launched && checkApp && !app.empty()) {
         launched = true;
         STARTUPINFOW si = {sizeof(si)};
         PROCESS_INFORMATION pi = {};
@@ -282,11 +293,20 @@ static bool ioWait(HANDLE h, OVERLAPPED& ov, BOOL ok, DWORD& n) {
   if (!ok && GetLastError() != ERROR_IO_PENDING) return false;
   return GetOverlappedResult(h, &ov, &n, TRUE) != FALSE;
 }
-// One JSON line out, one back. CancelOperation closes the pipe, which the app reads as "cancelled".
-static bool ask(const std::string& line, std::map<std::string, std::string>& answer) {
-  HANDLE h = openPipe();
+// One JSON line out, one back. CancelOperation closes this transaction's pipe, which the app reads as "cancelled".
+// txn "" = the pipe-test command (no Windows transaction; it also skips the registered-app check: it carries no
+// request from Windows, only the line given on the command line).
+static bool ask(const std::string& line, std::map<std::string, std::string>& answer, const std::string& txn = "") {
+  HANDLE h = openPipe(!txn.empty());
   if (h == INVALID_HANDLE_VALUE) return false;
-  g_pipe = h;
+  if (!txn.empty()) {
+    std::lock_guard<std::mutex> l(g_mx);
+    if (g_cancelled.erase(txn)) {
+      CloseHandle(h);
+      return false;
+    }
+    g_pipes[txn] = h;
+  }
   OVERLAPPED ov = {};
   ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
   std::string out = line + "\n", in;
@@ -298,8 +318,16 @@ static bool ask(const std::string& line, std::map<std::string, std::string>& ans
     ok = ioWait(h, ov, ReadFile(h, buf, sizeof(buf), nullptr, &ov), n) && n > 0;
     if (ok) in.append(buf, n);
   }
-  HANDLE mine = h;
-  if (g_pipe.compare_exchange_strong(mine, INVALID_HANDLE_VALUE)) CloseHandle(h);
+  bool mine = txn.empty();
+  if (!mine) {
+    std::lock_guard<std::mutex> l(g_mx);
+    auto it = g_pipes.find(txn);
+    if (it != g_pipes.end() && it->second == h) {
+      g_pipes.erase(it);
+      mine = true;
+    }
+  }
+  if (mine) CloseHandle(h);  // else the cancel closed it
   CloseHandle(ov.hEvent);
   return ok && parseFlat(in, answer);
 }
@@ -308,12 +336,55 @@ static HRESULT answerError(const std::map<std::string, std::string>& a) {
   if (e != a.end() && e->second == "InvalidStateError") return NTE_EXISTS;
   return NTE_USER_CANCELLED;
 }
+// #2531: the request's hWnd is only the window to show the sign-in window over. Chromium (Chrome, Edge) passes the
+// foreground window, so with a terminal in front the log said WindowsTerminal.exe. The app that asked is the one that
+// called webauthn.dll: the hWnd's process when it has webauthn.dll loaded, else the topmost window (Z order) whose process
+// has it. Our own app (CAP SECURITY.exe, a Chromium too) and this exe are skipped. Only for the log and the "Asked by" line.
+static std::wstring baseName(const std::wstring& p) {
+  size_t s = p.find_last_of(L"\\/");
+  return s == std::wstring::npos ? p : p.substr(s + 1);
+}
+static bool usesWebAuthn(DWORD pid) {
+  HANDLE h = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, pid);
+  if (!h) return false;
+  HMODULE mods[1024];
+  DWORD need = 0;
+  bool found = false;
+  if (EnumProcessModulesEx(h, mods, sizeof(mods), &need, LIST_MODULES_ALL)) {
+    DWORD n = (std::min)(need, (DWORD)sizeof(mods)) / sizeof(HMODULE);
+    wchar_t name[MAX_PATH];
+    for (DWORD i = 0; i < n && !found; ++i)
+      if (GetModuleBaseNameW(h, mods[i], name, MAX_PATH) && _wcsicmp(name, L"webauthn.dll") == 0) found = true;
+  }
+  CloseHandle(h);
+  return found;
+}
+static bool notCaller(DWORD pid) {
+  if (!pid || pid == GetCurrentProcessId()) return true;
+  std::wstring b = baseName(procPath(pid));
+  return b.empty() || _wcsicmp(b.c_str(), L"CAP SECURITY.exe") == 0 || _wcsicmp(b.c_str(), L"cap-passkey-plugin.exe") == 0;
+}
+struct CallerScan { std::map<DWORD, bool> seen; DWORD found = 0; };
+static BOOL CALLBACK scanWindow(HWND w, LPARAM lp) {
+  auto* s = reinterpret_cast<CallerScan*>(lp);
+  if (!IsWindowVisible(w) || GetWindow(w, GW_OWNER)) return TRUE;
+  DWORD pid = 0;
+  GetWindowThreadProcessId(w, &pid);
+  if (s->seen.count(pid)) return TRUE;
+  bool hit = !notCaller(pid) && usesWebAuthn(pid);
+  s->seen[pid] = hit;
+  if (!hit) return TRUE;
+  s->found = pid;
+  return FALSE;
+}
 static std::string callerOf(HWND w) {
   DWORD pid = 0;
   if (w) GetWindowThreadProcessId(w, &pid);
-  std::wstring p = pid ? procPath(pid) : L"";
-  size_t s = p.find_last_of(L"\\/");
-  return utf8((s == std::wstring::npos ? p : p.substr(s + 1)).c_str());
+  if (pid && !notCaller(pid) && usesWebAuthn(pid)) return utf8(baseName(procPath(pid)).c_str());
+  CallerScan s;
+  EnumWindows(scanWindow, reinterpret_cast<LPARAM>(&s));  // top to bottom
+  // no process with webauthn.dll to be seen: say nothing rather than name the window in front (not the asker)
+  return s.found ? utf8(baseName(procPath(s.found)).c_str()) : std::string();
 }
 static std::string credList(const WEBAUTHN_CREDENTIAL_LIST& l) {
   std::string o = "[";
@@ -376,10 +447,8 @@ static int doSync() {
 }
 
 // ---------- the operations ----------
-static HRESULT doMake(PCWEBAUTHN_PLUGIN_OPERATION_REQUEST req, PWEBAUTHN_PLUGIN_OPERATION_RESPONSE resp) {
-  PWEBAUTHN_CTAPCBOR_MAKE_CREDENTIAL_REQUEST r = nullptr;
-  HRESULT hr = WebAuthNDecodeMakeCredentialRequest(req->cbEncodedRequest, req->pbEncodedRequest, &r);
-  if (FAILED(hr)) return hr;
+// #2450: the request line for the app, from Windows' decoded MakeCredential request (also used by `decode-make`)
+static std::string makeLine(PWEBAUTHN_CTAPCBOR_MAKE_CREDENTIAL_REQUEST r, const std::string& caller) {
   std::string algs = "[";
   for (DWORD i = 0; i < r->WebAuthNCredentialParameters.cCredentialParameters; ++i) {
     if (algs.size() > 1) algs += ",";
@@ -387,13 +456,20 @@ static HRESULT doMake(PCWEBAUTHN_PLUGIN_OPERATION_REQUEST req, PWEBAUTHN_PLUGIN_
   }
   algs += "]";
   auto u = r->pUserInformation;
-  std::string line = "{\"v\":1,\"op\":\"create\",\"rpId\":" + jstr(std::string((char*)r->pbRpId, r->cbRpId)) +
+  return "{\"v\":1,\"op\":\"create\",\"rpId\":" + jstr(std::string((char*)r->pbRpId, r->cbRpId)) +
                      ",\"rpName\":" + jstr(r->pRpInformation ? utf8(r->pRpInformation->pwszName) : "") +
                      ",\"userId\":" + jstr(u && u->pbId ? b64u(u->pbId, u->cbId) : "") +
                      ",\"userName\":" + jstr(u ? utf8(u->pwszName) : "") +
                      ",\"userDisplayName\":" + jstr(u ? utf8(u->pwszDisplayName) : "") +
                      ",\"clientDataHash\":" + jstr(b64u(r->pbClientDataHash, r->cbClientDataHash)) + ",\"algs\":" + algs +
-                     ",\"exclude\":" + credList(r->CredentialList) + ",\"caller\":" + jstr(callerOf(req->hWnd)) + "}";
+                     ",\"exclude\":" + credList(r->CredentialList) + ",\"caller\":" + jstr(caller) + "}";
+}
+static HRESULT doMake(PCWEBAUTHN_PLUGIN_OPERATION_REQUEST req, PWEBAUTHN_PLUGIN_OPERATION_RESPONSE resp) {
+  PWEBAUTHN_CTAPCBOR_MAKE_CREDENTIAL_REQUEST r = nullptr;
+  HRESULT hr = WebAuthNDecodeMakeCredentialRequest(req->cbEncodedRequest, req->pbEncodedRequest, &r);
+  if (FAILED(hr)) return hr;
+  auto u = r->pUserInformation;
+  std::string line = makeLine(r, callerOf(req->hWnd));
   CredMeta meta;
   meta.rpId = wide(std::string((char*)r->pbRpId, r->cbRpId));
   meta.rpName = r->pRpInformation && r->pRpInformation->pwszName ? r->pRpInformation->pwszName : meta.rpId;
@@ -402,7 +478,7 @@ static HRESULT doMake(PCWEBAUTHN_PLUGIN_OPERATION_REQUEST req, PWEBAUTHN_PLUGIN_
   meta.displayName = u && u->pwszDisplayName ? u->pwszDisplayName : meta.userName;
   WebAuthNFreeDecodedMakeCredentialRequest(r);
   std::map<std::string, std::string> a;
-  if (!ask(line, a)) return NTE_USER_CANCELLED;
+  if (!ask(line, a, txnKey(req->transactionId))) return NTE_USER_CANCELLED;
   if (a["ok"] != "true") return answerError(a);
   std::vector<BYTE> authData;
   if (!unb64u(a["authenticatorData"], authData) || authData.size() < 37) return NTE_BAD_DATA;
@@ -434,7 +510,7 @@ static HRESULT doGet(PCWEBAUTHN_PLUGIN_OPERATION_REQUEST req, PWEBAUTHN_PLUGIN_O
                      ",\"allow\":" + credList(r->CredentialList) + ",\"caller\":" + jstr(callerOf(req->hWnd)) + "}";
   WebAuthNFreeDecodedGetAssertionRequest(r);
   std::map<std::string, std::string> a;
-  if (!ask(line, a)) return NTE_USER_CANCELLED;
+  if (!ask(line, a, txnKey(req->transactionId))) return NTE_USER_CANCELLED;
   if (a["ok"] != "true") return answerError(a);
   std::vector<BYTE> authData, sig, id, uh;
   if (!unb64u(a["authenticatorData"], authData) || !unb64u(a["signature"], sig) || !unb64u(a["credentialId"], id) ||
@@ -483,16 +559,33 @@ static HRESULT run(PCWEBAUTHN_PLUGIN_OPERATION_REQUEST req, PWEBAUTHN_PLUGIN_OPE
     logLine("request signature refused " + std::to_string(hr));
     return NTE_BAD_SIGNATURE;
   }
+  logLine(std::string(make ? "create " : "get ") + "start " + txnKey(req->transactionId).substr(0, 8));
   try {
     hr = make ? doMake(req, resp) : doGet(req, resp);
   } catch (...) {
     hr = E_FAIL;
   }
+  {
+    std::lock_guard<std::mutex> l(g_mx);
+    g_cancelled.erase(txnKey(req->transactionId));
+  }
   logLine(std::string(make ? "create " : "get ") + (SUCCEEDED(hr) ? "ok" : "refused " + std::to_string(hr)));
   return hr;
 }
-static void cancelPipe() {
-  HANDLE h = g_pipe.exchange(INVALID_HANDLE_VALUE);
+static void cancelPipe(const GUID& txn) {
+  std::string k = txnKey(txn);
+  HANDLE h = INVALID_HANDLE_VALUE;
+  {
+    std::lock_guard<std::mutex> l(g_mx);
+    auto it = g_pipes.find(k);
+    if (it != g_pipes.end()) {
+      h = it->second;
+      g_pipes.erase(it);
+    } else if (g_busy > 0) {
+      g_cancelled.insert(k);  // its pipe is still opening (the app may be starting)
+    }
+  }
+  logLine(std::string("cancel ") + k.substr(0, 8) + (h != INVALID_HANDLE_VALUE ? " pipe" : " none"));
   if (h != INVALID_HANDLE_VALUE) {
     CancelIoEx(h, nullptr);
     CloseHandle(h);
@@ -517,7 +610,10 @@ struct Plugin : IPluginAuthenticator, EXPERIMENTAL_IPluginAuthenticator {
   }
   STDMETHODIMP MakeCredential(PCWEBAUTHN_PLUGIN_OPERATION_REQUEST q, PWEBAUTHN_PLUGIN_OPERATION_RESPONSE r) override { return run(q, r, true); }
   STDMETHODIMP GetAssertion(PCWEBAUTHN_PLUGIN_OPERATION_REQUEST q, PWEBAUTHN_PLUGIN_OPERATION_RESPONSE r) override { return run(q, r, false); }
-  STDMETHODIMP CancelOperation(PCWEBAUTHN_PLUGIN_CANCEL_OPERATION_REQUEST) override { cancelPipe(); return S_OK; }
+  STDMETHODIMP CancelOperation(PCWEBAUTHN_PLUGIN_CANCEL_OPERATION_REQUEST c) override {
+    if (c) cancelPipe(c->transactionId);
+    return S_OK;
+  }
   STDMETHODIMP GetLockStatus(PLUGIN_LOCK_STATUS* s) override {
     if (!s) return E_POINTER;
     *s = PluginUnlocked;  // the vault window asks for the unlock itself when the user picks CAP SECURITY
@@ -530,7 +626,10 @@ struct Plugin : IPluginAuthenticator, EXPERIMENTAL_IPluginAuthenticator {
   STDMETHODIMP EXPERIMENTAL_PluginGetAssertion(EXPERIMENTAL_PCWEBAUTHN_PLUGIN_OPERATION_REQUEST q, EXPERIMENTAL_PWEBAUTHN_PLUGIN_OPERATION_RESPONSE* r) override {
     return expRun(q, r, false);
   }
-  STDMETHODIMP EXPERIMENTAL_PluginCancelOperation(EXPERIMENTAL_PCWEBAUTHN_PLUGIN_CANCEL_OPERATION_REQUEST) override { cancelPipe(); return S_OK; }
+  STDMETHODIMP EXPERIMENTAL_PluginCancelOperation(EXPERIMENTAL_PCWEBAUTHN_PLUGIN_CANCEL_OPERATION_REQUEST c) override {
+    if (c) cancelPipe(c->transactionId);
+    return S_OK;
+  }
   HRESULT expRun(EXPERIMENTAL_PCWEBAUTHN_PLUGIN_OPERATION_REQUEST q, EXPERIMENTAL_PWEBAUTHN_PLUGIN_OPERATION_RESPONSE* r, bool make) {
     if (!q || !r) return E_INVALIDARG;
     WEBAUTHN_PLUGIN_OPERATION_REQUEST req = {q->hWnd, q->transactionId, q->cbRequestSignature, q->pbRequestSignature,
@@ -583,12 +682,14 @@ static int serve() {
 }
 
 // ---------- registration ----------
-// authenticatorGetInfo: versions FIDO_2_0/2_1, aaguid (16 zero bytes, as in the authenticator data the app
-// writes - ospasskey.mjs AAGUID), options rk/up/uv, transports internal, algorithms ES256.
+// authenticatorGetInfo: versions FIDO_2_0/2_1, aaguid (CAP SECURITY's own, as in the authenticator data the app
+// writes - ospasskey.mjs AAGUID・core AAGUID_HEX 34b898b0-ae15-4955-9f26-2a4132c48afb, #2547), options rk/up/uv,
+// transports internal, algorithms ES256.
+static const BYTE kAaguid[16] = {0x34, 0xb8, 0x98, 0xb0, 0xae, 0x15, 0x49, 0x55, 0x9f, 0x26, 0x2a, 0x41, 0x32, 0xc4, 0x8a, 0xfb};
 static std::vector<BYTE> getInfo() {
   std::vector<BYTE> v = {0xA5, 0x01, 0x82, 0x68, 'F', 'I', 'D', 'O', '_', '2', '_', '0', 0x68, 'F', 'I', 'D', 'O', '_', '2', '_', '1',
                          0x03, 0x50};
-  v.insert(v.end(), 16, 0);
+  v.insert(v.end(), kAaguid, kAaguid + 16);
   const BYTE rest[] = {0x04, 0xA3, 0x62, 'r', 'k', 0xF5, 0x62, 'u', 'p', 0xF5, 0x62, 'u', 'v', 0xF5, 0x09, 0x81, 0x68, 'i', 'n',
                        't', 'e', 'r', 'n', 'a', 'l', 0x0A, 0x81, 0xA2, 0x63, 'a', 'l', 'g', 0x26, 0x64, 't', 'y', 'p', 'e',
                        0x6A, 'p', 'u', 'b', 'l', 'i', 'c', '-', 'k', 'e', 'y'};
@@ -603,8 +704,11 @@ static int doRegister(const wchar_t* app) {
   PWEBAUTHN_PLUGIN_ADD_AUTHENTICATOR_RESPONSE r = nullptr;
   HRESULT hr = WebAuthNPluginAddAuthenticator(&o, &r);
   if (hr == NTE_EXISTS || hr == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)) {
-    // already added: the op key Windows gave the first time is still in the registry
-    if (!regBin(L"OpSignPubKey").empty()) { printf("already registered\n"); return 0; }
+    // already added: the op key Windows gave the first time is still in the registry. If it was added with another
+    // AAGUID (before #2547 all zeros), add it again so Windows hands sites the new authenticatorGetInfo
+    std::vector<BYTE> had = regBin(L"Aaguid");
+    bool same = had.size() == 16 && memcmp(had.data(), kAaguid, 16) == 0;
+    if (same && !regBin(L"OpSignPubKey").empty()) { printf("already registered\n"); return 0; }
     WebAuthNPluginRemoveAuthenticator(CLSID_CapPasskey);
     hr = WebAuthNPluginAddAuthenticator(&o, &r);
   }
@@ -613,6 +717,7 @@ static int doRegister(const wchar_t* app) {
     return 2;
   }
   regSet(L"OpSignPubKey", REG_BINARY, r->pbOpSignPubKey, r->cbOpSignPubKey);
+  regSet(L"Aaguid", REG_BINARY, kAaguid, 16);
   WebAuthNPluginFreeAddAuthenticatorResponse(r);
   printf("registered\n");
   return 0;
@@ -661,9 +766,22 @@ static int doUninstallPackage() {
   return 0;
 }
 
+// #2447: the exe is linked /SUBSYSTEM:WINDOWS so the COM activation (-PluginActivated) opens no window.
+// The commands below still print: to the parent's pipes when it gave some (the desktop app, check.mjs,
+// dev-setup.mjs), else to the console of the terminal they were typed in.
+static void attachOutput() {
+  HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+  if (out && out != INVALID_HANDLE_VALUE && GetFileType(out) != FILE_TYPE_UNKNOWN) return;
+  if (!AttachConsole(ATTACH_PARENT_PROCESS)) return;
+  FILE* f = nullptr;
+  freopen_s(&f, "CONOUT$", "w", stdout);
+  freopen_s(&f, "CONOUT$", "w", stderr);
+}
+
 int wmain(int argc, wchar_t** argv) {
   std::wstring a = argc > 1 ? argv[1] : L"";
   if (a == L"-PluginActivated" || a == L"/PluginActivated") return serve();
+  attachOutput();
   if (a == L"register") return doRegister(argc > 2 ? argv[2] : nullptr);
   if (a == L"unregister") {
     HRESULT hr = WebAuthNPluginRemoveAuthenticator(CLSID_CapPasskey);
@@ -677,6 +795,45 @@ int wmain(int argc, wchar_t** argv) {
     std::map<std::string, std::string> m;
     if (!ask(utf8(argv[2]), m)) { printf("no answer\n"); return 2; }
     for (auto& [k, v] : m) printf("%s=%s\n", k.c_str(), v.c_str());
+    return 0;
+  }
+  // #2450: decodes a CTAP MakeCredential request (hex, as the WebAuthN event log shows it) the way doMake does and
+  // prints the line the app would get, then encodes a "none" attestation the way doMake answers (test/vectors)
+  if (a == L"decode-make" && argc > 2) {
+    std::string hex = utf8(argv[2]);
+    std::vector<BYTE> b;
+    for (size_t i = 0; i + 1 < hex.size(); i += 2) b.push_back((BYTE)strtoul(hex.substr(i, 2).c_str(), nullptr, 16));
+    PWEBAUTHN_CTAPCBOR_MAKE_CREDENTIAL_REQUEST r = nullptr;
+    HRESULT hr = WebAuthNDecodeMakeCredentialRequest((DWORD)b.size(), b.data(), &r);
+    if (FAILED(hr)) { printf("decode 0x%08lx\n", (unsigned long)hr); return 2; }
+    printf("%s\n", makeLine(r, "").c_str());
+    WebAuthNFreeDecodedMakeCredentialRequest(r);
+    return 0;
+  }
+  // #2450: the path a request takes when the app is not running: open the pipe, starting the registered app (with this
+  // exe's package identity, as under COM). Prints how long it took and who answered; nothing is sent over the pipe.
+  if (a == L"open-test") {
+    ULONGLONG t = GetTickCount64();
+    HANDLE h = openPipe(true);
+    ULONG pid = 0;
+    if (h != INVALID_HANDLE_VALUE) GetNamedPipeServerProcessId(h, &pid);
+    printf("%s ms=%llu server=%s\n", h != INVALID_HANDLE_VALUE ? "open" : "failed", GetTickCount64() - t, utf8(procPath(pid).c_str()).c_str());
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    return h != INVALID_HANDLE_VALUE ? 0 : 2;
+  }
+  // #2531: which app callerOf names when Windows hands it a window of <exe name> (the foreground window, as Chromium does)
+  if (a == L"caller" && argc > 2) {
+    struct Find { std::wstring exe; HWND w = nullptr; } f{argv[2]};
+    EnumWindows([](HWND w, LPARAM lp) -> BOOL {
+      auto* f = reinterpret_cast<Find*>(lp);
+      DWORD pid = 0;
+      GetWindowThreadProcessId(w, &pid);
+      if (!IsWindowVisible(w) || _wcsicmp(baseName(procPath(pid)).c_str(), f->exe.c_str()) != 0) return TRUE;
+      f->w = w;
+      return FALSE;
+    }, reinterpret_cast<LPARAM>(&f));
+    if (!f.w) { printf("no window\n"); return 2; }
+    printf("caller=%s\n", callerOf(f.w).c_str());
     return 0;
   }
   if (a == L"install" && argc > 3) return doInstall(argv[2], argv[3]);

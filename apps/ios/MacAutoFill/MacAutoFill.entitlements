@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- #1673: the Mac's credential provider extension (passkeys and passwords for Safari and the Mac's apps).
+	     A Mac extension runs in the App Sandbox; the vault page inside it talks to the vault's server only. -->
+	<key>com.apple.security.app-sandbox</key>
+	<true/>
+	<key>com.apple.security.network.client</key>
+	<true/>
+	<key>com.apple.developer.authentication-services.autofill-credential-provider</key>
+	<true/>
+	<!-- the same keychain group as the iOS app and extension (#1770): the device key, read only here -->
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)$(CAP_APP_BUNDLE_ID)</string>
+	</array>
+</dict>
+</plist>

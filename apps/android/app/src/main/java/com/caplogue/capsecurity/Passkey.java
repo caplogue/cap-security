@@ -26,7 +26,7 @@ import javax.crypto.spec.SecretKeySpec;
  *
  * The same authenticator as the browser extension's (packages/core src/passkey.ts), in plain Java so it is
  * tested on the computer against the core's own bytes (test/PasskeyTest.java, test/passkey-fixture.mjs):
- * ES256 keys, AAGUID all zeros, flags UP UV BE BS (and AT when made), counter 0, "none" attestation, the
+ * ES256 keys, AAGUID CAP SECURITY's own (core AAGUID_HEX), flags UP UV BE BS (and AT when made), counter 0, "none" attestation, the
  * clientDataJSON fields in the browser's order, the PRF extension as HMAC-SHA256(secret, SHA-256("WebAuthn PRF"
  * ∥ 0x00 ∥ salt)). A passkey made here is stored in the vault in passkey.ts's StoredPasskey shape (PKCS#8,
  * base64url), so the extension, the web vault and this app use the same item.
@@ -42,7 +42,8 @@ public final class Passkey {
     public static final int ES256 = -7;
     static final int UP = 0x01, UV = 0x04, BE = 0x08, BS = 0x10, AT = 0x40;
     static final int BASE_FLAGS = UP | UV | BE | BS;
-    static final byte[] AAGUID = new byte[16];
+    /** CAP SECURITY's own AAGUID, as core AAGUID_HEX 34b898b0-ae15-4955-9f26-2a4132c48afb (#2547). Still "none" attestation. */
+    static final byte[] AAGUID = {(byte) 0x34, (byte) 0xb8, (byte) 0x98, (byte) 0xb0, (byte) 0xae, 0x15, 0x49, 0x55, (byte) 0x9f, 0x26, 0x2a, 0x41, 0x32, (byte) 0xc4, (byte) 0x8a, (byte) 0xfb};
     private static final SecureRandom RNG = new SecureRandom();
 
     public static final class Refused extends Exception {

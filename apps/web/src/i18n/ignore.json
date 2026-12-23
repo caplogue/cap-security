@@ -46,6 +46,13 @@
     "(archived in 1Password)",
     " : \"never used\"}",
     "too many security keys",
+    "button full",
+    "add a security key first",
+    "world id already on",
+    "turn world id off before removing the last security key",
+    "World ID QR code",
+    "Selfie Check",
+    "Orb",
     "verification failed",
     "YubiKey",
     "Security key",
@@ -105,7 +112,11 @@
     "noopener noreferrer",
     "SecurityError",
     "set up two-step verification first",
-    "cap login ${state.email}"
+    "cap login ${state.email}",
+    "ChatGPT",
+    "Gemini",
+    "Claude",
+    "Copilot"
   ],
   "prefix": [
     "Other URLs:",

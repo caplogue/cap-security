@@ -1,6 +1,6 @@
 {
   "name": "@cap/extension",
-  "version": "0.10.1",
+  "version": "0.11.0",
   "type": "module",
   "private": true,
   "license": "GPL-3.0-only",
@@ -9,7 +9,7 @@
     "cws:publish": "node scripts/cws-publish.mjs",
     "test": "node scripts/i18n-check.mjs --strict && vitest run",
     "typecheck": "tsc -p tsconfig.json",
-    "e2e": "node scripts/build.mjs && node test/forms-browser.mjs && node test/popup-browser.mjs && node test/passkey-conditional-browser.mjs && node test/passkey-ext-browser.mjs",
+    "e2e": "node scripts/build.mjs && node test/forms-browser.mjs && node test/popup-browser.mjs && node test/passkey-conditional-browser.mjs && node test/passkey-ext-browser.mjs && node test/aiguard-ext-browser.mjs",
     "i18n": "node scripts/i18n-check.mjs"
   },
   "dependencies": {

@@ -70,6 +70,24 @@ try {
   ok(lv.every((x) => x === ""), "the login form is never touched");
   const wrong = await page.evaluate(() => window.__capSecurity.fillForm("card", { holder: "", number: "4242424242424242", expiry: "", cvc: "" }, "https://evil.example"));
   ok(!wrong.ok, "a different origin than the background chose is refused");
+
+  // #2446: read() for the popup's "Read from page" — an Entra-like new-user form: the user
+  // principal name in a text box, the generated password in a read-only text box labelled Password
+  const page2 = await browser.newPage();
+  await page2.setContent(`<!doctype html><meta charset=utf-8><body>
+    <label for=upn>User principal name</label><input id=upn value="breakglass@contoso.example">
+    <label>Display name <input id=dn value="Break Glass"></label>
+    <input type=search aria-label="Search resources" value="users">
+    <input aria-label="Password" readonly value="Gen-Erated-77!">
+    <input type=password style="display:none" value="hidden-secret">`);
+  await page2.addScriptTag({ content });
+  const r1 = await page2.evaluate(() => window.__capSecurity.read());
+  ok(r1.username === "breakglass@contoso.example" && r1.password === "Gen-Erated-77!" && r1.top, `read: the UPN and the read-only generated password (${JSON.stringify(r1)})`);
+  await page2.setContent(`<!doctype html><meta charset=utf-8><body><form><input type=email autocomplete=username value="a@b.example"><input type=password autocomplete=current-password></form>`);
+  await page2.addScriptTag({ content });
+  const r2 = await page2.evaluate(() => window.__capSecurity.read());
+  ok(r2.username === "a@b.example" && r2.password === "", `read: an empty password box gives no password (${JSON.stringify(r2)})`);
+  await page2.close();
 } finally {
   await browser.close();
   server.close();

@@ -1,1 +1,2 @@
 "NSFaceIDUsageDescription" = "Face ID opens your CAP SECURITY vault and its device key on this iPhone.";
+"NFCReaderUsageDescription" = "Hold your security key to the iPhone to open your CAP SECURITY vault.";

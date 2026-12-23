@@ -12,6 +12,13 @@
 //   {id, op: "make"}     → {id, ok, stored}: a new key pair made in the app, to be saved in the vault
 //   {id, op: "saved", credentialId}  the item was saved: the app answers the site and closes
 //   {id, op: "cancel", error?}  closes; the site sees error (a WebAuthn error name) or NotAllowedError
+// #1663: the iOS app's AutoFill extension gives the same bridge (apps/ios CredentialProviderViewController.swift) when
+// iOS's passkey sheet chose CAP SECURITY: like Windows, iOS passes the rpId only, so origin is https://<rpId>, and the
+// app signs iOS's clientDataHash.
+// #1673: the Mac's credential provider extension (the same Swift source as iOS, user agent CAPSecurityMac/) gives the
+// same bridge for Safari's and the Mac apps' passkey sheet. iOS and the Mac also keep the system's list of the vault's
+// passkey names (ASCredentialIdentityStore): when the request says identities: true, the page sends identitiesOf()
+// (rpId, user name, credential id, user handle; never a key) each time it opens and after a passkey was saved.
 // #1672: the Windows desktop app gives the same bridge (apps/desktop/src/preload.cjs → ospasskey.mjs) when Windows 11's
 // passkey window chose CAP SECURITY. Windows passes the rpId only (the browser checked the origin), so origin is
 // https://<rpId> and caller is the asking program (msedge.exe…); the app signs from Windows' clientDataHash.
@@ -55,6 +62,16 @@ export function passkeysFor(r: Pick<PasskeyRequest, "rpId" | "allow">, all: Iter
   return out.sort((a, b) => (a.pk.userName || "").localeCompare(b.pk.userName || ""));
 }
 
+/** #1673: the names of the vault's passkeys for the system's list (no private key, no prf secret). */
+export function identitiesOf(all: Iterable<VaultItem>): { rpId: string; userName: string; credentialId: string; userHandle: string }[] {
+  const out: { rpId: string; userName: string; credentialId: string; userHandle: string }[] = [];
+  for (const it of all) {
+    const pk = passkeyOf(it);
+    if (pk) out.push({ rpId: pk.rpId, userName: pk.userName || "", credentialId: pk.credentialId, userHandle: pk.userHandle || "" });
+  }
+  return out;
+}
+
 /** For a browser's page: the rpId the app gave must also pass the extension's rule (with the public suffix list). */
 export function rpOk(r: Pick<PasskeyRequest, "origin" | "rpId" | "app">): boolean {
   if (r.app) return true; // an app: the site's Digital Asset Links were checked by the app
@@ -68,7 +85,7 @@ export function rpOk(r: Pick<PasskeyRequest, "origin" | "rpId" | "app">): boolea
 }
 
 function bridge(): Bridge | null {
-  if (!/CAPSecurity(Android|Desktop)\//.test(navigator.userAgent)) return null;
+  if (!/CAPSecurity(Android|Desktop|iOS|Mac)\//.test(navigator.userAgent)) return null;
   const b = (window as unknown as { CAPPasskey?: Bridge }).CAPPasskey;
   return b && typeof b.postMessage === "function" ? b : null;
 }
@@ -111,14 +128,19 @@ async function renderPasskey() {
     allow: strs(got.allow), exclude: strs(got.exclude),
   };
   const caller = str(got.caller);
+  // #2468: the request's number; a newer request ends this one, and the app refuses answers with an older number
+  const rid = str(got.rid);
   // Android closes the screen itself; the desktop window goes back to the vault (#1672)
   const leave = () => {
     if (!/CAPSecurityDesktop\//.test(navigator.userAgent)) return;
     history.replaceState(null, "", "/");
     dispatchEvent(new PopStateEvent("popstate"));
   };
-  const cancel = (error = "") => void ask!({ op: "cancel", error }).then(leave);
+  const cancel = (error = "") => void ask!({ op: "cancel", error, rid }).then(leave);
   if (got.ok !== true || !r.rpId) return cancel();
+  // #1673: the system's list of passkey names, kept fresh from the vault that is open now
+  const keepList = () => (got.identities === true ? ask!({ op: "identities", list: JSON.stringify(identitiesOf(items.values())), rid }) : Promise.resolve({}));
+  void keepList();
   if (!rpOk(r)) return cancel("SecurityError");
   const err = errorBox();
   const site = h("strong", { translate: "no", "data-testid": "passkey-site" }, r.rpId);
@@ -141,7 +163,7 @@ async function renderPasskey() {
       err.set("");
       let step = "make";
       try {
-        const m = await ask!({ op: "make" });
+        const m = await ask!({ op: "make", rid });
         const stored = m.stored as StoredPasskey | undefined;
         if (m.ok !== true || !stored || stored.rpId !== r.rpId) throw new Error(str(m.error) || "no key");
         const body: ItemBody = { title: r.rpName || r.rpId, url: `https://${r.rpId}`, username: stored.userName, passkey: stored };
@@ -152,8 +174,9 @@ async function renderPasskey() {
         const rev = await client.putItem(id, 0, body, vaultId);
         const saved: VaultItem = { vault_id: vaultId, id, revision: rev, deleted: false, updated_at: Date.now(), body };
         items.set(itemKey(saved), saved);
+        await keepList();
         step = "answer";
-        const done = await ask!({ op: "saved", credentialId: stored.credentialId });
+        const done = await ask!({ op: "saved", credentialId: stored.credentialId, rid });
         if (done.ok !== true) throw new Error(str(done.error));
         leave();
       } catch (e) {
@@ -190,7 +213,7 @@ async function renderPasskey() {
     );
     btn.addEventListener("click", async () => {
       err.set("");
-      const a = await ask!({ op: "use", passkey: JSON.stringify(pk) });
+      const a = await ask!({ op: "use", passkey: JSON.stringify(pk), rid });
       if (a.ok !== true) err.set(t("This passkey could not be used."));
       else leave();
     });

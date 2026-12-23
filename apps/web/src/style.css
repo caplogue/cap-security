@@ -399,3 +399,15 @@ html.has-rollback .asbar { top: calc(var(--hh) + var(--rbh, 0px)); }
 .ai-settings { white-space: pre; font-family: ui-monospace, monospace; font-size: .85rem; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin: 6px 0; overflow-x: auto; text-align: start; direction: ltr; }
 [data-testid="ai-mode-now"] { display: flex; flex-direction: column; gap: 2px; }
 [data-testid="ai-account"] > span + span::before { content: " · "; }
+
+/* #2697: a computer's cap-mcp asks this device to approve (ui/approvals.ts). Above everything, bottom of the screen. */
+.approval-cards { position: fixed; left: 0; right: 0; bottom: 0; z-index: 70; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 0 16px 16px; pointer-events: none; }
+.approval-card { pointer-events: auto; width: 100%; max-width: 30rem; box-sizing: border-box; background: var(--card); color: var(--text); border: 2px solid var(--accent); border-radius: 12px; padding: 16px; box-shadow: 0 8px 32px rgba(0,0,0,.45); }
+.approval-card h2 { font-size: 1.1rem; margin: 0 0 8px; }
+.approval-card dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0 0 8px; }
+.approval-card dt { color: var(--muted); }
+.approval-card dd { margin: 0; overflow-wrap: anywhere; }
+.approval-card .approval-code { font: 700 1.4rem/1.2 ui-monospace, monospace; letter-spacing: .08em; }
+.approval-card .approval-warn { background: var(--notice); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
+.approval-card .row { display: flex; gap: 8px; margin-top: 8px; }
+.approval-card .row button { flex: 1; min-height: 44px; }

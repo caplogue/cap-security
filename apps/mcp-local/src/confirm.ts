@@ -48,6 +48,8 @@ export interface Pending {
 }
 
 interface Entry extends Pending {
+  /** a request to the owner's phone made for the same approval (#2697, phone.ts) */
+  phone?: { code: string; cancel: () => void };
   token: string;
   verify: Verifier;
   settle: () => void;
@@ -89,6 +91,7 @@ export class ConfirmBroker {
   consume(key: string): void {
     const e = this.entries.get(key);
     if (!e) return;
+    e.phone?.cancel();
     if (e.state === "pending") {
       e.state = "denied";
       e.settle();
@@ -101,7 +104,26 @@ export class ConfirmBroker {
     for (const k of [...this.entries.keys()]) this.consume(k);
   }
 
-  pending(): { kind: string; url: string | null; item_id?: string; field?: string }[] {
+  /** Ties a phone request (#2697) to the pending approval: it is taken back when the approval ends here. */
+  attachPhone(key: string, phone: { code: string; cancel: () => void }): boolean {
+    const e = this.entries.get(key);
+    if (!e || e.state !== "pending") return false;
+    e.phone = phone;
+    return true;
+  }
+
+  /** The code the phone shows for this approval, when one was asked. */
+  phoneCode(key: string): string | null {
+    return this.entries.get(key)?.phone?.code ?? null;
+  }
+
+  /** The owner's phone answered (#2697): approved only after the answer was checked by the caller. */
+  settle(key: string, state: "approved" | "denied"): void {
+    const e = this.entries.get(key);
+    if (e) this.finish(e, state);
+  }
+
+  pending(): { kind: string; url: string | null; item_id?: string; field?: string; phone_code?: string }[] {
     const out = [];
     for (const e of this.entries.values()) {
       this.expire(e);
@@ -109,6 +131,7 @@ export class ConfirmBroker {
       out.push({
         kind: e.req.kind,
         url: e.url,
+        ...(e.phone ? { phone_code: e.phone.code } : {}),
         ...(e.req.kind === "reveal" || e.req.kind === "fill" ? { item_id: e.req.itemId, field: e.req.field } : {}),
       });
     }

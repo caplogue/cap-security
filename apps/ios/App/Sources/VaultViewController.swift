@@ -30,6 +30,8 @@ final class VaultViewController: UIViewController, WKNavigationDelegate, WKUIDel
     private var store: StoreBridge?
     private var keys: DeviceKeyBridge?
     private var clip: ClipBridge?
+    /// #1663: a YubiKey opens the vault (NFC, Lightning, USB-C); pulling it out or its time limit locks it
+    private var yubikey: YubiKeyBridge?
     /// Shown instead of the vault until Face ID or the passcode goes through.
     private let gate = UIView()
     private let gateMessage = UILabel()
@@ -84,6 +86,14 @@ final class VaultViewController: UIViewController, WKNavigationDelegate, WKUIDel
         let clip = ClipBridge(origin: bundle.origin)
         self.clip = clip
         config.userContentController.addScriptMessageHandler(clip, contentWorld: .page, name: "capClip")
+        // #1663: the security key bridge (window.CAPYubiKey, the same as the Android app's): CTAP2 with hmac-secret
+        let yubikey = YubiKeyBridge(origin: bundle.origin, presenter: self) { [weak self] why in
+            log.info("[cap-ios] \(why, privacy: .public)")
+            self?.lock()
+        }
+        self.yubikey = yubikey
+        config.userContentController.addScriptMessageHandler(yubikey, contentWorld: .page, name: "capYubiKey")
+        config.userContentController.addUserScript(YubiKeyBridge.script)
         webView = WKWebView(frame: view.bounds, configuration: config)
         // The page lays itself out for the whole web view: the web view sits between the status
         // bar and the home indicator (the safe area), and its scroll view adds no insets of its own.
@@ -330,6 +340,7 @@ final class VaultViewController: UIViewController, WKNavigationDelegate, WKUIDel
     @objc private func lock() {
         guard let bundle, webView != nil else { return }
         log.info("[cap-ios] lock")
+        yubikey?.disarm()
         closeGate()
         load(page: "vault.html", url: URL(string: bundle.origin + "/")!)
     }

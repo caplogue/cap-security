@@ -170,7 +170,7 @@ describe("local MCP", () => {
   it("fill copies to the clipboard, returns only 'copied', clears later", async () => {
     const r = await call("fill", { id: ids.gh });
     expect(r).toEqual({ text: "copied", isError: false });
-    expect(env.clip.at(-1)).toBe(GH_PW);
+    expect(env.clip.filter(Boolean).at(-1)).toBe(GH_PW); // the 50 ms auto-clear may already have written "" after it
     await new Promise((res) => setTimeout(res, 150));
     expect(env.clip.at(-1)).toBe("");
     const n = env.clip.length;
@@ -197,7 +197,7 @@ describe("local MCP", () => {
     decision = { approve: true, password: master };
     const before = auditLines().filter((l) => l.includes("\tfill\t")).length;
     expect(await call("fill", { id: ids.gh })).toEqual({ text: "copied", isError: false });
-    expect(env.clip.at(-1)).toBe(GH_PW);
+    expect(env.clip.filter(Boolean).at(-1)).toBe(GH_PW);
     const lines = auditLines().filter((l) => l.includes("\tfill\t"));
     expect(lines).toHaveLength(before + 1);
     expect(lines.at(-1)).toMatch(new RegExp(`\\tfill\\titem=${ids.gh}\\tfield=password\\tprev=[0-9a-f]{64}\\thash=[0-9a-f]{64}$`));
@@ -434,7 +434,7 @@ describe("confirmation page (no test hook)", () => {
     expectNoSecrets(page.body);
     await httpReq(p.url, "POST", `action=approve&password=${encodeURIComponent(master)}`);
     expect(await env.call("fill", { id: ids.gh })).toEqual({ text: "copied", isError: false });
-    expect(env.clip.at(-1)).toBe(GH_PW);
+    expect(env.clip.filter(Boolean).at(-1)).toBe(GH_PW);
     // approval was consumed
     expect(JSON.parse((await env.call("fill", { id: ids.gh })).text).status).toBe("pending");
   });
@@ -512,7 +512,7 @@ describe("local MCP: items keyed by (vault, id)", () => {
       expect(items.map((x) => [x.id, x.url]).sort()).toEqual([[ids.gh, "https://github.com"], [`${shared}/${ids.gh}`, "https://github.example.net"]].sort());
       expect(JSON.parse((await env.call("get_meta", { id: `${shared}/${ids.gh}` })).text).item.title).toBe("GitHub (twin)");
       expect((await env.call("fill", { id: ids.gh })).text).toBe("copied");
-      expect(env.clip.at(-1)).toBe(GH_PW);
+      expect(env.clip.filter(Boolean).at(-1)).toBe(GH_PW);
     } finally {
       await env.cap.close();
     }

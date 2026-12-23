@@ -55,7 +55,7 @@ function brandOptions(html) {
 
 rmSync(dist, { recursive: true, force: true });
 
-const entries = ["background", "content", "inline", "popup", "options", "offscreen", "passkey", "passkey-page", "passkey-bridge"];
+const entries = ["background", "content", "inline", "popup", "options", "offscreen", "passkey", "passkey-page", "passkey-bridge", "aiguard-page"];
 const bundles = {};
 for (const name of entries) {
   const out = await build({
@@ -144,6 +144,7 @@ for (const target of ["chrome", "firefox", "safari"]) {
   if (target !== "chrome") {
     delete files["offscreen.js"];
   }
+  if (target === "chrome") files["managed-schema.json"] = readText(join(src, "managed-schema.json"));
   for (const f of statics) {
     if (target !== "chrome" && f === "offscreen.html") continue;
     files[f] = f === "options.html" ? Buffer.from(brandOptions(readText(join(src, f)).toString("utf8")), "utf8") : readText(join(src, f));

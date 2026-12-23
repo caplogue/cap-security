@@ -58,6 +58,7 @@ disagree, or when the timeout and retry behaviour below does not hold.
 | `legal` | the legal pages fetched from the operator's site | 5000 | 1 | 200 | 2 | configured only | a redirect to the operator's site |
 | `pro` | PRO: the customer's own site (watch and verify) | 10000 | 0 | 0 | 2 | configured only | the site is marked `error` and checked again next hour |
 | `passkeys` | the list of sites that accept passkeys (2factorauth/passkeys, CC BY 4.0; daily, #1671) | 10000 | 1 | 500 | 4 | `passkeys-api.2fa.directory` | the stored list is kept; the next day's cron fetches again |
+| `worldid` | World ID 4.0 proof verification (the World ID second step, #568) | 10000 | 0 | 0 | 1 | `developer.world.org` | that answer is refused (fail closed); the owner tries again or uses the security key |
 
 `pro` fetches go through `watchFetch` (10 s, `redirect: "manual"`,
 body capped at 2 MB). Its hosts are customers' own sites: intended functionality, limited to domains

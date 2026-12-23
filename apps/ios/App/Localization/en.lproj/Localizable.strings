@@ -4,3 +4,20 @@
 "The vault inside this app could not be checked, so it will not open. Install the app again from the App Store." = "The vault inside this app could not be checked, so it will not open. Install the app again from the App Store.";
 "Cancel" = "Cancel";
 "OK" = "OK";
+
+/* #1663: the security key (YubiKeyBridge.swift) */
+"Security key" = "Security key";
+"Enter your security key's PIN, then hold the key to the top of the iPhone or plug it in." = "Enter your security key's PIN, then hold the key to the top of the iPhone or plug it in.";
+"PIN" = "PIN";
+"Use" = "Use";
+"Use a passkey on this iPhone" = "Use a passkey on this iPhone";
+"Enter the PIN first." = "Enter the PIN first.";
+"Plug in your security key." = "Plug in your security key.";
+"Done" = "Done";
+"Wrong PIN. %d tries left." = "Wrong PIN. %d tries left.";
+"The key's PIN is blocked. Take the key out and try again, or reset its PIN." = "The key's PIN is blocked. Take the key out and try again, or reset its PIN.";
+"Set a PIN on this security key first." = "Set a PIN on this security key first.";
+"This security key is not registered for this vault." = "This security key is not registered for this vault.";
+"The security key could not be used. Try again." = "The security key could not be used. Try again.";
+"No key was held to the iPhone. Try again." = "No key was held to the iPhone. Try again.";
+"NFC could not be used. Plug in your security key." = "NFC could not be used. Plug in your security key.";

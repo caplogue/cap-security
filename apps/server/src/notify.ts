@@ -20,6 +20,8 @@ export type NoticeKind =
   | "backup_codes_new"
   | "security_key_add"
   | "security_key_remove"
+  | "world_id_add"
+  | "world_id_remove"
   | "new_device"
   | "recovery_reset"
   | "key_only_on"
@@ -36,6 +38,8 @@ const WORDS: Record<NoticeKind, [string, string]> = {
   backup_codes_new: ["New backup codes were made (the old ones no longer work).", "回復用コードが作り直されました（前のコードは使えなくなりました）。"],
   security_key_add: ["A security key was added to your account.", "アカウントにセキュリティキーが追加されました。"],
   security_key_remove: ["A security key was removed from your account.", "アカウントからセキュリティキーが外されました。"],
+  world_id_add: ["World ID was turned on as a second step for your account.", "アカウントの 2 段階目に World ID が加わりました。"],
+  world_id_remove: ["World ID was turned off as a second step for your account.", "アカウントの 2 段階目から World ID が外されました。"],
   key_only_on: [
     "Key-only mode was turned on: the vault now opens only with a security key or the recovery code.",
     "キー必須モードが有効になりました。保管庫はセキュリティキーか回復コードでしか開きません。",

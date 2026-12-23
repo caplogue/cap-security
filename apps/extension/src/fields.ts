@@ -36,6 +36,8 @@ export interface FieldInfo {
   maxLength?: number;
   /** the `placeholder` attribute (v0.17) */
   placeholder?: string;
+  /** aria-label, or the text of the first <label> (at most 80 characters) — #2446 "read from the page" */
+  label?: string;
 }
 
 /** Smallest box a person can see and click (CSS pixels). */
@@ -130,6 +132,39 @@ export function pickFillTargets(fields: readonly FieldInfo[]): FillTargets {
     const strong = (f: FieldInfo) => /username|email/i.test(f.autocomplete) || f.type === "email";
     user = users.find(strong) ?? users.find((f) => USERNAME_HINT.test(`${f.name} ${f.id}`)) ?? null;
   }
+  return { username: user?.index ?? null, password: pw?.index ?? null };
+}
+
+const READ_PW_HINT = /pass|pwd|パスワード|暗証/i;
+const READ_USER_HINT = /user|login|email|e-mail|mail|account|identifier|principal|upn|signin|sign-in|uid|ユーザー|メール|アカウント|ログイン/i;
+
+/**
+ * #2446: which fields "Read from page" takes a username and a password from.
+ * Unlike pickFillTargets nothing is written, so a read-only field counts (a
+ * sign-up page that shows a generated password in a read-only text box), and a
+ * text field labelled "password" counts as the password when the page has no
+ * password-type field. Only fields a person can see, and only the ones handed
+ * in (content.ts passes the fields that hold a value).
+ */
+export function pickReadTargets(fields: readonly FieldInfo[]): FillTargets {
+  const visible = fields.filter((f) => f.tag !== "select" && isVisibleField({ ...f, readOnly: false, disabled: false }));
+  const words = (f: FieldInfo) => `${f.name} ${f.id} ${f.placeholder ?? ""} ${f.label ?? ""} ${f.autocomplete}`;
+  const pws = visible.filter(isPassword);
+  const pw =
+    pws.find((f) => f.autocomplete.toLowerCase().includes("new-password")) ??
+    pws[0] ??
+    visible.find((f) => USERNAME_TYPES.has(f.type) && READ_PW_HINT.test(words(f)) && !/username|email/i.test(f.autocomplete)) ??
+    null;
+  const users = visible.filter((f) => f !== pw && USERNAME_TYPES.has(f.type) && !/one-time-code|new-password|current-password/i.test(f.autocomplete));
+  const strong = (f: FieldInfo) => /username|email/i.test(f.autocomplete) || f.type === "email";
+  const hinted = (f: FieldInfo) => READ_USER_HINT.test(words(f));
+  const near = (list: FieldInfo[]) => {
+    if (!pw) return list[0];
+    const before = list.filter((f) => f.index < pw.index);
+    const same = pw.form >= 0 ? before.filter((f) => f.form === pw.form) : before;
+    return (same.length ? same : before).at(-1) ?? list[0];
+  };
+  const user = near(users.filter(strong)) ?? near(users.filter(hinted)) ?? (pw ? near(users) : undefined) ?? null;
   return { username: user?.index ?? null, password: pw?.index ?? null };
 }
 

@@ -11,7 +11,7 @@
 // The server is given here, once, as CAP_VAULT_ORIGIN (e.g. https://vault.example.com) and
 // written into the app as origin.txt; the source names no server.
 // The server's CA keys are given as CAP_VAULT_PINS (scripts/vault-pins.mjs) and written into
-// Generated/App-Info.plist and Generated/AutoFill-Info.plist (App/Info.plist and AutoFill/Info.plist
+// Generated/App-Info.plist, Generated/AutoFill-Info.plist and Generated/MacAutoFill-Info.plist (App/, AutoFill/ and MacAutoFill/ Info.plist
 // with NSPinnedDomains), which project.yml uses for the app and the AutoFill extension (MASVS-NETWORK-2).
 // The Turnstile check's own origin (the server's TURNSTILE_ORIGIN) is given as CAP_TURNSTILE_ORIGIN and
 // written as turnstile.txt (in app.json): the pages' frame-src names it and nothing else, and the app lets
@@ -49,6 +49,8 @@ rmSync(gen, { recursive: true, force: true });
 mkdirSync(gen, { recursive: true });
 writeFileSync(join(gen, "App-Info.plist"), iosInfoPlist(readFileSync(join(root, "App", "Info.plist"), "utf8"), pins));
 writeFileSync(join(gen, "AutoFill-Info.plist"), iosInfoPlist(readFileSync(join(root, "AutoFill", "Info.plist"), "utf8"), pins));
+// #1673: the Mac's credential provider extension (project.yml CAPSecurityMacAutoFill), the same server keys
+writeFileSync(join(gen, "MacAutoFill-Info.plist"), iosInfoPlist(readFileSync(join(root, "MacAutoFill", "Info.plist"), "utf8"), pins));
 
 const sha256hex = (b) => createHash("sha256").update(b).digest("hex");
 const sha256b64 = (s) => createHash("sha256").update(s, "utf8").digest("base64");

@@ -90,6 +90,7 @@ describe("open sign-up, guarded", () => {
     const c = new CapClient(gateUrl);
     await c.login(email, PW);
     expect(await c.emailStatus()).toMatchObject({ verified: true });
+    expect(await c.accountStatus()).toEqual({ verified: true, verifyBy: null, keyOnly: false });
     // spent: refused, and not passed on to the check either
     expect(await statusOf(new CapClient(gateUrl).register(newEmail(), PW, undefined, code, undefined, "good"))).toBe(403);
     // well-formed but never issued, or malformed: refused even with a passing check

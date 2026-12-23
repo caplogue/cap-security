@@ -46,7 +46,14 @@ export function collect(): { inputs: HTMLInputElement[]; fields: FieldInfo[] } {
       ...(el instanceof HTMLSelectElement ? { tag: "select" as const } : {}),
       ...(el instanceof HTMLInputElement && el.maxLength > 0 ? { maxLength: el.maxLength } : {}),
       ...(el.getAttribute("placeholder") ? { placeholder: el.getAttribute("placeholder")! } : {}),
+      ...labelOf(el),
     };
   });
   return { inputs, fields };
+}
+
+/** #2446: aria-label, or the first <label>'s text, so "Read from page" can tell a "Password" text box. */
+function labelOf(el: HTMLInputElement): { label?: string } {
+  const t = (el.getAttribute("aria-label") || el.labels?.[0]?.textContent || "").replace(/\s+/g, " ").trim().slice(0, 80);
+  return t ? { label: t } : {};
 }

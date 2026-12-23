@@ -29,6 +29,7 @@ const TEXT = {
     toolbar: "Open CAP SECURITY from the toolbar button to unlock.",
     none: "No login for this site.",
     failed: "Not filled: ",
+    other: "Other address of this site (used on the whole site once picked)",
   },
   ja: {
     icon: "CAP SECURITY で入れる",
@@ -37,6 +38,7 @@ const TEXT = {
     toolbar: "ツールバーの CAP SECURITY のボタンから解いてください。",
     none: "このサイトのログインはありません。",
     failed: "入れられませんでした：",
+    other: "このサイトの別のアドレス（選ぶとサイト全体で使います）",
   },
   ru: {
     icon: "Заполнить с CAP SECURITY",
@@ -45,6 +47,7 @@ const TEXT = {
     toolbar: "Откройте CAP SECURITY кнопкой на панели, чтобы разблокировать.",
     none: "Для этого сайта нет входа.",
     failed: "Не заполнено: ",
+    other: "Другой адрес этого сайта (после выбора — для всего сайта)",
   },
   fa: {
     icon: "پر کردن با CAP SECURITY",
@@ -53,6 +56,7 @@ const TEXT = {
     toolbar: "برای باز کردن قفل، CAP SECURITY را از دکمهٔ نوار ابزار باز کنید.",
     none: "برای این سایت ورودی نیست.",
     failed: "پر نشد: ",
+    other: "نشانی دیگری از این سایت (پس از انتخاب برای کل سایت)",
   },
 } as const;
 const lang = (navigator.language || "en").slice(0, 2).toLowerCase();
@@ -334,9 +338,10 @@ async function openPanel(field: HTMLInputElement, message?: string) {
   }
   const list = a.items ?? [];
   if (!list.length) return fillBody([text("div", T.none, { padding: "8px 10px", color: "#475569" })]);
-  fillBody(
-    list.map((it) =>
-      row(it.title, it.username, () => {
+  // #2533: logins of other hosts of this site come last, under a note, each with its host
+  const firstOther = list.findIndex((it) => it.other !== undefined);
+  const rows = list.map((it) =>
+      row(it.title, it.other ? [it.username, it.other].filter(Boolean).join(" · ") : it.username, () => {
         // the list goes first: the filler writes only into fields nothing covers
         closePanel();
         void ask({ op: "pick", id: it.id }).then((r) => {
@@ -344,8 +349,9 @@ async function openPanel(field: HTMLInputElement, message?: string) {
           void scan(true);
         });
       }),
-    ),
   );
+  if (firstOther >= 0) rows.splice(firstOther, 0, text("div", T.other, { padding: "6px 10px 2px", color: "#475569", "font-size": "12px" }));
+  fillBody(rows);
 }
 
 // ---------- #2175: a sign-in form was sent ----------

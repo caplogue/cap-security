@@ -1,5 +1,14 @@
 {
  "strings": {
+  "the browser does not allow reading this page": "браузер не разрешает читать эту страницу",
+  "no filled-in username or password on this page": "на этой странице нет заполненного имени пользователя или пароля",
+  "enter a username or choose an email alias": "введите имя пользователя или выберите почтовый псевдоним",
+  "Read from page": "Взять со страницы",
+  "Enter a password": "Введите пароль",
+  "Enter the username or email": "Введите имя пользователя или email",
+  "Read the username and password from the page": "Имя пользователя и пароль взяты со страницы",
+  "Read the username from the page": "Имя пользователя взято со страницы",
+  "Read the password from the page": "Пароль взят со страницы",
   "set the instance URL and email in the extension options first": "Сначала укажите URL хранилища и адрес почты в настройках расширения",
   "allow access to the instance in the extension options first": "Сначала разрешите доступ к хранилищу в настройках расширения",
   "item not found": "Запись не найдена",
@@ -116,9 +125,23 @@
   "Recommended setting": "Рекомендуемая настройка",
   "A CAP SECURITY icon appears in login fields. Click it and pick a saved login to fill it; nothing is filled until you pick one.": "В полях входа появляется значок CAP SECURITY. Нажмите его и выберите сохранённый вход, чтобы заполнить поля; пока вы не выберете, ничего не заполняется.",
   "The icon in login fields is off.": "Значок в полях входа выключен.",
-  "Not allowed. You can turn it on later from the toolbar button or below.": "Не разрешено. Включить можно в любой момент кнопкой на панели инструментов или ниже."
+  "Not allowed. You can turn it on later from the toolbar button or below.": "Не разрешено. Включить можно в любой момент кнопкой на панели инструментов или ниже.",
+  "Passkeys on this site: CAP SECURITY opens first.": "Ключи доступа на этом сайте: сначала открывается CAP SECURITY.",
+  "Use CAP SECURITY first for passkeys on this site": "Сначала использовать CAP SECURITY для ключей доступа на этом сайте",
+  "this item is in a vault you cannot change": "этот элемент находится в хранилище, которое вы не можете изменить",
+  "On. Reload open tabs of these sites to use it there.": "Включено. Перезагрузите открытые вкладки этих сайтов, чтобы защита заработала там.",
+  "Off: the browser has not allowed access to the AI sites.": "Выключено: браузер не разрешил доступ к сайтам ИИ.",
+  "Not allowed: no page is watched.": "Не разрешено: ни одна страница не проверяется.",
+  "AI guard": "Защита для ИИ",
+  "Check what I paste into AI chats": "Проверять то, что я вставляю в чаты ИИ",
+  "Sites:": "Сайты:",
+  "When you paste or drop text into the prompt box, the extension looks for phone numbers, email addresses, keys, card numbers, My Number, corporate numbers and, while the vault is open, its usernames and names. If it finds any, it asks before pasting and can paste placeholders such as [電話1] instead. The check runs on this device only: the text is never sent. Turning it on asks the browser for access to these sites only.": "Когда вы вставляете или перетаскиваете текст в поле запроса, расширение ищет телефоны, адреса почты, ключи, номера карт, My Number, номера компаний, а пока хранилище открыто — его имена пользователей и имена. Если что-то найдено, оно спрашивает перед вставкой и может вставить заменители вроде [電話1]. Проверка идёт только на этом устройстве: текст никуда не отправляется. При включении браузер запросит доступ только к этим сайтам."
  },
  "patterns": [
+  [
+   "^Saved for another address of (.+)\\. Choose “Use on all of (.+)” to fill it here\\.$",
+   "Сохранено для другого адреса $1. Выберите «Использовать на всём $2», чтобы заполнять здесь."
+  ],
   [
    "^the instance answered (\\d+)$",
    "Хранилище ответило $1"

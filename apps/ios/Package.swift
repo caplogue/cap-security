@@ -14,7 +14,12 @@ let package = Package(
     targets: [
         .target(name: "CapBundle", dependencies: [
             .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux])),
+            // AES-CBC for the CTAP2 PIN protocols on Linux (#1663); Apple platforms use CommonCrypto
+            .product(name: "_CryptoExtras", package: "swift-crypto", condition: .when(platforms: [.linux])),
         ]),
-        .testTarget(name: "CapBundleTests", dependencies: ["CapBundle"]),
+        .testTarget(name: "CapBundleTests", dependencies: [
+            "CapBundle",
+            .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux])),
+        ]),
     ]
 )

@@ -6,6 +6,7 @@ import { ext } from "./ext.ts";
 import { addPasskeySite, normalizePasskeyHost, passkeyOrigin, passkeySites, removePasskeySite } from "./passkey-setup.ts";
 import { hostPattern } from "./site.ts";
 import { INLINE_KEY, INLINE_ORIGINS, SAVE_KEY, grantedInlineOrigins, inlineSetting, requestInline, saveSetting } from "./inline-setup.ts";
+import { AI_SITES, aiguardSetting, grantedAiOrigins, requestAiGuard, turnOffAiGuard } from "./aiguard.ts";
 import { RELEASE_ORIGINS } from "./integrity.ts";
 import { startI18n } from "./i18n.ts";
 
@@ -132,6 +133,31 @@ ask.addEventListener("change", () => {
   void ext.storage.local.set({ [SAVE_KEY]: ask.checked }).then(() => showAskSave());
 });
 askAllow.addEventListener("click", allowAskSave);
+
+// ---------- #2905: AI guard (default off) ----------
+const aig = document.getElementById("aiguard") as HTMLInputElement;
+const aigMsg = document.getElementById("aiguard-msg")!;
+document.getElementById("aiguard-sites")!.textContent = AI_SITES.map((s) => s.name).join(", ");
+
+async function showAiGuard() {
+  const on = await aiguardSetting();
+  const granted = (await grantedAiOrigins()).length;
+  aig.checked = on && granted > 0;
+  aigMsg.textContent = !on ? "" : granted ? "On. Reload open tabs of these sites to use it there." : "Off: the browser has not allowed access to the AI sites.";
+}
+void showAiGuard();
+
+aig.addEventListener("change", () => {
+  aigMsg.textContent = "";
+  if (aig.checked) {
+    // in the click's user gesture: no await before the request
+    void requestAiGuard().then((ok) => {
+      void showAiGuard().then(() => {
+        if (!ok) aigMsg.textContent = "Not allowed: no page is watched.";
+      });
+    });
+  } else void turnOffAiGuard().then(showAiGuard);
+});
 
 // ---------- site passkeys (監査 T-35: one site at a time) ----------
 const pkForm = document.getElementById("pk-add") as HTMLFormElement;

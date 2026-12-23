@@ -8,7 +8,7 @@
 //
 // What Windows gives the plugin is the rpId and the clientDataHash, not the challenge or the origin: the
 // browser built clientDataJSON and checked the origin against the rpId itself. So the signature covers
-// authenticatorData ∥ clientDataHash, exactly as in packages/core/src/passkey.ts (same flags, same zero
+// authenticatorData ∥ clientDataHash, exactly as in packages/core/src/passkey.ts (same flags, same
 // AAGUID, same COSE key, same stored form), only without making clientDataJSON here.
 import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { createServer } from "node:net";
@@ -16,8 +16,8 @@ import { createServer } from "node:net";
 /** UP | UV | BE | BS, as packages/core/src/passkey.ts BASE_FLAGS: the vault keeps passkeys synced. */
 export const BASE_FLAGS = 0x01 | 0x04 | 0x08 | 0x10;
 export const FLAG_AT = 0x40;
-/** All zeros, as core: no attestation claim. */
-export const AAGUID = Buffer.alloc(16);
+/** CAP SECURITY's own AAGUID, as core AAGUID_HEX (#2547). Still "none" attestation. */
+export const AAGUID = Buffer.from("34b898b0ae1549559f262a4132c48afb", "hex");
 export const ES256 = -7;
 /** The pipe the plugin exe calls (one per Windows user: the pipe namespace is per session, and the name has the user). */
 export const pipeName = (user = process.env.USERNAME || "user") => `\\\\.\\pipe\\cap-security-passkey-${user.replace(/[^A-Za-z0-9_.-]/g, "_")}`;
@@ -127,18 +127,22 @@ export function answerGet(a, p) {
 }
 
 /**
- * The broker between the plugin exe (pipe) and the vault page (/passkey). One request at a time: a second
- * one while the first waits gets NotAllowedError (Windows shows its own error and the user can retry).
+ * The broker between the plugin exe (pipe) and the vault page (/passkey). One request at a time, and the newest
+ * wins (#2468): a page's autofill get (conditional mediation) reaches the plugin too and can wait for minutes, so a
+ * request that comes while another waits ends the older one (NotAllowedError "superseded") instead of being refused
+ * as busy, and the page is shown again for the new one. Each request has a number (rid) the page gets with
+ * "request" and sends back, so an answer meant for an older request never signs the newer one.
  * `show()` brings the window to /passkey; the page then asks through the bridge (handle()).
  */
 export function passkeyBroker({ show, log = () => {}, timeoutMs = 5 * 60_000, makeOpts } = {}) {
-  let cur = null; // {req, reply, made, timer}
+  let cur = null; // {req, reply, made, timer, rid}
+  let seq = 0;
   const finish = (answer) => {
     if (!cur) return;
     const c = cur;
     cur = null;
     clearTimeout(c.timer);
-    log("passkey answer", c.req.op, answer.ok ? "ok" : answer.error);
+    log("passkey answer", c.req.op, answer.ok ? "ok" : [answer.error, answer.why].filter(Boolean).join(" "));
     c.reply(answer);
   };
   return {
@@ -155,14 +159,18 @@ export function passkeyBroker({ show, log = () => {}, timeoutMs = 5 * 60_000, ma
         reply({ ok: false, error: "NotAllowedError", why: String(e?.message ?? e) });
         return;
       }
-      if (cur) return reply({ ok: false, error: "NotAllowedError", why: "busy" });
-      cur = { req, reply, made: null, timer: setTimeout(() => finish({ ok: false, error: "NotAllowedError", why: "timeout" }), timeoutMs) };
+      if (cur) finish({ ok: false, error: "NotAllowedError", why: "superseded" });
+      const rid = String(++seq);
+      cur = { req, reply, made: null, rid, timer: setTimeout(() => finish({ ok: false, error: "NotAllowedError", why: "timeout" }), timeoutMs) };
       log("passkey request", req.op, req.rpId, req.caller);
       show();
     },
-    /** The plugin hung up (Windows cancelled): drop the request. */
-    cancelled() {
-      if (cur) finish({ ok: false, error: "NotAllowedError", why: "cancelled" });
+    /**
+     * The plugin hung up (Windows cancelled). With the request's reply function only that request is dropped:
+     * a late hang-up of an older request must not end the newer one.
+     */
+    cancelled(reply) {
+      if (cur && (!reply || cur.reply === reply)) finish({ ok: false, error: "NotAllowedError", why: "cancelled" });
     },
     /** A message from the vault page (the same protocol as the Android bridge). Returns the answer for the page. */
     handle(m) {
@@ -171,15 +179,21 @@ export function passkeyBroker({ show, log = () => {}, timeoutMs = 5 * 60_000, ma
       if (m?.op === "request") {
         if (!cur) return out({ ok: false });
         const r = cur.req;
+        const rid = cur.rid;
         // Windows checked the caller's origin against the rpId; the page checks the rpId once more with the
         // extension's rule (allowedRpId: not an IP, not a public suffix) on https://<rpId>
-        return out({ ok: true, mode: r.op, origin: `https://${r.rpId}`, rpId: r.rpId, app: "", caller: r.caller, rpName: r.rpName, userName: r.userName, userDisplayName: r.userDisplayName, allow: r.allow, exclude: r.exclude });
+        return out({ ok: true, rid, mode: r.op, origin: `https://${r.rpId}`, rpId: r.rpId, app: "", caller: r.caller, rpName: r.rpName, userName: r.userName, userDisplayName: r.userDisplayName, allow: r.allow, exclude: r.exclude });
       }
       if (!cur) return out({ ok: false, error: "no request" });
+      // a page still showing an older request (it was superseded): its answer is not for this one
+      if (typeof m.rid === "string" && m.rid && m.rid !== cur.rid) {
+        log("passkey step refused", m?.op, cur.req.op, "older request");
+        return out({ ok: false, error: "an older request" });
+      }
       const r = cur.req;
       try {
         if (m.op === "cancel") {
-          finish({ ok: false, error: m.error === "InvalidStateError" ? "InvalidStateError" : "NotAllowedError" });
+          finish({ ok: false, error: m.error === "InvalidStateError" ? "InvalidStateError" : "NotAllowedError", why: `page ${String(m.error || "cancel").slice(0, 40)}` });
           return out({ ok: true });
         }
         if (m.op === "use" && r.op === "get") {
@@ -226,7 +240,7 @@ export function servePipe(broker, { name = pipeName(), log = () => {} } = {}) {
     sock.on("close", () => {
       if (!done) {
         done = true;
-        broker.cancelled();
+        broker.cancelled(reply);
       }
     });
     sock.on("error", () => {});

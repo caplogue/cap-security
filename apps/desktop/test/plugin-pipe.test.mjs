@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { passkeyBroker, pipeName, servePipe } from "../src/ospasskey.mjs";
+import { makeCredential, parseRequest, passkeyBroker, pipeName, servePipe } from "../src/ospasskey.mjs";
 
 const exe = fileURLToPath(new URL("../native/passkey-plugin/out/cap-passkey-plugin.exe", import.meta.url));
 const ok = process.platform === "win32" && existsSync(exe);
@@ -63,5 +63,52 @@ describe.skipIf(!ok)("desktop: plugin exe <-> pipe (#1672)", () => {
   it("says no answer when the app is not there", async () => {
     const r = await run(JSON.stringify({ v: 1, op: "get", rpId: "a.example", clientDataHash: "x" }));
     expect(r.code).toBe(2);
+  }, 30000);
+});
+
+// #2531: Windows hands the plugin the foreground window (Chromium passes GetForegroundWindow), so with a terminal in front
+// the log named WindowsTerminal.exe. The caller is now a process that has webauthn.dll loaded, never the window in front
+// just because it is in front. Explorer (the taskbar, always there) does not ask for passkeys: handed its window, the
+// plugin must not name it.
+describe.skipIf(!ok)("desktop: plugin exe names the app that asked (#2531)", () => {
+  it("does not name the foreground window's app when that app does not use WebAuthn", async () => {
+    const out = await new Promise((res) => execFile(exe, ["caller", "explorer.exe"], (_e, o) => res(String(o).trim())));
+    expect(out).toMatch(/^caller=/);
+    expect(out).not.toMatch(/explorer\.exe$/i);
+    // what it names, if anything, is another app (a browser when one is open)
+    expect(out).toMatch(/^caller=(|[^\\/]+\.exe)$/i);
+  }, 30000);
+});
+
+// #2450: Entra (login.microsoft.com) asks for a passkey with user verification required, direct attestation, credProtect
+// and two algorithms (ES256, RS256). The plugin must read such a request the way Windows hands it over and the app must
+// accept it (the 12/18 failure happened in Windows before the plugin was called; this pins our side). Synthetic values only.
+const cbor = (v) => {
+  const head = (t, n) => (n < 24 ? Buffer.from([(t << 5) | n]) : n < 256 ? Buffer.from([(t << 5) | 24, n]) : Buffer.from([(t << 5) | 25, n >> 8, n & 255]));
+  if (Buffer.isBuffer(v)) return Buffer.concat([head(2, v.length), v]);
+  if (typeof v === "string") { const b = Buffer.from(v); return Buffer.concat([head(3, b.length), b]); }
+  if (typeof v === "boolean") return Buffer.from([v ? 0xf5 : 0xf4]);
+  if (Number.isInteger(v)) return v >= 0 ? head(0, v) : head(1, -1 - v);
+  if (Array.isArray(v)) return Buffer.concat([head(4, v.length), ...v.map(cbor)]);
+  if (v instanceof Map) return Buffer.concat([head(5, v.size), ...[...v].flatMap(([k, x]) => [cbor(k), cbor(x)])]);
+  return cbor(new Map(Object.entries(v)));
+};
+describe.skipIf(!ok)("desktop: plugin exe reads an Entra-shaped create (#2450)", () => {
+  it("UV required, direct attestation, credProtect, ES256+RS256: decoded and accepted", async () => {
+    const hash = createHash("sha256").update("entra-shaped").digest();
+    const req = cbor(new Map([
+      [1, hash],
+      [2, { id: "login.microsoft.com", name: "Microsoft" }],
+      [3, { id: Buffer.alloc(48, 7), name: "user@example.com", displayName: "Test User" }],
+      [4, [{ alg: -7, type: "public-key" }, { alg: -257, type: "public-key" }]],
+      [6, { credProtect: 1 }],
+      [7, { rk: true, uv: true }],
+    ]));
+    const out = await new Promise((res) => execFile(exe, ["decode-make", req.toString("hex")], (_e, o) => res(String(o).trim())));
+    const r = parseRequest(out);
+    expect(r).toMatchObject({ op: "create", rpId: "login.microsoft.com", rpName: "Microsoft", userName: "user@example.com", algs: [-7, -257], clientDataHash: b64u(hash) });
+    expect(r.userId).toBe(b64u(Buffer.alloc(48, 7)));
+    const made = makeCredential(r);
+    expect(made.stored.rpId).toBe("login.microsoft.com");
   }, 30000);
 });

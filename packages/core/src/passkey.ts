@@ -45,8 +45,14 @@ const u32 = (n: number) => Uint8Array.of((n >>> 24) & 0xff, (n >> 16) & 0xff, (n
 const FLAGS = { UP: 0x01, UV: 0x04, BE: 0x08, BS: 0x10, AT: 0x40 } as const;
 const BASE_FLAGS = FLAGS.UP | FLAGS.UV | FLAGS.BE | FLAGS.BS;
 
-/** All zeros: this authenticator makes no attestation claim. */
-const AAGUID = new Uint8Array(16);
+/**
+ * CAP SECURITY's own AAGUID (UUID v4 34b898b0-ae15-4955-9f26-2a4132c48afb, fixed 2026-12-20 #2547). Still "none"
+ * attestation: the AAGUID only names the provider, so sites list "CAP SECURITY" instead of guessing from an all-zero
+ * one (Google showed "iCloud Keychain"). The same value is in apps/desktop/src/ospasskey.mjs, the Windows plugin's
+ * authenticatorGetInfo (native/passkey-plugin/plugin.cpp kAaguid) and the Android Passkey.java; a test keeps them equal.
+ */
+export const AAGUID_HEX = "34b898b0ae1549559f262a4132c48afb";
+export const AAGUID = Uint8Array.from(AAGUID_HEX.match(/../g)!, (h) => parseInt(h, 16));
 
 /** Raw r ∥ s (WebCrypto) → ASN.1 DER (what WebAuthn's ES256 signatures use). */
 export function rawToDer(raw: Uint8Array): Bytes {

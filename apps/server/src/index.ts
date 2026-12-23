@@ -24,9 +24,11 @@ import { CANCEL_RECOVERY_PATH, recoveryRoutes } from "./routes/recovery.ts";
 import { passkeyRoutes } from "./routes/passkeys.ts";
 import { keyOnlyRoutes } from "./routes/keyonly.ts";
 import { securityKeyRoutes } from "./routes/seckeys.ts";
+import { worldIdRoutes } from "./worldid.ts";
 import { secondFactorRoutes } from "./second.ts";
 import { aliasRoutes } from "./routes/aliases.ts";
 import { mcpTokenRoutes } from "./routes/mcp-tokens.ts";
+import { deviceApprovalRoutes } from "./routes/approvals.ts";
 import { serviceAccountRoutes } from "./routes/service-accounts.ts";
 import { mcpRemoteRoutes } from "./routes/mcp-remote.ts";
 import { ssoRoutes } from "./routes/sso.ts";
@@ -170,10 +172,12 @@ for (const register of [
   recoveryRoutes,
   passkeyRoutes,
   keyOnlyRoutes,
+  worldIdRoutes,
   securityKeyRoutes,
   secondFactorRoutes,
   aliasRoutes,
   mcpTokenRoutes,
+  deviceApprovalRoutes,
   serviceAccountRoutes,
   mcpRemoteRoutes,
   (a: typeof app) => edition.routes(a),

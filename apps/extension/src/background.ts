@@ -16,7 +16,7 @@ import {
 } from "@cap/core";
 import { ROLLBACK_TEXT, manifestSeqsIn } from "./rollback.ts";
 import { CODE_WARNING, RELEASE_ORIGINS, type HashList, type Verdict, bundledLists, checkVaultCode, knownFrom, releaseLists } from "./integrity.ts";
-import { AUTO_LOCK_MS, CLIPBOARD_CLEAR_MS, IDLE_DETECTION_SECONDS, KEEPALIVE_MS } from "./config.ts";
+import { AUTO_LOCK_MS, CLIPBOARD_CLEAR_MS, CREATE_REPEAT_MS, IDLE_DETECTION_SECONDS, KEEPALIVE_MS, NEW_LOGIN_DRAFT_KEY } from "./config.ts";
 import { type Port, type Tab, ext, uiPages } from "./ext.ts";
 import {
   INLINE_PORT, type InlineEntry, type InlineFrame, inlineSender, parseInlineRequest,
@@ -29,9 +29,12 @@ import { type ConditionalOffer, conditionalOffer, matchPasskeys } from "./passke
 import { applySignal } from "./passkey-signal.ts";
 import { canWrite, saveTarget, vaultLabel, writableVaults } from "./passkey-vaults.ts";
 import { recordPasskeyUse } from "./passkey-use.ts";
+import {
+  AIGUARD_KEY, AIGUARD_PENDING_KEY, AIGUARD_PORT, AIGUARD_RULES_KEY, type Pending as AiPending, addPending, aiSiteOf, aiguardSetting, currentRules, isAiPage, syncAiGuardScript, utcDay, vaultWords,
+} from "./aiguard.ts";
 import { inlineActive, INLINE_KEY, SAVE_KEY, SAVE_NEVER_KEY, saveActive, saveNeverSites, syncInlineScript } from "./inline-setup.ts";
 import { type PendingSave, addNever, existingLogin, pendingFrom, saveVerdict } from "./save-offer.ts";
-import { type FrameReport, chooseFillFrame, hostKey, inlineFrameAllowed, inlineItems, hostPattern, isFillableOrigin, itemsForPage, matchModeOf, originOf, searchItems, siteKey, siteMatches } from "./site.ts";
+import { type FrameReport, chooseFillFrame, hostKey, inlineFrameAllowed, inlineItems, inlineRelated, relatedForPage, hostPattern, isFillableOrigin, itemsForPage, matchModeOf, originOf, searchItems, siteKey, siteMatches } from "./site.ts";
 
 interface Settings {
   server: string | null;
@@ -80,6 +83,9 @@ function lock() {
   if (keepalive) clearInterval(keepalive);
   keepalive = null;
   void ext.alarms.clear("autolock");
+  // #2446: the popup's unsaved new login holds a password: it goes with the lock
+  void ext.storage.session?.remove(NEW_LOGIN_DRAFT_KEY).catch(() => {});
+  lastCreate = null;
 }
 
 function touch() {
@@ -208,6 +214,8 @@ async function openVault(server: string, email: string, password: string, since:
   stillOpen(since);
   unlocked = true;
   rollbackSeen = false;
+  aiguardPolicyAt = 0;
+  void flushAiCounts().catch(() => {}); // #2906: the company's rules, and counts kept while locked
   void checkCode().catch(() => {}); // 監査 T-13
   touch();
   if (keepalive) clearInterval(keepalive);
@@ -310,6 +318,38 @@ async function fill(id: string, tab: Tab | null, kind: "login" | "code" = "login
  * form inside a third-party iframe is not filled: the person copies by hand
  * there). The frame re-checks its origin and visibility right before writing.
  */
+/**
+ * #2446: "Read from page" in the popup's new login. Only on that click; reads
+ * the username and password the person typed in the active tab (every frame the
+ * browser lets us reach; the top frame first). Nothing is written, nothing is
+ * kept here: the values go back to the popup's form, where the person sees them
+ * before saving.
+ */
+async function readPage(tab: Tab | null): Promise<{ username: string; password: string }> {
+  need();
+  if (!tab || tab.id === undefined || !tab.url) throw new Error("no active page");
+  if (!isFillableOrigin(tab.url)) throw new Error("this page is not served over https");
+  const tabId = tab.id;
+  try {
+    await ext.scripting.executeScript({ target: { tabId, allFrames: true }, files: ["content.js"] });
+  } catch {
+    throw new Error("the browser does not allow reading this page");
+  }
+  type Read = { top: boolean; username: string; password: string };
+  const got = await ext.scripting.executeScript<Read | null>({
+    target: { tabId, allFrames: true },
+    func: () => (globalThis as unknown as { __capSecurity?: { read(): Read } }).__capSecurity?.read() ?? null,
+  });
+  const frames = got.map((g) => g.result).filter((r): r is Read => !!r && (!!r.username || !!r.password));
+  frames.sort((a, b) => Number(!!b.password) - Number(!!a.password) || Number(b.top) - Number(a.top));
+  const best = frames[0];
+  if (!best) throw new Error("no filled-in username or password on this page");
+  return { username: best.username, password: best.password };
+}
+
+/** #2446: the last new login saved, so a second click with the same values does not make a second item. */
+let lastCreate: { key: string; at: number; result: Promise<{ id: string; username: string; filled: FillOutcome | null }> } | null = null;
+
 async function fillForm(id: string, tab: Tab | null): Promise<FillOutcome> {
   need();
   const b = item(id).body as ItemBody;
@@ -688,6 +728,28 @@ function inlineLogins(f: InlineFrame): VaultItem[] {
   return inlineItems(items.values(), f.url, f.tabUrl).filter((it) => itemKind(it.body as ItemBody) === "login");
 }
 
+/** #2533: logins of other hosts of the tab's site, for the same frame (listed after inlineLogins, marked). */
+function inlineRelatedLogins(f: InlineFrame): VaultItem[] {
+  return inlineRelated(items.values(), f.url, f.tabUrl).filter((it) => itemKind(it.body as ItemBody) === "login");
+}
+
+/** 監査 T-35: an item is used on its exact host unless the person widens it to the whole domain. */
+async function setItemMatch(id: string, match: "host" | "domain"): Promise<"host" | "domain"> {
+  const c = need();
+  const since = epoch;
+  const it = item(id);
+  const b = it.body as ItemBody;
+  if (!siteKey(b.url)) throw new Error("the item has no website");
+  if (!canWrite(vaultInfo(it.vault_id))) throw new Error("this item is in a vault you cannot change");
+  const body: ItemBody = { ...b };
+  if (match === "domain") body.match = "domain";
+  else delete body.match;
+  const rev = await c.putItem(it.id, it.revision, body, it.vault_id);
+  if (since !== epoch) throw new Error("saved, but the vault locked meanwhile; unlock to use it");
+  items.set(itemKey(it), { ...it, revision: rev, updated_at: Date.now(), body });
+  return matchModeOf(body);
+}
+
 // ---------- #2175: "save this login?" after a sign-in form is sent ----------
 
 /** Per tab, in memory only (never in storage): the last sign-in a frame of that tab sent. Gone on lock? No: kept for its 5 minutes, so the person can unlock and save. */
@@ -791,18 +853,30 @@ async function inlineAnswer(f: InlineFrame, req: NonNullable<ReturnType<typeof p
   if (!unlocked) return { show: true, locked: true };
   if (req.op === "status") {
     if (Date.now() - lastSync > 30_000) await sync().catch(() => {});
-    return { show: unlocked && inlineLogins(f).length > 0, locked: !unlocked };
+    // #2533: a login saved for another address of the site shows the icon too (it is listed after a note)
+    return { show: unlocked && (inlineLogins(f).length > 0 || inlineRelatedLogins(f).length > 0), locked: !unlocked };
   }
   touch();
   if (req.op === "list") {
-    const list: InlineEntry[] = inlineLogins(f).map((it) => {
+    const entry = (it: VaultItem, other?: string): InlineEntry => {
       const b = it.body as ItemBody;
-      return { id: itemKey(it), title: String(b.title ?? ""), username: typeof b.username === "string" ? b.username : "" };
-    });
+      const e: InlineEntry = { id: itemKey(it), title: String(b.title ?? ""), username: typeof b.username === "string" ? b.username : "" };
+      if (other) e.other = other;
+      return e;
+    };
+    // #2533: logins of other hosts of the same site come after, marked with their host
+    const list: InlineEntry[] = [...inlineLogins(f).map((it) => entry(it)), ...inlineRelatedLogins(f).map((it) => entry(it, hostKey((it.body as ItemBody).url) ?? ""))];
     return { show: list.length > 0, locked: false, items: list };
   }
-  // pick: only an item this frame was offered
-  if (!inlineLogins(f).some((it) => itemKey(it) === req.id)) return { ok: false, reason: "this item belongs to a different site" };
+  // pick: only an item this frame was offered; one of another host of the site is widened to the domain first (#2533)
+  if (!inlineLogins(f).some((it) => itemKey(it) === req.id)) {
+    if (!inlineRelatedLogins(f).some((it) => itemKey(it) === req.id)) return { ok: false, reason: "this item belongs to a different site" };
+    try {
+      await setItemMatch(req.id, "domain");
+    } catch (e) {
+      return { ok: false, reason: explain(e) };
+    }
+  }
   const tab = await ext.tabs.get(f.tabId).catch(() => null);
   if (!tab?.url || !inlineFrameAllowed(f.url, tab.url)) return { ok: false, reason: "the page changed; try again" };
   try {
@@ -835,7 +909,121 @@ ext.runtime.onConnect.addListener((port: Port) => {
   });
 });
 
+// ---------- #2905/#2906: the AI guard's questions ----------
+// Only the top frame of an https page of an AI site of the table, while the guard is on.
+// "words": the vault's words (only while the vault is open) and the rules in force.
+// "count": how many findings of each kind one paste had (numbers only; the text never comes here).
+
+/** When the server's rules were last read (once per unlock, again after AIGUARD_POLICY_MS). */
+let aiguardPolicyAt = 0;
+const AIGUARD_POLICY_MS = 10 * 60_000;
+/** The server is not a cloud one, or the account is in no company: nothing to send counts to. */
+let aiguardCompany = false;
+
+async function refreshAiPolicy(): Promise<void> {
+  if (!unlocked || !client || Date.now() - aiguardPolicyAt < AIGUARD_POLICY_MS) return;
+  aiguardPolicyAt = Date.now();
+  try {
+    // asked for directly: the same extension is built from the hosted and the open source, and only one has a client for it
+    const p = await client.request<{ company: boolean; rules: Record<string, "redact" | "block" | "notify"> }>("GET", "/api/aiguard/policy");
+    aiguardCompany = p.company === true;
+    await ext.storage.local.set({ [AIGUARD_RULES_KEY]: p.company ? p.rules : null });
+  } catch (e) {
+    // 404: a self-hosted server (no companies). Anything else: try again next time.
+    if (e instanceof ApiError && e.status === 404) {
+      aiguardCompany = false;
+      await ext.storage.local.set({ [AIGUARD_RULES_KEY]: null });
+    } else aiguardPolicyAt = 0;
+  }
+}
+
+let flushing: Promise<void> = Promise.resolve();
+/** Sends the waiting counts while the vault is open and the account is in a company; keeps what failed. */
+function flushAiCounts(): Promise<void> {
+  flushing = flushing.catch(() => {}).then(async () => {
+    await refreshAiPolicy();
+    if (!unlocked || !client) return;
+    const pending = ((await ext.storage.local.get([AIGUARD_PENDING_KEY]))[AIGUARD_PENDING_KEY] ?? {}) as AiPending;
+    if (!aiguardCompany) {
+      if (Object.keys(pending).length) await ext.storage.local.remove(AIGUARD_PENDING_KEY);
+      return;
+    }
+    const left: AiPending = {};
+    for (const [key, counts] of Object.entries(pending)) {
+      const [day, site] = key.split("|");
+      try {
+        await client.request("POST", "/api/aiguard/counts", { site, day, counts });
+      } catch (e) {
+        // 400 (too old, unknown) or 403 (left the company): drop it; anything else: keep for the next try
+        if (!(e instanceof ApiError && (e.status === 400 || e.status === 403))) left[key] = counts;
+      }
+    }
+    await ext.storage.local.set({ [AIGUARD_PENDING_KEY]: left });
+  });
+  return flushing;
+}
+
+ext.runtime.onConnect.addListener((port: Port) => {
+  if (port.name !== AIGUARD_PORT) return;
+  const f = inlineSender(port.sender, ext.runtime.id);
+  if (!f || f.frameId !== 0 || !isAiPage(f.url) || !isAiPage(f.tabUrl)) {
+    port.disconnect();
+    return;
+  }
+  const site = aiSiteOf(new URL(f.tabUrl).hostname)!.id;
+  port.onMessage.addListener((msg) => {
+    const m = msg as { op?: unknown; counts?: unknown } | null;
+    if (m?.op === "count") {
+      void aiguardSetting().then(async (on) => {
+        if (!on) return;
+        const p = ((await ext.storage.local.get([AIGUARD_PENDING_KEY]))[AIGUARD_PENDING_KEY] ?? {}) as AiPending;
+        await ext.storage.local.set({ [AIGUARD_PENDING_KEY]: addPending(p, utcDay(), site, m.counts) });
+        void flushAiCounts().catch(() => {});
+      });
+      return;
+    }
+    if (m?.op !== "words") return;
+    void (async () => {
+      if (!(await aiguardSetting())) return { words: [], rules: {} };
+      await refreshAiPolicy().catch(() => {});
+      return { words: unlocked ? vaultWords(items.values()) : [], rules: await currentRules() };
+    })()
+      .catch(() => ({ words: [], rules: {} }))
+      .then((answer) => {
+        try {
+          port.postMessage(answer);
+        } catch {
+          /* the page went away */
+        }
+      });
+  });
+});
+
 // ---------- requests from the popup ----------
+
+/** The new login of the popup (case "create"). */
+async function createLogin(req: Extract<Request, { op: "create" }>): Promise<{ id: string; username: string; filled: FillOutcome | null }> {
+  const c = need();
+  const since = epoch;
+  const tab = await activeTab();
+  const url = tab?.url ?? null;
+  const origin = url ? originOf(url) : null;
+  if (!url || !origin || !isFillableOrigin(url) || !siteKey(url)) throw new Error("open the site's page over https first");
+  const body: ItemBody = { title: req.title.trim() || (siteOf(url) ?? origin), url: origin, password: req.password };
+  if (req.alias) {
+    const a = await c.createAlias(origin);
+    body.username = a.address;
+    body.alias = a.address;
+    if (a.alias_nonce) body.alias_nonce = a.alias_nonce;
+  } else if (req.username) body.username = req.username;
+  const id = newId();
+  const rev = await c.putItem(id, 0, body);
+  const made: VaultItem = { vault_id: c.personalVaultId!, id, revision: rev, deleted: false, updated_at: Date.now(), body };
+  if (since !== epoch) throw new Error("saved, but the vault locked meanwhile; unlock to use it");
+  items.set(itemKey(made), made);
+  const filled = req.fill ? await fill(itemKey(made), tab) : null;
+  return { id: itemKey(made), username: body.username ?? "", filled };
+}
 
 async function handle(req: Request): Promise<unknown> {
   switch (req.op) {
@@ -869,6 +1057,9 @@ async function handle(req: Request): Promise<unknown> {
         site: siteKey(url),
         fillable: isFillableOrigin(url),
         items: itemsForPage(items.values(), url).map((it) => meta(it, url)),
+        related: relatedForPage(items.values(), url)
+          .filter((it) => itemKind(it.body as ItemBody) === "login")
+          .map((it) => meta(it, url)),
         forms: isFillableOrigin(url)
           ? [...items.values()]
               .filter(isFormItem)
@@ -903,6 +1094,8 @@ async function handle(req: Request): Promise<unknown> {
       return fill(req.id, await activeTab(), "code");
     case "fillForm":
       return fillForm(req.id, await activeTab());
+    case "readPage":
+      return readPage(await activeTab());
     case "totp": {
       need();
       const t = (item(req.id).body as ItemBody).totp;
@@ -921,26 +1114,23 @@ async function handle(req: Request): Promise<unknown> {
       await decide(req.id, req.decision, req.item, req.vault);
       return true;
     case "create": {
-      const c = need();
-      const since = epoch;
-      const tab = await activeTab();
-      const url = tab?.url ?? null;
-      const origin = url ? originOf(url) : null;
-      if (!url || !origin || !isFillableOrigin(url) || !siteKey(url)) throw new Error("open the site's page over https first");
-      const body: ItemBody = { title: req.title.trim() || (siteOf(url) ?? origin), url: origin, password: req.password };
-      if (req.alias) {
-        const a = await c.createAlias(origin);
-        body.username = a.address;
-        body.alias = a.address;
-        if (a.alias_nonce) body.alias_nonce = a.alias_nonce;
-      } else if (req.username) body.username = req.username;
-      const id = newId();
-      const rev = await c.putItem(id, 0, body);
-      const made: VaultItem = { vault_id: c.personalVaultId!, id, revision: rev, deleted: false, updated_at: Date.now(), body };
-      if (since !== epoch) throw new Error("saved, but the vault locked meanwhile; unlock to use it");
-      items.set(itemKey(made), made);
-      const filled = req.fill ? await fill(itemKey(made), tab) : null;
-      return { id: itemKey(made), username: body.username ?? "", filled };
+      need();
+      if (!req.alias && !req.username.trim()) throw new Error("enter a username or choose an email alias");
+      // #2446: a double click (or a second popup) with the same values gets the first save back
+      const tab0 = await activeTab();
+      const key = JSON.stringify([siteKey(tab0?.url ?? null), req.alias ? "\u0000alias" : req.username.trim(), req.password]);
+      if (lastCreate && lastCreate.key === key && Date.now() - lastCreate.at < CREATE_REPEAT_MS) {
+        const r = await lastCreate.result;
+        return { ...r, filled: req.fill ? await fill(r.id, await activeTab()) : null };
+      }
+      const result = createLogin(req);
+      lastCreate = { key, at: Date.now(), result };
+      result.catch(() => {
+        if (lastCreate?.result === result) lastCreate = null;
+      });
+      const r = await result;
+      void ext.storage.session?.remove(NEW_LOGIN_DRAFT_KEY).catch(() => {});
+      return r;
     }
     case "alias": {
       const c = need();
@@ -959,21 +1149,8 @@ async function handle(req: Request): Promise<unknown> {
       items.set(itemKey(it), { ...it, revision: rev, updated_at: Date.now(), body });
       return a.address;
     }
-    case "setMatch": {
-      // 監査 T-35: an item is used on its exact host unless the person widens it to the whole domain
-      const c = need();
-      const since = epoch;
-      const it = item(req.id);
-      const b = it.body as ItemBody;
-      if (!siteKey(b.url)) throw new Error("the item has no website");
-      const body: ItemBody = { ...b };
-      if (req.match === "domain") body.match = "domain";
-      else delete body.match;
-      const rev = await c.putItem(it.id, it.revision, body, it.vault_id);
-      if (since !== epoch) throw new Error("saved, but the vault locked meanwhile; unlock to use it");
-      items.set(itemKey(it), { ...it, revision: rev, updated_at: Date.now(), body });
-      return matchModeOf(body);
-    }
+    case "setMatch":
+      return setItemMatch(req.id, req.match);
   }
 }
 
@@ -996,7 +1173,7 @@ ext.runtime.onConnect.addListener((port: Port) => {
   // Only the extension's own popup. The content scripts' ports (passkey bridge,
   // field icon) are answered above and never reach handle(); a page has
   // no way to reach this (no externally_connectable, no external listeners).
-  if (port.name === PASSKEY_PORT || port.name === INLINE_PORT) return; // handled above
+  if (port.name === PASSKEY_PORT || port.name === INLINE_PORT || port.name === AIGUARD_PORT) return; // handled above
   // The approval window (windows.create) is a tab, so it is checked against the pending requests.
   const trusted =
     isTrustedUiSender(port.sender, ext.runtime.id, uiPages()) ||
@@ -1088,8 +1265,16 @@ ext.tabs.onUpdated?.addListener((_id, info, tab) => {
 void syncPasskeyScripts().catch(() => {});
 // #2176: the field icon follows its setting and the browser's grant
 void syncInlineScript().catch(() => {});
-ext.permissions.onAdded?.addListener(() => void syncInlineScript().catch(() => {}));
-ext.permissions.onRemoved?.addListener(() => void syncInlineScript().catch(() => {}));
+// #2905: the AI guard's watcher follows its setting and the grant of the AI sites
+void syncAiGuardScript().catch(() => {});
+ext.permissions.onAdded?.addListener(() => {
+  void syncInlineScript().catch(() => {});
+  void syncAiGuardScript().catch(() => {});
+});
+ext.permissions.onRemoved?.addListener(() => {
+  void syncInlineScript().catch(() => {});
+  void syncAiGuardScript().catch(() => {});
+});
 // #2205: right after install, open the settings with the recommended-setting card on top
 ext.runtime.onInstalled?.addListener((d) => {
   if (d.reason === "install") void ext.tabs.create({ url: ext.runtime.getURL("options.html#recommended") }).catch(() => {});
@@ -1112,6 +1297,7 @@ ext.alarms.onAlarm.addListener((alarm) => {
 ext.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
   if (INLINE_KEY in changes || SAVE_KEY in changes) void syncInlineScript().catch(() => {});
+  if (AIGUARD_KEY in changes) void syncAiGuardScript().catch(() => {});
   if ("server" in changes || "email" in changes) {
     // A different instance or account: forget the session entirely.
     lock();

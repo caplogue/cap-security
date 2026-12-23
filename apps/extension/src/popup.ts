@@ -1,12 +1,13 @@
 // Popup. Talks to the background over one Port; builds the DOM with
 // textContent only (no innerHTML, Trusted Types enforced by the CSP).
-import { CLIPBOARD_CLEAR_MS, GENERATE_LENGTH } from "./config.ts";
+import { CLIPBOARD_CLEAR_MS, GENERATE_LENGTH, NEW_LOGIN_DRAFT_KEY, NEW_LOGIN_DRAFT_MS } from "./config.ts";
 import { ext } from "./ext.ts";
 import type { ItemMeta, PageInfo, Request, Response, StateInfo } from "./protocol.ts";
 import { UI_PORT } from "./protocol.ts";
 import { ROLLBACK_TEXT } from "./rollback.ts";
 import { startI18n } from "./i18n.ts";
 import { inlineOfferView, markOfferAsked, noteOfferClosed, requestInline } from "./inline-setup.ts";
+import { addPasskeySite, normalizePasskeyHost, passkeyOrigin, passkeySites } from "./passkey-setup.ts";
 
 startI18n();
 
@@ -175,47 +176,137 @@ function itemRow(it: ItemMeta, page: PageInfo, rerender: () => void): HTMLElemen
   );
 }
 
+/** #2446: the unsaved new login, kept in storage.session (memory only) so it survives closing the popup. */
+interface NewLoginDraft {
+  site: string;
+  title: string;
+  username: string;
+  password: string;
+  alias: boolean;
+  at: number;
+}
+
+async function readDraft(site: string): Promise<NewLoginDraft | null> {
+  try {
+    const got = await ext.storage.session?.get([NEW_LOGIN_DRAFT_KEY]);
+    const d = got?.[NEW_LOGIN_DRAFT_KEY] as NewLoginDraft | undefined;
+    if (!d || typeof d !== "object" || d.site !== site || typeof d.password !== "string" || !(Date.now() - d.at < NEW_LOGIN_DRAFT_MS)) return null;
+    return d;
+  } catch {
+    return null;
+  }
+}
+
+function writeDraft(d: NewLoginDraft | null) {
+  const s = ext.storage.session;
+  if (!s) return;
+  void (d ? s.set({ [NEW_LOGIN_DRAFT_KEY]: d }) : s.remove(NEW_LOGIN_DRAFT_KEY)).catch(() => {});
+}
+
 function newLoginForm(page: PageInfo, rerender: () => void): HTMLElement {
-  const title = h("input", { type: "text", name: "title", value: page.site ?? "", "aria-label": "Title" });
+  const site = page.site ?? "";
+  const title = h("input", { type: "text", name: "title", value: site, "aria-label": "Title" });
   const user = h("input", { type: "text", name: "username", autocomplete: "off", placeholder: "username or email", "aria-label": "Username" });
   const useAlias = h("input", { type: "checkbox", name: "alias" });
   const pw = h("input", { type: "text", name: "password", autocomplete: "off", spellcheck: "false", class: "mono", "aria-label": "Password" });
   const regen = h("button", { type: "button", class: "ghost" }, "New password");
-  const gen = () => run(async () => void (pw.value = await call<string>({ op: "generate", length: GENERATE_LENGTH })));
-  regen.addEventListener("click", gen);
-  useAlias.addEventListener("change", () => {
+  const readBtn = h("button", { type: "button", class: "ghost", "data-testid": "new-read" }, "Read from page");
+  const save = h("button", { type: "button", class: "ghost", "data-testid": "new-save" }, "Save");
+  const saveFill = h("button", { type: "button", "data-testid": "new-save-fill" }, "Save and fill");
+  const hint = h("p", { class: "muted", "data-testid": "new-hint" });
+  let busy = false;
+  let typed = false; // the person touched the form: from then on it is kept as a draft
+  /** Save is possible only with a username (or an alias) and a password, and not while a save is running. */
+  const refresh = () => {
     user.disabled = useAlias.checked;
-  });
-  const save = h("button", { type: "button", class: "ghost" }, "Save");
-  const saveFill = h("button", { type: "button" }, "Save and fill");
-  const submit = (fill: boolean) =>
+    const missing = !pw.value ? "Enter a password" : !useAlias.checked && !user.value.trim() ? "Enter the username or email" : "";
+    save.disabled = saveFill.disabled = busy || !!missing;
+    hint.textContent = missing;
+    hint.hidden = !missing;
+  };
+  const keep = () => {
+    if (!typed) return;
+    writeDraft({ site, title: title.value, username: user.value, password: pw.value, alias: useAlias.checked, at: Date.now() });
+  };
+  const changed = () => {
+    typed = true;
+    refresh();
+    keep();
+  };
+  for (const el of [title, user, pw]) el.addEventListener("input", changed);
+  useAlias.addEventListener("change", changed);
+  const gen = () =>
     run(async () => {
-      if (!pw.value) throw new Error("generate or enter a password first");
-      const r = await call<{ username: string; filled: { ok: boolean; reason?: string } | null }>({
-        op: "create",
-        title: title.value,
-        username: user.value.trim(),
-        password: pw.value,
-        alias: useAlias.checked,
-        fill,
-      });
-      if (fill && r.filled?.ok) return window.close();
-      say(fill && r.filled ? `saved; ${r.filled.reason ?? "could not fill"}` : `saved${r.username ? ` as ${r.username}` : ""}`, !!(fill && !r.filled?.ok));
-      rerender();
+      pw.value = await call<string>({ op: "generate", length: GENERATE_LENGTH });
+      refresh();
+      keep();
     });
+  regen.addEventListener("click", () => {
+    typed = true;
+    void gen();
+  });
+  readBtn.addEventListener("click", () =>
+    run(async () => {
+      const r = await call<{ username: string; password: string }>({ op: "readPage" });
+      if (r.username && !useAlias.checked) user.value = r.username;
+      if (r.password) pw.value = r.password;
+      changed();
+      say(r.username && r.password ? "Read the username and password from the page" : r.username ? "Read the username from the page" : "Read the password from the page");
+    }),
+  );
+  const submit = (fill: boolean) => {
+    if (busy) return;
+    refresh();
+    if (save.disabled) return;
+    busy = true;
+    refresh();
+    void run(async () => {
+      try {
+        const r = await call<{ username: string; filled: { ok: boolean; reason?: string } | null }>({
+          op: "create",
+          title: title.value,
+          username: user.value.trim(),
+          password: pw.value,
+          alias: useAlias.checked,
+          fill,
+        });
+        writeDraft(null);
+        if (fill && r.filled?.ok) return window.close();
+        rerender();
+        say(fill && r.filled ? `saved; ${r.filled.reason ?? "could not fill"}` : `saved${r.username ? ` as ${r.username}` : ""}`, !!(fill && !r.filled?.ok));
+      } finally {
+        busy = false;
+        refresh();
+      }
+    });
+  };
   save.addEventListener("click", () => submit(false));
   saveFill.addEventListener("click", () => submit(true));
-  void gen();
-  return h(
+  const box = h(
     "details",
-    { class: "new" },
+    { class: "new", "data-testid": "new-login" },
     h("summary", {}, "New login for this site"),
     h("label", {}, "Title", title),
     h("label", {}, "Username", user),
     h("label", { class: "check" }, useAlias, "Use a new email alias as the username"),
     h("label", {}, "Password", pw),
-    h("div", { class: "actions" }, regen, save, saveFill),
+    h("div", { class: "actions" }, readBtn, regen),
+    hint,
+    h("div", { class: "actions" }, save, saveFill),
   );
+  refresh();
+  void readDraft(site).then((d) => {
+    if (d) {
+      title.value = d.title;
+      user.value = d.username;
+      pw.value = d.password;
+      useAlias.checked = d.alias;
+      typed = true;
+      box.open = true;
+      refresh();
+    } else void gen();
+  });
+  return box;
 }
 
 /** #2175: "save this login?" for a sign-in just sent in this tab (the password stays in the background). */
@@ -257,7 +348,7 @@ async function renderUnlocked() {
   );
   const list = h("ul", { class: "items" });
   if (!page.site) list.append(h("li", { class: "muted" }, "This tab is not a website."));
-  else if (!page.items.length) {
+  else if (!page.items.length && !page.related?.length) {
     list.append(h("li", { class: "muted" }, `No saved login for ${page.site}. Check the address bar: a look-alike name is a different site.`));
     // 監査 T-35: items used to match every host of a domain; say once why one may be missing here
     list.append(
@@ -265,6 +356,16 @@ async function renderUnlocked() {
     );
   }
   for (const it of page.items) list.append(itemRow(it, page, rerender));
+  // #2533: logins saved for another host of this site; "Use on all of …" on one makes it fill here
+  const related = page.related ?? [];
+  if (page.site && related.length) {
+    list.append(h("li", { class: "muted", "data-testid": "related-note" }, `Saved for another address of ${page.site}. Choose “Use on all of ${page.site}” to fill it here.`));
+    for (const it of related) {
+      const row = itemRow(it, page, rerender);
+      row.setAttribute("data-testid", "related-item");
+      list.append(row);
+    }
+  }
   // 監査 T-35: the shortcut opens the popup; one matching login is selected here and Enter fills it
   const logins = page.items.filter((it) => it.kind !== "card" && it.kind !== "address");
   const single = logins.length === 1 && page.fillable && logins[0]!.matches ? (list.querySelector("li:not(.muted) .actions button") as HTMLButtonElement | null) : null;
@@ -296,8 +397,38 @@ async function renderUnlocked() {
     ? h("details", { class: "new", "data-testid": "forms" }, h("summary", {}, `Cards and addresses (${formItems.length})`), h("ul", { class: "items" }, ...formItems.map((it) => formRow(it, page))))
     : "";
   const codeWarn = st.code ? h("p", { class: "rollback", role: "alert" }, st.code) : "";
-  root.replaceChildren(head, codeWarn, saveBanner(page, rerender), list, page.site && page.fillable ? newLoginForm(page, rerender) : "", forms, q, results, status);
+  const pk = await passkeyRow(page).catch(() => "" as const);
+  root.replaceChildren(head, codeWarn, saveBanner(page, rerender), list, pk, page.site && page.fillable ? newLoginForm(page, rerender) : "", forms, q, results, status);
   single?.focus();
+}
+
+/**
+ * #2532: in Chrome and Edge the browser's own passkey dialog comes first (Google Password Manager / Windows Hello),
+ * and the Windows plugin sits one level down. On a site added here the extension answers the page before that dialog,
+ * so CAP SECURITY is the first choice ("use another passkey" still falls back to the browser). Same per-site grant as
+ * the options page (監査 T-35: one host, never all pages).
+ */
+async function passkeyRow(page: PageInfo): Promise<HTMLElement | ""> {
+  const host = page.url ? normalizePasskeyHost(page.url) : null;
+  if (!host || !page.fillable) return "";
+  const on = (await passkeySites()).includes(host) && (await ext.permissions.contains({ origins: [passkeyOrigin(host)] }));
+  if (on) return h("p", { class: "muted", "data-testid": "pk-site-on" }, "Passkeys on this site: CAP SECURITY opens first.");
+  const b = h("button", { type: "button", class: "ghost", "data-testid": "pk-site-add" }, "Use CAP SECURITY first for passkeys on this site");
+  b.addEventListener("click", () => {
+    say("");
+    // in the click's user gesture: no await before it
+    void ext.permissions.request({ origins: [passkeyOrigin(host)] }).then(async (granted) => {
+      if (!granted) return say(`Passkeys need access to ${host}.`, true);
+      try {
+        await addPasskeySite(host);
+      } catch (e) {
+        return say(e instanceof Error ? e.message : String(e), true);
+      }
+      await run(renderUnlocked);
+      say(`Passkeys turned on for ${host}. Reload its open tabs to use them there.`);
+    });
+  });
+  return h("div", { class: "actions" }, b);
 }
 
 /** 監査 T-29: the number the approve page asks for (the background also puts it on the toolbar button). */

@@ -12,10 +12,16 @@ options:
   bundleIdPrefix: com.example
   deploymentTarget:
     iOS: "18.0" # MASVS-CODE-1 (#1518): only iOS versions Apple still patches (?568 で決定 2026-12-13)
+    # #1673: the Mac's credential provider for passkeys (ASCredentialProviderViewController passkeys: macOS 14+)
+    macOS: "14.0"
   createIntermediateGroups: true
 packages:
   CapBundle:
     path: .
+  # #1663: Yubico's YubiKit for iOS (NFC, Lightning, USB-C connections and APDUs; the CTAP2 itself is CapBundle Ctap.swift)
+  YubiKit:
+    url: https://github.com/Yubico/yubikit-ios
+    exactVersion: 4.7.0
 settings:
   base:
     # the app's bundle id: the app, the AutoFill extension (+ .AutoFill) and their shared keychain group (#1770)
@@ -39,6 +45,10 @@ targets:
         buildPhase: resources
     dependencies:
       - package: CapBundle
+      - package: YubiKit
+      - sdk: CoreNFC.framework
+      - sdk: ExternalAccessory.framework
+      - sdk: CryptoTokenKit.framework
       # the Password AutoFill extension, embedded in the app's PlugIns (audit T-38)
       - target: CAPSecurityAutoFill
     entitlements:
@@ -95,5 +105,55 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_STYLE: Automatic
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+  # #1673: the Mac's credential provider (macOS 14+): Safari's and the Mac apps' passkey sheet lists CAP SECURITY.
+  # The same AutoFill/CredentialProviderViewController.swift as iOS (#if os(iOS) for the view and the save request);
+  # its bundle id is the app's id with .AutoFill, like iOS. Build: xcodebuild -scheme CAPSecurityMac -destination 'generic/platform=macOS'
+  CAPSecurityMac:
+    type: application
+    platform: macOS
+    sources:
+      - path: Mac/Sources
+      - path: Mac/Localization
+    dependencies:
+      - target: CAPSecurityMacAutoFill
+    entitlements:
+      path: Mac/Mac.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(CAP_APP_BUNDLE_ID)
+        PRODUCT_NAME: CAPSecurity
+        INFOPLIST_FILE: Mac/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_HARDENED_RUNTIME: YES
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
+  CAPSecurityMacAutoFill:
+    type: app-extension
+    platform: macOS
+    sources:
+      - path: AutoFill
+        excludes:
+          - Info.plist
+          - AutoFill.entitlements
+      - path: Shared
+      - path: App/web
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - package: CapBundle
+      - sdk: AuthenticationServices.framework
+    entitlements:
+      path: MacAutoFill/MacAutoFill.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(CAP_APP_BUNDLE_ID).AutoFill
+        PRODUCT_NAME: CAPSecurityMacAutoFill
+        # MacAutoFill/Info.plist plus NSPinnedDomains, written by scripts/copy-web.mjs (MASVS-NETWORK-2)
+        INFOPLIST_FILE: Generated/MacAutoFill-Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_HARDENED_RUNTIME: YES
         ENABLE_USER_SCRIPT_SANDBOXING: YES
         APPLICATION_EXTENSION_API_ONLY: YES

@@ -40,7 +40,7 @@ const port = 22000 + Math.floor(Math.random() * 2000);
 const child = spawn(
   process.execPath,
   [wrangler, "dev", "--local", "--port", String(port), "--ip", "127.0.0.1", "--persist-to", persist,
-    ...["EMAIL_VERIFY", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY", "TURNSTILE_ORIGIN", "ONION_ORIGIN"].flatMap((k) => ["--var", `${k}:`]), "--var", `PEPPER:${randomBytes(32).toString("hex")}`, "--var", "SIGNUP:open", "--var", `PUBLIC_ORIGIN:http://localhost:${port}`,
+    ...["EMAIL_VERIFY", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY", "TURNSTILE_ORIGIN", "ONION_ORIGIN", "ONION_RELAY_CERT"].flatMap((k) => ["--var", `${k}:`]), "--var", `PEPPER:${randomBytes(32).toString("hex")}`, "--var", "SIGNUP:open", "--var", `PUBLIC_ORIGIN:http://localhost:${port}`,
     "--show-interactive-dev-session=false", "--enable-containers=false"],
   { cwd: serverDir, env, stdio: ["ignore", "pipe", "pipe"] },
 );
@@ -317,6 +317,65 @@ ${out}`);
   ok(got?.ok === true && got.credentialId === made.credentialId && got.userName === "e2e-alice" && got.signature, "the saved passkey signs in: picking it answers Windows with a signature");
   await page.getByTestId("items").getByText("Desktop Bank").waitFor({ timeout: 20_000 });
   ok(true, "after answering, the window goes back to the open vault");
+
+  // ---------- #2531: a request in the same moment as the lock reload, and while the page is still starting ----------
+  const createReq = (user) => JSON.stringify({ v: 1, op: "create", rpId: "webauthn.io", rpName: "webauthn.io", userId: Buffer.from(user).toString("base64url"), userName: user, userDisplayName: user, clientDataHash: cdh, algs: [-7], exclude: [], caller: "chrome.exe" });
+  const cancelled = async (n) => {
+    await page.getByTestId("passkey-cancel").click();
+    for (let i = 0; i < 40 && answers().length === n; i++) await pause(250);
+    return answers().at(-1);
+  };
+  let n = answers().length;
+  send("lockpasskey " + createReq("e2e-lock"));
+  await helloBtn.waitFor({ timeout: 20_000 });
+  await helloBtn.click();
+  await page.getByTestId("passkey-save").waitFor({ timeout: 30_000 });
+  ok((await page.getByTestId("passkey-site").innerText()) === "webauthn.io" && /chrome\.exe/.test(await page.getByTestId("passkey-from").innerText()), "a request that comes with the lock reload: after the unlock the passkey screen opens (the address /passkey is set again on the new page)");
+  let a = await cancelled(n);
+  ok(a?.ok === false && a.error === "NotAllowedError", "and cancelling it answers Windows");
+  await page.getByTestId("items").getByText("Desktop Bank").waitFor({ timeout: 20_000 });
+
+  n = answers().length;
+  send("stall on");
+  const t0 = Date.now();
+  send("lockpasskey " + createReq("e2e-stall"));
+  await helloBtn.waitFor({ timeout: 30_000 });
+  const waited = Date.now() - t0;
+  ok(/health stalled/.test(out) && waited < 20_000, `the server's health answer never comes back: the page still draws the sign-in after ${Math.round(waited / 1000)} s instead of staying on "Loading…"`);
+  send("stall off");
+  await helloBtn.click();
+  await page.getByTestId("passkey-save").waitFor({ timeout: 30_000 });
+  ok(true, "and the waiting passkey request opens after the unlock");
+  a = await cancelled(n);
+  ok(a?.ok === false, "cancelled again");
+  await page.getByTestId("items").getByText("Desktop Bank").waitFor({ timeout: 20_000 });
+
+  // ---------- #2536: the lock reload that hangs (the PC going into standby) is loaded anew when the screen is unlocked ----------
+  send("stall on");
+  await pause(300);
+  const lockAt = out.length;
+  send("lock");
+  for (let i = 0; i < 40 && !/health stalled/.test(out.slice(lockAt)); i++) await pause(100);
+  // (a page that started less than 3 s ago is still starting: the unlock leaves it alone)
+  await pause(3500);
+  const loading = await page.evaluate(() => document.getElementById("app")?.textContent?.trim());
+  ok(loading === "Loading…" && /start app\.js/.test(out) && /health stalled/.test(out.slice(lockAt)) && !/start health/.test(out.slice(lockAt)), `the lock reload hangs on the health answer: the page shows "${loading}" and its log has app.js but no health step`);
+  send("stall off");
+  const t1 = Date.now();
+  send("unlock");
+  await helloBtn.waitFor({ timeout: 5_000 });
+  ok(/page stuck loading unlock-screen reload/.test(out) && Date.now() - t1 < 5_000, `unlocking the screen loads the stuck page anew: the sign-in is drawn ${((Date.now() - t1) / 1000).toFixed(1)} s later (not after the 25 s watch)`);
+  ok(/start auth \d+ms/.test(out.slice(out.lastIndexOf("unlock-screen reload"))), "and each start-up step is logged (app.js, health, browser checked, auth)");
+  for (let i = 0; i < 3; i++) {
+    const t = Date.now();
+    send("lock");
+    await pause(300);
+    await helloBtn.waitFor({ timeout: 5_000 });
+    ok(Date.now() - t < 5_000, `lock ${i + 1}: the unlock screen is back in ${((Date.now() - t) / 1000).toFixed(1)} s`);
+  }
+  ok(!/page stuck loading (reload|gave up)/.test(out.slice(out.lastIndexOf("unlock-screen reload") + 30)), "no stuck page after those locks");
+  await helloBtn.click();
+  await page.getByTestId("items").getByText("Desktop Bank").waitFor({ timeout: 20_000 });
 
   // ---------- tray, start at sign-in, shortcut (v0.35) ----------
   let r = await report();

@@ -52,7 +52,11 @@ const pluginFns = ["WebAuthNPluginGetAuthenticatorState", "WebAuthNPluginAddAuth
 writeFileSync(join(out, "webauthnplugin.def"), `LIBRARY webauthn.dll\nEXPORTS\n${pluginFns.map((f) => `  ${f}`).join("\n")}\n`);
 run(join(msvc, "bin/Hostx64/x64/lib.exe"), ["/nologo", "/def:webauthnplugin.def", "/machine:x64", "/out:webauthnplugin.lib"]);
 run(join(msvc, "bin/Hostx64/x64/cl.exe"), ["/nologo", "/std:c++20", "/EHsc", "/O2", "/W3", "/MT", "/DUNICODE", "/D_UNICODE",
-  join(here, "plugin.cpp"), "/Fe:cap-passkey-plugin.exe", "/link", "webauthnplugin.lib", "/SUBSYSTEM:CONSOLE", "/MANIFEST:EMBED",
+  join(here, "plugin.cpp"), "/Fe:cap-passkey-plugin.exe", "/link", "webauthnplugin.lib",
+  // #2447: a window-less exe: Windows starts it as the COM server each time its passkey window opens, and a
+  // console exe got an empty terminal window then. wmain stays the entry; the commands find their console
+  // (or the parent's pipes) themselves, see attachOutput in plugin.cpp
+  "/SUBSYSTEM:WINDOWS", "/ENTRY:wmainCRTStartup", "/MANIFEST:EMBED",
   "/MANIFESTINPUT:cap-passkey-plugin.exe.manifest"]);
 
 // 2. the sparse package: only the manifest and logos; the exe stays in the app's install folder

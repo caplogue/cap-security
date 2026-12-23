@@ -15,6 +15,7 @@ import { client, state } from "./state.ts";
 import { guarded } from "./install.ts";
 import { header, renderAuth } from "./screens.ts";
 import { approveByCode, codeStep, PICK_NUMBER, WRONG_NUMBER } from "./second.ts";
+import { worldIdBox, worldIdError } from "./worldid.ts";
 
 /**
  * The web vault's second step: the browser asks for the key right away. A browser without WebAuthn
@@ -79,6 +80,7 @@ function keyError(e: unknown): string {
   if (e instanceof ApiError && e.message.endsWith("wrong number")) return WRONG_NUMBER;
   if (e instanceof Error && e.message === PICK_NUMBER) return PICK_NUMBER;
   if (e instanceof ApiError && e.status === 403) return "Wrong master password.";
+  if (e instanceof ApiError && e.message.endsWith("turn world id off before removing the last security key")) return "World ID is on: turn it off before removing your last security key.";
   if (e instanceof ApiError && e.status === 409) return "This security key is already registered.";
   if (e instanceof ApiError && e.message.endsWith("too many security keys")) return "You can register up to 10 security keys.";
   if (e instanceof ApiError && e.message.endsWith("verification failed")) return "The security key could not be verified. Try again.";
@@ -252,6 +254,24 @@ export async function renderApprove(id: string) {
       err.set(keyError(e));
     }
   });
+  // World ID (#568): World App's proof instead of the key
+  const widBox = h("div", {});
+  const wid = kinds.includes("world_id") ? h("button", { type: "button", class: "ghost full", "data-testid": "approve-world-id" }, "Use World ID") : null;
+  wid?.addEventListener("click", async () => {
+    err.set("");
+    if (choices.length && picked === null) return err.set(PICK_NUMBER);
+    const done = busy(wid, "Waiting for World App…");
+    try {
+      const w = await worldIdBox(await api.loginWorldIdRequest(id), new AbortController().signal);
+      widBox.replaceChildren(w.el);
+      await api.approveSignInWorldId(id, await w.result, needPick());
+      approved();
+    } catch (e) {
+      done();
+      widBox.replaceChildren();
+      err.set(e instanceof ApiError && e.message.endsWith("wrong number") ? WRONG_NUMBER : worldIdError(e));
+    }
+  });
   const byCode = approveByCode(kinds, async (kind, code) => {
     await api.approveSignInCode(id, kind, code, needPick());
     approved();
@@ -286,6 +306,8 @@ export async function renderApprove(id: string) {
       go && !passkeysAvailable() ? h("p", { class: "notice" }, "This browser cannot use security keys.") : null,
       err,
       go,
+      wid,
+      widBox,
       byCode && go ? h("p", { class: "muted" }, "Or:") : null,
       byCode,
     ),

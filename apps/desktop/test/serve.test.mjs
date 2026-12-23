@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { HEADERS, loadBundle, respond, route } from "../src/serve.mjs";
+import { cspWeb, HEADERS, loadBundle, respond, route } from "../src/serve.mjs";
 
 const O = "https://vault.example.com";
 function bundleDir(files, tamper) {
@@ -75,5 +75,26 @@ describe("desktop bundle", () => {
       .map((x) => x[1] ?? x[2].replace("${turnstileOrigin || \"'self'\"}", "'self'"))
       .join("");
     expect(rules(HEADERS["content-security-policy"])).toEqual(rules(server));
+  });
+});
+
+describe("desktop CSP frame-src (#2482)", () => {
+  const frameSrc = (csp) => csp.split(";").map((x) => x.trim()).find((x) => x.startsWith("frame-src "));
+  it("names the server's Turnstile origin written at build time", async () => {
+    const d = bundleDir(files);
+    writeFileSync(join(d, "turnstile.txt"), "https://check.example.com\n");
+    const b = loadBundle(d);
+    expect(b.turnstileOrigin).toBe("https://check.example.com");
+    const csp = respond(b, "index.html", "GET").headers.get("content-security-policy");
+    expect(frameSrc(csp)).toBe("frame-src https://check.example.com");
+  });
+  it("stays 'self' without a Turnstile origin", () => {
+    const b = loadBundle(bundleDir(files));
+    expect(frameSrc(respond(b, "index.html", "GET").headers.get("content-security-policy"))).toBe("frame-src 'self'");
+  });
+  it("never lets a wildcard, a path or another scheme into frame-src", () => {
+    for (const bad of ["*", "https://*.example.com", "https://check.example.com/x", "http://check.example.com", "https://a.com https://b.com", "javascript:x"]) {
+      expect(frameSrc(cspWeb(bad))).toBe("frame-src 'self'");
+    }
   });
 });

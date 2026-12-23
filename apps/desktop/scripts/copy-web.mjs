@@ -5,7 +5,7 @@
 import { copyFileSync, cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadBundle } from "../src/serve.mjs";
+import { loadBundle, turnstileOriginOf } from "../src/serve.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const from = join(root, "..", "web", "dist");
@@ -23,6 +23,25 @@ try {
 }
 if (!/^https:\/\//.test(origin) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) throw new Error(`CAP_VAULT_ORIGIN must be https (or http on localhost): ${origin}`);
 writeFileSync(join(to, "origin.txt"), origin + "\n");
+// The server's Turnstile check runs on its own origin (TURNSTILE_ORIGIN on the server); the app's CSP
+// must let that one origin into frame-src or sign-up never passes the check (#2482). Given as
+// CAP_TURNSTILE_ORIGIN (or "none"), otherwise read from the server's /api/health. --test: none.
+let turnstile = "";
+const tRaw = process.env.CAP_TURNSTILE_ORIGIN;
+if (process.argv.includes("--test") || tRaw === "none") turnstile = "";
+else if (tRaw) {
+  turnstile = turnstileOriginOf(tRaw);
+  if (!turnstile) throw new Error(`CAP_TURNSTILE_ORIGIN must be one https origin (or "none"): ${tRaw}`);
+} else {
+  let h;
+  try {
+    h = await (await fetch(`${origin}/api/health`, { signal: AbortSignal.timeout(15000) })).json();
+  } catch (e) {
+    throw new Error(`could not read ${origin}/api/health for the Turnstile origin (${e?.message ?? e}): set CAP_TURNSTILE_ORIGIN (or "none")`);
+  }
+  turnstile = h?.turnstile === true ? turnstileOriginOf(h.turnstile_origin) : "";
+}
+writeFileSync(join(to, "turnstile.txt"), turnstile + "\n");
 // 監査 T-13: CAP_RELEASE_DIR = the files of a signed release (build.json or build-hosted.json with
 // its .sigstore.json) and Sigstore's trusted_root.json; CAP_RELEASE_REPO = the repository that
 // signed it. The web vault built here must be byte for byte the signed one; the app then checks
@@ -38,4 +57,4 @@ if (relDir) {
   writeFileSync(join(to, "release.json"), JSON.stringify({ repository, file: name }) + "\n");
 }
 const b = loadBundle(to);
-console.log(`web vault copied into the app: ${b.files.size} files, build ${b.build}, server ${origin}${b.signed ? `, signed by ${b.signed.identity}` : ", unsigned (a build of your own)"}`);
+console.log(`web vault copied into the app: ${b.files.size} files, build ${b.build}, server ${origin}, turnstile ${b.turnstileOrigin || "(self)"}${b.signed ? `, signed by ${b.signed.identity}` : ", unsigned (a build of your own)"}`);

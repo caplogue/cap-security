@@ -1,5 +1,14 @@
 {
  "strings": {
+  "the browser does not allow reading this page": "このページはブラウザーが読み取りを許していません",
+  "no filled-in username or password on this page": "このページに入力済みのユーザー名・パスワードがありません",
+  "enter a username or choose an email alias": "ユーザー名を入れるか、メールの別名を選んでください",
+  "Read from page": "ページから取り込む",
+  "Enter a password": "パスワードを入れてください",
+  "Enter the username or email": "ユーザー名かメールアドレスを入れてください",
+  "Read the username and password from the page": "ページからユーザー名とパスワードを取り込みました",
+  "Read the username from the page": "ページからユーザー名を取り込みました",
+  "Read the password from the page": "ページからパスワードを取り込みました",
   "set the instance URL and email in the extension options first": "先に拡張機能の設定で保管庫の URL とメールアドレスを入れてください",
   "allow access to the instance in the extension options first": "先に拡張機能の設定で保管庫へのアクセスを許可してください",
   "item not found": "項目が見つかりません",
@@ -116,9 +125,23 @@
   "Recommended setting": "おすすめの設定",
   "A CAP SECURITY icon appears in login fields. Click it and pick a saved login to fill it; nothing is filled until you pick one.": "ログイン欄に CAP SECURITY のアイコンが出ます。押して保存したログインを選ぶと入力されます。選ぶまでは何も入力されません。",
   "The icon in login fields is off.": "ログイン欄のアイコンはオフです。",
-  "Not allowed. You can turn it on later from the toolbar button or below.": "許可されませんでした。ツールバーのボタンか、この下の設定からいつでもオンにできます。"
+  "Not allowed. You can turn it on later from the toolbar button or below.": "許可されませんでした。ツールバーのボタンか、この下の設定からいつでもオンにできます。",
+  "Passkeys on this site: CAP SECURITY opens first.": "このサイトのパスキーは CAP SECURITY が最初に開きます。",
+  "Use CAP SECURITY first for passkeys on this site": "このサイトのパスキーは CAP SECURITY を最初に使う",
+  "this item is in a vault you cannot change": "この項目は変更できない保管庫にあります",
+  "On. Reload open tabs of these sites to use it there.": "オンです。開いているこれらのサイトのタブは読み込み直すと効きます。",
+  "Off: the browser has not allowed access to the AI sites.": "オフです：ブラウザーが AI のサイトへのアクセスを許していません。",
+  "Not allowed: no page is watched.": "許可されませんでした：どのページも見張りません。",
+  "AI guard": "AI ガード",
+  "Check what I paste into AI chats": "AI のチャットに貼る文を調べる",
+  "Sites:": "サイト：",
+  "When you paste or drop text into the prompt box, the extension looks for phone numbers, email addresses, keys, card numbers, My Number, corporate numbers and, while the vault is open, its usernames and names. If it finds any, it asks before pasting and can paste placeholders such as [電話1] instead. The check runs on this device only: the text is never sent. Turning it on asks the browser for access to these sites only.": "入力欄に文を貼る・落とすと、電話番号・メールアドレス・鍵・カード番号・マイナンバー・法人番号と、金庫が開いているときはそのユーザー名と名前を探します。見つかると貼る前に聞き、[電話1] のような伏せ字に置き換えて貼れます。調べるのはこの端末の中だけで、文はどこにも送りません。オンにすると、これらのサイトだけへのアクセスをブラウザーが求めます。"
  },
  "patterns": [
+  [
+   "^Saved for another address of (.+)\\. Choose “Use on all of (.+)” to fill it here\\.$",
+   "$1 の別のアドレスに保存したログインです。ここで入れるには「$2 の全体で使う」を選んでください。"
+  ],
   [
    "^the instance answered (\\d+)$",
    "保管庫が $1 を返しました"

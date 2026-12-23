@@ -20,6 +20,8 @@
 // A pending sign-in lives 5 minutes, is used once and is dropped after 5 wrong
 // answers. Adding or removing a key needs the master password (AK) again, so a
 // stolen session alone cannot switch the second step off or lock the owner out.
+// World ID (#568, ../worldid.ts) is one more answer next to a key ({ kind: "world_id", result } after
+// POST /api/login/2fa/world-id gave the signed request); never on an account without a key.
 // Signing in with a passkey skips the second step (it is already two factors);
 // the recovery-code reset removes the keys (it is the way back when a key is lost).
 
@@ -32,6 +34,7 @@ import { b64Bytes, matchesAuth, randomToken } from "../util.ts";
 import { type App, audit, type C, claimAttempt, failAttempt, ipOf, isDisabled, json, loginKeys, newSession, overLimit, perIpKey, requireSession, tooManyAttempts, unauthorized } from "../http.ts";
 import { keyOnlyRefusal } from "./keyonly.ts";
 import { checkTotp, codeKinds, dropBackupIfAlone, useBackup } from "../second.ts";
+import { verifyWorldIdAnswer, worldIdOn } from "../worldid.ts";
 
 const MAX_KEYS = 10;
 const MAX_FAILS = 5;
@@ -112,7 +115,7 @@ async function keysOf(c: C, accountId: string): Promise<KeyRow[]> {
  */
 export async function startSecondStep(c: C, accountId: string, now: number, pubJwk: string | null): Promise<Record<string, unknown> | null> {
   const keys = await keysOf(c, accountId);
-  const kinds = kindsOf(c, keys.length, await codeKinds(c, accountId));
+  const kinds = kindsOf(c, keys.length, await codeKinds(c, accountId), await worldIdOn(c, accountId, keys.length));
   if (!kinds.length) return null;
   const rp = relyingParty(c.get("cfg"), c.req.url);
   const options = keys.length
@@ -194,17 +197,35 @@ async function countFail(c: C, p: Pending): Promise<void> {
  * REQUIRE_SECOND_FACTOR=hardware (ASVS V6.3.3, L3): the app's codes do not count, so an account with only the
  * app has none (it gets an enroll-only session and adds a key). Backup codes only next to a step that counts.
  */
-export function kindsOf(c: C, keys: number, codes: { totp: boolean; backup: number }): SecondKindName[] {
-  const totp = codes.totp && c.get("cfg").requireSecondFactor !== "hardware";
+export function kindsOf(c: C, keys: number, codes: { totp: boolean; backup: number }, worldId = false): SecondKindName[] {
+  const hardware = c.get("cfg").requireSecondFactor === "hardware";
+  const totp = codes.totp && !hardware;
+  // World ID only next to a key, and not under "hardware" (a proof from World App is not bound to this site)
+  const wid = worldId && !!keys && !hardware;
   if (!keys && !totp) return [];
-  return [...(keys ? ["security_key" as const] : []), ...(totp ? ["totp" as const] : []), ...(codes.backup ? ["backup" as const] : [])];
+  return [
+    ...(keys ? ["security_key" as const] : []), ...(wid ? ["world_id" as const] : []), ...(totp ? ["totp" as const] : []), ...(codes.backup ? ["backup" as const] : []),
+  ];
 }
-type SecondKindName = "security_key" | "totp" | "backup";
+type SecondKindName = "security_key" | "world_id" | "totp" | "backup";
+
+/** World ID as the answer: refused under "hardware"; the audit names it like the other kinds. */
+async function verifyWorld(c: C, p: Pending, result: unknown): Promise<boolean> {
+  const ok = c.get("cfg").requireSecondFactor !== "hardware" && (await verifyWorldIdAnswer(c, p, result));
+  if (!ok) {
+    await countFail(c, p);
+    await audit(c, p.account_id, "login_world_id_fail");
+    return false;
+  }
+  await audit(c, p.account_id, "login_world_id");
+  return true;
+}
 
 /** A key's signature, or a code (body.kind = "totp" | "backup"). The app's code is refused under REQUIRE_SECOND_FACTOR=hardware. */
 const verifyAnswer = (c: C, p: Pending, b: Record<string, unknown> | null) =>
   b?.kind === "totp" && c.get("cfg").requireSecondFactor === "hardware"
     ? verifyCode(c, p, "none", b.code)
+    : b?.kind === "world_id" ? verifyWorld(c, p, b.result)
     : b?.kind === "totp" || b?.kind === "backup" ? verifyCode(c, p, b.kind, b.code) : verifyKey(c, p, b?.credential);
 
 /** Ends the pending sign-in with a session. The row is deleted first, so two callers cannot both get one. */
@@ -274,7 +295,7 @@ export function securityKeyRoutes(app: Hono<App>) {
     if (!p || p.approved_at) return c.json({ error: "challenge expired" }, 404);
     const rp = relyingParty(c.get("cfg"), c.req.url);
     const keys = await keysOf(c, p.account_id);
-    const kinds = kindsOf(c, keys.length, await codeKinds(c, p.account_id));
+    const kinds = kindsOf(c, keys.length, await codeKinds(c, p.account_id), await worldIdOn(c, p.account_id, keys.length));
     const options = keys.length
       ? await generateAuthenticationOptions({
           rpID: rp.rpID,
@@ -396,8 +417,15 @@ export function securityKeyRoutes(app: Hono<App>) {
     const s = c.get("session");
     const bad = await needPassword(c, s.accountId, b64Bytes((await json(c))?.ak, 32), "security_key_remove");
     if (bad) return bad;
-    const res = await c.env.DB.prepare("DELETE FROM security_key WHERE account_id = ? AND credential_id = ?").bind(s.accountId, c.req.param("id")).run();
-    if (!res.meta.changes) return c.json({ error: "not found" }, 404);
+    // #568: World ID stands only next to a key: while it is on, the last key stays (turn World ID off first)
+    const res = await c.env.DB.prepare(
+      "DELETE FROM security_key WHERE account_id = ?1 AND credential_id = ?2 AND NOT (" +
+        "(SELECT worldid_nullifier FROM account WHERE id = ?1) IS NOT NULL AND (SELECT COUNT(*) FROM security_key WHERE account_id = ?1) <= 1)",
+    ).bind(s.accountId, c.req.param("id")).run();
+    if (!res.meta.changes) {
+      const there = await c.env.DB.prepare("SELECT 1 AS x FROM security_key WHERE account_id = ? AND credential_id = ?").bind(s.accountId, c.req.param("id")).first();
+      return there ? c.json({ error: "turn world id off before removing the last security key" }, 409) : c.json({ error: "not found" }, 404);
+    }
     await dropBackupIfAlone(c, s.accountId);
     await audit(c, s.accountId, "security_key_remove");
     await notifyAccount(c, s.accountId, "security_key_remove");

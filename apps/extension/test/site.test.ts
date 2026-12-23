@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type FrameReport, chooseFillFrame, hostKey, hostPattern, isFillableOrigin, itemsForPage, searchItems, siteKey, siteMatches } from "../src/site.ts";
+import { type FrameReport, chooseFillFrame, hostKey, hostPattern, inlineItems, inlineRelated, isFillableOrigin, itemsForPage, relatedForPage, searchItems, siteKey, siteMatches } from "../src/site.ts";
 
 describe("siteKey", () => {
   it("uses the registrable domain", () => {
@@ -249,5 +249,51 @@ describe("chooseFillFrame: the frame the field icon was clicked in (#2176)", () 
   it("never to a frame that is not a candidate", () => {
     expect(chooseFillFrame("https://example.com", "https://example.com/", frames, "login", "host", 5)).toEqual({ ok: true, frameId: 0, url: "https://example.com/" });
     expect(chooseFillFrame("https://example.com", "https://example.com/", frames)).toEqual({ ok: true, frameId: 0, url: "https://example.com/" });
+  });
+});
+
+// #2533: 楽天証券のトップ（www.rakuten-sec.co.jp）で、member. に保存した項目が候補に出なかった
+describe("logins of the same site saved for another address (#2533)", () => {
+  const it2 = (id: string, url: string, match?: string, t = 1) => ({ id, body: { title: id, url, username: "u", ...(match ? { match } : {}) }, updated_at: t });
+  const items = [
+    it2("bare", "rakuten-sec.co.jp"),
+    it2("www", "https://www.rakuten-sec.co.jp/ITS/V_ACT_Login.html"),
+    it2("member", "https://member.rakuten-sec.co.jp/app/login", undefined, 3),
+    it2("member-wide", "https://member.rakuten-sec.co.jp/", "domain", 2),
+    it2("ichiba", "https://www.rakuten.co.jp/"),
+    it2("card", "https://www.rakuten-card.co.jp/"),
+    it2("lookalike", "https://rakuten-sec.co.jp.example.com/"),
+    it2("ip", "https://10.0.0.1/"),
+  ];
+  const page = "https://www.rakuten-sec.co.jp/";
+  it("www and no www are the same address: both fill", () => {
+    expect(itemsForPage(items, page).map((x) => x.id).sort()).toEqual(["bare", "member-wide", "www"]);
+    expect(itemsForPage(items, "https://rakuten-sec.co.jp/").map((x) => x.id).sort()).toEqual(["bare", "member-wide", "www"]);
+  });
+  it("another host of the same registrable domain is offered as related (not filled as it is)", () => {
+    expect(relatedForPage(items, page).map((x) => x.id)).toEqual(["member"]);
+    expect(siteMatches("https://member.rakuten-sec.co.jp/app/login", page)).toBe(false);
+  });
+  it("other registrable domains and look-alikes are never related", () => {
+    const ids = relatedForPage(items, page).map((x) => x.id);
+    for (const x of ["ichiba", "card", "lookalike", "ip"]) expect(ids).not.toContain(x);
+    expect(relatedForPage(items, "https://www.rakuten.co.jp/").map((x) => x.id)).toEqual([]);
+  });
+  it("nothing is related on an IP address or localhost", () => {
+    expect(relatedForPage([it2("a", "https://10.0.0.1/x"), it2("b", "http://localhost:3000/")], "https://10.0.0.1/")).toEqual([]);
+    expect(relatedForPage([it2("b", "http://localhost:3000/")], "http://localhost:8080/")).toEqual([]);
+  });
+  it("the field icon lists related logins only for frames of the tab's own site", () => {
+    expect(inlineRelated(items, page, page).map((x) => x.id)).toEqual(["member"]);
+    expect(inlineRelated(items, "https://evil.example/", page)).toEqual([]);
+    expect(inlineRelated(items, "http://www.rakuten-sec.co.jp/", page)).toEqual([]);
+    // what fills as it is and what is only related never overlap
+    const filled = inlineItems(items, page, page).map((x) => x.id);
+    expect(filled.filter((x) => inlineRelated(items, page, page).some((y) => y.id === x))).toEqual([]);
+  });
+  it("once widened to the domain, the related item fills (and is no longer related)", () => {
+    const wide = items.map((x) => (x.id === "member" ? { ...x, body: { ...x.body, match: "domain" } } : x));
+    expect(itemsForPage(wide, page).map((x) => x.id)).toContain("member");
+    expect(relatedForPage(wide, page)).toEqual([]);
   });
 });
