@@ -6,6 +6,11 @@
   "name": "cap-security",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
+  // #2462: run the Worker next to its D1 database instead of at the visitor's edge. A sign-in makes about ten
+  // D1 queries one after another; from an edge far from the database each one is a long round trip
+  // (measured 12/17: /api/login 2.5–3.6 s, /api/plan ~3 s, even one-query routes ~350 ms in the Worker).
+  // Smart Placement moves only the Worker's code; static assets are still served from the edge.
+  "placement": { "mode": "smart" },
   // Your own domain (must be a zone in the same Cloudflare account). Wrangler
   // creates the DNS record and certificate. Keep PUBLIC_ORIGIN below in step.
   // "routes": [{ "pattern": "vault.example.com", "custom_domain": true }],

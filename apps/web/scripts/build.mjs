@@ -25,18 +25,22 @@ const out = await build({
   charset: "utf8",
 });
 const js = out.outputFiles[0].contents;
-const css = readFileSync(join(root, "src", "style.css"));
+// Text sources are read with LF line endings so a Windows checkout (autocrlf) and Linux build the
+// same bytes and the same SRI / build.json (2026-12-20 #2688: a PC build served CRLF app.css, so the
+// login-page watcher saw a different skeleton from the repository build)
+const lf = (s) => s.replace(/\r\n/g, "\n");
+const text = (p) => lf(readFileSync(p, "utf8"));
+const css = text(join(root, "src", "style.css"));
 
 const sri = (b) => "sha384-" + createHash("sha384").update(b).digest("base64");
 const sha256 = (b) => createHash("sha256").update(b).digest("hex");
 
-const html = readFileSync(join(root, "src", "index.html"), "utf8")
+const html = text(join(root, "src", "index.html"))
   .replace("%APP_JS_SRI%", sri(js))
   .replace("%APP_CSS_SRI%", sri(css));
 
 // public comparison page, from the same data as docs/COMPARISON.md
 // (line endings aside: a Windows checkout turns the file into CRLF, which is not a change of content)
-const lf = (s) => s.replace(/\r\n/g, "\n");
 if (lf(readFileSync(mdPath, "utf8")) !== lf(renderMarkdown())) {
   throw new Error("docs/COMPARISON.md is out of date with docs/comparison/data.json: run node docs/comparison/render.mjs");
 }
@@ -48,17 +52,17 @@ writeFileSync(join(dist, "app.css"), css);
 writeFileSync(join(dist, "index.html"), html);
 // icons: /favicon.ico is what browsers ask for on their own; the SVG is the sharp one
 const icoSrc = readFileSync(join(root, "src", "favicon.ico"));
-const svgSrc = readFileSync(join(root, "src", "favicon.svg"));
+const svgSrc = text(join(root, "src", "favicon.svg"));
 writeFileSync(join(dist, "favicon.ico"), icoSrc);
 writeFileSync(join(dist, "favicon.svg"), svgSrc);
 // installable app (v0.17): web app manifest, icons, and the service worker that keeps the page offline
 const pwa = {};
 for (const f of ["manifest.webmanifest", "icon-192.png", "icon-512.png", "apple-touch-icon.png"]) {
-  pwa[f] = readFileSync(join(root, "src", f));
+  pwa[f] = f.endsWith(".webmanifest") ? text(join(root, "src", f)) : readFileSync(join(root, "src", f));
   writeFileSync(join(dist, f), pwa[f]);
 }
 const shell = [html, js, css, icoSrc, svgSrc, ...Object.values(pwa)].map((b) => sha256(b)).join("");
-const sw = readFileSync(join(root, "src", "sw.js"), "utf8").replace("%BUILD%", sha256(shell).slice(0, 16));
+const sw = text(join(root, "src", "sw.js")).replace("%BUILD%", sha256(shell).slice(0, 16));
 writeFileSync(join(dist, "sw.js"), sw);
 const manifest = {
   "index.html": sha256(html),
@@ -78,7 +82,7 @@ if (existsSync(pagesDir)) {
     const name = f.slice(0, -5);
     const built = await build({ entryPoints: [join(pagesDir, `${name}.ts`)], bundle: true, format: "esm", target: "es2022", minify: true, legalComments: "none", write: false, charset: "utf8" });
     const pjs = built.outputFiles[0].contents;
-    const phtml = readFileSync(join(pagesDir, f), "utf8").replace("%APP_CSS_SRI%", sri(css)).replace("%PAGE_JS_SRI%", sri(pjs));
+    const phtml = text(join(pagesDir, f)).replace("%APP_CSS_SRI%", sri(css)).replace("%PAGE_JS_SRI%", sri(pjs));
     writeFileSync(join(dist, `${name}.js`), pjs);
     writeFileSync(join(dist, `${name}.html`), phtml);
     manifest[`${name}.js`] = sha256(pjs);

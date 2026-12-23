@@ -96,6 +96,26 @@ export function itemsForPage<T extends Matchable>(items: Iterable<T>, pageUrl: s
     .sort((a, b) => b.updated_at - a.updated_at || a.id.localeCompare(b.id));
 }
 
+/**
+ * #2533: items of the page's registrable domain that its exact host does not take (a login saved on
+ * `member.example.com` seen on `www.example.com`). They are only shown (below the matches, with their own host),
+ * never filled as they are: using one widens that item to the whole domain first (the person's choice, 監査 T-35).
+ * IP addresses and `localhost` have no registrable domain: nothing is related there.
+ */
+export function relatedForPage<T extends Matchable>(items: Iterable<T>, pageUrl: string | null | undefined): T[] {
+  const site = siteKey(pageUrl);
+  if (!site || IPV4_RE.test(site) || isLoopback(site) || site.startsWith("[")) return [];
+  return [...items]
+    .filter((it) => it.body && siteKey(it.body.url) === site && !siteMatches(it.body.url, pageUrl, matchModeOf(it.body)))
+    .sort((a, b) => b.updated_at - a.updated_at || a.id.localeCompare(b.id));
+}
+
+/** #2533: the related items the icon of a frame may list (same frame rules as inlineItems). */
+export function inlineRelated<T extends Matchable>(items: Iterable<T>, frameUrl: string | null | undefined, tabUrl: string | null | undefined): T[] {
+  if (!inlineFrameAllowed(frameUrl, tabUrl)) return [];
+  return relatedForPage(items, tabUrl).filter((it) => siteKey(it.body!.url) === siteKey(frameUrl));
+}
+
 /** Free-text search over title, username and site (decrypted, in memory only). */
 export function searchItems<T extends Matchable>(items: Iterable<T>, query: string): T[] {
   const q = query.trim().toLowerCase();

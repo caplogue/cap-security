@@ -1,5 +1,5 @@
 // The unlocked vault, held only in this process's memory.
-import { ApiError, CapClient, DeviceKeyRequired, KeyOnlyRequired, type DeviceKeyStore, type ItemBody, type ItemKind, type SyncCursors, type VaultInfo, type VaultItem, applySync, itemKey, itemKind, itemSummary } from "@cap/core";
+import { ApiError, type ApprovalAnswer, type ApprovalKeys, type ApprovalRequest, CapClient, DeviceKeyRequired, KeyOnlyRequired, type DeviceKeyStore, type ItemBody, type ItemKind, type SyncCursors, type VaultInfo, type VaultItem, applySync, itemKey, itemKind, itemSummary } from "@cap/core";
 import { TorUnavailable } from "@cap/core/tor";
 
 export interface Session {
@@ -204,6 +204,37 @@ export class Vault {
     if (this.session.fetch) c.fetch = this.session.fetch;
     if (this.session.sessionKey) c.sessionKey = await this.session.sessionKey;
     return c;
+  }
+
+  /** A locked client on the kept session, to ask the owner's phone (#2697). */
+  approvalClient(): Promise<CapClient> {
+    return this.newClient();
+  }
+
+  /** Open with the keys the owner's phone sealed to this computer (#2697): no master password here. */
+  async unlockWithKeys(keys: ApprovalKeys): Promise<string | null> {
+    const c = await this.newClient();
+    const epoch = this.epoch;
+    try {
+      await c.unlockWithApproval(keys);
+    } catch (e) {
+      c.lock();
+      if (e instanceof ApiError && e.status === 401) return "The saved session has expired. Run `cap login` again.";
+      return `The phone's approval did not open the vault: ${(e as Error).message}`;
+    }
+    if (epoch !== this.epoch) {
+      c.lock();
+      return "The vault was locked meanwhile. Ask your assistant to start again.";
+    }
+    this.lock();
+    this.client = c;
+    this.lastActivity = this.now();
+    return null;
+  }
+
+  /** Whether a phone's fill approval was made with this vault's key (#2697). */
+  async approvalTagOk(id: string, request: ApprovalRequest, answer: ApprovalAnswer): Promise<boolean> {
+    return this.need().checkApprovalTag(id, request, answer);
   }
 
   /** Verifier for the confirmation page: returns null on success, else a message for the user. */

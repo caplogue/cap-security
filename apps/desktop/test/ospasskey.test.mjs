@@ -73,14 +73,58 @@ describe("desktop: Windows passkey provider (#1672)", () => {
     expect(pipeName("ky ota")).toBe("\\\\.\\pipe\\cap-security-passkey-ky_ota");
   });
 
-  it("the broker: create → make → saved answers Windows; get → use answers; cancel and busy refuse", () => {
+  it("#2468: an autofill get still waiting does not block the explicit get; a late hang-up of the old one leaves the new one", () => {
+    const logs = [];
+    let shown = 0;
+    const b = passkeyBroker({ show: () => shown++, log: (...a) => logs.push(a.join(" ")) });
+    const auto = [];
+    const explicit = [];
+    const autoReply = (a) => auto.push(a);
+    b.request(JSON.stringify({ v: 1, ...req({ op: "get" }) }), autoReply); // the page's conditional get
+    const old = b.handle({ id: "a", op: "request" });
+    b.request(JSON.stringify({ v: 1, ...req({ op: "get" }) }), (a) => explicit.push(a)); // the Authenticate button
+    expect(auto).toEqual([{ ok: false, error: "NotAllowedError", why: "superseded" }]);
+    expect(explicit.length).toBe(0);
+    expect(shown).toBe(2); // the window comes up again for the new request
+    b.cancelled(autoReply); // Windows hangs up the old one late
+    expect(explicit.length).toBe(0);
+    const cur = b.handle({ id: "b", op: "request" });
+    expect(cur.ok).toBe(true);
+    expect(cur.rid).not.toBe(old.rid);
+    // a screen still showing the old request cannot answer the new one
+    expect(b.handle({ op: "cancel", rid: old.rid }).ok).toBe(false);
+    expect(explicit.length).toBe(0);
+    const made = makeCredential({ rpId: "webauthn.io", clientDataHash: sha("x").toString("base64url"), userId: "dXNlcg", userName: "alice" }, { rand: fixed, keyPair });
+    expect(b.handle({ op: "use", passkey: JSON.stringify(made.stored), rid: cur.rid }).ok).toBe(true);
+    expect(explicit[0]).toMatchObject({ ok: true, credentialId: made.stored.credentialId });
+    expect(logs).toContain("passkey answer get NotAllowedError superseded");
+  });
+
+  it("the broker logs why a request ended (page cancel, timeout, Windows hang-up)", async () => {
+    const logs = [];
+    const b = passkeyBroker({ show: () => {}, log: (...a) => logs.push(a.join(" ")), timeoutMs: 5 });
+    b.request(JSON.stringify({ v: 1, ...req({ op: "get" }) }), () => {});
+    b.handle({ op: "cancel", error: "SecurityError" });
+    b.request(JSON.stringify({ v: 1, ...req({ op: "get" }) }), () => {});
+    b.cancelled();
+    b.request(JSON.stringify({ v: 1, ...req({ op: "get" }) }), () => {});
+    await new Promise((r) => setTimeout(r, 30));
+    expect(logs.filter((l) => l.startsWith("passkey answer"))).toEqual([
+      "passkey answer get NotAllowedError page SecurityError",
+      "passkey answer get NotAllowedError cancelled",
+      "passkey answer get NotAllowedError timeout",
+    ]);
+  });
+
+  it("the broker: create → make → saved answers Windows; get → use answers; cancel refuses", () => {
     let shown = 0;
     const b = passkeyBroker({ show: () => shown++, makeOpts: { rand: fixed, keyPair } });
     const answers = [];
     b.request(JSON.stringify({ v: 1, ...req() }), (a) => answers.push(a));
     expect(shown).toBe(1);
-    b.request(JSON.stringify({ v: 1, ...req() }), (a) => answers.push(a)); // a second while the first waits
-    expect(answers.shift()).toMatchObject({ ok: false, error: "NotAllowedError", why: "busy" });
+    b.request(JSON.stringify({ v: 1, ...req() }), (a) => answers.push(a)); // a second while the first waits: the newest wins
+    expect(answers.shift()).toMatchObject({ ok: false, error: "NotAllowedError", why: "superseded" });
+    expect(shown).toBe(2);
     const r = b.handle({ id: "1", op: "request" });
     expect(r).toMatchObject({ id: "1", ok: true, mode: "create", origin: "https://webauthn.io", rpId: "webauthn.io", app: "" });
     expect(b.handle({ id: "2", op: "use", passkey: "{}" }).ok).toBe(false); // not for a create

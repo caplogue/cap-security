@@ -52,11 +52,13 @@ export function turnstileBox() {
 }
 
 /** After unlock: whether to show the banner (only on servers that check addresses). */
-export async function loadEmailStatus() {
+export async function loadEmailStatus(known?: Promise<{ verified: boolean } | null>) {
   state.emailUnverified = false;
   if (!state.emailVerify) return;
   try {
-    state.emailUnverified = !(await client.emailStatus()).verified;
+    // #2462: afterUnlock passes the answer it already asked for, alongside the first sync
+    const s = (known ? await known : null) ?? (await client.emailStatus());
+    state.emailUnverified = !s.verified;
   } catch {
     /* the banner is a reminder; the server enforces the rule */
   }

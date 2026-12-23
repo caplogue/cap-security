@@ -16,7 +16,12 @@
   "Sign in with a passkey (CAP SECURITY)",
   "vault.example.com",
   "github.com/caplogue/cap-security",
-  "ghost x"
+  "ghost x",
+  "ChatGPT",
+  "Gemini",
+  "Claude",
+  "Copilot",
+  "textarea#userInput, textarea"
  ],
  "prefix": [
   "CAP SECURITY — "

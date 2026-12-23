@@ -36,6 +36,25 @@ const SSO_ERRORS: Record<string, string> = {
 
 // ---------- start ----------
 
+// #2536: in the desktop app, each start-up step goes to its passkey.log with the time since the load began (no data)
+const mark = (step: string) => (globalThis as { capDesktop?: { mark?: (s: string) => void } }).capDesktop?.mark?.(step);
+mark("app.js");
+// #2536: a step of the first screen that reads this device's storage (IndexedDB) and never answers (the PC going into
+// standby) would leave "Loading…" for good: after a few seconds it counts as "nothing kept here"
+// (a kept session that opens after it was given up is closed again: the screen already asks for the password)
+const within = <T>(p: Promise<T>, ms: number, none: T, step: string, late?: (v: T) => void): Promise<T> =>
+  new Promise<T>((done) => {
+    const t = setTimeout(() => {
+      mark(step + " timeout");
+      done(none);
+      if (late) p.then(late, () => {});
+    }, ms);
+    p.then(
+      (v) => (clearTimeout(t), done(v)),
+      () => (clearTimeout(t), done(none)),
+    );
+  });
+
 // where the device key is kept in the operator's own apps (Keystore, Keychain), before anything asks for it
 useAppDeviceKeys(edition.deviceKeys ? (before) => edition.deviceKeys!(before) : undefined);
 
@@ -69,10 +88,16 @@ registerServiceWorker();
 installReauth();
 let reachable = false;
 let updateNeeded: UpdateNeeded | null = null;
-fetch("/api/health")
+// #2531: the first screen waits for this answer. With no time limit, a request that never comes back (the desktop app
+// after a day of sleeps and network changes) left the window on "Loading…" for good: after 10 s it counts as no connection.
+const HEALTH_MS = 10_000;
+const healthStop = new AbortController();
+const healthTimer = setTimeout(() => healthStop.abort(), HEALTH_MS);
+fetch("/api/health", { signal: healthStop.signal })
   .then((r) => r.json() as Promise<{ update?: unknown; name?: string; signup?: string; aliases?: boolean; turnstile?: boolean; turnstile_origin?: string; email_verify?: boolean; sso?: { on?: boolean; required?: boolean } }>)
   .then((r) => {
     reachable = true;
+    mark("health ok");
     updateNeeded = updateFrom(r.update);
     if (r.name) state.appName = r.name;
     state.aliasesOn = r.aliases === true;
@@ -85,18 +110,24 @@ fetch("/api/health")
   })
   .catch(() => {})
   .finally(async () => {
+    clearTimeout(healthTimer);
+    mark(reachable ? "health done" : "health failed");
     document.title = state.appName;
     // MASVS-CODE-2 (#1518): an app older than the server serves does not open the vault
     if (updateNeeded) return renderUpdateRequired(updateNeeded);
     // docs/BROWSER.md: missing required features stop here; missing protections open with a warning band
     const browser = await browserCheck();
+    mark("browser checked");
     if (browser.missing.length) return renderUnsupported(browser.missing);
     warnWeak(browser.weak);
     // a sign-in from the command line or the extension, waiting for the security key
     const approve = /^#approve=([A-Za-z0-9_-]{43})$/.exec(location.hash);
     if (approve) return void renderApprove(approve[1]!);
     // no connection and an offline copy on this device: offer it first
-    if (!reachable && !linkInvite && (await loadSnapshot())) return renderOffline("No connection to the server. You can open the offline copy kept on this device.");
+    if (!reachable && !linkInvite && (await within(loadSnapshot(), 5000, null, "snapshot"))) {
+      mark("offline copy");
+      return renderOffline("No connection to the server. You can open the offline copy kept on this device.");
+    }
     if (ssoReturn?.kind === "sso-code") return renderSsoCode(ssoReturn.value);
     if (ssoReturn?.kind === "sso-error") return renderAuth("signin", SSO_ERRORS[ssoReturn.value] ?? SSO_ERRORS.provider!);
     if (ssoReturn?.kind === "sso") {
@@ -109,16 +140,19 @@ fetch("/api/health")
       }
     }
     // reloaded within 15 minutes of the last activity: the vault opens again without signing in
-    if (reachable && !linkInvite && (await restoreKept())) {
+    if (reachable && !linkInvite && (await within(restoreKept(), 5000, false, "kept", (ok) => ok && client.lock()))) {
+      mark("kept restored");
       try {
         // the kept copy may hold a shared vault key that was rotated since (a member or service account taken away)
         await client.reloadVaults();
         await afterUnlock();
+        mark("resume");
         return resume();
       } catch {
         client.token = null;
         await forgetKept();
       }
     }
+    mark("auth");
     renderAuth(linkInvite && state.signup !== "closed" ? "register" : "signin");
   });

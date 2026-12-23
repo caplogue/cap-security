@@ -4,3 +4,20 @@
 "The vault inside this app could not be checked, so it will not open. Install the app again from the App Store." = "گاوصندوق داخل این برنامه بررسی نشد، بنابراین باز نمی‌شود. برنامه را دوباره از App Store نصب کنید.";
 "Cancel" = "لغو";
 "OK" = "تأیید";
+
+/* #1663: the security key (YubiKeyBridge.swift) */
+"Security key" = "کلید امنیتی";
+"Enter your security key's PIN, then hold the key to the top of the iPhone or plug it in." = "پین کلید امنیتی را وارد کنید، سپس کلید را به بالای آیفون نزدیک کنید یا آن را وصل کنید.";
+"PIN" = "پین";
+"Use" = "استفاده";
+"Use a passkey on this iPhone" = "استفاده از کلید عبور این آیفون";
+"Enter the PIN first." = "اول پین را وارد کنید.";
+"Plug in your security key." = "کلید امنیتی را وصل کنید.";
+"Done" = "انجام شد";
+"Wrong PIN. %d tries left." = "پین اشتباه است. %d تلاش باقی مانده است.";
+"The key's PIN is blocked. Take the key out and try again, or reset its PIN." = "پین کلید مسدود شده است. کلید را بیرون بیاورید و دوباره امتحان کنید، یا پین آن را بازنشانی کنید.";
+"Set a PIN on this security key first." = "اول برای این کلید امنیتی پین تنظیم کنید.";
+"This security key is not registered for this vault." = "این کلید امنیتی برای این گاوصندوق ثبت نشده است.";
+"The security key could not be used. Try again." = "از کلید امنیتی نمی‌شد استفاده کرد. دوباره امتحان کنید.";
+"No key was held to the iPhone. Try again." = "کلیدی به آیفون نزدیک نشد. دوباره امتحان کنید.";
+"NFC could not be used. Plug in your security key." = "از NFC نمی‌شد استفاده کرد. کلید امنیتی را وصل کنید.";

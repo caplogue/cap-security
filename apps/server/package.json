@@ -9,6 +9,7 @@
     "dev": "npm run build:web && wrangler dev",
     "migrate:local": "wrangler d1 migrations apply DB --local",
     "deploy": "npm run build:web && node scripts/deploy.mjs",
+    "secret": "node scripts/secret.mjs",
     "test": "npm run build:web && vitest run",
     "typecheck": "tsc -p tsconfig.json"
   },
@@ -19,6 +20,7 @@
     "@scure/base": "2.4.0",
     "@scure/bip32": "2.4.0",
     "@simplewebauthn/server": "14.1.0",
+    "@worldcoin/idkit-core": "4.6.0",
     "hono": "4.13.23"
   },
   "devDependencies": {

@@ -46,6 +46,11 @@
       <p class="muted">When you sign in or sign up with a username and password that are not in your vault yet, a “+” appears on the CAP SECURITY button. Open it to save the login, update its password, or say never for that site. Nothing is saved without your click, and the password is kept only in the extension's memory for five minutes. This uses the same access to websites as the icon.</p>
       <p><button type="button" id="asksave-allow" class="ghost" hidden>Allow access to websites</button></p>
       <p id="asksave-msg" class="status" role="status"></p>
+      <h2>AI guard</h2>
+      <label><input type="checkbox" id="aiguard" /> Check what I paste into AI chats</label>
+      <p class="muted">Sites: <span id="aiguard-sites" translate="no"></span></p>
+      <p class="muted">When you paste or drop text into the prompt box, the extension looks for phone numbers, email addresses, keys, card numbers, My Number, corporate numbers and, while the vault is open, its usernames and names. If it finds any, it asks before pasting and can paste placeholders such as [電話1] instead. The check runs on this device only: the text is never sent. Turning it on asks the browser for access to these sites only.</p>
+      <p id="aiguard-msg" class="status" role="status"></p>
       <h2>Site passkeys</h2>
       <p class="muted">When a website asks to create or use a passkey, a CAP SECURITY window asks you first; nothing is saved or signed without your click. The passkey is stored encrypted in your vault and works only on the site it was made for. Passkeys work only on the sites you add here: adding a site asks the browser for access to that one site.</p>
       <form id="pk-add" class="pk-add">

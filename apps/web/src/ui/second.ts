@@ -13,6 +13,7 @@ import { client, state } from "./state.ts";
 import { guarded } from "./install.ts";
 import { header, renderAuth } from "./screens.ts";
 import { securityKeysSection } from "./seckeys.ts";
+import { worldIdBox, worldIdError, worldIdSection } from "./worldid.ts";
 
 type Step = Parameters<SecondFactorHandler>[0];
 type Answer = Awaited<ReturnType<SecondFactorHandler>>;
@@ -105,6 +106,24 @@ export function codeStep(step: Step, elsewhere: SecondFactorHandler): Promise<An
         keyErr.set(codeError(e));
       }
     });
+    // World ID (#568): World App's proof instead of touching the key
+    const widErr = errorBox();
+    const widBox = h("div", {});
+    const widStop = new AbortController();
+    const wid = step.kinds.includes("world_id") ? h("button", { type: "button", class: "ghost full", "data-testid": "use-world-id" }, "Use World ID") : null;
+    wid?.addEventListener("click", async () => {
+      widErr.set("");
+      const done = busy(wid, "Waiting for World App…");
+      try {
+        const w = await worldIdBox(await step.worldIdRequest(), widStop.signal);
+        widBox.replaceChildren(w.el);
+        resolve(await step.finishWorldId(await w.result));
+      } catch (e) {
+        done();
+        widBox.replaceChildren();
+        widErr.set(worldIdError(e));
+      }
+    });
     const other = hasKey && !passkeysAvailable() ? h("button", { type: "button", class: "ghost full" }, "Approve on another device") : null;
     other?.addEventListener("click", () => elsewhere(step).then(resolve, reject));
     const cf = codes.length
@@ -114,6 +133,7 @@ export function codeStep(step: Step, elsewhere: SecondFactorHandler): Promise<An
       : null;
     const cancel = h("button", { type: "button", class: "ghost full" }, "Cancel");
     cancel.addEventListener("click", () => {
+      widStop.abort();
       renderAuth("signin");
       reject(new Error("cancelled"));
     });
@@ -126,6 +146,9 @@ export function codeStep(step: Step, elsewhere: SecondFactorHandler): Promise<An
         h("p", {}, "Your master password was right. Your account also asks for a second step."),
         key,
         key ? keyErr : null,
+        wid,
+        widBox,
+        wid ? widErr : null,
         other,
         cf && hasKey ? h("p", { class: "muted" }, "Or:") : null,
         cf?.form ?? null,
@@ -202,6 +225,7 @@ export function renderEnroll(kinds: ("security_key" | "totp")[]) {
 /** opts.app false: no authenticator app (REQUIRE_SECOND_FACTOR=hardware). opts.enroll: the enroll-only screen (no "Off" line, no backup codes until a step is on). */
 export function secondStepPage(opts: { app?: boolean; enroll?: boolean } = {}): { el: HTMLElement; load(): Promise<void> } {
   const keys = securityKeysSection();
+  const world = worldIdSection();
   const err = errorBox();
   const status = h("ul", { class: "facts", "data-testid": "second-status" });
   const app = h("div", { class: "section", "data-testid": "totp-section" });
@@ -218,6 +242,7 @@ export function secondStepPage(opts: { app?: boolean; enroll?: boolean } = {}): 
 
   const load = async () => {
     await keys.load();
+    await world.load();
     const s = await guarded(() => client.secondFactors());
     if (!s) return;
     status.replaceChildren(
@@ -319,6 +344,7 @@ export function secondStepPage(opts: { app?: boolean; enroll?: boolean } = {}): 
     opts.app === false ? null : app,
     backup,
     keys.el,
+    world.el,
   );
   return { el, load };
 }

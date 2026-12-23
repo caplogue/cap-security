@@ -98,8 +98,8 @@ public class PasskeyTest {
         byte[] credId = new byte[32];
         for (int i = 0; i < 32; i++) credId[i] = (byte) (0xa0 + i % 16);
         byte[] ad = Passkey.authData("webauthn.io", 0x1d | 0x40, credId, cose);
-        ok(hex(ad).equals(FIXTURE_AUTHDATA), "authenticator data at creation: the core's bytes (rpIdHash, flags 0x5d, counter 0, AAGUID 0, credential id, COSE key)");
-        ok(hex(Passkey.authData("webauthn.io", 0x1d, null, null)).equals(FIXTURE_AUTHDATA.substring(0, 64) + "1d00000000"), "authenticator data at sign-in: rpIdHash, flags 0x1d (UP UV BE BS), counter 0");
+        ok(hex(ad).equals(FIXTURE_AD), "authenticator data at creation: the core's bytes (rpIdHash, flags 0x5d, counter 0, AAGUID, credential id, COSE key)");
+        ok(hex(Passkey.authData("webauthn.io", 0x1d, null, null)).equals(FIXTURE_AD.substring(0, 64) + "1d00000000"), "authenticator data at sign-in: rpIdHash, flags 0x1d (UP UV BE BS), counter 0");
         ok(hex(Passkey.attestationObject(ad)).equals(FIXTURE_ATT), "attestationObject: the core's {fmt: none, attStmt: {}, authData}");
         ok(Passkey.prfEval("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8", "AQID").equals(FIXTURE_PRF), "PRF: the core's prfEval (HMAC over SHA-256(\"WebAuthn PRF\" ∥ 0 ∥ salt))");
 
@@ -176,7 +176,7 @@ public class PasskeyTest {
     }
 
     // from test/passkey-fixture.mjs (packages/core passkey.ts's own encoders)
-    static final String FIXTURE_AUTHDATA = "74a6ea9213c99c2f74b22492b320cf40262a94c1a950a0397f29250b60841ef05d00000000000000000000000000000000000000000020a0a1a2a3a4a5a6a7a8a9aaabacadaeafa0a1a2a3a4a5a6a7a8a9aaabacadaeafa5010203262001215820000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f225820fffefdfcfbfaf9f8f7f6f5f4f3f2f1f0efeeedecebeae9e8e7e6e5e4e3e2e1e0";
-    static final String FIXTURE_ATT = "a363666d74646e6f6e656761747453746d74a068617574684461746158a474a6ea9213c99c2f74b22492b320cf40262a94c1a950a0397f29250b60841ef05d00000000000000000000000000000000000000000020a0a1a2a3a4a5a6a7a8a9aaabacadaeafa0a1a2a3a4a5a6a7a8a9aaabacadaeafa5010203262001215820000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f225820fffefdfcfbfaf9f8f7f6f5f4f3f2f1f0efeeedecebeae9e8e7e6e5e4e3e2e1e0";
+    static final String FIXTURE_AD = "74a6ea9213c99c2f74b22492b320cf40262a94c1a950a0397f29250b60841ef05d0000000034b898b0ae1549559f262a4132c48afb0020a0a1a2a3a4a5a6a7a8a9aaabacadaeafa0a1a2a3a4a5a6a7a8a9aaabacadaeafa5010203262001215820000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f225820fffefdfcfbfaf9f8f7f6f5f4f3f2f1f0efeeedecebeae9e8e7e6e5e4e3e2e1e0";
+    static final String FIXTURE_ATT = "a363666d74646e6f6e656761747453746d74a068617574684461746158a474a6ea9213c99c2f74b22492b320cf40262a94c1a950a0397f29250b60841ef05d0000000034b898b0ae1549559f262a4132c48afb0020a0a1a2a3a4a5a6a7a8a9aaabacadaeafa0a1a2a3a4a5a6a7a8a9aaabacadaeafa5010203262001215820000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f225820fffefdfcfbfaf9f8f7f6f5f4f3f2f1f0efeeedecebeae9e8e7e6e5e4e3e2e1e0";
     static final String FIXTURE_PRF = "M0hxAjG8W7FkzO74sCyWoiK99Faa-faMKQ2sdWxrseQ";
 }

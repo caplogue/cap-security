@@ -26,6 +26,7 @@ function writeTestConfig() {
     .replace(/ {2}\/\/ --- hosted send_email ---\n[\s\S]*? {2}\/\/ --- end hosted send_email ---\n/, "")
     .replace(/ {2}\/\/ --- hosted wp lab ---\n[\s\S]*? {2}\/\/ --- end hosted wp lab ---\n/, "")
     .replace(/ {4}\/\/ --- hosted geoip ---\n[\s\S]*? {4}\/\/ --- end hosted geoip ---\n/, "")
+    .replace(/ {4}\/\/ --- hosted backup lock ---\n[\s\S]*? {4}\/\/ --- end hosted backup lock ---\n/, "")
     .replace(/"SIGNUP": "[^"]*"/, '"SIGNUP": "invite"')
     .replace(/"ALIAS_DOMAIN": "[^"]*"/, '"ALIAS_DOMAIN": ""');
   if (t.includes("--- hosted") || t.includes("send_email")) throw new Error("test config: could not take out the hosted block of wrangler.jsonc");
@@ -58,6 +59,10 @@ declare module "vitest" {
     baseLog: string;
     /** the fake outside APIs (see fakeServices); GET /__calls lists what the Workers called */
     fakeCfUrl: string;
+    /** #568: the baseUrl server's World ID relying party (fake verify at fakeCf /worldid): its app and rp ids, and the signing key (to check it never reaches a browser) */
+    worldIdApp: string;
+    worldIdRp: string;
+    worldIdKey: string;
     /** SIGNUP=sso, SSO_REQUIRED=1, SCIM on — against the fake identity provider (fakeIdp) */
     ssoUrl: string;
     /** SIGNUP=sso with SSO_TRUST_EMAIL=1 (a provider that never says email_verified, audit T-22) */
@@ -235,6 +240,19 @@ function fakeServices(port: number, extra?: FakeHandler): Promise<{ url: string;
         }
         return res.end(JSON.stringify(PASSKEY_LISTS[passkeyVersion] ?? {}));
       }
+      // #568: the World ID verify API. Answers success for the result as sent (each response's own nullifier);
+      // a test puts what it wants changed in the result's "fake" field (the server forwards the result unchanged).
+      if (path.startsWith("/worldid/api/v4/verify/")) {
+        calls.push({ method: req.method ?? "", path, body });
+        const responses: any[] = Array.isArray(body?.responses) ? body.responses : [];
+        const answer = {
+          success: true, environment: body?.environment, action: body?.action, nullifier: responses[0]?.nullifier,
+          results: responses.map((x) => ({ identifier: x.identifier, success: true, nullifier: x.nullifier })),
+          ...(body?.fake ?? {}),
+        };
+        res.statusCode = answer.success ? 200 : 400;
+        return res.end(JSON.stringify(answer));
+      }
       if (path.startsWith("/relay/")) {
         calls.push({ method: req.method ?? "", path, body });
         // an address starting "bounce-" is refused, like a destination Email Sending will not take
@@ -351,6 +369,7 @@ export default async function setup(project: TestProject) {
   );
   const accessAud = randomBytes(16).toString("hex");
   const onionKey = randomBytes(32).toString("base64url");
+  const worldIdKey = randomBytes(32).toString("hex");
   const onionOrigin = `http://${"a".repeat(50)}234567.onion`;
   const cloud: CloudTests | null = existsSync(join(cloudDir, "servers.ts")) ? await import(pathToFileURL(join(cloudDir, "servers.ts")).href) : null;
   const fakeCf = await fakeServices(port + 3, cloud?.fakes);
@@ -359,7 +378,8 @@ export default async function setup(project: TestProject) {
       // the vars the tests rely on are given here, not read from wrangler.jsonc (the open export blanks them)
       start(port, { PEPPER: randomBytes(32).toString("hex"), SIGNUP: "open", ALIAS_DOMAIN: "alias.example.com",
         PUBLIC_ORIGIN: "https://vault.example.test", SECURITY_CONTACT: "mailto:security@example.test",
-        ONION_ORIGIN: onionOrigin, ONION_RELAY_KEY: onionKey }),
+        ONION_ORIGIN: onionOrigin, ONION_RELAY_KEY: onionKey,
+        WORLDID_APP_ID: "app_test_cap0001", WORLDID_RP_ID: "rp_0123456789abcdef", WORLDID_SIGNING_KEY: worldIdKey, WORLDID_VERIFY_BASE: `${fakeCf.url}/worldid` }),
       // the audit log is chained here (AUDIT_KEY) and kept 396 days, addresses 90 (test/auditchain.test.ts)
       start(port + 1, { PEPPER: randomBytes(32).toString("hex"), SIGNUP: "invite", ADMIN_TOKEN: adminToken, ADMIN_TOKENS: adminTokens, SUPPORT_NOTIFY_URL: `${fakeCf.url}/notify`, SUPPORT_NOTIFY_KEY: "notify-key",
         AUDIT_KEY: randomBytes(32).toString("hex"), AUDIT_RETENTION_DAYS: "396", AUDIT_IP_DAYS: "90" }),
@@ -430,6 +450,9 @@ export default async function setup(project: TestProject) {
     project.provide("ssoPersist", sso.persist);
     project.provide("scimToken", scimToken);
     project.provide("fakeCfUrl", fakeCf.url);
+    project.provide("worldIdApp", "app_test_cap0001");
+    project.provide("worldIdRp", "rp_0123456789abcdef");
+    project.provide("worldIdKey", worldIdKey);
     project.provide("baseUrl", open.url);
     project.provide("onionKey", onionKey);
     project.provide("onionOrigin", onionOrigin);

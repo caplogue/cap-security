@@ -12,7 +12,9 @@
     "./tor": "./src/tor.ts",
     "./proof": "./src/proof.ts",
     "./securestore": "./src/securestore.ts",
-    "./passkeysites": "./src/passkeysites.ts"
+    "./passkeysites": "./src/passkeysites.ts",
+    "./approve": "./src/approve.ts",
+    "./redact": "./src/redact.ts"
   },
   "scripts": {
     "test": "vitest run",

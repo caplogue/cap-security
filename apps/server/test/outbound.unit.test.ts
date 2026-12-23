@@ -131,7 +131,7 @@ describe("outFetch behaviour", () => {
 
   it("the services are the ones in the type", () => {
     const s: OutboundService[] = Object.keys(OUTBOUND) as OutboundService[];
-    expect(s.length).toBe(11 + Object.keys(HOSTED_OUTBOUND).length);
+    expect(s.length).toBe(12 + Object.keys(HOSTED_OUTBOUND).length);
   });
 });
 

@@ -111,6 +111,15 @@ export interface Env {
   /** Tests only: a fake siteverify endpoint. */
   TURNSTILE_VERIFY_URL?: string;
   /**
+   * World ID 4.0 as a second step (#568, src/worldid.ts): the app (app_…) and relying party (rp_…) from the
+   * World Developer Portal, and the secret signing key of the relying party (hex). All three or none.
+   */
+  WORLDID_APP_ID?: string;
+  WORLDID_RP_ID?: string;
+  WORLDID_SIGNING_KEY?: string;
+  /** Tests only: a fake verify endpoint base (default https://developer.world.org). */
+  WORLDID_VERIFY_BASE?: string;
+  /**
    * The origin that serves the framed Turnstile page ("https://check.example.com": another host
    * routed to this same Worker; needs PUBLIC_ORIGIN). Empty = this origin (self-hosting default).
    * Apart from the vault's origin, so Cloudflare's script never runs where the vault's
@@ -239,6 +248,8 @@ export interface Config {
   verifyEmail: boolean;
   /** null = no Turnstile on sign-up */
   turnstile: TurnstileConfig | null;
+  /** null = World ID is not offered as a second step */
+  worldId: WorldIdConfig | null;
   /** "" = SCIM provisioning is off. */
   scimToken: string;
   /** SESSION_BINDING (監査 T-59) */
@@ -248,6 +259,28 @@ export interface Config {
 }
 
 export class ConfigError extends Error {}
+
+export interface WorldIdConfig {
+  appId: string;
+  rpId: string;
+  /** never sent to a browser: only signs the request context (src/worldid.ts) */
+  signingKey: string;
+  verifyBase: string;
+}
+
+function parseWorldId(env: Env): WorldIdConfig | null {
+  const v = [env.WORLDID_APP_ID ?? "", env.WORLDID_RP_ID ?? "", env.WORLDID_SIGNING_KEY ?? ""];
+  const set = v.filter((x) => x !== "").length;
+  if (!set) return null;
+  // a half-made setting turns World ID off (logged), not the whole vault: the vars go out with the code and
+  // the secret after it (npm run secret), so for a moment only some are there
+  const off = (why: string) => (console.error(`${why}: World ID is off`), null);
+  if (set !== 3) return off("WORLDID_APP_ID, WORLDID_RP_ID and secret WORLDID_SIGNING_KEY must be set together");
+  if (!/^app_[0-9a-z_]{8,64}$/.test(v[0]!)) return off("WORLDID_APP_ID is not an app id");
+  if (!/^rp_[0-9a-z]{8,64}$/.test(v[1]!)) return off("WORLDID_RP_ID is not a relying party id");
+  if (!/^(0x)?[0-9a-fA-F]{64}$/.test(v[2]!)) return off("WORLDID_SIGNING_KEY is not a 32-byte hex key");
+  return { appId: v[0]!, rpId: v[1]!, signingKey: v[2]!, verifyBase: (env.WORLDID_VERIFY_BASE || "https://developer.world.org").replace(/\/$/, "") };
+}
 
 /** What a scoped admin token may reach (監査 T-14). ADMIN_TOKEN has them all. */
 export const ADMIN_SCOPES = ["invites", "support", "accounts", "pro"] as const;
@@ -396,6 +429,7 @@ export function loadConfig(env: Env): Config {
     turnstile: ts[0]
       ? { siteKey: ts[0], secret: ts[1]!, verifyUrl: env.TURNSTILE_VERIFY_URL || "https://challenges.cloudflare.com/turnstile/v0/siteverify", origin: tsOrigin }
       : null,
+    worldId: parseWorldId(env),
     scimToken,
     sessionBinding,
     requireSecondFactor,

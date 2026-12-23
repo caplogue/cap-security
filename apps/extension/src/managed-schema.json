@@ -1,0 +1,19 @@
+{
+  "type": "object",
+  "properties": {
+    "aiGuardRules": {
+      "title": "AI guard: what to do for each kind found in a paste into an AI chat",
+      "description": "redact = ask, placeholders first (default); block = the text as is cannot be pasted; notify = pasted without asking, only counted. Overrides the rules set in the CAP SECURITY admin screen.",
+      "type": "object",
+      "properties": {
+        "apikey": { "type": "string", "enum": ["redact", "block", "notify"] },
+        "email": { "type": "string", "enum": ["redact", "block", "notify"] },
+        "card": { "type": "string", "enum": ["redact", "block", "notify"] },
+        "mynumber": { "type": "string", "enum": ["redact", "block", "notify"] },
+        "corpnumber": { "type": "string", "enum": ["redact", "block", "notify"] },
+        "phone": { "type": "string", "enum": ["redact", "block", "notify"] },
+        "vault": { "type": "string", "enum": ["redact", "block", "notify"] }
+      }
+    }
+  }
+}

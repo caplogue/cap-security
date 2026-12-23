@@ -307,12 +307,13 @@
     },
     {
       "id": "D5",
-      "name": "iOS script message handlers (capStore, capKeys, capAutoFill, capClip)",
+      "name": "iOS script message handlers (capStore, capKeys, capAutoFill, capClip, capYubiKey)",
       "files": [
         "apps/ios/App/Sources/VaultViewController.swift",
         "apps/ios/App/Sources/StoreBridge.swift",
         "apps/ios/Shared/DeviceKeyBridge.swift",
         "apps/ios/App/Sources/ClipBridge.swift",
+        "apps/ios/App/Sources/YubiKeyBridge.swift",
         "apps/ios/AutoFill/CredentialProviderViewController.swift"
       ],
       "guards": [
@@ -330,6 +331,11 @@
           "file": "apps/ios/App/Sources/ClipBridge.swift",
           "must": "message\\.frameInfo\\.isMainFrame",
           "why": "top frame of the vault origin only"
+        },
+        {
+          "file": "apps/ios/App/Sources/YubiKeyBridge.swift",
+          "must": "message\\.frameInfo\\.isMainFrame",
+          "why": "top frame of the vault origin only (#1663)"
         },
         {
           "file": "apps/ios/AutoFill/CredentialProviderViewController.swift",
@@ -392,8 +398,8 @@
         },
         {
           "file": "apps/desktop/src/main.mjs",
-          "must": "executeJavaScript\\('history\\.pushState\\(null, \"\", \"/passkey\"\\)",
-          "why": "a passkey request opens a fixed route; the request itself goes through the bridge, never into a script"
+          "must": "const TO_PASSKEY = 'if \\(location\\.pathname !== \"/passkey\"\\) \\{ history\\.pushState\\(null, \"\", \"/passkey\"\\);[^'+]*';",
+          "why": "a passkey request opens a fixed route (a constant string, no request data); the request itself goes through the bridge, never into a script"
         }
       ]
     },
@@ -436,8 +442,8 @@
         },
         {
           "file": "apps/desktop/src/ospasskey.mjs",
-          "must": "why: \"busy\"",
-          "why": "one request at a time; each waits for the person's choice in the vault window"
+          "must": "if \\(cur\\) finish\\(\\{ ok: false, error: \"NotAllowedError\", why: \"superseded\" \\}\\)",
+          "why": "one request at a time (a new one ends the older with NotAllowedError, #2468); each waits for the person's choice in the vault window"
         },
         {
           "file": "apps/desktop/src/main.mjs",

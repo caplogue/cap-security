@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CapClient, ItemBody, VaultItem } from "@cap/core";
 import { envCommand, injectCommand, runCommand, runEnvironment, windowsLaunch, type EnvDeps } from "../src/envcmd.ts";
 import { secretArg, secretOption, type SecretIo } from "../src/secretarg.ts";
@@ -79,6 +79,21 @@ describe("cap run", () => {
   it("refuses a missing command or an unknown option", async () => {
     await expect(runCommand(["--env", "Prod API"], deps)).rejects.toThrow(/usage/);
     await expect(runCommand(["--nope", "--", "x"], deps)).rejects.toThrow(/unknown option/);
+  });
+});
+
+describe("cap env --names", () => {
+  it("lists title and variable name of every env item, never a value (#2409)", async () => {
+    const out: string[] = [];
+    const spy = vi.spyOn(process.stdout, "write").mockImplementation((c: string | Uint8Array) => (out.push(String(c)), true));
+    try {
+      await envCommand([], { names: true }, deps);
+      await envCommand(["nothing"], { names: true }, deps);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(out.join("")).toBe("Prod API\tTOKEN\nProd API\tDB_PASS\nProd API\tMULTI\n");
+    expect(out.join("")).not.toMatch(/t0k|pw!/);
   });
 });
 

@@ -1,5 +1,14 @@
 {
  "strings": {
+  "the browser does not allow reading this page": "مرورگر اجازهٔ خواندن این صفحه را نمی‌دهد",
+  "no filled-in username or password on this page": "در این صفحه نام کاربری یا گذرواژهٔ پرشده‌ای نیست",
+  "enter a username or choose an email alias": "نام کاربری را وارد کنید یا یک نام مستعار ایمیل برگزینید",
+  "Read from page": "خواندن از صفحه",
+  "Enter a password": "گذرواژه را وارد کنید",
+  "Enter the username or email": "نام کاربری یا ایمیل را وارد کنید",
+  "Read the username and password from the page": "نام کاربری و گذرواژه از صفحه خوانده شد",
+  "Read the username from the page": "نام کاربری از صفحه خوانده شد",
+  "Read the password from the page": "گذرواژه از صفحه خوانده شد",
   "set the instance URL and email in the extension options first": "ابتدا نشانی خزانه و ایمیل را در تنظیمات افزونه وارد کنید",
   "allow access to the instance in the extension options first": "ابتدا در تنظیمات افزونه اجازهٔ دسترسی به خزانه را بدهید",
   "item not found": "مورد پیدا نشد",
@@ -116,9 +125,23 @@
   "Recommended setting": "تنظیم پیشنهادی",
   "A CAP SECURITY icon appears in login fields. Click it and pick a saved login to fill it; nothing is filled until you pick one.": "نماد CAP SECURITY در فیلدهای ورود نمایش داده می‌شود. روی آن بزنید و یک ورود ذخیره‌شده را انتخاب کنید تا پر شود؛ تا انتخاب نکنید چیزی پر نمی‌شود.",
   "The icon in login fields is off.": "نماد در فیلدهای ورود خاموش است.",
-  "Not allowed. You can turn it on later from the toolbar button or below.": "اجازه داده نشد. هر زمان می‌توانید از دکمهٔ نوار ابزار یا تنظیمات پایین روشنش کنید."
+  "Not allowed. You can turn it on later from the toolbar button or below.": "اجازه داده نشد. هر زمان می‌توانید از دکمهٔ نوار ابزار یا تنظیمات پایین روشنش کنید.",
+  "Passkeys on this site: CAP SECURITY opens first.": "کلیدهای عبور در این سایت: ابتدا CAP SECURITY باز می‌شود.",
+  "Use CAP SECURITY first for passkeys on this site": "برای کلیدهای عبور این سایت ابتدا از CAP SECURITY استفاده شود",
+  "this item is in a vault you cannot change": "این مورد در گاوصندوقی است که نمی‌توانید تغییرش دهید",
+  "On. Reload open tabs of these sites to use it there.": "روشن است. برگه‌های باز این سایت‌ها را دوباره بارگذاری کنید تا آنجا هم کار کند.",
+  "Off: the browser has not allowed access to the AI sites.": "خاموش: مرورگر دسترسی به سایت‌های هوش مصنوعی را اجازه نداده است.",
+  "Not allowed: no page is watched.": "اجازه داده نشد: هیچ صفحه‌ای بررسی نمی‌شود.",
+  "AI guard": "نگهبان هوش مصنوعی",
+  "Check what I paste into AI chats": "آنچه در گفتگوی هوش مصنوعی می‌چسبانم بررسی شود",
+  "Sites:": "سایت‌ها:",
+  "When you paste or drop text into the prompt box, the extension looks for phone numbers, email addresses, keys, card numbers, My Number, corporate numbers and, while the vault is open, its usernames and names. If it finds any, it asks before pasting and can paste placeholders such as [電話1] instead. The check runs on this device only: the text is never sent. Turning it on asks the browser for access to these sites only.": "وقتی متنی را در کادر پرسش می‌چسبانید یا رها می‌کنید، افزونه شماره تلفن، نشانی ایمیل، کلید، شمارهٔ کارت، My Number، شمارهٔ شرکت و تا وقتی گاوصندوق باز است نام‌های کاربری و نام‌های آن را جست‌وجو می‌کند. اگر چیزی پیدا شود، پیش از چسباندن می‌پرسد و می‌تواند جای‌نگه‌دارهایی مانند [電話1] بچسباند. بررسی فقط روی همین دستگاه انجام می‌شود: متن هرگز فرستاده نمی‌شود. روشن کردن آن فقط برای این سایت‌ها از مرورگر اجازه می‌خواهد."
  },
  "patterns": [
+  [
+   "^Saved for another address of (.+)\\. Choose “Use on all of (.+)” to fill it here\\.$",
+   "برای نشانی دیگری از $1 ذخیره شده است. برای پر کردن در اینجا «استفاده در همهٔ $2» را انتخاب کنید."
+  ],
   [
    "^the instance answered (\\d+)$",
    "خزانه $1 برگرداند"

@@ -28,3 +28,4 @@ export * from "./service.ts";
 export * from "./roster.ts";
 export * from "./passkeysites.ts";
 export * from "./aimode.ts";
+export * from "./approve.ts";

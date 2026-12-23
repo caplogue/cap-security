@@ -965,6 +965,13 @@ Security model:
   `http://127.0.0.1:<random port>/c/<random 256-bit path>` (in your default browser,
   and the URL is also returned so the assistant can show it). You type the master
   password there. The decrypted vault key lives only in the MCP process's memory.
+- **Or approve on your phone (#2697).** `unlock` and `fill` are also put on the server
+  for your phone: open CAP SECURITY there (the app or the web vault), unlock it, and a
+  card asks you to approve, with a 6-digit code that the assistant shows too. The
+  master password stays on the phone: an unlock answer is the vault key sealed to a
+  key this MCP made for that one request, and a fill answer is an HMAC only the vault
+  key can make, so the server can neither read nor forge one. `--no-phone` turns it
+  off. Design: [docs/PHONE_APPROVAL.md](docs/PHONE_APPROVAL.md).
 - **Reveal needs the master password again, for that one item.** The approval page
   names the item and field. Knowing the URL is not enough to approve — an AI that
   fetches the page cannot answer it without your master password. Each approval

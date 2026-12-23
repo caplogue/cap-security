@@ -9,7 +9,7 @@
 // fields only after re-checking the frame's origin against the one the
 // background chose. No secret ever reaches a frame that was not chosen.
 import { collect } from "./collect.ts";
-import { type AddressData, type CardData, countFormFields, countLoginFields, isVisibleField, pickCodeTarget, pickFillTargets, planAddressFill, planCardFill } from "./fields.ts";
+import { type AddressData, type CardData, countFormFields, countLoginFields, isVisibleField, pickCodeTarget, pickFillTargets, pickReadTargets, planAddressFill, planCardFill } from "./fields.ts";
 
 interface Api {
   probe(): { url: string; top: boolean; passwords: number; usernames: number; codes: number; cards: number; addresses: number };
@@ -17,6 +17,8 @@ interface Api {
   fillCode(code: string, origin: string): { ok: boolean; filled: number; reason?: string };
   /** payment card or address (v0.17): top frame only, chosen by the background */
   fillForm(kind: "card" | "address", data: CardData | AddressData, origin: string): { ok: boolean; filled: number; reason?: string };
+  /** #2446: what the person typed in this frame's login fields, for the popup's new login ("Read from page") */
+  read(): { top: boolean; username: string; password: string };
 }
 
 const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
@@ -80,6 +82,13 @@ const api: Api = {
     if (i === null || !code || !isVisibleField(fields[i]!)) return { ok: false, filled: 0, reason: "no visible code field on this page" };
     setValue(inputs[i]!, code);
     return { ok: true, filled: 1 };
+  },
+  read() {
+    const { inputs, fields } = collect();
+    // only fields that hold something: an empty username box does not hide the filled one next to it
+    const t = pickReadTargets(fields.filter((f) => f.tag !== "select" && (inputs[f.index]?.value ?? "") !== ""));
+    const val = (i: number | null) => (i === null ? "" : String(inputs[i]?.value ?? "").slice(0, 1024));
+    return { top: window === window.top, username: val(t.username).trim().slice(0, 512), password: val(t.password) };
   },
   fillForm(kind, data, origin) {
     if (location.origin !== origin || window !== window.top) return { ok: false, filled: 0, reason: "the frame navigated away" };

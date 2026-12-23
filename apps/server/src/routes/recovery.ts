@@ -343,6 +343,8 @@ export function recoveryRoutes(app: Hono<App>) {
         c.env.DB.prepare("DELETE FROM session WHERE account_id = ?").bind(r.row.id),
         // The recovery code is the way back when a security key is lost: the keys go too.
         c.env.DB.prepare("DELETE FROM security_key WHERE account_id = ?").bind(r.row.id),
+        // ... and World ID with them (it stands only next to a key, #568)
+        c.env.DB.prepare("UPDATE account SET worldid_nullifier = NULL, worldid_kind = NULL, worldid_at = NULL WHERE id = ?").bind(r.row.id),
         // Audit T-11: passkeys and remote MCP tokens could still open the account (or read
         // aliases) for whoever took it over; the recovery is the owner taking it back.
         c.env.DB.prepare("DELETE FROM passkey WHERE account_id = ?").bind(r.row.id),

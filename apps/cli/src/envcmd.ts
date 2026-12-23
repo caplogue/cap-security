@@ -4,7 +4,7 @@
 //   cap inject …  fill {{ cap://… }} in a template
 //   cap read …    print one value
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import { win32 } from "node:path";
 import { stdin, stdout, stderr } from "node:process";
 import { CAP_REF, editEnvText, findRefItem, injectCapRefs, type ItemBody, newId, parseEnvText, resolveCapRef, type VaultItem } from "@cap/core";
@@ -44,11 +44,53 @@ async function valueOf(items: VaultItem<ItemBody>[], personal: string | null, v:
 }
 
 function readText(file: string): string {
-  return file === "-" ? readFileSync(stdin.fd, "utf8") : readFileSync(file, "utf8");
+  return file === "-" ? readStdin() : readFileSync(file, "utf8");
+}
+
+/** All of standard input. A pipe the writer has not filled yet can answer EAGAIN: wait a little and read again (#2409). */
+function readStdin(): string {
+  const chunks: Buffer[] = [];
+  const buf = Buffer.alloc(65536);
+  const nap = new Int32Array(new SharedArrayBuffer(4));
+  for (let tries = 0; ; ) {
+    let n: number;
+    try {
+      n = readSync(stdin.fd, buf, 0, buf.length, null);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "EAGAIN" && tries++ < 6000) {
+        Atomics.wait(nap, 0, 0, 10);
+        continue;
+      }
+      if ((e as NodeJS.ErrnoException).code === "EOF") break;
+      throw e;
+    }
+    if (n === 0) break;
+    chunks.push(Buffer.from(buf.subarray(0, n)));
+  }
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 export async function envCommand(pos: string[], flags: Flags, deps: EnvDeps) {
   const sub = pos[0];
+  // cap env --names [query]: "<title>\t<NAME>" for every variable of every env item (never a value).
+  // One unlock for the whole list, so a script can learn what to `cap read` / `cap inject` (#2409).
+  if (flags.names) {
+    const { items, client } = await snapshot(deps);
+    client.lock();
+    const q = (sub ?? "").toLowerCase();
+    for (const it of items) {
+      const b = it.body!;
+      if (b.kind !== "env" || (q && !String(b.title).toLowerCase().includes(q))) continue;
+      let vars: { key: string }[] = [];
+      try {
+        vars = parseEnvText(String(b.env_vars ?? ""));
+      } catch {
+        continue;
+      }
+      for (const v of vars) stdout.write(`${b.title}\t${v.key}\n`);
+    }
+    return;
+  }
   if (sub === "set" || sub === "unset" || sub === "import") {
     const title = pos[1];
     const args = pos.slice(2);
@@ -67,7 +109,7 @@ export async function envCommand(pos: string[], flags: Flags, deps: EnvDeps) {
     const { items, personal, client } = await snapshot(deps);
     try {
       // --vault ID: look the title up in that vault only. Without this, an item with the same title in another
-      // vault was updated instead and the named vault never got its copy (2026-12-17: kuevico-cloud stayed empty)
+      // vault was updated instead and the named vault never got its copy
       const vault = typeof flags.vault === "string" ? flags.vault : undefined;
       if (flags.vault !== undefined && !client.vaults().some((v) => v.id === vault)) throw new Error("unknown vault: see cap vaults");
       const scope = vault ? items.filter((i) => i.vault_id === vault) : items;

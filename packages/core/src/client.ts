@@ -55,6 +55,29 @@ import {
   wrapPrivateKeyV2,
 } from "./keys.ts";
 import { XWING, xwingKeyPair, xwingPublicKey } from "./xwing.ts";
+import {
+  type ApprovalAnswer,
+  type ApprovalKeys,
+  type ApprovalRequest,
+  approvalCode,
+  checkFillAnswer,
+  deviceFingerprint,
+  fillAnswer,
+  sealUnlockAnswer,
+  verifyApprovalRequest,
+} from "./approve.ts";
+
+/** A computer's request as the phone lists it (#2697). */
+export interface PendingApproval {
+  id: string;
+  created_at: number;
+  expires_at: number;
+  request: ApprovalRequest;
+  /** the 6-digit code the computer shows too (approve.ts approvalCode) */
+  code: string;
+  /** a short name of the computer's identity key, for remembering it */
+  device_id: string;
+}
 
 export class ApiError extends Error {
   readonly status: number;
@@ -81,7 +104,16 @@ export class KeyOnlyRequired extends ApiError {
 }
 
 /** The second steps a sign-in can be finished with: a security key, a code from an authenticator app, a backup code. */
-export type SecondKind = "security_key" | "totp" | "backup";
+export type SecondKind = "security_key" | "world_id" | "totp" | "backup";
+
+/** What the page hands to IDKit.request (#568): the signed request context for World App, no secret in it. */
+export interface WorldIdRequest {
+  app_id: string;
+  action: string;
+  signal: string;
+  environment: string;
+  rp_context: { rp_id: string; nonce: string; created_at: number; expires_at: number; signature: string };
+}
 
 /** What POST /api/login answers: a session, or (with a security key or an authenticator app) the second step to finish. */
 interface LoginAnswer {
@@ -115,6 +147,9 @@ export type SecondFactorHandler = (step: {
   match: number | null;
   finish(credential: unknown): Promise<LoginAnswer>;
   finishCode(kind: "totp" | "backup", code: string): Promise<LoginAnswer>;
+  /** World ID (kinds has "world_id"): the signed request for World App, then its result */
+  worldIdRequest(): Promise<WorldIdRequest>;
+  finishWorldId(result: unknown): Promise<LoginAnswer>;
   poll(signal?: AbortSignal): Promise<LoginAnswer>;
 }) => Promise<LoginAnswer>;
 
@@ -2054,6 +2089,8 @@ export class CapClient {
           match: sf.match ?? null,
           finish: (credential) => this.call<LoginAnswer>("POST", "/api/login/2fa", { challenge_id: sf.challenge_id, credential }),
           finishCode: (kind, code) => this.call<LoginAnswer>("POST", "/api/login/2fa", { challenge_id: sf.challenge_id, kind, code }),
+          worldIdRequest: () => this.loginWorldIdRequest(sf.challenge_id),
+          finishWorldId: (result) => this.call<LoginAnswer>("POST", "/api/login/2fa", { challenge_id: sf.challenge_id, kind: "world_id", result }),
           poll: async (signal) => {
             for (;;) {
               if (signal?.aborted) throw new Error("cancelled");
@@ -2120,6 +2157,38 @@ export class CapClient {
   /** match: the number the owner picked (the one the device that started the sign-in shows). */
   async approveSignIn(id: string, credential: unknown, match: number): Promise<void> {
     await this.call("POST", `/api/login/2fa/${encodeURIComponent(id)}/approve`, { credential, match });
+  }
+
+  /** The signed World ID request for a pending sign-in (its sign-in page or the approve page). */
+  async loginWorldIdRequest(challengeId: string): Promise<WorldIdRequest> {
+    return (await this.call<{ request: WorldIdRequest }>("POST", "/api/login/2fa/world-id", { challenge_id: challengeId })).request;
+  }
+
+  /** Approves with World ID (the result of IDKit for loginWorldIdRequest(id)). */
+  async approveSignInWorldId(id: string, result: unknown, match: number): Promise<void> {
+    await this.call("POST", `/api/login/2fa/${encodeURIComponent(id)}/approve`, { kind: "world_id", result, match });
+  }
+
+  // ----- World ID (#568): one more second step, only next to a security key -----
+  async worldId(): Promise<{ available: boolean; enabled: boolean; kind: string | null; enabled_at: number | null }> {
+    return this.call("GET", "/api/world-id");
+  }
+
+  /** Turning World ID on, step 1: master password again; the account must have a security key. */
+  async worldIdOptions(email: string, password: string): Promise<{ challengeId: string; request: WorldIdRequest }> {
+    const ak = await this.authKeyOf(email, password);
+    const r = await this.call<{ challenge_id: string; request: WorldIdRequest }>("POST", "/api/world-id/options", { ak: toB64url(ak) });
+    return { challengeId: r.challenge_id, request: r.request };
+  }
+
+  /** Step 2: the IDKit result for that request. */
+  async enableWorldId(challengeId: string, result: unknown): Promise<{ kind: string }> {
+    return this.call("POST", "/api/world-id", { challenge_id: challengeId, result });
+  }
+
+  async disableWorldId(email: string, password: string): Promise<void> {
+    const ak = await this.authKeyOf(email, password);
+    await this.call("POST", "/api/world-id/remove", { ak: toB64url(ak) });
   }
 
   /** Approves with a code from the authenticator app or a backup code instead of the key. */
@@ -2192,6 +2261,64 @@ export class CapClient {
     }
     await this.openVaults(accountId, ak, vk, kdf);
     this.dkInUse = dk;
+  }
+
+  // ---------- phone approval for the local MCP (#2697, approve.ts) ----------
+
+  /** The computer: put a signed request on the server for the owner's phone. */
+  createApproval(request: ApprovalRequest): Promise<{ id: string; expires_at: number }> {
+    return this.call("POST", "/api/approvals", { request });
+  }
+
+  /** The computer: the state of its request; an answer is handed out once, then the request is gone. */
+  approvalStatus(id: string): Promise<{ status: "pending" | "approved" | "denied" | "expired"; answer?: ApprovalAnswer }> {
+    return this.call("GET", `/api/approvals/${encodeURIComponent(id)}`);
+  }
+
+  /** The computer: take a request back (lock, or approved on the local page instead). */
+  async cancelApproval(id: string): Promise<void> {
+    await this.call("DELETE", `/api/approvals/${encodeURIComponent(id)}`).catch(() => {});
+  }
+
+  /** The phone: requests waiting for this account, with their signatures checked (bad ones are left out). */
+  async pendingApprovals(): Promise<PendingApproval[]> {
+    const r = await this.call<{ approvals: { id: string; created_at: number; expires_at: number; request: ApprovalRequest }[] }>("GET", "/api/approvals");
+    const out: PendingApproval[] = [];
+    for (const a of r.approvals ?? []) {
+      if (!(await verifyApprovalRequest(a.request))) continue;
+      out.push({ ...a, code: await approvalCode(a.request), device_id: await deviceFingerprint(a.request.id_pub) });
+    }
+    return out;
+  }
+
+  /** The phone: approve or deny. Approving needs this vault open here; the master password is not asked. */
+  async answerApproval(a: Pick<PendingApproval, "id" | "request">, approve: boolean): Promise<void> {
+    let answer: ApprovalAnswer = { approve: false };
+    if (approve) {
+      const k = this.need();
+      if (this.service) throw new Error("a service account cannot approve");
+      if (!(await verifyApprovalRequest(a.request))) throw new Error("the request's signature is not valid");
+      answer = a.request.detail.kind === "unlock"
+        ? await sealUnlockAnswer(a.id, a.request, { account_id: k.accountId, vk: k.vk, kdf: k.kdf })
+        : await fillAnswer(a.id, a.request, k.vk);
+    }
+    await this.call("POST", `/api/approvals/${encodeURIComponent(a.id)}/answer`, { answer });
+  }
+
+  /**
+   * The computer: open the vaults with the keys a phone sealed to it (approve.ts openUnlockAnswer), without the
+   * master password. The account must be this session's; a wrong vault key fails when the account keys open.
+   */
+  async unlockWithApproval(keys: ApprovalKeys): Promise<void> {
+    const r = await this.call<{ account_id: string }>("GET", "/api/account");
+    if (r.account_id !== keys.account_id) throw new Error("the approval is for another account");
+    if (!isKdfAcceptable(keys.kdf)) throw new Error("the approval's KDF parameters are below the minimum: refused");
+    await this.openVaults(keys.account_id, null, new Uint8Array(keys.vk), keys.kdf);
+  }
+
+  /** The computer: whether a fill answer was made with this vault's key. */
+  async checkApprovalTag(id: string, request: ApprovalRequest, answer: ApprovalAnswer): Promise<boolean> {
+    return checkFillAnswer(id, request, this.need().vk, answer);
   }
 
   /**
@@ -3134,6 +3261,15 @@ export class CapClient {
   async setAliasDestination(address: string): Promise<{ link: string | null }> {
     const r = await this.call<{ link?: string | null }>("PUT", "/api/aliases/settings", { destination: address });
     return { link: r?.link ?? null };
+  }
+
+  /**
+   * #2462: what the screens ask right after an unlock, in one GET /api/account (emailStatus() and keyOnly()
+   * each make their own call: two more round trips before the vault is usable).
+   */
+  async accountStatus(): Promise<{ verified: boolean; verifyBy: number | null; keyOnly: boolean }> {
+    const r = await this.call<{ email_verified?: boolean; email_verify_by?: number; key_only?: boolean }>("GET", "/api/account");
+    return { verified: r.email_verified !== false, verifyBy: r.email_verify_by ?? null, keyOnly: r.key_only === true };
   }
 
   /** Whether the account's own address is proven; unproven accounts are removed at `verifyBy`. */

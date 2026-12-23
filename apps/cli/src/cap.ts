@@ -116,6 +116,7 @@ const USAGE = `usage:
   cap ssh agent [query] [--socket PATH]
                                      serve the vault's SSH keys to ssh, git and scp
   cap env <title> [--show]           the variables of an environment variables item
+  cap env --names [query]            "<title><TAB><NAME>" for every env item (names only, no values)
   cap env set <title> NAME…          add or change variables, each value typed without echo
                                      (makes the item if needed; NAME=value is refused)
   cap env import <title> <.env|->    read variables from a .env file or standard input
@@ -364,7 +365,9 @@ async function main() {
   torAsked = own.includes("--tor") || /^(1|true|yes|on)$/i.test(process.env.CAP_TOR ?? "");
   const rest = [...own.filter((a) => a !== "--tor"), ...(end < 0 ? [] : all.slice(end))];
   if (cmd && cmd !== "help" && cmd !== "--help") migrateLegacy();
-  readingCommand = cmd === "read" || cmd === "run" || cmd === "inject";
+  // env --names only lists titles and variable names (no values): a machine key may answer it too
+  // (2026-12-18 #1633: a script lists the names with it before cap inject; without this it asked for the master password)
+  readingCommand = cmd === "read" || cmd === "run" || cmd === "inject" || (cmd === "env" && own.includes("--names"));
   const io = processIo(askSecret);
   const envDeps = { unlocked, liveItems, usage: USAGE, io };
   // the program's own arguments (after --) are not ours to parse

@@ -7,7 +7,7 @@ import { OUTBOUND } from "../src/outbound.ts";
 const SRC = join(__dirname, "../src");
 const doc = readFileSync(join(__dirname, "../../../docs/LOGGING.md"), "utf8");
 const files = (d: string): string[] => readdirSync(d).flatMap((n) => (statSync(join(d, n)).isDirectory() ? files(join(d, n)) : n.endsWith(".ts") ? [join(d, n)] : []));
-const all = files(SRC).map((f) => ({ f: f.slice(SRC.length + 1), text: readFileSync(f, "utf8") }));
+const all = files(SRC).map((f) => ({ f: f.slice(SRC.length + 1).replaceAll("\\", "/"), text: readFileSync(f, "utf8") }));
 
 describe("docs/LOGGING.md is the logging inventory", () => {
   it("audit rows are written only by the code the inventory names (audit() in http.ts and two system rows)", () => {

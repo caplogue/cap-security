@@ -82,6 +82,16 @@ export interface Ext {
       set(items: Record<string, unknown>): Promise<void>;
       remove(keys: string | string[]): Promise<void>;
     };
+    /** #2446: in memory only (gone when the browser closes); the popup keeps its unsaved new login here */
+    session?: {
+      get(keys: string[]): Promise<Record<string, unknown>>;
+      set(items: Record<string, unknown>): Promise<void>;
+      remove(keys: string | string[]): Promise<void>;
+    };
+    /** #2906: the company's policy (chrome.storage.managed); read-only, absent in Safari */
+    managed?: {
+      get(keys: string[]): Promise<Record<string, unknown>>;
+    };
     onChanged: Event<(changes: Record<string, unknown>, area: string) => void>;
   };
   permissions: {

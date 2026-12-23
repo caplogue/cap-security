@@ -263,7 +263,7 @@ Alternative unlocks (each a separate wrap of the same VK):
 
 Key-only mode (#1656, opt-in) — the KEK wrap above is DELETED (account.wrapped_vk = "", key_only = 1):
   only the passkey wraps (two or more security keys, passkey.kind = 'security_key') and the recovery wrap
-  remain, so the master password alone opens nothing, even for a D1 thief holding PEPPER. The password
+  remain, so the master password alone opens nothing for a D1 thief, with or without PEPPER. The password
   (AK) still proves who is asking: adding or removing a key, and turning the mode on or off.
 
 Vault layer (v0.6) — items belong to a vault, not to an account:
@@ -426,8 +426,13 @@ Rules:
 - Changing the master password re-wraps VK only. Items are untouched.
 - KDF parameters are stored per account and can only be raised by the client.
   The server rejects lowering them (downgrade protection).
-- The pepper is a Worker secret. A stolen D1 dump alone is not enough to test
-  AK guesses (AK is already 256-bit, the pepper is defence in depth).
+- The pepper is a Worker secret. It is mixed only into `auth_hash`: a stolen D1
+  dump alone is not enough to test AK guesses there (AK is already 256-bit, the
+  pepper is defence in depth). The pepper does **not** protect `wrapped_vk`:
+  a D1 thief **without** the pepper can still guess the master password offline
+  (Argon2id → HKDF → KEK → AES-GCM; a right guess passes the GCM tag). What slows
+  that guess is Argon2id and the strength of the password only. A device key
+  (audit T-12) or key-only mode (#1656) takes the account out of reach.
 
 ## 3. Login and sessions
 
@@ -446,6 +451,21 @@ Rules:
 
 Passkey unlock uses the same session flow with a WebAuthn assertion instead of
 AK, and returns the PRF-wrapped VK.
+
+### World ID as a second step (#568)
+
+World ID 4.0 (IDKit) is one more answer to the second step of a master-password sign-in, next to a
+security key and never instead of one: it cannot be turned on without a key, and the last key cannot be
+removed while it is on. Turning it on and off needs the master password (AK) again. The server signs a
+request context for the action `cap-security-2fa` with the relying party's signing key (the secret
+`WORLDID_SIGNING_KEY`, never sent to a browser); World App returns a proof (Orb, Proof of Human or Selfie
+Check) for a signal that names what it is for (the account id when turning it on, the challenge id when
+signing in); the server sends the result unchanged to `developer.world.org/api/v4/verify/{rp_id}` and
+accepts it only with success, environment production, our action, our nonce (used once, also when the
+answer is wrong), the signal hash of our signal, and an accepted credential. Kept: the action's nullifier
+(decimal string) only; a sign-in passes when the returned nullifier equals it. Not offered under
+`REQUIRE_SECOND_FACTOR=hardware` (the proof is not bound to this site's origin). It never opens the vault:
+the VK stays wrapped by the master password. The recovery reset turns it off with the keys.
 
 ### Key-only mode (#1656)
 
@@ -632,6 +652,7 @@ API (session auth):
 | `PUT` | `/api/aliases/:id/commitment` | bind an unbound alias once (409 if already bound) |
 | `POST` | `/api/aliases/:id/disable`, `/api/aliases/:id/enable` | |
 | `GET` / `POST` / `DELETE` | `/api/mcp-tokens[/:id]` | remote MCP tokens (v0.2) |
+| `GET` / `POST` / `DELETE` | `/api/approvals[/:id[/answer]]` | phone approval for the local MCP (#2697, PHONE_APPROVAL.md) |
 
 Email handler (`apps/server/src/email.ts`; the decision is the pure `planEmail`):
 
@@ -715,7 +736,7 @@ are in [THREAT_MODEL.md](THREAT_MODEL.md).
 
 | attacker | gets | protection |
 |---|---|---|
-| D1 dump thief | ciphertext, salts, auth hashes | Argon2id + pepper; AK is 256-bit |
+| D1 dump thief | ciphertext, salts, `wrapped_vk`, auth hashes | `wrapped_vk`: Argon2id + password strength only (the pepper does not help; device key / key-only mode remove the target); `auth_hash`: AK is 256-bit + pepper |
 | malicious/compromised server code | can serve a bad web app | CLI and extension ship their own code; web app has SRI + reproducible build hash |
 | network | nothing (TLS) | HSTS, strict CSP |
 | AI agent / prompt injection | metadata only | reveal needs out-of-band approval; `ai: never` |
@@ -888,6 +909,11 @@ if it did not exist (no hint that it exists).
 | `POST /api/login/2fa` | anonymous with the first step passed | second step of that sign-in only |
 | `GET /api/login/2fa/:id` | anyone holding the challenge id | shows coarse place, browser, OS of the pending sign-in |
 | `POST /api/login/2fa/:id/approve` | holder of a registered security key of that account | approves that one challenge |
+| `POST /api/login/2fa/world-id` | anyone holding the challenge id of an account with World ID on | a signed World ID request for that challenge (signal = challenge id); no secret in it |
+| `GET /api/world-id` | session | own World ID state |
+| `POST /api/world-id/options` | session + password (AK), a security key registered | a signed World ID request for turning it on (signal = own account id) |
+| `POST /api/world-id` | session with that request | keeps the nullifier of a verified proof (own account only) |
+| `POST /api/world-id/remove` | session + password (AK) | turns own World ID off |
 | `POST /api/passkey/login/options` | anonymous | challenge |
 | `POST /api/passkey/login` | anonymous with a registered passkey | own session |
 | `POST /api/recovery/start` | anonymous with the recovery code | own account only |
@@ -953,6 +979,11 @@ if it did not exist (no hint that it exists).
 | `GET /api/mcp-tokens` | person | own tokens (hash never returned) |
 | `POST /api/mcp-tokens` | person + password | new own token, scope `read` or `alias` |
 | `DELETE /api/mcp-tokens/:id` | person | own token |
+| `POST /api/approvals` | person | ask the account's phone to approve a local MCP unlock or fill (#2697, PHONE_APPROVAL.md); 5 pending at most, 5 min |
+| `GET /api/approvals` | person | the account's pending requests (signed by the asking computer; no secret) |
+| `GET /api/approvals/:id` | person, the asking session only | state of its own request; the answer is handed out once |
+| `DELETE /api/approvals/:id` | person, the asking session only | take its own request back |
+| `POST /api/approvals/:id/answer` | person | approve (sealed vault key / vault-key HMAC: only a device holding the vault key makes one that works) or deny |
 | `POST /mcp` | MCP token | tools of the token's scope on its account |
 | `GET /api/service-accounts` | person | service accounts the caller made |
 | `POST /api/service-accounts` | person + password (not a service account) | grants only to vaults the caller owns; `kind: "machine"` = exactly one grant, role `read` (else 400) |

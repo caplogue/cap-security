@@ -11,14 +11,27 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { verifyBuildSignature } from "./sigstore.mjs";
 
-/** The same policy the server sends with the web vault (apps/server/src/index.ts CSP_WEB). */
-export const CSP_WEB =
-  "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; " +
-  "connect-src 'self' https://api.pwnedpasswords.com; manifest-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; " +
-  "require-trusted-types-for 'script'";
+/** A Turnstile origin the CSP may name: one https origin, nothing else (no wildcard, no path). */
+export const TURNSTILE_ORIGIN_RE = /^https:\/\/[a-z0-9.-]+(:\d+)?$/;
+export const turnstileOriginOf = (v) => {
+  const o = String(v ?? "").trim();
+  return TURNSTILE_ORIGIN_RE.test(o) ? o : "";
+};
 
-export const HEADERS = {
-  "content-security-policy": CSP_WEB,
+/**
+ * The same policy the server sends with the web vault (apps/server/src/index.ts cspWeb).
+ * frame-src: the server's Turnstile check on its own origin (written into the app at build time,
+ * scripts/copy-web.mjs → web/turnstile.txt), or 'self' when the server has none.
+ */
+export const cspWeb = (turnstileOrigin) =>
+  "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; " +
+  `connect-src 'self' https://api.pwnedpasswords.com; manifest-src 'self'; frame-src ${turnstileOriginOf(turnstileOrigin) || "'self'"}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; ` +
+  "require-trusted-types-for 'script'";
+export const CSP_WEB = cspWeb("");
+
+/** The headers sent with the bundle's files (the CSP names the Turnstile origin, if any). */
+export const headersFor = (turnstileOrigin) => ({
+  "content-security-policy": cspWeb(turnstileOrigin),
   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
   "x-content-type-options": "nosniff",
   "x-frame-options": "DENY",
@@ -26,7 +39,8 @@ export const HEADERS = {
   "cross-origin-opener-policy": "same-origin",
   "cross-origin-resource-policy": "same-origin",
   "cache-control": "no-store, no-transform",
-};
+});
+export const HEADERS = headersFor("");
 
 const TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -66,7 +80,9 @@ export function loadBundle(dir) {
     files.set(name, body);
   }
   if (!files.has("index.html") || !files.has("app.js")) throw new Error("the web vault inside the app is incomplete");
-  return { files, build: createHash("sha256").update(JSON.stringify(manifest)).digest("hex").slice(0, 16), signed };
+  // the server's Turnstile origin, written at build time next to origin.txt (absent: frame-src 'self')
+  const turnstileOrigin = existsSync(join(dir, "turnstile.txt")) ? turnstileOriginOf(readFileSync(join(dir, "turnstile.txt"), "utf8")) : "";
+  return { files, build: createHash("sha256").update(JSON.stringify(manifest)).digest("hex").slice(0, 16), signed, turnstileOrigin };
 }
 
 /**
@@ -115,6 +131,7 @@ export function route(bundle, origin, { url, method, navigate }) {
 /** The Response for a file of the bundle. */
 export function respond(bundle, name, method) {
   const body = bundle.files.get(name);
+  const HEADERS = headersFor(bundle.turnstileOrigin);
   return new Response(method === "HEAD" ? null : body, {
     status: 200,
     headers: { ...HEADERS, "content-type": typeOf(name), "content-length": String(body.length) },

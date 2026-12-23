@@ -16,6 +16,7 @@ import { z } from "zod";
 import { append as appendAudit } from "./auditlog.ts";
 import { type Clipboard, systemClipboard } from "./clipboard.ts";
 import { type ConfirmRequest, ConfirmBroker, type Pending, type TestConfirmHook } from "./confirm.ts";
+import { type PhoneOptions, PhoneApprover } from "./phone.ts";
 import {
   DISCLOSABLE_FIELDS,
   type DisclosableField,
@@ -53,6 +54,11 @@ export interface CapMcpOptions {
    * There is deliberately no environment variable or tool argument for this.
    */
   testOnlyConfirm?: TestConfirmHook;
+  /**
+   * Also ask the owner's phone to approve unlock and fill (#2697, phone.ts). Default on; false turns it off
+   * (cap-mcp --no-phone). Not used by a service account, and not while testOnlyConfirm answers.
+   */
+  phone?: PhoneOptions | false;
 }
 
 export interface CapMcp {
@@ -89,6 +95,19 @@ export function createCapMcp(opts: CapMcpOptions): CapMcp {
     log,
     ...(opts.testOnlyConfirm ? { testOnlyConfirm: opts.testOnlyConfirm } : {}),
   });
+
+  const phone = opts.phone === false || opts.testOnlyConfirm ? null : new PhoneApprover(capDir, broker, log, opts.phone ?? {});
+  /** Asks the phone too (unlock, fill) and gives what the result tells the assistant. */
+  async function askPhone(v: Vault, key: string, p: Pending, req: ConfirmRequest): Promise<Record<string, string>> {
+    if (!phone || v.isService || p.state !== "pending") return {};
+    const code = await phone.ask(v, key, req);
+    return code
+      ? {
+          phone_code: code,
+          phone: `Or approve it on your phone: open CAP SECURITY (the app, or ${v.server} in the browser), unlock it there, and approve the request from "${phone.device}". The phone shows the code ${code} — approve only if it is the same.`,
+        }
+      : {};
+  }
 
   let vault: Vault | null = null;
   const timers = new Set<NodeJS.Timeout>();
@@ -207,6 +226,7 @@ export function createCapMcp(opts: CapMcpOptions): CapMcp {
     if (v.isService) return null;
     let p = broker.find(key);
     if (!p || p.state === "expired") p = await broker.open(key, req, (pw) => v.checkPassword(pw));
+    const viaPhone = await askPhone(v, key, p, req);
     await waitFor(p);
     if (p.state === "approved") {
       broker.consume(key);
@@ -221,6 +241,7 @@ export function createCapMcp(opts: CapMcpOptions): CapMcp {
       status: "pending",
       message: `Ask the user to open this local page and approve with their master password, then call \`${tool}\` again with the same arguments.`,
       url: p.url,
+      ...viaPhone,
     });
   }
 
@@ -283,10 +304,16 @@ export function createCapMcp(opts: CapMcpOptions): CapMcp {
         return text("unlocked");
       }
       let p = broker.find(key);
-      if (!p || p.state === "expired" || p.state === "denied" || p.state === "approved") {
+      // denied on the phone (or the page) after the last call returned pending: say so once (#2697)
+      if (p?.state === "denied") {
+        broker.consume(key);
+        return text("the user did not unlock the vault", true);
+      }
+      if (!p || p.state === "expired" || p.state === "approved") {
         broker.consume(key);
         p = await broker.open(key, { kind: "unlock", email: v.email }, (pw) => v.tryUnlock(pw));
       }
+      const viaPhone = await askPhone(v, key, p, { kind: "unlock", email: v.email });
       await waitFor(p);
       if (v.unlocked) {
         broker.consume(key);
@@ -300,6 +327,7 @@ export function createCapMcp(opts: CapMcpOptions): CapMcp {
         status: "pending",
         message: "Ask the user to open this local page and enter their master password there, then call `unlock` again.",
         url: p.url,
+        ...viaPhone,
       });
     }),
   );

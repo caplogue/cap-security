@@ -7,6 +7,8 @@ contextBridge.exposeInMainWorld("capDesktop", {
   keyUnlocked: (on) => ipcRenderer.send("cap:key-unlocked", on === true),
   // #1672: ids and names of the vault's passkeys (no private key), so Windows lists them in its sign-in window
   passkeySync: (list) => ipcRenderer.invoke("cap:passkey-sync", Array.isArray(list) ? list : []),
+  // #2536: the start-up steps of the page (a short fixed word each), so a start that hangs shows where in passkey.log
+  mark: (step) => ipcRenderer.send("cap:mark", String(step).slice(0, 40)),
 });
 
 // #1672: the Windows passkey provider, with the same messages as the Android app's bridge

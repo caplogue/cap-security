@@ -177,6 +177,8 @@ describe("key-only mode (#1656)", () => {
     await c.enableKeyOnly(email, pw, recoveryCode);
     expect(accountRow(email)).toEqual({ key_only: 1, wrapped_vk: "" });
     expect(await c.keyOnly()).toBe(true);
+    // #2462: the one-call status after an unlock says the same
+    expect(await c.accountStatus()).toMatchObject({ keyOnly: true, verified: true });
     expect(await mailed(email, "Key-only mode was turned on")).toBe(true);
   });
 

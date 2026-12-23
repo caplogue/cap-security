@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- #1673: the small Mac app that carries the credential provider extension (MacAutoFill/). It shows only how
+	     to turn the provider on; the vault opens inside the extension. -->
+	<key>com.apple.security.app-sandbox</key>
+	<true/>
+	<key>com.apple.developer.authentication-services.autofill-credential-provider</key>
+	<true/>
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)$(CAP_APP_BUNDLE_ID)</string>
+	</array>
+</dict>
+</plist>

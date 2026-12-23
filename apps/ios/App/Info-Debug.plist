@@ -31,6 +31,17 @@
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<!-- #1663: a YubiKey over NFC opens the vault (the FIDO applet only), and over Lightning (MFi accessory) -->
+	<key>NFCReaderUsageDescription</key>
+	<string>Hold your security key to the iPhone to open your CAP SECURITY vault.</string>
+	<key>com.apple.developer.nfc.readersession.iso7816.select-identifiers</key>
+	<array>
+		<string>A0000006472F0001</string>
+	</array>
+	<key>UISupportedExternalAccessoryProtocols</key>
+	<array>
+		<string>com.yubico.ylp</string>
+	</array>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Face ID opens your CAP SECURITY vault and its device key on this iPhone.</string>
 	<key>NSAppTransportSecurity</key>

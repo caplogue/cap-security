@@ -112,6 +112,8 @@ export type Request =
   | { op: "totp"; id: string }
   | { op: "fillCode"; id: string }
   | { op: "fillForm"; id: string }
+  /** #2446: the username and password typed in the active tab, for the popup's new login */
+  | { op: "readPage" }
   | { op: "generate"; length: number }
   | { op: "create"; title: string; username: string; password: string; alias: boolean; fill: boolean }
   | { op: "alias"; id: string }
@@ -148,6 +150,7 @@ export function parseEnvelope(msg: unknown): Envelope | null {
     case "lock":
     case "page":
     case "copied":
+    case "readPage":
       if (only()) req = { op: r.op };
       break;
     case "unlock":
@@ -251,6 +254,8 @@ export interface PageInfo {
   items: ItemMeta[];
   /** payment cards and addresses (v0.17): fill into this tab's top frame, https only */
   forms: ItemMeta[];
+  /** #2533: logins of other hosts of this site (registrable domain): shown below, used after "Use on all of …" */
+  related?: ItemMeta[];
   /** #2175: a sign-in just sent in this tab that is not in the vault yet (or has a new password); never the password itself */
   save?: SaveOffer;
 }
@@ -547,6 +552,8 @@ export interface InlineEntry {
   id: string;
   title: string;
   username: string;
+  /** #2533: saved for another host of this site (that host): picking it uses the item on the whole domain */
+  other?: string;
 }
 
 export interface InlineFrame {

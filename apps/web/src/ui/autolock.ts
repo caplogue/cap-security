@@ -11,6 +11,7 @@ import { replaceAt } from "./router.ts";
 import { forgetKept, keepSession, touchKept } from "./keepopen.ts";
 import { forgetDraft } from "./draft.ts";
 import { keyPullOff } from "./keypull.ts";
+import { stopApprovals } from "./approvals.ts";
 
 export let lockTimer: ReturnType<typeof setTimeout> | undefined;
 let lastReset = 0;
@@ -39,6 +40,7 @@ for (const ev of ["pointerdown", "keydown", "touchstart"]) {
 
 export function lockVault(reason = "") {
   disarmAutoLock();
+  stopApprovals();
   keyPullOff();
   void forgetKept();
   forgetDraft();
@@ -58,6 +60,7 @@ export function lockVault(reason = "") {
 
 export async function signOut() {
   disarmAutoLock();
+  stopApprovals();
   keyPullOff();
   void forgetKept();
   forgetDraft();

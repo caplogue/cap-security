@@ -1,0 +1,5 @@
+"CAP SECURITY for passkeys on this Mac" = "この Mac のパスキーを CAP SECURITY で";
+"Turn on CAP SECURITY in System Settings › General › AutoFill & Passwords. Safari and the Mac's apps then offer the passkeys of your vault, and save new ones in it. The vault opens in that window; nothing is kept on this Mac." = "システム設定 › 一般 › 自動入力とパスワード で CAP SECURITY をオンにしてください。Safari と Mac のアプリが保管庫のパスキーを出し、新しいパスキーも保管庫に保存します。保管庫はその窓の中で開き、この Mac には何も残しません。";
+"Open System Settings" = "システム設定を開く";
+"CAP SECURITY is on." = "CAP SECURITY はオンです。";
+"CAP SECURITY is not on yet." = "CAP SECURITY はまだオンになっていません。";

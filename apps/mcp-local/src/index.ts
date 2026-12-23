@@ -6,6 +6,7 @@
 //
 // Flags:
 //   --no-open        do not open the confirmation page in the browser (the URL is still returned)
+//   --no-phone       do not also ask the owner's phone to approve unlock and fill (#2697, phone.ts)
 //   --wait SECONDS   how long unlock/reveal wait for the user before returning the URL (default 45)
 //   --verify-audit   check the hash chain of ~/.cap/audit.log and exit (0 = intact, 1 = broken)
 //   --tor            reach the server only through the local Tor (also CAP_TOR=1, CAP_TOR_SOCKS=host:port;
@@ -90,6 +91,7 @@ const open = !argv.includes("--no-open");
 const cap = createCapMcp({
   loadSession,
   openBrowser: open,
+  ...(argv.includes("--no-phone") ? { phone: false as const } : {}),
   // Only wait when the page opens by itself; otherwise the user needs the URL right away.
   confirmWaitMs: open && Number.isFinite(waitSec) && waitSec > 0 ? Math.min(waitSec, 55) * 1000 : 0,
 });

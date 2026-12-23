@@ -19,7 +19,7 @@ import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, net, po
 import { appendFileSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadBundle, respond, route } from "./serve.mjs";
+import { loadBundle, respond, route, turnstileOriginOf } from "./serve.mjs";
 import { SHORTCUT, shortcutLabel, wordsFor } from "./words.mjs";
 import { keyWatch } from "./keywatch.mjs";
 import { ensurePlugin, passkeyBroker, servePipe } from "./ospasskey.mjs";
@@ -53,6 +53,8 @@ if (!app.requestSingleInstanceLock()) app.exit(0);
 let bundle;
 try {
   bundle = loadBundle(join(here, "..", "web"));
+  // tests from source may point the app at another server (CAP_VAULT_ORIGIN): its Turnstile origin with it
+  if (devEnv("CAP_TURNSTILE_ORIGIN") !== undefined) bundle.turnstileOrigin = turnstileOriginOf(devEnv("CAP_TURNSTILE_ORIGIN"));
 } catch (e) {
   console.error(String(e?.message ?? e));
   app.exit(3);
@@ -66,6 +68,7 @@ let win = null;
 let tray = null;
 let quitting = false;
 const TEST = devEnv("CAP_DESKTOP_TEST") === "1";
+let stallHealth = false;
 // started by the computer at sign-in: stay in the tray until asked
 const HIDDEN = process.argv.includes("--hidden") || app.getLoginItemSettings().wasOpenedAsHidden;
 
@@ -124,9 +127,58 @@ const passkeys = passkeyBroker({
   log: passkeyLog,
   show: () => {
     showWindow();
-    win?.webContents.executeJavaScript('history.pushState(null, "", "/passkey"); dispatchEvent(new PopStateEvent("popstate"))', true).catch(() => {});
+    // #2468: the plugin exe has no window of its own (#2447), so Windows may not let the app take the foreground
+    // from the browser; topmost for a moment puts the passkey screen above the browser anyway (no focus steal needed)
+    if (win && !win.isFocused()) {
+      win.setAlwaysOnTop(true, "screen-saver");
+      win.moveTop();
+      win.focus();
+      win.flashFrame(true);
+      setTimeout(() => win?.setAlwaysOnTop(false), 1500);
+      win.once("focus", () => win?.flashFrame(false));
+    }
+    toPasskey();
   },
 });
+// #2531: the address /passkey is what makes the page draw the passkey screen (after the unlock, if locked). A request that
+// came while the page was being reloaded (a lock reload, or a page still starting) lost it with the old page: so it is set
+// again on every load for as long as a request waits (dom-ready below).
+const TO_PASSKEY = 'if (location.pathname !== "/passkey") { history.pushState(null, "", "/passkey"); dispatchEvent(new PopStateEvent("popstate")); }';
+function toPasskey() {
+  if (win && !win.isDestroyed() && passkeys.pending) win.webContents.executeJavaScript(TO_PASSKEY, true).catch(() => {});
+}
+// #2531: the page shows "Loading…" until its first screen is drawn. If that is still all it shows well after the load, the
+// page is stuck (a request that never came back): it is reloaded (no vault is open on that page, nothing is lost), at most
+// a few times in a row, and the passkey log says so.
+const STUCK_MS = 25_000;
+const IS_STUCK = '(() => { const a = document.getElementById("app"); return !!a && a.children.length === 1 && a.textContent.trim() === "Loading…"; })()';
+let stuckTimer = null;
+let loadStarted = 0;
+let stuckReloads = 0;
+function watchStart() {
+  clearTimeout(stuckTimer);
+  const wc = win?.webContents;
+  stuckTimer = setTimeout(async () => {
+    if (!win || win.isDestroyed() || win.webContents !== wc) return;
+    const stuck = await wc.executeJavaScript(IS_STUCK, true).catch(() => true);
+    if (!stuck) return void (stuckReloads = 0);
+    passkeyLog("page stuck loading", stuckReloads < 3 ? "reload" : "gave up");
+    if (stuckReloads++ < 3) wc.reloadIgnoringCache();
+  }, TEST && devEnv("CAP_STUCK_MS") ? Number(devEnv("CAP_STUCK_MS")) : STUCK_MS);
+}
+// #2536: a lock reload that starts as the PC goes into standby (screen locked, idle) can stay on "Loading…" until the PC
+// wakes, and the watch above reloads it at most every 25 s (or has given up): the person who unlocks the PC waited ~50 s.
+// So when the screen is unlocked, the PC wakes or the window is shown, a page still on "Loading…" (started more than
+// 3 s ago) is loaded anew at once, and the watch starts over.
+async function unstick(why) {
+  const wc = win?.webContents;
+  if (!wc || win.isDestroyed() || wc.isLoading() || Date.now() - loadStarted < 3000) return;
+  const stuck = await wc.executeJavaScript(IS_STUCK, true).catch(() => true);
+  if (!stuck || !win || win.isDestroyed() || win.webContents !== wc) return;
+  passkeyLog("page stuck loading", why, "reload");
+  stuckReloads = 0;
+  wc.reloadIgnoringCache();
+}
 const fromVault = (e) => {
   try {
     return new URL(e.senderFrame?.url ?? "").origin === ORIGIN && e.sender === win?.webContents;
@@ -138,6 +190,7 @@ const fromVault = (e) => {
 function lockNow(reason) {
   if (!win || win.isDestroyed()) return;
   log("lock", reason);
+  passkeyLog("lock", reason);
   void armKey(false);
   // a reload drops everything the page holds in memory, keys included; the offline copy stays encrypted
   win.webContents.reloadIgnoringCache();
@@ -184,11 +237,26 @@ function createWindow(show = !HIDDEN) {
     lockNow("window closed");
     if (process.platform === "darwin") app.dock?.hide();
   });
-  win.on("show", () => process.platform === "darwin" && app.dock?.show());
+  win.on("show", () => {
+    if (process.platform === "darwin") app.dock?.show();
+    void unstick("show");
+  });
   // the vault page lays itself out for a window, not a browser tab (apps/web style.css html.desktop):
   // set on every load, so it holds after a lock reload too
   win.webContents.on("dom-ready", () => {
     win?.webContents.executeJavaScript('document.documentElement.classList.add("desktop")', true).catch(() => {});
+    toPasskey();
+  });
+  win.webContents.on("did-start-loading", () => (loadStarted = Date.now()));
+  win.webContents.on("did-finish-load", () => watchStart());
+  // #2531: a renderer that died or stopped answering leaves a window that never draws again: load the vault page anew
+  win.webContents.on("render-process-gone", (_e, d) => {
+    passkeyLog("page process gone", d?.reason ?? "");
+    if (!quitting && win && !win.isDestroyed()) win.webContents.reload();
+  });
+  win.on("unresponsive", () => {
+    passkeyLog("page unresponsive");
+    if (!quitting && win && !win.isDestroyed()) win.webContents.forcefullyCrashRenderer();
   });
   win.loadURL(ORIGIN + "/");
 }
@@ -295,6 +363,11 @@ app.whenReady().then(async () => {
       log("no service worker");
       return new Response("", { status: 404, headers: { "cache-control": "no-store" } });
     }
+    // #2531 test hook: the server's health answer never comes back (what left the window on "Loading…")
+    if (TEST && stallHealth && new URL(req.url).pathname === "/api/health") {
+      log("health stalled");
+      return new Promise(() => {});
+    }
     const r = route(bundle, ORIGIN, { url: req.url, method: req.method, navigate: req.headers.get("sec-fetch-mode") === "navigate" || req.destination === "document" });
     if (r.local) {
       log("bundle", new URL(req.url).pathname);
@@ -324,6 +397,11 @@ app.whenReady().then(async () => {
     if (same) void armKey(on === true);
   });
   void startUsbEvents();
+  // #2536: the page's start-up steps (app.js, health, browserCheck, snapshot, kept, auth) with the time since the load began
+  ipcMain.on("cap:mark", (e, step) => {
+    if (!fromVault(e) || typeof step !== "string" || !/^[a-z][a-z0-9 .=-]{0,39}$/.test(step)) return;
+    passkeyLog("start", step, `${loadStarted ? Date.now() - loadStarted : -1}ms`);
+  });
   // #1672: the vault page's side of a Windows passkey request (same messages as the Android bridge)
   ipcMain.handle("cap:passkey", (e, m) => (fromVault(e) ? passkeys.handle(m) : { ok: false }));
   if (process.platform === "win32" && !TEST) {
@@ -339,6 +417,8 @@ app.whenReady().then(async () => {
 
   powerMonitor.on("lock-screen", () => lockNow("lock-screen"));
   powerMonitor.on("suspend", () => lockNow("suspend"));
+  powerMonitor.on("unlock-screen", () => void unstick("unlock-screen"));
+  powerMonitor.on("resume", () => void unstick("resume"));
 
   createTray();
   createWindow();
@@ -382,6 +462,15 @@ if (TEST && devEnv("CAP_DESKTOP_CTL")) {
       // #1672: a fake request from the plugin, as one JSON line; the answer is logged
       else if (cmd === "passkey") passkeys.request(line.trim().slice(8), (a) => console.log("[cap-desktop] passkey-answer " + JSON.stringify(a)));
       else if (cmd === "traymenu") tray?.popUpContextMenu();
+      // #2531: "stall on" = /api/health never answers; "stall off" = as usual
+      else if (cmd === "stall") stallHealth = args[0] === "on";
+      // #2536: the screen unlocked (the powerMonitor event)
+      else if (cmd === "unlock") void unstick("unlock-screen");
+      // #2531: the lock reload and a passkey request in the same moment
+      else if (cmd === "lockpasskey") {
+        lockNow("test");
+        passkeys.request(line.trim().slice(12), (a) => console.log("[cap-desktop] passkey-answer " + JSON.stringify(a)));
+      }
       else if (cmd === "report") {
         const p = win?.webContents.getLastWebPreferences() ?? {};
         console.log("[cap-desktop] report " + JSON.stringify({ windows: BrowserWindow.getAllWindows().length, title: win?.getTitle(), sandbox: p.sandbox, contextIsolation: p.contextIsolation, nodeIntegration: p.nodeIntegration, contentProtected: !!win?.isContentProtected(), visible: !!win?.isVisible(), tray: !!tray && !tray.isDestroyed(), trayLabels, login: openAtLogin(), shortcut: globalShortcut.isRegistered(SHORTCUT), keyArmed: keys.armed }));

@@ -82,6 +82,8 @@ export function buildManifest(target: Target, version: string): Record<string, u
     (m.permissions as string[]).push("offscreen");
     m.background = { service_worker: "background.js" };
     m.minimum_chrome_version = "120";
+    // #2906: a company's IT may set the AI guard's rules by policy (chrome.storage.managed); not a permission
+    m.storage = { managed_schema: "managed-schema.json" };
   } else {
     m.background = { scripts: ["background.js"] };
     m.browser_specific_settings = {

@@ -1,4 +1,5 @@
 // #1659: a YubiKey (NFC or USB-C) opens the vault inside the Android app.
+// #1663: and inside the iOS app (NFC, Lightning, USB-C): apps/ios YubiKeyBridge.swift gives the same window.CAPYubiKey.
 //
 // Inside the app's WebView a security key's PRF output cannot be had reliably, so the page asks the app,
 // which talks to the key itself with Yubico's library (apps/android YubiKeyBridge.java). The bridge is an
@@ -20,15 +21,21 @@ export interface KeyAnswer {
   prf?: unknown;
   enabled?: unknown;
   error?: unknown;
+  /** #1663 (iOS): the owner chose "a passkey on this iPhone" instead of a security key: use WebAuthn as a browser does */
+  fallback?: unknown;
 }
+
+/** The app was told to leave this one to the web view's own WebAuthn (iOS: iCloud Keychain passkeys work there). */
+export class UseWebAuthn extends Error {}
 
 let heard: Bridge | null = null;
 const waiting = new Map<string, (a: KeyAnswer) => void>();
 
-/** The Android app's key bridge, or null (a browser, iOS, an older app). */
+/** The Android or iOS app's key bridge, or null (a browser, an older app). */
 export function appKey(): Bridge | null {
   const b = (window as unknown as { CAPYubiKey?: Bridge }).CAPYubiKey;
-  return inApp() === "android" && b && typeof b.postMessage === "function" ? b : null;
+  const app = inApp();
+  return (app === "android" || app === "ios") && b && typeof b.postMessage === "function" ? b : null;
 }
 
 function listen(b: Bridge) {
@@ -58,6 +65,7 @@ export function askKey(m: Record<string, unknown>): Promise<KeyAnswer> {
     waiting.set(id, resolve);
     b.postMessage(JSON.stringify({ ...m, id }));
   }).then((a) => {
+    if (a.fallback === true) throw new UseWebAuthn("the platform passkey was chosen");
     if (a.ok !== true || !a.credential || typeof a.credential !== "object") {
       throw new Error(typeof a.error === "string" && a.error ? a.error : "No security key was used.");
     }

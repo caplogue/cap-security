@@ -1,1 +1,2 @@
 "NSFaceIDUsageDescription" = "Face ID で、この iPhone の CAP SECURITY の保管庫と端末の鍵を開きます。";
+"NFCReaderUsageDescription" = "セキュリティキーを iPhone にかざして CAP SECURITY の保管庫を開きます。";
