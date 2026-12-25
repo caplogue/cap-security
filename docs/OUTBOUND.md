@@ -59,6 +59,7 @@ disagree, or when the timeout and retry behaviour below does not hold.
 | `pro` | PRO: the customer's own site (watch and verify) | 10000 | 0 | 0 | 2 | configured only | the site is marked `error` and checked again next hour |
 | `passkeys` | the list of sites that accept passkeys (2factorauth/passkeys, CC BY 4.0; daily, #1671) | 10000 | 1 | 500 | 4 | `passkeys-api.2fa.directory` | the stored list is kept; the next day's cron fetches again |
 | `worldid` | World ID 4.0 proof verification (the World ID second step, #568) | 10000 | 0 | 0 | 1 | `developer.world.org` | that answer is refused (fail closed); the owner tries again or uses the security key |
+| `push` | Web Push to the browser's push service, at the endpoint the browser gave when the owner turned on notifications (a computer asks to unlock or copy, #2704; the payload is encrypted to the browser and names only the computer) | 5000 | 0 | 0 | 1 | `fcm.googleapis.com`, `updates.push.services.mozilla.com`, `*.push.services.mozilla.com`, `*.notify.windows.com`, `web.push.apple.com` (a subscription to any other host is refused when it is saved) | no notification; the request still waits and shows when the vault is opened. 404/410 removes that subscription |
 
 `pro` fetches go through `watchFetch` (10 s, `redirect: "manual"`,
 body capped at 2 MB). Its hosts are customers' own sites: intended functionality, limited to domains
@@ -73,6 +74,7 @@ answers 500 (or the cron logs it and runs again).
 | work | where | why it is heavy | how it is kept bounded |
 |---|---|---|---|
 | vault sync | `GET /api/sync?since=` | every item changed since a cursor | pages of 500 (`SYNC_PAGE`); the client asks for the next page |
+| first sync in a sign-in's answer (#3352) | the sign-in routes with `include` | the first page of every vault at once | at most `firstSyncRows` (2,000) item rows and `firstSyncVaults` (20) vaults; the rest get only `next` and are read page by page as above |
 | attachments | `PUT/GET /api/attachments/:id` | encrypted file bodies | streamed to/from R2 (not held in memory); size and count limits per edition, reserved in one statement so parallel uploads cannot pass them; JSON bodies elsewhere ≤ 2 MB (`maxBodyBytes`) |
 | audit chain verification | `GET /api/admin/audit/verify` (admins only) | reads the whole chain | pages of 1000 rows; sealing in the cron 200 at a time; admins only |
 | PRO watch | 5-minute cron, `proTick` | fetches customers' pages | each site once an hour at a random minute; 10 s and 2 MB per fetch; only sites whose owner proved ownership |

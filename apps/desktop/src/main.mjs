@@ -16,14 +16,18 @@
 // v0.40 (#1658): opened with a YubiKey over USB, the vault locks when no Yubico key is plugged in any more
 // (keywatch.mjs; the page says how it was opened through preload.cjs; the switch is on the Security › Passkeys page).
 import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, net, powerMonitor, protocol, session, shell, Tray } from "electron";
-import { appendFileSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadBundle, respond, route, turnstileOriginOf } from "./serve.mjs";
+import { loadBundle, notFound, pageLine, respond, route, turnstileOriginOf } from "./serve.mjs";
+import { appendLogLine, unlockLine } from "./timinglog.mjs";
 import { SHORTCUT, shortcutLabel, wordsFor } from "./words.mjs";
 import { keyWatch } from "./keywatch.mjs";
 import { ensurePlugin, passkeyBroker, servePipe } from "./ospasskey.mjs";
-import { execFile } from "node:child_process";
+import { relaunchPlan } from "./relaunch.mjs";
+import { lockGate } from "./lockgate.mjs";
+import { execFile, spawnSync } from "node:child_process";
+import { deElevate } from "./elevate.mjs";
 import { syncPasskeyList } from "./ospasskey.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -49,6 +53,36 @@ const log = (...a) => LOG && console.log("[cap-desktop]", ...a);
 
 // A second start brings the open window forward instead of opening another vault.
 if (!app.requestSingleInstanceLock()) app.exit(0);
+// #3258: started as administrator, Windows' security windows can open behind the app: start again through Explorer,
+// which runs with the usual rights. Installed app only (not the portable or the Store build, which Explorer cannot
+// start the same way).
+else if (process.platform === "win32" && app.isPackaged && !process.windowsStore && !process.env.PORTABLE_EXECUTABLE_FILE && leaveElevation()) app.exit(0);
+
+function leaveElevation() {
+  const system = (name) => join(process.env.SystemRoot ?? "C:\\Windows", name);
+  const file = join(app.getPath("userData"), "deelevate.json");
+  return deElevate({
+    groups: () => spawnSync(system("System32\\whoami.exe"), ["/groups"], { encoding: "latin1", windowsHide: true, timeout: 5000 }).stdout ?? "",
+    past: () => {
+      try {
+        return JSON.parse(readFileSync(file, "utf8"));
+      } catch {
+        return [];
+      }
+    },
+    now: Date.now(),
+    save: (times) => writeFileSync(file, JSON.stringify(times)),
+    release: () => app.releaseSingleInstanceLock(),
+    reclaim: () => app.requestSingleInstanceLock(),
+    // explorer.exe returns 1 even when it worked: only a failure to run it counts
+    launch: () => spawnSync(system("explorer.exe"), [process.execPath], { timeout: 10_000 }).error,
+    log: (...a) => {
+      try {
+        appendLogLine(join(app.getPath("userData"), "passkey.log"), a.join(" "));
+      } catch {}
+    },
+  });
+}
 
 let bundle;
 try {
@@ -69,6 +103,10 @@ let tray = null;
 let quitting = false;
 const TEST = devEnv("CAP_DESKTOP_TEST") === "1";
 let stallHealth = false;
+let stallAppJs = false;
+// the answers the test never gives are kept: one that is garbage collected fails the request instead of hanging it
+const stalled = [];
+const never = () => new Promise((r) => stalled.push(r));
 // started by the computer at sign-in: stay in the tray until asked
 const HIDDEN = process.argv.includes("--hidden") || app.getLoginItemSettings().wasOpenedAsHidden;
 
@@ -114,13 +152,7 @@ async function startUsbEvents() {
 const passkeyLog = (...a) => {
   log(...a);
   try {
-    const f = join(app.getPath("userData"), "passkey.log");
-    let size = 0;
-    try {
-      size = statSync(f).size;
-    } catch {}
-    if (size > 256 * 1024) writeFileSync(f, "");
-    appendFileSync(f, `${new Date().toISOString()} ${a.map(String).join(" ")}\n`);
+    appendLogLine(join(app.getPath("userData"), "passkey.log"), a.map(String).join(" "));
   } catch {}
 };
 const passkeys = passkeyBroker({
@@ -155,16 +187,58 @@ const IS_STUCK = '(() => { const a = document.getElementById("app"); return !!a 
 let stuckTimer = null;
 let loadStarted = 0;
 let stuckReloads = 0;
+// #3220: what became of app.js in the current load: asked for (protocol.handle), answered, and run (its cap:mark).
+let appJs = { asked: false, answered: false, ran: false };
+const appJsState = () => `app.js asked=${appJs.asked ? "yes" : "no"} answered=${appJs.answered ? "yes" : "no"} ran=${appJs.ran ? "yes" : "no"}`;
+// a page whose load hangs does not answer executeJavaScript either: no answer in 5 s counts as stuck
+const isStuck = (wc) => Promise.race([wc.executeJavaScript(IS_STUCK, true).catch(() => true), new Promise((r) => setTimeout(r, 5000, true))]);
+async function checkStuck(wc) {
+  if (!win || win.isDestroyed() || win.webContents !== wc) return;
+  if (!(await isStuck(wc))) return void (stuckReloads = 0);
+  if (!win || win.isDestroyed() || win.webContents !== wc) return;
+  if (stuckReloads < 3) {
+    stuckReloads++;
+    passkeyLog("page stuck loading", "reload", appJsState());
+    appJs = { asked: false, answered: false, ran: false };
+    wc.reloadIgnoringCache();
+    // a reload of a load that is still hanging raises no did-start-loading: book the next look here
+    watchStart();
+    return;
+  }
+  // #3220: reloading does not bring app.js back: start the whole app again. Only this case (the page is still the bare
+  // "Loading…", so no vault is open on it and no key is in its memory).
+  if (!appJs.ran) return relaunchStuck();
+  passkeyLog("page stuck loading", "gave up", appJsState());
+}
 function watchStart() {
   clearTimeout(stuckTimer);
   const wc = win?.webContents;
-  stuckTimer = setTimeout(async () => {
-    if (!win || win.isDestroyed() || win.webContents !== wc) return;
-    const stuck = await wc.executeJavaScript(IS_STUCK, true).catch(() => true);
-    if (!stuck) return void (stuckReloads = 0);
-    passkeyLog("page stuck loading", stuckReloads < 3 ? "reload" : "gave up");
-    if (stuckReloads++ < 3) wc.reloadIgnoringCache();
-  }, TEST && devEnv("CAP_STUCK_MS") ? Number(devEnv("CAP_STUCK_MS")) : STUCK_MS);
+  stuckTimer = setTimeout(() => void checkStuck(wc), TEST && devEnv("CAP_STUCK_MS") ? Number(devEnv("CAP_STUCK_MS")) : STUCK_MS);
+}
+function relaunchStuck() {
+  const file = join(app.getPath("userData"), "relaunch.json");
+  let past = [];
+  try {
+    past = JSON.parse(readFileSync(file, "utf8"));
+  } catch {}
+  const plan = relaunchPlan(past, Date.now());
+  if (!plan.allowed) return passkeyLog("page stuck loading", "gave up (restart limit)", appJsState());
+  try {
+    writeFileSync(file, JSON.stringify(plan.times));
+  } catch (e) {
+    // without the count the limit cannot hold: do not restart
+    return passkeyLog("page stuck loading", "gave up (restart count not saved)", String(e?.code ?? e));
+  }
+  passkeyLog("app restart", `${plan.times.length} within 1h`, "page stuck loading after 3 reloads", appJsState());
+  passkeys.abort("app restarting");
+  quitting = true;
+  const args = process.argv.slice(1).filter((a) => a !== "--hidden");
+  if (!win?.isVisible()) args.push("--hidden");
+  // a moment for the answer to leave the pipe before the process ends
+  setTimeout(() => {
+    app.relaunch({ args });
+    app.exit(0);
+  }, 500);
 }
 // #2536: a lock reload that starts as the PC goes into standby (screen locked, idle) can stay on "Loading…" until the PC
 // wakes, and the watch above reloads it at most every 25 s (or has given up): the person who unlocks the PC waited ~50 s.
@@ -173,9 +247,9 @@ function watchStart() {
 async function unstick(why) {
   const wc = win?.webContents;
   if (!wc || win.isDestroyed() || wc.isLoading() || Date.now() - loadStarted < 3000) return;
-  const stuck = await wc.executeJavaScript(IS_STUCK, true).catch(() => true);
+  const stuck = await isStuck(wc);
   if (!stuck || !win || win.isDestroyed() || win.webContents !== wc) return;
-  passkeyLog("page stuck loading", why, "reload");
+  passkeyLog("page stuck loading", why, "reload", appJsState());
   stuckReloads = 0;
   wc.reloadIgnoringCache();
 }
@@ -187,9 +261,12 @@ const fromVault = (e) => {
   }
 };
 
+const lockReload = lockGate();
 function lockNow(reason) {
   if (!win || win.isDestroyed()) return;
   log("lock", reason);
+  // #3348: a second lock while the lock reload is under way (Windows raises lock-screen twice, 30 ms apart) reloads nothing
+  if (!lockReload.begin()) return passkeyLog("lock", reason, "(reload already under way)");
   passkeyLog("lock", reason);
   void armKey(false);
   // a reload drops everything the page holds in memory, keys included; the offline copy stays encrypted
@@ -244,14 +321,26 @@ function createWindow(show = !HIDDEN) {
   // the vault page lays itself out for a window, not a browser tab (apps/web style.css html.desktop):
   // set on every load, so it holds after a lock reload too
   win.webContents.on("dom-ready", () => {
+    // #3348: the reloaded page is there: from here a lock reloads again
+    lockReload.done();
     win?.webContents.executeJavaScript('document.documentElement.classList.add("desktop")', true).catch(() => {});
     toPasskey();
   });
-  win.webContents.on("did-start-loading", () => (loadStarted = Date.now()));
-  win.webContents.on("did-finish-load", () => watchStart());
+  win.webContents.on("did-start-loading", () => {
+    loadStarted = Date.now();
+    appJs = { asked: false, answered: false, ran: false };
+    // #3220: watched from the start too: a load whose app.js never comes may never finish
+    watchStart();
+  });
+  win.webContents.on("did-finish-load", () => {
+    lockReload.done();
+    watchStart();
+  });
+  win.webContents.on("did-fail-load", () => lockReload.done());
   // #2531: a renderer that died or stopped answering leaves a window that never draws again: load the vault page anew
   win.webContents.on("render-process-gone", (_e, d) => {
     passkeyLog("page process gone", d?.reason ?? "");
+    lockReload.done();
     if (!quitting && win && !win.isDestroyed()) win.webContents.reload();
   });
   win.on("unresponsive", () => {
@@ -366,12 +455,30 @@ app.whenReady().then(async () => {
     // #2531 test hook: the server's health answer never comes back (what left the window on "Loading…")
     if (TEST && stallHealth && new URL(req.url).pathname === "/api/health") {
       log("health stalled");
-      return new Promise(() => {});
+      return never();
     }
-    const r = route(bundle, ORIGIN, { url: req.url, method: req.method, navigate: req.headers.get("sec-fetch-mode") === "navigate" || req.destination === "document" });
+    // #3348: by the path alone (no "is this a navigation?" guess): a page or file of the vault's origin never comes from the server
+    const r = route(bundle, ORIGIN, { url: req.url, method: req.method });
+    const page = pageLine(ORIGIN, { url: req.url, method: req.method }, r);
+    if (page) passkeyLog(page);
+    if (r.missing) {
+      log("not in the bundle", new URL(req.url).pathname);
+      return notFound(bundle);
+    }
     if (r.local) {
       log("bundle", new URL(req.url).pathname);
-      return respond(bundle, r.local, req.method);
+      const isAppJs = r.local === "app.js";
+      if (isAppJs) appJs.asked = true;
+      // #3220 test hook: app.js never comes back
+      if (TEST && stallAppJs && isAppJs) return never();
+      try {
+        const res = respond(bundle, r.local, req.method);
+        if (isAppJs) appJs.answered = true;
+        return res;
+      } catch (e) {
+        passkeyLog("bundle answer failed", r.local, String(e?.message ?? e).slice(0, 120));
+        throw e;
+      }
     }
     return net.fetch(req, { bypassCustomProtocolHandlers: true });
   });
@@ -400,7 +507,13 @@ app.whenReady().then(async () => {
   // #2536: the page's start-up steps (app.js, health, browserCheck, snapshot, kept, auth) with the time since the load began
   ipcMain.on("cap:mark", (e, step) => {
     if (!fromVault(e) || typeof step !== "string" || !/^[a-z][a-z0-9 .=-]{0,39}$/.test(step)) return;
+    if (step === "app.js") appJs.ran = true;
     passkeyLog("start", step, `${loadStarted ? Date.now() - loadStarted : -1}ms`);
+  });
+  // #3355: one line per unlock with the time of each step (apps/web/src/ui/timing.ts); anything else is dropped
+  ipcMain.on("cap:timing", (e, line) => {
+    const ok = fromVault(e) ? unlockLine(line) : null;
+    if (ok) passkeyLog(ok);
   });
   // #1672: the vault page's side of a Windows passkey request (same messages as the Android bridge)
   ipcMain.handle("cap:passkey", (e, m) => (fromVault(e) ? passkeys.handle(m) : { ok: false }));
@@ -464,6 +577,13 @@ if (TEST && devEnv("CAP_DESKTOP_CTL")) {
       else if (cmd === "traymenu") tray?.popUpContextMenu();
       // #2531: "stall on" = /api/health never answers; "stall off" = as usual
       else if (cmd === "stall") stallHealth = args[0] === "on";
+      else if (cmd === "stallappjs") stallAppJs = args[0] === "on";
+      // #3220: the watch's last step on demand (3 reloads used up, no app.js mark): it must leave an open vault alone
+      else if (cmd === "watch" && win) {
+        stuckReloads = 3;
+        appJs.ran = false;
+        void checkStuck(win.webContents);
+      }
       // #2536: the screen unlocked (the powerMonitor event)
       else if (cmd === "unlock") void unstick("unlock-screen");
       // #2531: the lock reload and a passkey request in the same moment

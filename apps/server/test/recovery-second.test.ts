@@ -162,13 +162,16 @@ describe("ASVS V6.4.3: recovery code and the second step", () => {
     const page = await fetch(`${baseUrl}/cancel-recovery?t=${token}`);
     expect(page.status).toBe(200);
     expect(page.headers.get("content-security-policy")).toContain("form-action 'self'");
+    expect(page.headers.get("referrer-policy")).toBe("same-origin"); // #3365
     expect(await page.text()).toContain('<form method="post" action="/cancel-recovery">');
     expect(holdRow(a.email)?.ready_at).toBeTypeOf("number");
     const post = await fetch(`${baseUrl}/cancel-recovery`, { method: "POST", body: new URLSearchParams({ t: token }) });
     expect(post.status).toBe(200);
     expect(holdRow(a.email)).toBeUndefined();
     expect((await fetch(`${baseUrl}/cancel-recovery`, { method: "POST", body: new URLSearchParams({ t: token }) })).status).toBe(404);
-    expect((await fetch(`${baseUrl}/cancel-recovery?t=${toB64url(crypto.getRandomValues(new Uint8Array(32)))}`)).status).toBe(404);
+    const gone = await fetch(`${baseUrl}/cancel-recovery?t=${toB64url(crypto.getRandomValues(new Uint8Array(32)))}`);
+    expect(gone.status).toBe(404);
+    expect(gone.headers.get("referrer-policy")).toBe("no-referrer"); // no form: as every other response
   });
 
   it("an account without a second step recovers with the code alone, as before", async () => {

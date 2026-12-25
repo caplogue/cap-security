@@ -219,54 +219,61 @@ export class ConfirmBroker {
   private async handle(req: IncomingMessage, res: ServerResponse) {
     const origin = `http://127.0.0.1:${this.port}`;
     // DNS rebinding / cross-site protection: only our exact host, only same-origin posts.
-    if (req.headers.host !== `127.0.0.1:${this.port}`) return send(res, 421, "Misdirected request");
+    if (req.headers.host !== `127.0.0.1:${this.port}`) return this.deny(res, 421, "host");
     const m = /^\/c\/([A-Za-z0-9_-]{43})$/.exec(req.url ?? "");
     const e = m ? this.byToken(m[1]!) : null;
-    if (!e) return send(res, 404, page(this.opts.appName, "Not found", "<p>This link is not valid (or was already used).</p>"));
+    if (!e) return this.deny(res, 404, "notfound");
     this.expire(e);
-    if (e.state !== "pending") {
-      return send(res, 410, page(this.opts.appName, "Closed", `<p>This request is ${e.state}. You can close this tab.</p>`));
-    }
+    if (e.state !== "pending") return this.deny(res, 410, "closed", e.state);
 
     if (req.method === "GET") return send(res, 200, this.form(e));
-    if (req.method !== "POST") return send(res, 405, "Method not allowed");
-    if (req.headers.origin && req.headers.origin !== origin) return send(res, 403, "Forbidden");
+    if (req.method !== "POST") return this.deny(res, 405, "method");
+    if (req.headers.origin && req.headers.origin !== origin) return this.deny(res, 403, "origin");
     const sfs = req.headers["sec-fetch-site"];
-    if (sfs && sfs !== "same-origin" && sfs !== "none") return send(res, 403, "Forbidden");
+    if (sfs && sfs !== "same-origin" && sfs !== "none") return this.deny(res, 403, "origin");
 
     const body = await readBody(req);
-    if (body === null) return send(res, 413, "Too large");
+    if (body === null) return this.deny(res, 413, "large");
     const f = new URLSearchParams(body);
     if (f.get("action") === "deny") {
       this.finish(e, "denied");
-      return send(res, 200, page(this.opts.appName, "Denied", "<p>Denied. Nothing was disclosed. You can close this tab.</p>"));
+      return send(res, 200, page(this.opts.appName, "断りました / Denied", "<p>断りました。何も渡していません。このタブは閉じてかまいません。</p><p class=\"muted\" lang=\"en\">Denied. Nothing was disclosed. You can close this tab.</p>"));
     }
     const pw = f.get("password") ?? "";
-    if (!pw) return send(res, 200, this.form(e, "Enter your master password."));
+    if (!pw) return send(res, 200, this.form(e, "マスターパスワードを入れてください。 / Enter your master password."));
     // Counted before the check runs: parallel submissions cannot each get a free guess.
     if (++e.attempts > MAX_ATTEMPTS) {
       this.finish(e, "denied");
-      return send(res, 403, page(this.opts.appName, "Denied", "<p>Too many attempts. Ask your assistant to start again.</p>"));
+      return this.deny(res, 403, "toomany");
     }
     const err = await e.verify(pw);
-    if (e.state !== "pending") {
-      return send(res, 410, page(this.opts.appName, "Closed", `<p>This request is ${e.state}. You can close this tab.</p>`));
-    }
+    if (e.state !== "pending") return this.deny(res, 410, "closed", e.state);
     if (err === null) {
       this.finish(e, "approved");
-      const done =
-        e.req.kind === "unlock" ? "The vault is unlocked."
-        : e.req.kind === "add" ? "Approved: the item will be created."
-        : e.req.kind === "update" ? "Approved: the item will be changed."
-        : e.req.kind === "delete" ? "Approved: the item will be deleted."
-        : "Approved for this one item.";
-      return send(res, 200, page(this.opts.appName, "Done", `<p>${done} You can close this tab and return to your assistant.</p>`));
+      const [ja, en] = {
+        unlock: ["金庫を開きました。", "The vault is unlocked."],
+        add: ["承認しました。項目を作ります。", "Approved: the item will be created."],
+        update: ["承認しました。項目を変えます。", "Approved: the item will be changed."],
+        delete: ["承認しました。項目を消します。", "Approved: the item will be deleted."],
+        fill: ["この 1 件だけ承認しました。", "Approved for this one item."],
+        reveal: ["この 1 件だけ承認しました。", "Approved for this one item."],
+      }[e.req.kind];
+      return send(res, 200, page(this.opts.appName, "済みました / Done", `<p>${ja}このタブを閉じて、AI のアプリに戻ってください。</p><p class="muted" lang="en">${en} You can close this tab and return to your assistant.</p>`));
     }
     if (e.attempts >= MAX_ATTEMPTS) {
       this.finish(e, "denied");
-      return send(res, 403, page(this.opts.appName, "Denied", "<p>Too many attempts. Ask your assistant to start again.</p>"));
+      return this.deny(res, 403, "toomany");
     }
     return send(res, 200, this.form(e, err));
+  }
+
+  /**
+   * #3361: every refusal says what happened, why, and what to do next, in Japanese and English
+   * (both, so nothing depends on the OS language). Only the words change: the checks and status codes are as before.
+   */
+  private deny(res: ServerResponse, status: number, kind: DenyKind, state?: PendingState) {
+    const [title, ja, en] = DENY[kind](state);
+    return send(res, status, page(this.opts.appName, title, `<p>${ja}</p><p class="muted" lang="en">${en}</p>`));
   }
 
   private form(e: Entry, error?: string): string {
@@ -292,20 +299,35 @@ export class ConfirmBroker {
           : `<p>Your AI assistant asks to <b>see the ${esc(r.field)}</b> of:</p><p class="item">${esc(r.title)}</p>` +
             `<p class="muted">item ${esc(r.itemId)} · the value will be shown to the assistant once and recorded in the audit log.</p>`;
     const err = error ? `<p class="err">${esc(error)}</p>` : "";
-    const approve = { unlock: "Unlock", add: "Create this item", update: "Change this item", delete: "Delete this item", fill: "Copy to clipboard", reveal: "Approve this reveal" }[r.kind];
+    const approve = { unlock: "開く（Unlock）", add: "この項目を作る（Create）", update: "この項目を変える（Change）", delete: "この項目を消す（Delete）", fill: "クリップボードに写す（Copy）", reveal: "見せるのを承認する（Approve）" }[r.kind];
     return page(
       this.opts.appName,
-      { unlock: "Unlock", add: "Approve new item", update: "Approve change", delete: "Approve delete", fill: "Approve copy to clipboard", reveal: "Approve reveal" }[r.kind],
+      { unlock: "金庫を開く / Unlock", add: "新しい項目の承認 / Approve new item", update: "変更の承認 / Approve change", delete: "削除の承認 / Approve delete", fill: "クリップボードへの写しの承認 / Approve copy", reveal: "表示の承認 / Approve reveal" }[r.kind],
       `${what}${err}
 <form method="post" autocomplete="off">
-  <label>Master password<input type="password" name="password" autofocus required></label>
+  <label>マスターパスワード（Master password）<input type="password" name="password" autofocus required></label>
   <div class="row"><button name="action" value="approve">${approve}</button>
-  <button name="action" value="deny" formnovalidate class="secondary">Deny</button></div>
+  <button name="action" value="deny" formnovalidate class="secondary">断る（Deny）</button></div>
 </form>
-<p class="muted">Only approve requests you started. The assistant cannot answer this page for you.</p>`,
+<p class="muted">自分で頼んだものだけ承認してください。AI がこのページに代わりに答えることはできません。<br><span lang="en">Only approve requests you started. The assistant cannot answer this page for you.</span></p>`,
     );
   }
 }
+
+type DenyKind = "host" | "notfound" | "closed" | "method" | "origin" | "large" | "toomany";
+const ASK_AGAIN_JA = "AI にもう一度「金庫を開いて」などと頼み、新しく出た URL を開いてください。";
+const ASK_AGAIN_EN = "Ask your assistant again and open the new URL it gives.";
+const STATE_JA: Record<string, string> = { approved: "承認済み", denied: "断り済み", expired: "期限切れ（5 分）", pending: "待ち" };
+/** [title, Japanese line, English line] for each refusal (#3361) */
+const DENY: Record<DenyKind, (state?: PendingState) => [string, string, string]> = {
+  host: () => ["開けません / Wrong address", `このページは 127.0.0.1 のアドレスでしか開けないため、安全のために止めました。${ASK_AGAIN_JA}`, `Stopped for safety: this page opens only at its 127.0.0.1 address. ${ASK_AGAIN_EN}`],
+  notfound: () => ["見つかりません / Not found", `この確認ページは使い終わったか、5 分の期限が切れました。${ASK_AGAIN_JA}`, `This link is not valid: it was already used or its 5 minutes ran out. ${ASK_AGAIN_EN}`],
+  closed: (st) => ["終わっています / Closed", `この確認は終わっています（${STATE_JA[st ?? ""] ?? st}）。このタブは閉じてかまいません。続けるときは、${ASK_AGAIN_JA}`, `This request is ${st}. You can close this tab. To go on, ${ASK_AGAIN_EN.charAt(0).toLowerCase()}${ASK_AGAIN_EN.slice(1)}`],
+  method: () => ["受け付けません / Not allowed", `このページへの送り方が違うため受け付けませんでした。開いたページのボタンから送ってください。`, `This kind of request is not accepted. Use the buttons on the page.`],
+  origin: () => ["止めました / Stopped", `このページの外から送られた形になったため、安全のために止めました。${ASK_AGAIN_JA}続く場合は AI のアプリを開き直してください（cap-mcp が古いままの可能性があります）。`, `Stopped for safety: the form looked as if it came from outside this page. ${ASK_AGAIN_EN} If it keeps happening, restart the AI app (cap-mcp may be an old version).`],
+  large: () => ["大きすぎます / Too large", `送られた内容が大きすぎるため受け付けませんでした。開き直して、もう一度入れてください。`, `What was sent is too large. Reload the page and try again.`],
+  toomany: () => ["止めました / Denied", `5 回続けて違ったため、この確認は止めました。${ASK_AGAIN_JA}`, `Too many wrong attempts (5): this request is stopped. ${ASK_AGAIN_EN}`],
+};
 
 function readBody(req: IncomingMessage): Promise<string | null> {
   return new Promise((resolve, reject) => {
@@ -327,7 +349,8 @@ function send(res: ServerResponse, status: number, html: string) {
   res.writeHead(status, {
     "content-type": "text/html; charset=utf-8",
     "cache-control": "no-store",
-    "referrer-policy": "no-referrer",
+    // Not "no-referrer": with it a browser posts the form with "Origin: null", which the origin check refuses (every approval ended in 403).
+    "referrer-policy": "same-origin",
     "x-frame-options": "DENY",
     "x-content-type-options": "nosniff",
     "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
@@ -339,7 +362,7 @@ const esc = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 function page(app: string, title: string, body: string) {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} · ${esc(app)}</title><style>
 body{font:16px/1.5 system-ui,sans-serif;max-width:30rem;margin:3rem auto;padding:0 1rem;color:#111}
 h1{font-size:1.25rem}label{display:block;margin:1rem 0}input{display:block;width:100%;padding:.5rem;font-size:1rem;margin-top:.25rem;box-sizing:border-box}

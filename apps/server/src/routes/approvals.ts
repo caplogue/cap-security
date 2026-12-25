@@ -10,6 +10,7 @@ import { newId } from "@cap/core/encoding";
 type ApprovalRequest = { v: 1; detail: { kind: "unlock" | "fill" }; pc_pub: string; id_pub: string; nonce: string; sig: string };
 type ApprovalAnswer = { approve: false } | { approve: true; phone_pub: string; sealed: string } | { approve: true; tag: string };
 import { type App, audit, json, requireSession } from "../http.ts";
+import { PUSH_MAX_PER_ACCOUNT, b64u, endpointOk, keysOk, pushAccount, vapidOf } from "../webpush.ts";
 
 export const APPROVAL_TTL_MS = 5 * 60_000;
 const MAX_PENDING = 5;
@@ -55,6 +56,17 @@ export function deviceApprovalRoutes(app: Hono<App>) {
       .bind(id, s.accountId, s.tokenHash, JSON.stringify(request), now, expiresAt)
       .run();
     await audit(c, s.accountId, `approval_request_${request.detail.kind}`);
+    // #2704: the account's phones that turned notifications on hear of it (only the kind and the computer's name)
+    const vapid = vapidOf(c.env.VAPID_KEY);
+    if (vapid) {
+      const msg = { t: "approval", kind: request.detail.kind, device: String((request.detail as { device?: string }).device ?? "").slice(0, 64) };
+      const sent = pushAccount(c.env.DB, vapid, s.accountId, msg, c.get("cfg").publicOrigin || new URL(c.req.url).origin);
+      try {
+        c.executionCtx.waitUntil(sent);
+      } catch {
+        await sent; // no execution context (tests)
+      }
+    }
     return c.json({ id, expires_at: expiresAt });
   });
 
@@ -110,6 +122,39 @@ export function deviceApprovalRoutes(app: Hono<App>) {
       .run();
     if (!res.meta.changes) return c.json({ error: "not found" }, 404);
     await audit(c, s.accountId, answer.approve ? "approval_approve" : "approval_deny");
+    return c.json({ ok: true });
+  });
+
+  // ---------- #2704: notifications on this phone (Web Push) ----------
+  // the server's public VAPID key; null when the operator has not set VAPID_KEY (notifications off)
+  app.get("/api/push/key", requireSession, (c) => {
+    const v = vapidOf(c.env.VAPID_KEY);
+    return c.json({ key: v ? b64u(v.pub) : null });
+  });
+
+  // this browser's push subscription (the same endpoint saved again replaces its row, also from another account)
+  app.post("/api/push/subscribe", requireSession, async (c) => {
+    const s = c.get("session");
+    const b = await json(c);
+    if (!vapidOf(c.env.VAPID_KEY)) return c.json({ error: "notifications are off on this server" }, 404);
+    if (!endpointOk(b?.endpoint) || !keysOk(b?.keys)) return c.json({ error: "invalid subscription" }, 400);
+    const keys = b.keys as { p256dh: string; auth: string };
+    await c.env.DB.prepare("DELETE FROM push_sub WHERE endpoint = ?").bind(b.endpoint).run();
+    const n = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM push_sub WHERE account_id = ?").bind(s.accountId).first<{ n: number }>();
+    if ((n?.n ?? 0) >= PUSH_MAX_PER_ACCOUNT) return c.json({ error: "too many devices with notifications" }, 429);
+    await c.env.DB.prepare("INSERT INTO push_sub (id, account_id, token_hash, endpoint, p256dh, auth, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .bind(newId(), s.accountId, s.tokenHash, b.endpoint, keys.p256dh, keys.auth, Date.now())
+      .run();
+    await audit(c, s.accountId, "push_on");
+    return c.json({ ok: true });
+  });
+
+  app.post("/api/push/unsubscribe", requireSession, async (c) => {
+    const s = c.get("session");
+    const b = await json(c);
+    if (typeof b?.endpoint !== "string") return c.json({ error: "invalid subscription" }, 400);
+    const r = await c.env.DB.prepare("DELETE FROM push_sub WHERE account_id = ? AND endpoint = ?").bind(s.accountId, b.endpoint).run();
+    if (r.meta.changes) await audit(c, s.accountId, "push_off");
     return c.json({ ok: true });
   });
 }

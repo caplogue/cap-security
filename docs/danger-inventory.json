@@ -205,8 +205,8 @@
         },
         {
           "file": "apps/mcp-local/src/confirm.ts",
-          "must": "Misdirected request",
-          "why": "Host header pinned (DNS rebinding)"
+          "must": "req\\.headers\\.host !== `127\\.0\\.0\\.1:\\$\\{this\\.port\\}`\\) return this\\.deny\\(res, 421",
+          "why": "Host header pinned (DNS rebinding): anything but 127.0.0.1:<port> gets 421"
         },
         {
           "file": "apps/mcp-local/src/clipboard.ts",
@@ -232,6 +232,7 @@
         "apps/android/app/src/main/java/com/caplogue/capsecurity/YubiKeyBridge.java",
         "apps/android/app/src/main/java/com/caplogue/capsecurity/PasskeyActivity.java",
         "apps/android/app/src/main/java/com/caplogue/capsecurity/AutofillSaveActivity.java",
+        "apps/android/app/src/main/java/com/caplogue/capsecurity/SaveBridge.java",
         "apps/web/src/ui/appfill.ts",
         "apps/web/src/ui/apppasskey.ts",
         "apps/web/src/ui/appsave.ts",
@@ -297,6 +298,16 @@
           "file": "apps/android/app/src/main/java/com/caplogue/capsecurity/AutofillSaveActivity.java",
           "must": "!isMainFrame \\|\\| source == null",
           "why": "top frame of the vault origin only (#2187)"
+        },
+        {
+          "file": "apps/android/app/src/main/java/com/caplogue/capsecurity/SaveBridge.java",
+          "must": "!isMainFrame \\|\\| sourceOrigin == null \\|\\| !origin\\.equals",
+          "why": "file saving: top frame of the vault origin only (#3370)"
+        },
+        {
+          "file": "apps/android/app/src/main/java/com/caplogue/capsecurity/SaveBridge.java",
+          "must": "SaveName\\.check\\(",
+          "why": "only a checked file name, within SaveName.MAX_BYTES, goes to Downloads (#3370)"
         },
         {
           "file": "apps/android/app/src/main/java/com/caplogue/capsecurity/CapAutofillService.java",
@@ -449,6 +460,60 @@
           "file": "apps/desktop/src/main.mjs",
           "must": "fromVault\\(e\\) \\? passkeys\\.handle",
           "why": "only the vault page in the app's window answers a request"
+        }
+      ]
+    },
+    {
+      "id": "D10",
+      "name": "cap relay: a local relay that puts vault secrets into a program's outgoing request headers",
+      "files": [
+        "apps/cli/src/relay.ts"
+      ],
+      "guards": [
+        {
+          "file": "apps/cli/src/relay.ts",
+          "must": "server\\.listen\\(o\\.port \\?\\? 0, LOOPBACK,",
+          "why": "listens on 127.0.0.1 only"
+        },
+        {
+          "file": "apps/cli/src/relay.ts",
+          "must": "const LOOPBACK = \"127\\.0\\.0\\.1\";",
+          "why": "the listening address is the loopback constant"
+        },
+        {
+          "file": "apps/cli/src/relay.ts",
+          "must": "if \\(!allowed\\.has\\(targetKey\\(target\\)\\)\\) return refuse\\(res, 403,",
+          "why": "plain mode: a host that is not in --allow gets 403"
+        },
+        {
+          "file": "apps/cli/src/relay.ts",
+          "must": "if \\(!allowed\\.has\\(targetKey\\(target\\)\\)\\) return deny\\(\"403 Forbidden\",",
+          "why": "tls mode: CONNECT to a host that is not in --allow gets 403"
+        },
+        {
+          "file": "apps/cli/src/relay.ts",
+          "must": "host !== `\\$\\{LOOPBACK\\}:\\$\\{port\\}` && host !== `localhost:\\$\\{port\\}`",
+          "why": "plain mode: the Host header is pinned (no DNS rebinding)"
+        },
+        {
+          "file": "apps/cli/src/relay.ts",
+          "must": "swapHeader\\(req\\.rawHeaders\\[i \\+ 1\\]!, o\\.secrets,",
+          "why": "the real value goes into request headers only (the URL and the body are piped through unchanged)"
+        },
+        {
+          "file": "apps/cli/src/relay.ts",
+          "mustNot": "shell:\\s*true",
+          "why": "the program is started without a shell (as cap run, audit T-33)"
+        },
+        {
+          "file": "apps/cli/src/relay.ts",
+          "must": "!k\\.toUpperCase\\(\\)\\.startsWith\\(\"CAP_\"\\)",
+          "why": "no CAP_… variable of ours (master password, machine key, report key) reaches the program"
+        },
+        {
+          "file": "apps/cli/src/relaycert.ts",
+          "mustNot": "node:fs|writeFile",
+          "why": "tls mode: the authority's private key is never written to disk"
         }
       ]
     }

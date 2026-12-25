@@ -51,3 +51,46 @@ export function updateRequired(ua: string, min: Record<AppPlatform, string> = MI
   if (!app || compareVersions(app.version, min[app.platform]) >= 0) return null;
   return { platform: app.platform, version: app.version, min: min[app.platform], store: STORE_URL[app.platform] };
 }
+
+// ---------- the newest version people can get (#3367) ----------
+// Apart from the gate above (which refuses), this only tells: an app or extension older than what its
+// store serves now shows one line with a way to update. Nothing is refused because of it.
+// A number here is what the store / download page serves to people NOW ("" = nothing is published there):
+// raise it only after the new version is live, like MIN_APP. A number that lags behind only means no line.
+//   android: Google Play production 0.39.3 (public listing, checked 2026-12-25 #3410). desktop: no public download yet.
+//   extension: Chrome Web Store 0.10.3 (fetchStatus published); Firefox 0.11.0 (AMO current_version, 2026-12-23); Edge and Safari have none published.
+export type ExtensionStore = "chrome" | "firefox" | "edge" | "safari";
+export interface LatestApp {
+  android: string;
+  ios: string;
+  desktop: string;
+  extension: Record<ExtensionStore, string>;
+}
+export const LATEST_APP: LatestApp = {
+  android: "0.39.3", // #3410 2026-12-25: the public Play listing (ja/JP) shows 0.39.3
+  ios: "",
+  desktop: "",
+  extension: { chrome: "0.10.3", firefox: "0.11.0", edge: "", safari: "" }, // #3410: CWS fetchStatus published 0.10.3; AMO current_version 0.11.0
+};
+
+/** Where a newer app is: fixed addresses of ours or of the store ("" = no page yet: the line then has no button). */
+export const GET_APP: Record<"android" | "ios" | "desktop", string> = { android: STORE_URL.android, ios: STORE_URL.ios, desktop: "" };
+
+const ENTRY_RE = /\bCAPSecurity(Android|iOS|Desktop)\/(\d{1,6}(?:\.\d{1,6}){0,2})\b/;
+
+export interface NewerApp {
+  platform: "android" | "ios" | "desktop";
+  version: string;
+  latest: string;
+  get: string;
+}
+
+/** What to tell an app (by its User-Agent) that is older than the newest one people can get; null otherwise. */
+export function newerApp(ua: string, latest: LatestApp = LATEST_APP, get: Record<NewerApp["platform"], string> = GET_APP): NewerApp | null {
+  const m = ENTRY_RE.exec(ua);
+  if (!m) return null;
+  const platform = m[1] === "Android" ? "android" : m[1] === "iOS" ? "ios" : "desktop";
+  const newest = latest[platform];
+  if (!/^\d{1,6}(\.\d{1,6}){0,2}$/.test(newest) || compareVersions(m[2]!, newest) >= 0) return null;
+  return { platform, version: m[2]!, latest: newest, get: get[platform] };
+}

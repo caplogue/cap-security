@@ -3,6 +3,10 @@
 // NEVER put into what goes to the server (clientExtensionResults is sent empty).
 import { type Bytes, type PasskeyChallenge, fromB64url, toB64url } from "@cap/core";
 import { appKey, askKey, UseWebAuthn } from "./appkey.ts";
+import { inApp } from "./inapp.ts";
+
+/** #3506: a touch without the PIN works in a browser and, through the app, on Android (#3262); not in the iOS app. */
+export const pinlessOffered = () => !appKey() || inApp() === "android";
 
 /** In the Android app a security key works through the app (#1659), whatever the WebView offers. */
 export const passkeysAvailable = () => !!appKey() || (typeof PublicKeyCredential !== "undefined" && !!navigator.credentials);
@@ -42,7 +46,7 @@ function toJSON(cred: PublicKeyCredential): Json {
   };
 }
 
-function getOptions(ch: PasskeyChallenge, only?: string): CredentialRequestOptions {
+function getOptions(ch: PasskeyChallenge, only?: string, pinless = false): CredentialRequestOptions {
   const o = ch.options as Json;
   const ids = only ? [only] : Object.keys(ch.prf_salts);
   const evalByCredential: Record<string, { first: Bytes }> = {};
@@ -52,9 +56,10 @@ function getOptions(ch: PasskeyChallenge, only?: string): CredentialRequestOptio
       challenge: buf(o.challenge),
       rpId: o.rpId,
       timeout: o.timeout,
-      userVerification: o.userVerification ?? "required",
+      // #3506: a touch without the PIN asks for no PRF (PRF on a security key always costs the PIN)
+      userVerification: pinless ? "discouraged" : (o.userVerification ?? "required"),
       allowCredentials: ids.map((id) => ({ type: "public-key", id: buf(id) })),
-      extensions: { prf: { evalByCredential } } as AuthenticationExtensionsClientInputs,
+      ...(pinless ? {} : { extensions: { prf: { evalByCredential } } as AuthenticationExtensionsClientInputs }),
     },
   };
 }
@@ -141,8 +146,23 @@ export async function createPasskey(ch: PasskeyChallenge): Promise<CreatedPasske
   return { credential: toJSON(cred), prf, id: cred.id };
 }
 
-/** navigator.credentials.get with PRF evaluated for every allowed credential. */
-export async function getPasskey(ch: PasskeyChallenge): Promise<{ credential: Json; prf: Bytes | null }> {
+/**
+ * navigator.credentials.get with PRF evaluated for every allowed credential. #3506: `pinless` touches without the
+ * PIN and without PRF (this device holds a wrap). In the Android app the app talks to the key (#3262); the iOS app
+ * does not do this yet: it throws.
+ */
+export async function getPasskey(ch: PasskeyChallenge, opts: { pinless?: boolean } = {}): Promise<{ credential: Json; prf: Bytes | null }> {
+  if (opts.pinless) {
+    if (!pinlessOffered()) throw new Error("A touch without the PIN is not offered in this app.");
+    if (appKey()) {
+      const o = ch.options as Json;
+      const a = await appGet({ ...o, userVerification: "discouraged" }, Object.keys(ch.prf_salts), {});
+      return { credential: a.credential, prf: null };
+    }
+    const cred = (await navigator.credentials.get(getOptions(ch, undefined, true))) as PublicKeyCredential | null;
+    if (!cred) throw new Error("No security key was used.");
+    return { credential: toJSON(cred), prf: null };
+  }
   if (appKey()) {
     try {
       return await appGet(ch.options as Json, Object.keys(ch.prf_salts), ch.prf_salts);

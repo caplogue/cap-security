@@ -7,8 +7,8 @@
 // The choice is read from the service accounts (core/aimode.ts), the same as `cap mcp`.
 
 import { type AiWriteMode, type ServiceAccountInfo, type VaultInfo, aiAccountName, aiConnection, mcpSettingsText } from "@cap/core";
-import { ApiError } from "@cap/core";
 import { busy, errorBox, explain, field, h } from "./dom.ts";
+import { explainAiConnect } from "./explain.ts";
 import { client, items, state } from "./state.ts";
 import { guarded } from "./install.ts";
 import { copy } from "./pwcheck.ts";
@@ -18,12 +18,8 @@ const ownedVaults = (): VaultInfo[] => client.vaults().filter((v) => v.kind === 
 const itemCount = (vaultId: string) => [...items.values()].filter((it) => it.vault_id === vaultId && !it.deleted).length;
 const shared = (id: string): VaultInfo => ({ id, kind: "shared", role: "owner" });
 
-function failure(e: unknown): string {
-  if (e instanceof ApiError && e.status === 403) return "Wrong master password.";
-  if (e instanceof ApiError && e.status === 429) return "Too many service accounts. Delete one on the Service accounts page first.";
-  if (e instanceof ApiError && e.status === 409) return "A vault's key changed meanwhile. Try again.";
-  return explain(e);
-}
+// #3363: the server's word decides the line (a 403 is a wrong master password only for invalid credentials)
+const failure = (e: unknown): string => explainAiConnect(e) ?? explain(e);
 
 /** A block of settings to paste, with a Copy button. */
 function settingsBox(text: string, testid: string): HTMLElement {
@@ -108,8 +104,9 @@ export function aiConnectSection(): { el: HTMLElement; load: () => Promise<void>
   const renderApprove = (mode: AiWriteMode) => {
     approvePanel.replaceChildren(
       h("h3", {}, "Set up: approve each write"),
-      h("p", { class: "muted" }, "1. Install the cap command line and cap-mcp, then sign in once on that computer:"),
+      h("p", { class: "muted" }, "1. Install the cap command line and cap-mcp, then run this on that computer:"),
       h("pre", { class: "ai-settings", translate: "no" }, `cap login ${state.email}`),
+      h("p", { class: "muted" }, "This sign-in ends after 12 hours without use, or after 7 days. When it has ended, run the command again."),
       h("p", { class: "muted" }, "2. Paste these settings into the AI app's MCP settings (Claude Desktop: claude_desktop_config.json; Claude Code: claude mcp add-json). They hold no secret."),
       settingsBox(mcpSettingsText("approve"), "ai-settings-approve"),
       h("p", { class: "muted" }, "When the AI adds or changes an item, a page opens on 127.0.0.1 and asks for your master password. The same on the command line: cap mcp setup --write approve"),

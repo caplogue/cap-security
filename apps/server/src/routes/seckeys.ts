@@ -31,6 +31,7 @@ import { type Hono } from "hono";
 import { fromB64url, toB64url, utf8 } from "@cap/core/encoding";
 import { POLICY, relyingParty } from "../config.ts";
 import { b64Bytes, matchesAuth, randomToken } from "../util.ts";
+import { withFirst } from "../first.ts";
 import { type App, audit, type C, claimAttempt, failAttempt, ipOf, isDisabled, json, loginKeys, newSession, overLimit, perIpKey, requireSession, tooManyAttempts, unauthorized } from "../http.ts";
 import { keyOnlyRefusal } from "./keyonly.ts";
 import { checkTotp, codeKinds, dropBackupIfAlone, useBackup } from "../second.ts";
@@ -103,8 +104,11 @@ function placeOf(c: C): string | null {
   return parts.length ? parts.join(", ").slice(0, 100) : null;
 }
 
+/** The account's security keys, as a statement (keysOf runs it; #3351: src/signin.ts sends it with the sign-in's other reads). */
+export const keysStatement = (c: C, accountId: string): D1PreparedStatement =>
+  c.env.DB.prepare("SELECT credential_id, public_key, sign_count FROM security_key WHERE account_id = ?").bind(accountId);
 async function keysOf(c: C, accountId: string): Promise<KeyRow[]> {
-  const { results } = await c.env.DB.prepare("SELECT credential_id, public_key, sign_count FROM security_key WHERE account_id = ?").bind(accountId).all<KeyRow>();
+  const { results } = await keysStatement(c, accountId).all<KeyRow>();
   return results;
 }
 
@@ -229,7 +233,7 @@ const verifyAnswer = (c: C, p: Pending, b: Record<string, unknown> | null) =>
     : b?.kind === "totp" || b?.kind === "backup" ? verifyCode(c, p, b.kind, b.code) : verifyKey(c, p, b?.credential);
 
 /** Ends the pending sign-in with a session. The row is deleted first, so two callers cannot both get one. */
-async function finish(c: C, p: Pending, now: number): Promise<Response> {
+async function finish(c: C, p: Pending, now: number, include?: unknown): Promise<Response> {
   const gone = await c.env.DB.prepare("DELETE FROM login_pending WHERE id = ? RETURNING account_id").bind(p.id).first<{ account_id: string }>();
   if (!gone) return c.json({ error: "challenge expired" }, 400);
   const acct = await c.env.DB.prepare("SELECT email, wrapped_vk, key_only FROM account WHERE id = ?")
@@ -242,7 +246,14 @@ async function finish(c: C, p: Pending, now: number): Promise<Response> {
   const keys = await loginKeys(acct.email, ipOf(c));
   await c.env.DB.prepare("DELETE FROM login_limit WHERE key = ?").bind(keys[0]![0]).run();
   await audit(c, p.account_id, "login");
-  return c.json({ ...(await newSession(c, p.account_id, now, p.pub_jwk)), account_id: p.account_id, wrapped_vk: acct.wrapped_vk });
+  // #3352: with `include`, what the app reads next comes in the same answer (src/first.ts)
+  return c.json(
+    await withFirst(c, { ...(await newSession(c, p.account_id, now, p.pub_jwk)), account_id: p.account_id, wrapped_vk: acct.wrapped_vk }, include, {
+      accountId: p.account_id,
+      enrollOnly: false,
+      service: false,
+    }),
+  );
 }
 
 /** The master password check for adding and removing keys. Null when right, else the response. */
@@ -274,7 +285,7 @@ export function securityKeyRoutes(app: Hono<App>) {
       const p = await pendingOf(c, b?.challenge_id);
       if (!p) return c.json({ error: "challenge expired" }, 400);
       if (!p.approved_at) return c.json({ pending: true }, 202);
-      return finish(c, p, now);
+      return finish(c, p, now, b?.include);
     }
     const p = await pendingOf(c, b?.challenge_id);
     if (!p) return c.json({ error: "challenge expired" }, 400);
@@ -285,7 +296,7 @@ export function securityKeyRoutes(app: Hono<App>) {
       await failAttempt(c, keys, now);
       return c.json({ error: "invalid credentials" }, 401);
     }
-    return finish(c, p, now);
+    return finish(c, p, now, b?.include);
   });
 
   // what the approve page shows before the owner touches the key

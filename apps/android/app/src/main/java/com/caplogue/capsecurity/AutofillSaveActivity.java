@@ -64,6 +64,12 @@ public class AutofillSaveActivity extends MainActivity {
         return "/save";
     }
 
+    /** window.CAPSave is this screen's own bridge here; it makes no files (#3260: registering both crashed). */
+    @Override
+    protected boolean savesFiles() {
+        return false;
+    }
+
     @Override
     protected void addBridges(WebView view, String origin) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return;

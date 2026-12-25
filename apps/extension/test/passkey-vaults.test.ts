@@ -26,6 +26,7 @@ vi.mock("@cap/core", async (orig) => {
       this.token = "t";
     }
     async unlock() {}
+    async rotateDue() {}
     async sync() {
       return { items: made.items, cursors: { v: 1 } };
     }

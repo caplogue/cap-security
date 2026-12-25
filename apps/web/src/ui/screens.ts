@@ -1,12 +1,15 @@
 // ---------- screens ----------
 
+import { appOwner } from "./appgate.ts";
 import { ApiError, DeviceKeyRequired, KeyOnlyRequired, SecondFactorSetupRequired, ITEM_KINDS, folderNames, folderOf, hasPasskey, hasTotp, type ItemBody, itemKey, itemKind, itemSummary, type VaultItem } from "@cap/core";
 import { MIN_MASTER_PASSWORD } from "../config.ts";
 import { newMasterPasswordError } from "./masterpw.ts";
 import { loadSnapshot } from "../offline.ts";
 import { createPasskey, passkeysAvailable } from "../webauthn.ts";
+import { serverIsKnown, serverKnown } from "./health.ts";
 import { busy, type Child, download, errorBox, explain, field, h, show, subLine } from "./dom.ts";
 import { t } from "../i18n/index.ts";
+import { copySecret } from "./clip.ts";
 import { client, items, linkInvite, rememberedCan, setCan, state } from "./state.ts";
 import { armAutoLock, disarmAutoLock, load, lockVault, signOut, unreadable } from "./autolock.ts";
 import { offlineSection, renderOffline, savedAt, sentNotice } from "./offline.ts";
@@ -30,6 +33,8 @@ import { ICON, navOn, plainNext, redrawNav, refreshBand, setupShell } from "./sh
 import { renderSecurity, isSecurityPage, isAccountPage, pagePath, SECURITY_PAGES, DATA_PAGES, ACCOUNT_PAGES } from "./security.ts";
 import { renderThread } from "./support.ts";
 import { at, openCurrent, replaceAt, route, whenReady } from "./router.ts";
+import { renderDiagnostics } from "./diagnostics.ts";
+import { timedOpen } from "./timing.ts";
 
 export function header(...actions: Child[]): HTMLElement {
   return h("header", { class: "bar" }, h("strong", { class: "brand", translate: "no" }, state.appName), h("div", { class: "actions" }, ...actions));
@@ -60,20 +65,58 @@ export function renderSsoCode(code: string) {
   );
 }
 
+/** #3349: the sign-in / sign-up screen on show, so it can be drawn anew when the server's settings come in. */
+let authView: { mode: "signin" | "register"; notice: string; node: HTMLElement } | null = null;
+/** Whether the sign-in / sign-up screen is what the page shows now. */
+export const authShown = (): boolean => !!authView?.node.isConnected;
+/**
+ * #3349: draws the sign-in / sign-up screen again with the server's settings as they are now (the first
+ * screen is drawn before /api/health answers). What was typed, and where the cursor is, stays.
+ * false: another screen is on show, nothing was done.
+ */
+export function refreshAuth(): boolean {
+  const v = authView;
+  if (!v?.node.isConnected) return false;
+  const fields = [...v.node.querySelectorAll<HTMLInputElement>("input[name]")];
+  const typed = fields.map((i) => ({ name: i.name, value: i.value, checked: i.checked, box: i.type === "checkbox" }));
+  const active = document.activeElement;
+  const focus = active instanceof HTMLInputElement && v.node.contains(active) ? { name: active.name, start: active.selectionStart, end: active.selectionEnd } : null;
+  renderAuth(v.mode, v.notice);
+  const node = authView?.node;
+  if (!node) return true;
+  for (const t of typed) {
+    const i = node.querySelector<HTMLInputElement>(`input[name="${CSS.escape(t.name)}"]`);
+    if (!i) continue;
+    if (t.box) i.checked = t.checked;
+    else if (t.value) i.value = t.value;
+  }
+  // wipe the copies of the passwords held in the old fields
+  for (const i of fields) if (i.type === "password") i.value = "";
+  if (focus) {
+    const i = node.querySelector<HTMLInputElement>(`input[name="${CSS.escape(focus.name)}"]`);
+    if (i) {
+      i.focus();
+      try {
+        if (focus.start !== null && focus.end !== null) i.setSelectionRange(focus.start, focus.end);
+      } catch {}
+    }
+  }
+  return true;
+}
+
 export function renderAuth(mode: "signin" | "register", notice = "") {
   // Without a ticket from the company's identity provider there is nothing else to offer.
   if (state.sso.required && !state.ssoTicket) {
-    show(
-      header(),
-      h(
-        "div",
-        { class: "card" },
-        h("h1", {}, "Unlock your vault"),
-        notice ? h("p", { class: "notice" }, notice) : null,
-        h("p", { class: "muted" }, "This server signs you in through your company. Your master password still unlocks the vault and never leaves this device."),
-        ssoButton(true),
-      ),
+    const card = h(
+      "div",
+      { class: "card" },
+      h("h1", {}, "Unlock your vault"),
+      notice ? h("p", { class: "notice" }, notice) : null,
+      h("p", { class: "muted" }, "This server signs you in through your company. Your master password still unlocks the vault and never leaves this device."),
+      ssoButton(true),
     );
+    authView = { mode, notice, node: card };
+    show(header(), card);
     return;
   }
   const err = errorBox();
@@ -160,7 +203,10 @@ export function renderAuth(mode: "signin" | "register", notice = "") {
               err.set("");
               const em = emailIn.value.trim().toLowerCase();
               if (!em) return err.set("Enter your email first.");
-              const done = busy(e.currentTarget as HTMLButtonElement, "Waiting for passkey…");
+              const btn = e.currentTarget as HTMLButtonElement;
+              const done = busy(btn, "Waiting for passkey…");
+              // #3349: the screen was drawn before the server answered: nothing is sent before its answer is in
+              if ((await serverKnown()).waited && !btn.isConnected) return;
               try {
                 await passkeySignIn(em);
               } catch (e2) {
@@ -186,13 +232,25 @@ export function renderAuth(mode: "signin" | "register", notice = "") {
     }
     forgotBtn.textContent = "Lost every key? Use the recovery code";
   };
-  const form = h(
+  const form: HTMLElement = h(
     "form",
     {
       class: "card",
       onsubmit: async (e: Event) => {
         e.preventDefault();
         err.set("");
+        // #3349: the screen was drawn before the server answered (/api/health). Pressed before the answer: wait for it,
+        // this once. If the screen was drawn anew meanwhile (other settings), what was typed is there: send that one.
+        if (!serverIsKnown()) {
+          const waitDone = busy(submit, mode === "register" ? "Creating…" : "Unlocking…");
+          await serverKnown();
+          waitDone();
+          if (!form.isConnected) {
+            const now = authView;
+            if (now?.node.isConnected && now.mode === mode && now.node instanceof HTMLFormElement) now.node.requestSubmit();
+            return;
+          }
+        }
         const em = emailIn.value.trim().toLowerCase();
         const pw = pwIn.value;
         if (mode === "register") {
@@ -204,6 +262,7 @@ export function renderAuth(mode: "signin" | "register", notice = "") {
         if (check && !check.token()) return err.set("Complete the security check first.");
         const done = busy(submit, mode === "register" ? "Creating…" : "Unlocking…");
         try {
+          await appOwner();
           let recovery = "";
           let mailed = false;
           let newDeviceKey = "";
@@ -231,7 +290,7 @@ export function renderAuth(mode: "signin" | "register", notice = "") {
           }
           if (!dkField.hidden && dkIn.value.trim()) await client.rememberDeviceKey(em, dkIn.value);
           try {
-            await client.login(em, pw, { secondFactor: webSecondFactor, ssoTicket: ticket || undefined });
+            await timedOpen("signin", () => client.login(em, pw, { secondFactor: webSecondFactor, ssoTicket: ticket || undefined }));
             state.ssoTicket = "";
             pwIn.value = "";
             pw2In.value = "";
@@ -267,6 +326,8 @@ export function renderAuth(mode: "signin" | "register", notice = "") {
     notice ? h("p", { class: "notice" }, notice) : null,
     field("Email", emailIn),
     pwField,
+    // #3372 (H-2): the rules before sending, not after (the same line as on the change screen, masterpw.ts)
+    mode === "register" ? h("p", { class: "pwrules", "data-testid": "pw-rules" }, "Use at least 12 characters. A common password, the service name or your email, or a password found in a data breach is refused.") : null,
     mode === "register" ? field("Repeat master password", pw2In) : null,
     dkOnField,
     mode === "signin" ? dkField : null,
@@ -303,19 +364,15 @@ export function renderAuth(mode: "signin" | "register", notice = "") {
           ),
         ),
   );
+  authView = { mode, notice, node: form };
   show(header(), form);
 }
 
 /**
- * v0.36: in the desktop app the passkey on this computer is Windows Hello (or Touch ID on a Mac),
- * so the button says so. The system window still offers a phone or a security key too.
+ * The same words everywhere: the system window behind the button offers this computer (Windows Hello,
+ * Touch ID), a phone and a security key, so naming only one of them hides the others (#3257).
  */
 function passkeyLabel(kind: "signin" | "unlock"): string {
-  const ua = navigator.userAgent;
-  if (/CAPSecurityDesktop\//.test(ua)) {
-    if (/Windows/.test(ua)) return kind === "signin" ? "Sign in with Windows Hello" : "Unlock with Windows Hello";
-    if (/Macintosh|Mac OS X/.test(ua)) return kind === "signin" ? "Sign in with Touch ID" : "Unlock with Touch ID";
-  }
   return kind === "signin" ? "Sign in with a passkey" : "Unlock with a passkey";
 }
 
@@ -372,6 +429,8 @@ function renderRecovery(code: string, replaced = false, mailed = false, deviceKe
       mailed ? h("p", { class: "notice", "data-testid": "signup-mailed" }, "We sent a confirmation email. Open the link in it to confirm your address.") : null,
       h("p", {}, "This is shown once. It is the only way back in if you forget your master password. Download it as a text file and keep it offline."),
       h("code", { class: "recovery", "data-testid": "recovery-code" }, code),
+      // #3370 (点検書 H-1): also copyable (a phone that cannot save files, a password manager on another device)
+      h("p", {}, copyButton(code, "recovery-copy")),
       deviceKey
         ? h(
             "div",
@@ -384,6 +443,18 @@ function renderRecovery(code: string, replaced = false, mailed = false, deviceKe
       h("div", { class: "actions start" }, save, go),
     ),
   );
+}
+
+/** A "Copy" button for a code shown once; the clip is cleared after 30 s (clip.ts). */
+function copyButton(text: string, testid: string): HTMLButtonElement {
+  const b = h("button", { type: "button", class: "ghost", "data-testid": testid }, "Copy") as HTMLButtonElement;
+  b.addEventListener("click", () => {
+    void copySecret(text).then(
+      () => (b.textContent = t("Copied")),
+      () => (b.textContent = t("Could not copy")),
+    );
+  });
+  return b;
 }
 
 function renderRecover(prefill = "") {
@@ -429,6 +500,7 @@ function renderRecover(prefill = "") {
             const sv = secondIn.value.replace(/\s/g, "");
             const second = /^\d{6}$/.test(sv) ? { totp: sv } : sv ? { backupCode: sv } : wantHold ? { hold: true } : {};
             wantHold = false;
+            await appOwner();
             const { recoveryCode, unlocked } = await client.recover(em, codeIn.value, pwIn.value, second);
             state.email = em;
             codeIn.value = pwIn.value = pw2In.value = "";
@@ -458,6 +530,7 @@ function renderRecover(prefill = "") {
       field("Recovery code", codeIn),
       field("Authenticator app code or backup code (only if two-step sign-in is on)", secondIn),
       field("New master password", pwIn),
+      h("p", { class: "pwrules", "data-testid": "pw-rules" }, "Use at least 12 characters. A common password, the service name or your email, or a password found in a data breach is refused."),
       field("Repeat new master password", pw2In),
       err,
       holdNote,
@@ -521,7 +594,8 @@ export function renderLocked(reason = "") {
           err.set("");
           const done = busy(submit, "Unlocking…");
           try {
-            await client.unlock(state.email, pwIn.value);
+            await appOwner();
+            await timedOpen("unlock", () => client.unlock(state.email, pwIn.value));
             pwIn.value = "";
             await afterUnlock();
             resume();
@@ -602,6 +676,17 @@ export function renderList() {
   });
   const list = h("ul", { class: "items", "data-testid": "items" });
   const count = h("p", { class: "muted" });
+  const importLink = h("a", { href: "/account/import", "data-testid": "empty-import" }, "Import");
+  importLink.addEventListener("click", (e) => {
+    e.preventDefault();
+    void renderSecurity("import");
+  });
+  const emptyHelp = h(
+    "div",
+    { class: "empty-help", "data-testid": "empty-help", hidden: true },
+    h("p", {}, "Press New item to save your first login, card or note."),
+    client.isOffline ? null : h("p", {}, h("span", {}, "Coming from another password manager or a browser? Bring everything at once:"), " ", importLink),
+  );
   // v0.31: favorites come first; the filter shows only them
   const favFilter = h("button", { type: "button", class: "ghost fav-filter", "aria-pressed": String(favOnly), "data-testid": "fav-filter" }, "★ Favorites");
   favFilter.addEventListener("click", () => {
@@ -702,6 +787,8 @@ export function renderList() {
     count.textContent =
       (items.size === 0 ? "No items yet." : `${rows.length} of ${items.size} items`) +
       (unreadable.size ? ` · ${unreadable.size} could not be decrypted on this device` : "");
+    // #3372 (H-10): an empty vault says what to do next
+    emptyHelp.hidden = items.size !== 0 || unreadable.size !== 0;
   };
   search.addEventListener("input", () => {
     state.query = search.value;
@@ -723,7 +810,7 @@ export function renderList() {
   }
   if (offline)
     return show(
-      h("section", { class: "card wide" }, h("h1", { class: "visually-hidden" }, "Items"), snapNote, h("div", { class: "row" }, search, folderSel, favFilter, passkeyFilter, newBtn()), count, list),
+      h("section", { class: "card wide" }, h("h1", { class: "visually-hidden" }, "Items"), snapNote, h("div", { class: "row" }, search, folderSel, favFilter, passkeyFilter, newBtn()), count, emptyHelp, list),
     );
   const sent = sentNotice.lines;
   sentNotice.lines = [];
@@ -736,6 +823,7 @@ export function renderList() {
       emailBanner(),
       h("div", { class: "row" }, search, folderSel, favFilter, passkeyFilter, newBtn()),
       count,
+      emptyHelp,
       list,
       trashLink(),
     ),
@@ -796,6 +884,8 @@ setupShell({
       items: [
         { key: "support/list", label: "Your requests", icon: "", href: "/support", when: online, testid: "support-open" },
         { key: "support/new", label: "New request", icon: "", href: "/support/new", when: online },
+        // #3355: the last unlocks' times, kept on this device (also offline)
+        { key: "support/diagnostics", label: "Diagnostics", icon: "", href: "/support/diagnostics", testid: "diagnostics-open" },
       ],
     },
   ],
@@ -838,6 +928,7 @@ route(/^\/sharing\/?$/, () => renderSharing());
 route(/^\/sharing\/vaults$/, () => renderSharing("", "vaults"));
 route(/^\/sharing\/vaults\/([^/]+)$/, (m) => renderSharing("", m[1]));
 route(/^\/check$/, () => renderAudit());
+route(/^\/support\/diagnostics$/, () => renderDiagnostics());
 route(/^\/trash$/, () => renderTrash());
 route(/^\/security\/?$/, () => renderSecurity());
 route(/^\/security\/([a-z-]+)$/, (m) => {

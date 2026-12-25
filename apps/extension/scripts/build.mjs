@@ -26,6 +26,11 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const src = join(root, "src");
 const dist = join(root, "dist");
 const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+// #3395 (4): a release build stops when the extension would carry no signed release lists
+if (process.env.CAP_RELEASE === "1") {
+  const { assertReleaseLists } = await import("./release-check.mjs");
+  assertReleaseLists(JSON.parse(readFileSync(join(src, "release-hashes.json"), "utf8")));
+}
 
 /** What the source carries (the open build). */
 export const OPEN_BRAND = { server: "https://vault.example.com", about: "https://github.com/caplogue/cap-security" };
@@ -55,7 +60,7 @@ function brandOptions(html) {
 
 rmSync(dist, { recursive: true, force: true });
 
-const entries = ["background", "content", "inline", "popup", "options", "offscreen", "passkey", "passkey-page", "passkey-bridge", "aiguard-page"];
+const entries = ["background", "content", "inline", "popup", "options", "offscreen", "passkey", "unlock", "passkey-page", "passkey-bridge", "aiguard-page"];
 const bundles = {};
 for (const name of entries) {
   const out = await build({
@@ -77,7 +82,7 @@ for (const name of entries) {
   bundles[`${name}.js`] = js;
 }
 
-const statics = ["popup.html", "popup.css", "options.html", "offscreen.html", "passkey.html"];
+const statics = ["popup.html", "popup.css", "options.html", "offscreen.html", "passkey.html", "unlock.html"];
 
 // Text files are copied with LF line endings so a Windows checkout (CRLF via
 // core.autocrlf) builds the same zip bytes as a LF clone. Binary files (icons)

@@ -57,6 +57,39 @@ Steps:
 
 Requests lapse after 5 minutes; at most 5 can wait per account. A lock (`lock`, idle lock) takes the request back.
 
+## Notifications (#2704)
+
+While the vault is closed the phone does not poll. A phone can turn on **"Notify me on this device"**
+(Security → Signed-in devices, `ui/approvalpush.ts`); the browser then keeps a Web Push subscription and the server
+sends one push when a computer asks (`POST /api/approvals`).
+
+- **What a notification holds**: `{t:"approval", kind:"unlock"|"fill", device:<the computer's name, 64 chars>}`,
+  encrypted to that browser (RFC 8291, aes128gcm, `apps/server/src/webpush.ts`). The service worker (`sw.js`)
+  shows "The computer "<name>" asks to unlock your vault / to copy from your vault. Open to check." (Japanese when
+  the phone is in Japanese). No item title, field, code, account or secret is in it; the push service sees only
+  that a push of that size went to that browser, and when.
+- **Opening it** brings the vault page forward (or opens it). After the unlock the card shows exactly as before:
+  the approval itself still happens on the card, with the code compared and the vault key on the phone.
+- **Server**: `GET /api/push/key` (the public VAPID key, or null), `POST /api/push/subscribe`,
+  `POST /api/push/unsubscribe` (all with the session); table `push_sub` (migration `0072_push_sub.sql`:
+  endpoint, the browser's p256dh and auth — no vault secret), 10 browsers per account, the same endpoint saved
+  again replaces its row (also from another account). The endpoint must be https on a known push service
+  (FCM, Mozilla, Windows, Apple; `endpointOk` and the `push` rule of OUTBOUND.md), so a subscription cannot make
+  the server call anywhere else. A 404/410 from the push service removes the row. TTL 300 s (the request lapses
+  after 5 minutes anyway), urgency high.
+- **VAPID** (RFC 8292): the operator secret `VAPID_KEY` (a P-256 private JWK). Without it the switch is not shown
+  and nothing is sent; the phone still finds the request when the vault is opened.
+- Where Web Push works: Chrome and Firefox on Android and desktop; Safari on iPhone and iPad only for the web vault
+  added to the Home Screen (iOS 16.4 and later). The Android app's WebView has no Web Push (the switch is hidden).
+- What a notification adds for an attacker: someone who can see the phone's lock screen learns that a computer of
+  that name asked. Someone who controls the server could send a push that looks like one (it can already create a
+  request); it still cannot make the phone approve without the card, the code and the vault key.
+- Tests: `apps/server/test/webpush.unit.test.ts` (decrypted as a browser does, the VAPID JWT verifies, unknown
+  push services refused, a gone subscription removed, nothing sent without the key), `apps/web/test/push-notify.mjs`
+  (Chromium at 1280 and 390: the switch on Signed-in devices, the server refuses other hosts and malformed keys,
+  a push delivered to the service worker shows one notification naming the computer only, another kind shows
+  nothing). Subscribing to a real push service and tapping the notification are checked on a phone.
+
 ## What an attacker can and cannot do
 
 | Attacker | Can | Cannot |
@@ -74,8 +107,9 @@ Limits accepted for now:
   of the extension and the apps). The apps carry the web vault bundled and checked (Android `Bundle.java`).
 - The first approval from a computer depends on the owner comparing the code. After "Remember this computer",
   a key change is flagged.
-- The phone learns about a request by polling while the vault is open; there is no push notification yet
-  (follow-up task).
+- While the vault is open the phone learns about a request by polling. While it is closed, only a phone that turned
+  notifications on hears of it (below); the Android app (a WebView, no Web Push) does not yet — its own
+  notification is a follow-up task.
 
 ## Where it is
 

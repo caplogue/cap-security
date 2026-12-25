@@ -172,6 +172,10 @@ export function passkeyBroker({ show, log = () => {}, timeoutMs = 5 * 60_000, ma
     cancelled(reply) {
       if (cur && (!reply || cur.reply === reply)) finish({ ok: false, error: "NotAllowedError", why: "cancelled" });
     },
+    /** #3220: the app is about to restart: the waiting request fails now, so the browser does not keep waiting. */
+    abort(why) {
+      finish({ ok: false, error: "NotAllowedError", why });
+    },
     /** A message from the vault page (the same protocol as the Android bridge). Returns the answer for the page. */
     handle(m) {
       const id = typeof m?.id === "string" ? m.id : "";

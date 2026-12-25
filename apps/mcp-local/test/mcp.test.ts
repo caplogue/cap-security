@@ -345,14 +345,14 @@ describe("local MCP", () => {
 /** Raw HTTP so the Host header can be set (fetch does not allow it). */
 function httpReq(url: string, method: string, body?: string, headers: Record<string, string> = {}) {
   const u = new URL(url);
-  return new Promise<{ status: number; body: string }>((resolve, reject) => {
+  return new Promise<{ status: number; body: string; headers: Record<string, unknown> }>((resolve, reject) => {
     const r = request(
       { host: u.hostname, port: u.port, path: u.pathname, method, headers: { ...headers, ...(body ? { "content-type": "application/x-www-form-urlencoded" } : {}) } },
       (res) => {
         let b = "";
         res.setEncoding("utf8");
         res.on("data", (c) => (b += c));
-        res.on("end", () => resolve({ status: res.statusCode!, body: b }));
+        res.on("end", () => resolve({ status: res.statusCode!, body: b, headers: res.headers }));
       },
     );
     r.on("error", reject);
@@ -385,6 +385,10 @@ describe("confirmation page (no test hook)", () => {
     const page = await httpReq(url, "GET");
     expect(page.status).toBe(200);
     expect(page.body).toContain('type="password"');
+
+    // "no-referrer" makes a real browser post the form with "Origin: null", which the origin check refuses
+    expect(page.headers["referrer-policy"]).toBe("same-origin");
+    expect((await httpReq(url, "POST", "action=approve&password=x", { origin: "null" })).status).toBe(403);
 
     // DNS-rebinding style host, cross-origin post, unknown path
     expect((await httpReq(url, "POST", "action=approve&password=x", { host: "evil.example:80" })).status).toBe(421);

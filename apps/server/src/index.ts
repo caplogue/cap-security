@@ -23,6 +23,7 @@ import { sessionRoutes } from "./routes/sessions.ts";
 import { CANCEL_RECOVERY_PATH, recoveryRoutes } from "./routes/recovery.ts";
 import { passkeyRoutes } from "./routes/passkeys.ts";
 import { keyOnlyRoutes } from "./routes/keyonly.ts";
+import { keyPinRoutes } from "./routes/keypin.ts";
 import { securityKeyRoutes } from "./routes/seckeys.ts";
 import { worldIdRoutes } from "./worldid.ts";
 import { secondFactorRoutes } from "./second.ts";
@@ -33,12 +34,13 @@ import { serviceAccountRoutes } from "./routes/service-accounts.ts";
 import { mcpRemoteRoutes } from "./routes/mcp-remote.ts";
 import { ssoRoutes } from "./routes/sso.ts";
 import { scimRoutes } from "./routes/scim.ts";
-import { webRoutes } from "./routes/web.ts";
+import { REVALIDATED, webRoutes } from "./routes/web.ts";
 import { supportRoutes } from "./routes/support.ts";
 import { passkeySiteRoutes, refreshPasskeySites } from "./passkeysites.ts";
 import { auditKey, auditRetention, auditRoutes, retentionCfg } from "./auditchain.ts";
 import { dataRetention } from "./datakeep.ts";
 import { CSP_VERIFY, destRoutes, VERIFY_PATH } from "./destcheck.ts";
+import { countD1, requestLogLine } from "./d1count.ts";
 import { cspTurnstile, EMAIL_PATH, emailRoutes, purgeUnverified, TURNSTILE_PATH, turnstileParent } from "./emailcheck.ts";
 
 const app = new Hono<App>();
@@ -65,13 +67,16 @@ const cspWeb = (turnstileOrigin: string) =>
 
 // One log line per request for Workers Logs (wrangler.jsonc "observability"): method, host, path, status, time.
 // Never the query string (one-time tokens: ?t=, SSO ?code=), headers, body or the client's IP.
+// #3355 (点検書 P12・設計 D8): also where it ran (colo: the data center request.cf names; with Smart Placement the
+// client sees the placement in Cf-Placement) and the D1 round trips with their time (d1, d1_ms). No account id.
 app.use("*", async (c, next) => {
   const t0 = Date.now();
+  const d1 = c.env?.DB ? countD1(c.env.DB) : null;
+  if (d1) c.env = { ...c.env, DB: d1.db };
   try {
     await next();
   } finally {
-    const u = new URL(c.req.url);
-    console.log(JSON.stringify({ req: c.req.method, host: u.host, path: u.pathname.slice(0, 200), status: c.res?.status ?? 0, ms: Date.now() - t0 }));
+    console.log(requestLogLine(c.req.method, c.req.url, c.res?.status ?? 0, Date.now() - t0, (c.req.raw as { cf?: unknown }).cf, d1?.counter ?? null));
   }
 });
 
@@ -108,15 +113,18 @@ app.use("*", async (c, next) => {
   // the Turnstile page alone is framed, by the vault itself
   // (on its own host the check is framed cross-origin: frame-ancestors names the vault, no X-Frame-Options)
   if (!(checkHost && path === TURNSTILE_PATH)) h.set("X-Frame-Options", path === TURNSTILE_PATH ? "SAMEORIGIN" : "DENY");
-  h.set("Referrer-Policy", "no-referrer");
+  // #3365: a page with a POST form says same-origin (with no-referrer the browser sends that form with "Origin: null");
+  // it still sends no Referer to another site. Every other response: no-referrer.
+  if (h.get("Referrer-Policy") !== "same-origin") h.set("Referrer-Policy", "no-referrer");
   h.set("Cross-Origin-Opener-Policy", "same-origin");
   // the vault (require-corp) embeds the check's own host cross-origin
   h.set("Cross-Origin-Resource-Policy", checkHost && path === TURNSTILE_PATH ? "cross-origin" : "same-origin");
   // cross-origin isolation (audit T-26): nothing cross-origin loads without opting in. The Turnstile
   // frame (same-origin, carrying this header too) and its challenges.cloudflare.com widget work under it.
   h.set("Cross-Origin-Embedder-Policy", "require-corp");
-  // no-transform: a proxy in front (Cloudflare's analytics, for one) must not add scripts to these pages
-  h.set("Cache-Control", "no-store, no-transform");
+  // no-transform: a proxy in front (Cloudflare's analytics, for one) must not add scripts to these pages.
+  // #3350: /app.js and /app.css are pinned by index.html's SRI (a changed copy does not run): kept and revalidated by ETag.
+  h.set("Cache-Control", REVALIDATED.has(path) && c.res.status < 400 ? "no-cache" : "no-store, no-transform");
   // Tor Browser offers the onion entrance (docs/onion.md) on the pages people open, not on the API.
   const onion = c.env.ONION_ORIGIN ?? "";
   if (onion && ONION_ORIGIN_RE.test(onion) && (c.env.ONION_RELAY_KEY ?? "").length >= 32 && !isApiPath(path) && !viaRelay(c)) {
@@ -172,6 +180,7 @@ for (const register of [
   recoveryRoutes,
   passkeyRoutes,
   keyOnlyRoutes,
+  keyPinRoutes,
   worldIdRoutes,
   securityKeyRoutes,
   secondFactorRoutes,
@@ -213,6 +222,8 @@ export default {
         env.DB.prepare("DELETE FROM login_limit WHERE window_start < ?").bind(now - 24 * 60 * 60 * 1000),
         env.DB.prepare("DELETE FROM session WHERE created_at < ? OR last_seen_at < ?").bind(now - POLICY.sessionAbsoluteMs, now - POLICY.sessionIdleMs),
         env.DB.prepare("DELETE FROM webauthn_challenge WHERE expires_at < ?").bind(now),
+        // #3369: refusals per hour and route, kept 8 days (the hosted alert reads 7)
+        env.DB.prepare("DELETE FROM refused_hour WHERE hour < ?").bind(Math.floor(now / 3_600_000) - 8 * 24),
       ]).then((r) => console.log("expired rows", r.map((x) => x.meta.changes).join("/"))),
     );
     // Items in the trash longer than 30 days (v0.29).

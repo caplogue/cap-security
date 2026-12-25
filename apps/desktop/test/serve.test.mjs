@@ -4,7 +4,8 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { cspWeb, HEADERS, loadBundle, respond, route } from "../src/serve.mjs";
+import { lockGate, LOCK_RELOAD_MAX_MS } from "../src/lockgate.mjs";
+import { cspWeb, HEADERS, loadBundle, notFound, pageLabel, pageLine, respond, route } from "../src/serve.mjs";
 
 const O = "https://vault.example.com";
 function bundleDir(files, tamper) {
@@ -38,22 +39,118 @@ describe("desktop bundle", () => {
 
   it("answers the vault's files locally and sends the rest to the network", () => {
     const b = loadBundle(bundleDir(files));
-    const r = (url, method = "GET", navigate = false) => route(b, O, { url: O + url, method, navigate });
+    const r = (url, method = "GET") => route(b, O, { url: O + url, method });
     expect(r("/")).toEqual({ local: "index.html" });
     expect(r("/app.js")).toEqual({ local: "app.js" });
     expect(r("/app.js", "HEAD")).toEqual({ local: "app.js" });
     expect(r("/app.js", "POST")).toEqual({ network: true });
     expect(r("/api/sync")).toEqual({ network: true });
-    expect(r("/api/x", "GET", true)).toEqual({ network: true });
+    expect(r("/api/x")).toEqual({ network: true });
+    expect(r("/api")).toEqual({ network: true });
     expect(r("/mcp")).toEqual({ network: true });
     expect(r("/build.json")).toEqual({ network: true });
-    for (const p of ["/verify-email", "/verify-destination", "/turnstile", "/.well-known/security.txt"]) expect(r(p, "GET", true)).toEqual({ network: true });
-    expect(r("/somewhere", "GET", true)).toEqual({ local: "index.html" });
-    expect(r("/nothing.png")).toEqual({ network: true });
-    expect(route(b, O, { url: "https://api.pwnedpasswords.com/range/ABCDE", method: "GET", navigate: false })).toEqual({ network: true });
-    expect(route(b, O, { url: "https://vault.example.com.evil.test/app.js", method: "GET", navigate: false })).toEqual({ network: true });
+    for (const p of ["/verify-email", "/verify-destination", "/turnstile", "/.well-known/security.txt"]) expect(r(p)).toEqual({ network: true });
+    expect(route(b, O, { url: "https://api.pwnedpasswords.com/range/ABCDE", method: "GET" })).toEqual({ network: true });
+    expect(route(b, O, { url: "https://vault.example.com.evil.test/app.js", method: "GET" })).toEqual({ network: true });
   });
 
+  // #3348: the reload after a lock is at /items. Whether the request says "navigate" must not matter:
+  // route() does not take that flag any more, and no page of the vault's origin goes to the server.
+  it("answers every screen of the vault with the app's own page, by the path alone", () => {
+    const b = loadBundle(bundleDir(files));
+    const r = (url, method = "GET") => route(b, O, { url: O + url, method });
+    for (const p of ["/items", "/items/", "/security/passkeys", "/items/abc", "/items/abc?x=1", "/sharing/vaults/9f3c", "/somewhere", "/passkey"]) {
+      expect(r(p)).toEqual({ local: "index.html" });
+      expect(r(p, "HEAD")).toEqual({ local: "index.html" });
+    }
+    // a flag passed by an old caller changes nothing
+    expect(route(b, O, { url: O + "/items", method: "GET", navigate: false })).toEqual({ local: "index.html" });
+    expect(route.toString()).not.toMatch(/navigate/);
+  });
+
+  it("answers a file name it does not have with 404, without the network", async () => {
+    const b = loadBundle(bundleDir(files));
+    const r = (url, method = "GET") => route(b, O, { url: O + url, method });
+    for (const p of ["/nope.js", "/nothing.png", "/items/old.css", "/app.js.map", "/%E0%A4%A"]) expect(r(p)).toEqual({ missing: true });
+    expect(r("/nope.js", "HEAD")).toEqual({ missing: true });
+    const res = notFound(b);
+    expect(res.status).toBe(404);
+    expect(await res.text()).toBe("");
+    for (const [k, v] of Object.entries(HEADERS)) expect(res.headers.get(k)).toBe(v);
+  });
+
+  it("writes the screen's name to the log, never an item's id", () => {
+    const b = loadBundle(bundleDir(files));
+    const line = (url, method = "GET") => pageLine(O, { url: O + url, method }, route(b, O, { url: O + url, method }));
+    expect(line("/")).toBe("page / local");
+    expect(line("/items")).toBe("page /items local");
+    expect(line("/items/0b6f3c1e-77aa-4c1d-9a51-2f0d6b1c9e10")).toBe("page /items/* local");
+    expect(line("/items/abc")).toBe("page /items/* local");
+    expect(line("/items/new?type=login")).toBe("page /items/new local");
+    expect(line("/security/passkeys")).toBe("page /security/passkeys local");
+    expect(line("/sharing/vaults/9f3c")).toBe("page /sharing/vaults/* local");
+    expect(line("/support/T-123")).toBe("page /support/* local");
+    expect(line("/Secret-Thing/x")).toBe("page /*/* local");
+    expect(line("/a/b/c/d/e")).toBe("page /a/*/* local");
+    expect(line("/verify-email?token=abc")).toBe("page /verify-email network");
+    expect(pageLabel("/items/abc")).toBe("/items/*");
+    // files, API calls, other origins and other methods leave no line
+    for (const p of ["/app.js", "/nope.js", "/api/sync", "/api", "/build.json"]) expect(line(p)).toBe(null);
+    expect(line("/items", "POST")).toBe(null);
+    expect(pageLine(O, { url: "https://other.example/items", method: "GET" }, { network: true })).toBe(null);
+    for (const p of ["/items/abc", "/items/0b6f3c1e", "/sharing/vaults/9f3c", "/support/T-123?k=v"]) expect(line(p)).not.toMatch(/abc|0b6f|9f3c|T-123|k=v/);
+  });
+});
+
+describe("lock reload gate (#3348)", () => {
+  it("reloads once when the lock comes twice, 30 ms apart", () => {
+    let t = 1_000_000;
+    let reloads = 0;
+    const logged = [];
+    const gate = lockGate({ now: () => t });
+    const lockNow = (reason) => {
+      if (!gate.begin()) return void logged.push(`${reason} (reload already under way)`);
+      logged.push(reason);
+      reloads++;
+    };
+    lockNow("lock-screen");
+    t += 30;
+    lockNow("lock-screen");
+    expect(reloads).toBe(1);
+    expect(logged).toEqual(["lock-screen", "lock-screen (reload already under way)"]);
+    // the reloaded page is there: the next lock reloads again
+    gate.done();
+    t += 5;
+    lockNow("tray");
+    expect(reloads).toBe(2);
+  });
+
+  it("never holds a lock off for long: a reload that does not report back stops counting", () => {
+    let t = 0;
+    const gate = lockGate({ now: () => t });
+    expect(gate.begin()).toBe(true);
+    t = LOCK_RELOAD_MAX_MS - 1;
+    expect(gate.begin()).toBe(false);
+    t = LOCK_RELOAD_MAX_MS;
+    expect(gate.begin()).toBe(true);
+    // a clock that went back does not hold it off either
+    t = -10;
+    expect(gate.begin()).toBe(true);
+  });
+
+  it("the app's lockNow goes through the gate and the page events open it", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync(join(import.meta.dirname, "..", "src", "main.mjs"), "utf8");
+    const fn = src.slice(src.indexOf("function lockNow("), src.indexOf("function showWindow("));
+    expect(fn.indexOf("lockReload.begin()")).toBeGreaterThan(-1);
+    expect(fn.indexOf("lockReload.begin()")).toBeLessThan(fn.indexOf("reloadIgnoringCache()"));
+    expect(src.match(/lockReload\.done\(\)/g).length).toBeGreaterThanOrEqual(4);
+    // protocol.handle no longer guesses whether a request is a navigation
+    expect(src).not.toMatch(/sec-fetch-mode|navigate:/);
+  });
+});
+
+describe("desktop bundle headers", () => {
   it("sends the server's security headers with the local files", async () => {
     const b = loadBundle(bundleDir(files));
     const res = respond(b, "app.js", "GET");

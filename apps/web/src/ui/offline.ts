@@ -1,11 +1,13 @@
 // ---------- offline copy (v0.17; docs/THREAT_MODEL.md C13) ----------
 
+import { appOwner } from "./appgate.ts";
 import { KeyOnlyRequired, type OfflineSnapshot, type PendingResult } from "@cap/core";
 import { clearSnapshot, loadSnapshot, saveSnapshot } from "../offline.ts";
 import { busy, errorBox, explain, field, h, show } from "./dom.ts";
 import { client, state } from "./state.ts";
 import { load } from "./autolock.ts";
 import { afterUnlock, guarded, refresh } from "./install.ts";
+import { timedOpen } from "./timing.ts";
 import { header, renderAuth, renderList } from "./screens.ts";
 import { copy } from "./pwcheck.ts";
 
@@ -92,7 +94,8 @@ export async function renderOffline(notice = "") {
           err.set("");
           const done = busy(submit, "Opening…");
           try {
-            await client.unlockOffline(snap, pwIn.value);
+            await appOwner();
+            await timedOpen("offline", () => client.unlockOffline(snap, pwIn.value));
             pwIn.value = "";
             state.email = snap.email;
             await afterUnlock();

@@ -14,8 +14,12 @@ import { client, linkInvite, ssoReturn, state, useAppDeviceKeys } from "./ui/sta
 import { lockTimer, lockVault } from "./ui/autolock.ts";
 import { renderOffline } from "./ui/offline.ts";
 import { afterUnlock, registerServiceWorker } from "./ui/install.ts";
-import { forgetKept, keepAllowed, restoreKept } from "./ui/keepopen.ts";
-import { renderAuth, renderSsoCode, resume } from "./ui/screens.ts";
+import { timedOpen } from "./ui/timing.ts";
+import { showNewerApp, watchVersion } from "./ui/version.ts";
+import { newerFrom } from "./ui/buildcmp.ts";
+import { forgetKept, keepAllowed, mayHaveKept, restoreKept } from "./ui/keepopen.ts";
+import { authShown, refreshAuth, renderAuth, renderSsoCode, resume } from "./ui/screens.ts";
+import { applyHealth, applyRemembered, authLook, type HealthAnswer, healthSettled, rememberHealth } from "./ui/health.ts";
 import { renderApprove } from "./ui/seckeys.ts";
 import { copy } from "./ui/pwcheck.ts";
 import { installReauth } from "./ui/reauth.ts";
@@ -85,74 +89,106 @@ addEventListener("pageshow", (e) => {
 });
 
 registerServiceWorker();
+// #3366: a tab left open learns of a new build (a band; never a reload on its own)
+watchVersion();
 installReauth();
 let reachable = false;
 let updateNeeded: UpdateNeeded | null = null;
-// #2531: the first screen waits for this answer. With no time limit, a request that never comes back (the desktop app
-// after a day of sleeps and network changes) left the window on "Loading…" for good: after 10 s it counts as no connection.
+// #2531: with no time limit, a request that never comes back (the desktop app after a day of sleeps and network
+// changes) left the window on "Loading…" for good: after 10 s it counts as no connection.
 const HEALTH_MS = 10_000;
 const healthStop = new AbortController();
 const healthTimer = setTimeout(() => healthStop.abort(), HEALTH_MS);
-fetch("/api/health", { signal: healthStop.signal })
-  .then((r) => r.json() as Promise<{ update?: unknown; name?: string; signup?: string; aliases?: boolean; turnstile?: boolean; turnstile_origin?: string; email_verify?: boolean; sso?: { on?: boolean; required?: boolean } }>)
+const health: Promise<void> = fetch("/api/health", { signal: healthStop.signal })
+  .then((r) => r.json() as Promise<HealthAnswer>)
   .then((r) => {
     reachable = true;
     mark("health ok");
     updateNeeded = updateFrom(r.update);
-    if (r.name) state.appName = r.name;
-    state.aliasesOn = r.aliases === true;
-    state.turnstile = r.turnstile === true;
-    // the check on its own https origin (MASVS-PLATFORM-2); anything else = this origin
-    state.turnstileOrigin = typeof r.turnstile_origin === "string" && /^https:\/\/[^/]+$/.test(r.turnstile_origin) ? r.turnstile_origin : "";
-    state.emailVerify = r.email_verify === true;
-    if (r.signup === "open" || r.signup === "invite" || r.signup === "closed" || r.signup === "sso") state.signup = r.signup;
-    state.sso = { on: r.sso?.on === true, required: r.sso?.required === true };
+    // #3367: an app older than the newest one people can get: one line at the bottom (unless it is too old to serve)
+    const newer = updateNeeded ? null : newerFrom((r as { newer?: unknown }).newer);
+    if (newer) showNewerApp(newer);
+    applyHealth(r);
+    rememberHealth(r);
   })
   .catch(() => {})
-  .finally(async () => {
+  .then(() => {
     clearTimeout(healthTimer);
     mark(reachable ? "health done" : "health failed");
-    document.title = state.appName;
-    // MASVS-CODE-2 (#1518): an app older than the server serves does not open the vault
-    if (updateNeeded) return renderUpdateRequired(updateNeeded);
-    // docs/BROWSER.md: missing required features stop here; missing protections open with a warning band
-    const browser = await browserCheck();
-    mark("browser checked");
-    if (browser.missing.length) return renderUnsupported(browser.missing);
+    healthSettled();
+  });
+
+// #3349: the first screen used to wait for the answer above (0.3 to 0.7 s, up to 10 s). Now the sign-in screen is
+// drawn at once, with the server's settings as this device saw them last, and the answer is put in when it comes:
+// an app too old for the server gets the update page, no connection with an offline copy gets the offline screen,
+// other settings draw the sign-in screen anew (what was typed stays). Sending waits for the answer (screens.ts).
+// The starts that need the answer first wait for it as before: a sign-in to approve, the way back from the
+// company's sign-in, a session kept in this tab (it opens the vault, with no sign-in screen in between), and a
+// browser without a connection.
+void (async () => {
+  const approve = /^#approve=([A-Za-z0-9_-]{43})$/.exec(location.hash);
+  // (a browser that says it is offline gets its answer, a failure, at once: nothing to gain, and the offline screen comes first)
+  const early = !approve && !ssoReturn && !mayHaveKept() && navigator.onLine !== false;
+  // docs/BROWSER.md: missing required features stop here; missing protections open with a warning band
+  const browser = await browserCheck();
+  mark("browser checked");
+  let look = "";
+  if (early && !browser.missing.length) {
+    applyRemembered();
+    look = authLook();
     warnWeak(browser.weak);
-    // a sign-in from the command line or the extension, waiting for the security key
-    const approve = /^#approve=([A-Za-z0-9_-]{43})$/.exec(location.hash);
-    if (approve) return void renderApprove(approve[1]!);
-    // no connection and an offline copy on this device: offer it first
-    if (!reachable && !linkInvite && (await within(loadSnapshot(), 5000, null, "snapshot"))) {
+    mark("auth");
+    renderAuth(linkInvite && state.signup !== "closed" ? "register" : "signin");
+  }
+  await health;
+  if (!early) document.title = state.appName;
+  // MASVS-CODE-2 (#1518): an app older than the server serves does not open the vault
+  if (updateNeeded) return renderUpdateRequired(updateNeeded);
+  if (browser.missing.length) return renderUnsupported(browser.missing);
+  if (early) {
+    // no connection and an offline copy on this device: offer it (unless the person already went on to another screen)
+    if (!reachable && !linkInvite && authShown() && (await within(loadSnapshot(), 5000, null, "snapshot")) && authShown()) {
       mark("offline copy");
       return renderOffline("No connection to the server. You can open the offline copy kept on this device.");
     }
-    if (ssoReturn?.kind === "sso-code") return renderSsoCode(ssoReturn.value);
-    if (ssoReturn?.kind === "sso-error") return renderAuth("signin", SSO_ERRORS[ssoReturn.value] ?? SSO_ERRORS.provider!);
-    if (ssoReturn?.kind === "sso") {
-      try {
-        state.email = await client.ssoTicketEmail(ssoReturn.value);
-        state.ssoTicket = ssoReturn.value;
-        return renderAuth("signin", "Your company account was confirmed. Enter your master password to unlock. New here? Create your account below.");
-      } catch {
-        return renderAuth("signin", SSO_ERRORS.expired!);
-      }
+    // the server's settings differ from what the screen was drawn with
+    const redrawn = authLook() !== look && refreshAuth();
+    mark(redrawn ? "auth redrawn" : "auth kept");
+    return;
+  }
+  warnWeak(browser.weak);
+  // a sign-in from the command line or the extension, waiting for the security key
+  if (approve) return void renderApprove(approve[1]!);
+  // no connection and an offline copy on this device: offer it first
+  if (!reachable && !linkInvite && (await within(loadSnapshot(), 5000, null, "snapshot"))) {
+    mark("offline copy");
+    return renderOffline("No connection to the server. You can open the offline copy kept on this device.");
+  }
+  if (ssoReturn?.kind === "sso-code") return renderSsoCode(ssoReturn.value);
+  if (ssoReturn?.kind === "sso-error") return renderAuth("signin", SSO_ERRORS[ssoReturn.value] ?? SSO_ERRORS.provider!);
+  if (ssoReturn?.kind === "sso") {
+    try {
+      state.email = await client.ssoTicketEmail(ssoReturn.value);
+      state.ssoTicket = ssoReturn.value;
+      return renderAuth("signin", "Your company account was confirmed. Enter your master password to unlock. New here? Create your account below.");
+    } catch {
+      return renderAuth("signin", SSO_ERRORS.expired!);
     }
-    // reloaded within 15 minutes of the last activity: the vault opens again without signing in
-    if (reachable && !linkInvite && (await within(restoreKept(), 5000, false, "kept", (ok) => ok && client.lock()))) {
-      mark("kept restored");
-      try {
-        // the kept copy may hold a shared vault key that was rotated since (a member or service account taken away)
-        await client.reloadVaults();
-        await afterUnlock();
-        mark("resume");
-        return resume();
-      } catch {
-        client.token = null;
-        await forgetKept();
-      }
+  }
+  // reloaded within 15 minutes of the last activity: the vault opens again without signing in
+  if (reachable && !linkInvite && (await within(restoreKept(), 5000, false, "kept", (ok) => ok && client.lock()))) {
+    mark("kept restored");
+    try {
+      // the kept copy may hold a shared vault key that was rotated since (a member or service account taken away)
+      await timedOpen("kept", () => client.reloadVaults());
+      await afterUnlock();
+      mark("resume");
+      return resume();
+    } catch {
+      client.token = null;
+      await forgetKept();
     }
-    mark("auth");
-    renderAuth(linkInvite && state.signup !== "closed" ? "register" : "signin");
-  });
+  }
+  mark("auth");
+  renderAuth(linkInvite && state.signup !== "closed" ? "register" : "signin");
+})();

@@ -77,15 +77,20 @@ public final class FakeKey {
         return credRandom.clone();
     }
 
-    /** One assertion. Throws when this key does not hold any of the allowed credentials (like a real key). */
+    /** One assertion with the user verified (the PIN). */
     public Assertion get(String rpId, byte[] clientDataJson, java.util.List<byte[]> allow, byte[] salt) throws Exception {
+        return get(rpId, clientDataJson, allow, salt, true);
+    }
+
+    /** One assertion. Throws when this key does not hold any of the allowed credentials (like a real key). */
+    public Assertion get(String rpId, byte[] clientDataJson, java.util.List<byte[]> allow, byte[] salt, boolean verified) throws Exception {
         if (pair == null) throw new IllegalStateException("no credentials");
         boolean known = allow.isEmpty();
         for (byte[] a : allow) known |= java.util.Arrays.equals(a, id);
         if (!known) throw new IllegalStateException("no credentials");
         ByteArrayOutputStream ad = new ByteArrayOutputStream();
         ad.write(Ctap.sha256(rpId.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
-        ad.write(0x05); // UP | UV
+        ad.write(verified ? 0x05 : 0x01); // UP | UV, or UP alone (#3262: a touch without the PIN)
         count++;
         ad.write(new byte[] {(byte) (count >> 24), (byte) (count >> 16), (byte) (count >> 8), (byte) count});
         byte[] authData = ad.toByteArray();

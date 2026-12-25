@@ -6,7 +6,7 @@ import { ID_RE, toB64url, utf8 } from "@cap/core/encoding";
 import { SALT_BYTES } from "@cap/core/params";
 import { POLICY } from "../config.ts";
 import { CAP_VERSION } from "../version.ts";
-import { MIN_APP, updateRequired } from "../appversion.ts";
+import { MIN_APP, updateRequired, LATEST_APP, newerApp } from "../appversion.ts";
 import { fakePrelogin, preloginAnswer } from "../prelogin.ts";
 import { b64Bytes, currentAuthHash, isBlob, normEmail, sha256Hex } from "../util.ts";
 import { claimTicketForSignup, ssoTicketOf } from "./sso.ts";
@@ -59,6 +59,9 @@ export function authRoutes(app: Hono<App>) {
       // MASVS-CODE-2 (#1518): the oldest phone apps served, and (for an older app) what to update
       min_app: MIN_APP,
       update: updateRequired(c.req.header("user-agent") ?? ""),
+      // #3367: the newest versions people can get, and (for an app older than that) one line to show. Refuses nothing.
+      latest: LATEST_APP,
+      newer: newerApp(c.req.header("user-agent") ?? ""),
     });
   });
 

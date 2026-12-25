@@ -263,12 +263,14 @@ export function secondStepPage(opts: { app?: boolean; enroll?: boolean } = {}): 
         err.set("");
         if (!needMaster()) return;
         if (!confirm("Turn off the authenticator app? Signing in will no longer ask for its code.")) return;
+        const done = busy(off, "Turning off…"); // #3375 (H-9): something shows at once
         try {
           await client.removeTotp(state.email, master.value);
           master.value = "";
           shown.replaceChildren();
           await load();
         } catch (e) {
+          done();
           err.set(codeError(e));
         }
       });
@@ -318,12 +320,14 @@ export function secondStepPage(opts: { app?: boolean; enroll?: boolean } = {}): 
       err.set("");
       if (!needMaster()) return;
       if (!confirm("Make 10 new backup codes? The old ones stop working.")) return;
+      const done = busy(renew, "Making new codes…"); // #3375 (H-9)
       try {
         const codes = await client.newBackupCodes(state.email, master.value);
         master.value = "";
         shown.replaceChildren(codesBox(codes));
         await load();
       } catch (e) {
+        done();
         err.set(codeError(e));
       }
     });

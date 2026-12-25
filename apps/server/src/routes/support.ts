@@ -12,6 +12,7 @@ import { type Env, POLICY } from "../config.ts";
 import { type App, audit, idParam, json, overLimit, requireAdmin, requireSession, tooFast } from "../http.ts";
 import { sendNotice } from "../emailcheck.ts";
 import { out } from "../outbound.ts";
+import { edition } from "../edition.ts";
 
 type Ticket = { id: string; subject: string; status: string; created_at: number; updated_at: number };
 type Msg = { id: string; author: string; body: string; created_at: number };
@@ -100,6 +101,8 @@ export function supportRoutes(app: Hono<App>) {
     ]);
     await audit(c, s.accountId, "support_open");
     c.executionCtx.waitUntil(notifyOperator(c.env, "new", id));
+    // #3493: the edition's first pass at an answer, if it has one; never blocks or fails the request
+    if (edition.supportAnswer) c.executionCtx.waitUntil(edition.supportAnswer(c.env, { ticketId: id, accountId: s.accountId, body: `${subject}\n${body}` }));
     return c.json({ id, subject, status: "open", created_at: now, updated_at: now }, 201);
   });
 
@@ -156,7 +159,7 @@ export function supportRoutes(app: Hono<App>) {
     const st = c.req.query("status") ?? "open";
     if (!["open", "answered", "closed", "all"].includes(st)) return c.json({ error: "status must be open, answered, closed or all" }, 400);
     const { results } = await c.env.DB.prepare(
-      `SELECT t.id, t.subject, t.status, t.created_at, t.updated_at, a.email
+      `SELECT t.id, t.subject, t.status, t.created_at, t.updated_at, a.email, t.ai_decision
        FROM support_ticket t JOIN account a ON a.id = t.account_id
        ${st === "all" ? "" : "WHERE t.status = ?1"} ORDER BY t.updated_at ${st === "open" ? "ASC" : "DESC"} LIMIT 500`,
     )
@@ -169,7 +172,7 @@ export function supportRoutes(app: Hono<App>) {
     const id = idParam(c);
     const t = id
       ? await c.env.DB.prepare(
-          "SELECT t.id, t.subject, t.status, t.created_at, t.updated_at, a.email FROM support_ticket t JOIN account a ON a.id = t.account_id WHERE t.id = ?",
+          "SELECT t.id, t.subject, t.status, t.created_at, t.updated_at, a.email, t.ai_decision, t.ai_draft, t.ai_cites FROM support_ticket t JOIN account a ON a.id = t.account_id WHERE t.id = ?",
         )
           .bind(id)
           .first<Ticket & { email: string }>()

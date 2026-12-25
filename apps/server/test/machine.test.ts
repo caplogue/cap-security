@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, inject, it } from "vitest";
-import { ApiError, CapClient, newId } from "@cap/core";
+import { ApiError, CapClient, newId, toB64url } from "@cap/core";
 import { spreadIps } from "./ip.ts";
 
 spreadIps();
@@ -102,6 +102,67 @@ describe("machine keys", () => {
     expect(r.n).toBe(0);
   });
 
+  it("#3408 the vault list comes in the sign-in's answer; a server that ignores `include` is read the old way; the key checks are the same on both", async () => {
+    const o = await account("inc");
+    const v = await o.c.createSharedVault();
+    await o.c.putItem(newId(), 0, { title: "k", password: "p-3408" }, v);
+    const made = await o.c.createServiceAccount("ci", o.email, pw, { kind: "machine", vaults: [{ vaultId: v, role: "read" }] });
+    const LOGIN = "/api/service-accounts/login";
+    /** a client whose requests are listed, and whose sign-in answer can be changed on the way back */
+    const client = (change?: (j: Record<string, any>) => void) => {
+      const c = new CapClient(baseUrl);
+      const seen: string[] = [];
+      const bodies: Record<string, any>[] = [];
+      c.fetch = async (input, init) => {
+        const path = new URL(String(input)).pathname;
+        seen.push(`${init?.method ?? "GET"} ${path}`);
+        const r = await globalThis.fetch(input, init);
+        if (path !== LOGIN) return r;
+        bodies.push(JSON.parse(String(init?.body)));
+        const j = (await r.json()) as Record<string, any>;
+        change?.(j);
+        return new Response(JSON.stringify(j), { status: r.status, headers: { "content-type": "application/json" } });
+      };
+      return { c, seen, bodies };
+    };
+    // this server: one request signs in and brings the list (the same body as GET /api/vaults)
+    const a = client();
+    await a.c.loginService(made.token);
+    expect(a.seen).toEqual([`POST ${LOGIN}`]);
+    expect(a.bodies[0]!.include).toEqual(["vaults"]);
+    expect(a.c.vaults()).toEqual([{ id: v, kind: "shared", role: "read" }]);
+    expect((await a.c.sync()).items.map((i) => (i.body as { password?: string } | null)?.password)).toEqual(["p-3408"]);
+    // a server before #3352 ignores `include`: no `first` in its answer, and the list is asked for as before
+    const b = client((j) => delete j.first);
+    await b.c.loginService(made.token);
+    expect(b.seen).toEqual([`POST ${LOGIN}`, "GET /api/vaults"]);
+    expect(b.c.vaults()).toEqual(a.c.vaults());
+    expect((await b.c.sync()).items.map((i) => (i.body as { password?: string } | null)?.password)).toEqual(["p-3408"]);
+    // something else than a vault list in `first` is not used either
+    const b2 = client((j) => (j.first = { vaults: { vaults: "x" } }));
+    await b2.c.loginService(made.token);
+    expect(b2.seen).toEqual([`POST ${LOGIN}`, "GET /api/vaults"]);
+    // the list in the answer goes through the same key checks as the one from GET /api/vaults
+    const other = toB64url(crypto.getRandomValues(new Uint8Array(32)));
+    const k1 = client((j) => (j.first.vaults.public_key = other));
+    await expect(k1.c.loginService(made.token)).rejects.toThrow(/public key for this service account does not match/);
+    expect(k1.seen).toEqual([`POST ${LOGIN}`]);
+    expect(() => k1.c.vaults()).toThrow();
+    const k2 = client((j) => (j.first.vaults.public_key_v2 = toB64url(crypto.getRandomValues(new Uint8Array(1216)))));
+    await expect(k2.c.loginService(made.token)).rejects.toThrow(/post-quantum key for this service account does not match/);
+    const k3 = client((j) => delete j.first);
+    const real = k3.c.fetch;
+    k3.c.fetch = async (input, init) => {
+      const r = await real(input, init);
+      if (new URL(String(input)).pathname !== "/api/vaults") return r;
+      const j = (await r.json()) as Record<string, any>;
+      j.public_key = other;
+      return new Response(JSON.stringify(j), { status: r.status, headers: { "content-type": "application/json" } });
+    };
+    await expect(k3.c.loginService(made.token)).rejects.toThrow(/public key for this service account does not match/);
+    for (const x of [a, b, b2]) await x.c.logout();
+  });
+
   it("the real `cap read` returns a value with CAP_MACHINE_TOKEN and no password, and fails once revoked", async () => {
     const o = await account("cli");
     const v = await o.c.createSharedVault();
@@ -111,6 +172,19 @@ describe("machine keys", () => {
     const ok = cap(["read", "cap://api/password"], { CAP_MACHINE_TOKEN: made.token });
     expect(ok.stderr).toBe("");
     expect(ok.stdout.trim()).toBe("tok-123");
+    // #3355: CAP_TIMING=1 adds one line on stderr with each step's time, and nothing that names the account or the value
+    const timed = cap(["read", "cap://api/password"], { CAP_MACHINE_TOKEN: made.token, CAP_TIMING: "1" });
+    expect(timed.status).toBe(0);
+    expect(timed.stdout.trim()).toBe("tok-123");
+    const lines = timed.stderr.trim().split("\n");
+    expect(lines).toHaveLength(1);
+    for (const bad of ["tok-123", made.token, made.id, v, o.email, baseUrl, "http"]) expect(timed.stderr).not.toContain(bad);
+    // #3359: the whole run is in the line (node's start and the logout too), and every read's logout reached the server
+    // #3408: rt (the round trips of the steps: login, vaults, sync) is 2: the vault list comes in the login's answer. It was 3 with GET /api/vaults
+    expect(lines[0]).toMatch(/^cap timing read total=\d+ start=\d+ login=\d+ vaults=\d+ sync=\d+ decrypt=\d+ logout=\d+ rt=2 nvaults=1 nitems=1$/);
+    const audit = (kind: string) => sql<{ n: number }>(`SELECT COUNT(*) AS n FROM audit WHERE account_id = '${made.id}' AND kind = '${kind}'`)[0]!.n;
+    expect(audit("logout")).toBe(2);
+    expect(audit("logout")).toBe(audit("service_login"));
     // the machine key cannot write through the command line either
     const add = cap(["add", "x", "--vault", v], { CAP_MACHINE_TOKEN: made.token });
     expect(add.status).not.toBe(0);

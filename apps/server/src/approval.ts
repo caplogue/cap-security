@@ -19,6 +19,7 @@ export const TWO_PERSON_OPS = {
   review_plan: "pro",
   pro_site_add: "pro",
   pro_site_accept: "pro",
+  pro_site_recover: "pro",
   backup_run: "pro",
 } as const satisfies Record<string, AdminScope>;
 export type TwoPersonOp = keyof typeof TWO_PERSON_OPS;

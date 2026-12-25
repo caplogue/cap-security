@@ -9,7 +9,10 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { type ApprovalDetail, type CapClient, approvalCode, newApprovalRequest, newDeviceIdentity, openUnlockAnswer } from "@cap/core";
 import type { ConfirmBroker, ConfirmRequest } from "./confirm.ts";
-import type { Vault } from "./vault.ts";
+import { type Vault, serverRefusal } from "./vault.ts";
+
+/** #3362: what came of asking the phone: the code to compare, or why the phone was not asked. */
+export type PhoneAsk = { code: string } | { why: string };
 
 export interface PhoneOptions {
   /** How often the request's state is read. Default 2 s. */
@@ -50,13 +53,13 @@ export class PhoneApprover {
   }
 
   /**
-   * Asks the phone for the pending approval `key` (unlock or fill). Returns the code to show, or null when the
-   * phone cannot be asked (an older server, no network): the local page still works.
+   * Asks the phone for the pending approval `key` (unlock or fill). Returns the code to show, or why the
+   * phone cannot be asked (the session expired, the server refused, no network): the local page still works.
    */
-  async ask(v: Vault, key: string, req: ConfirmRequest): Promise<string | null> {
+  async ask(v: Vault, key: string, req: ConfirmRequest): Promise<PhoneAsk | null> {
     if (req.kind !== "unlock" && req.kind !== "fill") return null;
     const existing = this.broker.phoneCode(key);
-    if (existing) return existing;
+    if (existing) return { code: existing };
     const detail: ApprovalDetail =
       req.kind === "unlock"
         ? { kind: "unlock", device: this.device, email: req.email }
@@ -71,7 +74,7 @@ export class PhoneApprover {
       rid = (await c.createApproval(made.request)).id;
     } catch (e) {
       this.log(`CAP SECURITY: the phone could not be asked (${(e as Error).message}); the local page still works`);
-      return null;
+      return { why: serverRefusal(e) };
     }
     const code = await approvalCode(made.request);
     let stopped = false;
@@ -82,7 +85,7 @@ export class PhoneApprover {
     };
     if (!this.broker.attachPhone(key, { code, cancel })) {
       cancel();
-      return null;
+      return { why: "The request ended before the phone could be asked." };
     }
     const poll = async () => {
       if (stopped) return;
@@ -121,6 +124,6 @@ export class PhoneApprover {
       }
     };
     setTimeout(poll, this.pollMs).unref();
-    return code;
+    return { code };
   }
 }

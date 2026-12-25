@@ -6,11 +6,12 @@
 //   (build the debug APK: gradle assembleDebug in apps/android)
 //   ANDROID_HOME=... node apps/android/test/android.mjs [--shots DIR]
 //
-// Checks: the vault's code comes from inside the app; it is shown only after the fingerprint (a finger
-// the phone does not know keeps it hidden); register, add an item, it is saved on the server; the
+// Checks: the vault's code comes from inside the app; it opens on the page's lock screen without asking
+// anything; the master password is used only after the fingerprint (a finger the phone does not know
+// is refused), a security key opens without it; register, add an item, it is saved on the server; the
 // device key lives in the Keystore, not in localStorage (an old copy there is moved); the store bridge
 // answers the top frame only; the plan page opens; going to the background and the screen turning off
-// lock the vault and ask for the fingerprint again; the app never leaves the vault's origin; the
+// lock the vault (the lock screen again); the app never leaves the vault's origin; the
 // screen cannot be captured outside the test; the autofill service is listed in the phone's settings,
 // fills a login in Chrome on the site it is saved for, and fills nothing on another site.
 // The phone needs a screen lock and an enrolled fingerprint (audit T-37): on an emulator the test sets
@@ -119,7 +120,7 @@ const systemPid = () => {
   }
 };
 /** Wake the phone and get past its lock screen: finger 1, or the PIN (the first unlock after a boot needs the PIN). */
-const wakeUnlock = async () => {
+const wakeOnce = async () => {
   adb("shell", "input", "keyevent", "KEYCODE_WAKEUP");
   adb("shell", "wm", "dismiss-keyguard");
   await sleep(800);
@@ -129,9 +130,23 @@ const wakeUnlock = async () => {
   if (!keyguardUp()) return;
   adb("shell", "input", "swipe", "540", "1800", "540", "300", "300");
   await sleep(1000);
+  // already past the lock screen: keys would go to the app (Enter on a focused link leaves it, #3259)
+  if (!keyguardUp()) return;
   adb("shell", "input", "text", PIN);
   adb("shell", "input", "keyevent", "KEYCODE_ENTER");
   await sleep(2000);
+};
+/** Until it is really open: right after a boot a slow emulator takes the keys before the PIN pad is there (#3260). */
+const wakeUnlock = async () => {
+  for (let i = 0; i < 5; i++) {
+    await wakeOnce();
+    await sleep(1500);
+    if (!keyguardUp()) return;
+    // digits typed too early must not stay in the PIN box
+    for (let d = 0; d < PIN.length; d++) adb("shell", "input", "keyevent", "KEYCODE_DEL");
+    await sleep(i * 3000);
+  }
+  throw new Error("the phone's lock screen did not open with the finger or the PIN");
 };
 let hasLock = true;
 try {
@@ -142,6 +157,8 @@ try {
 if (!hasLock) {
   if (!isEmulator) throw new Error(`set the screen lock PIN ${PIN} on this phone and enroll a fingerprint first`);
   adb("shell", "locksettings", "set-pin", PIN);
+  // an emulator killed before this reaches the disk keeps a PIN without its id: no Keystore key can be made then
+  adb("shell", "sync");
 }
 // Enrolling through Settings takes the emulator's system down (the task snapshot hits the same
 // hasReadColorBufferDma abort as RegionSampling), so on an emulator the enrollment is written where
@@ -154,6 +171,8 @@ const ensureFingerprint = async () => {
   execFileSync(adbPath, ["root"], { stdio: "ignore" });
   await sleep(3000);
   const sh = (cmd) => adb("shell", cmd);
+  // a new emulator has no file yet: the same head, with the PIN's own id (bytes 1-8 of the password handle)
+  sh(`F=/data/vendor_de/0/fpdata/sensor0.bin; if [ ! -s $F ]; then S=$(ls /data/system_de/0/spblob/*.handle | head -1); { printf 'arPF\\001\\000\\000\\000\\000\\000\\000\\000'; tail -c +2 $S | head -c 8; } > $F; chown system:system $F; chmod 600 $F; restorecon $F; fi`);
   sh("head -c 20 /data/vendor_de/0/fpdata/sensor0.bin > /data/local/tmp/fp.bin && printf '\\001\\001\\000\\000\\000' >> /data/local/tmp/fp.bin && cat /data/local/tmp/fp.bin > /data/vendor_de/0/fpdata/sensor0.bin");
   sh(`echo '<?xml version="1.0" encoding="utf-8" standalone="yes" ?><authenticatorIdInvalidation_tag authenticatorIdInvalidation_attr="false" /><fingerprints><fingerprint fingerId="1" name="Finger 1" groupId="0" deviceId="0" /></fingerprints>' > /data/local/tmp/fp.xml`);
   sh("xml2abx /data/local/tmp/fp.xml /data/system/users/0/settings_fingerprint_0.xml && chown system:system /data/system/users/0/settings_fingerprint_0.xml && chmod 600 /data/system/users/0/settings_fingerprint_0.xml && rm -f /data/system/users/0/settings_fingerprint_0.xml.new");
@@ -172,6 +191,9 @@ const ensureFingerprint = async () => {
 };
 await ensureFingerprint();
 await wakeUnlock();
+// CAP_PREPARE_ONLY=1: only the PIN and the fingerprint (a new emulator restarts for them, and what
+// android-emu/prep.sh sets up does not survive a restart: prepare, prep.sh, then the test; fleet/capandroid.py)
+if (process.env.CAP_PREPARE_ONLY === "1") process.exit(0);
 
 // ---------- Chrome, for the autofill check (audit T-37; emulator only) ----------
 // Chrome hands its forms to an autofill service only with "Autofill using another service" on
@@ -216,12 +238,12 @@ if (isEmulator && hasChrome) {
 
 // ---------- the server on this computer ----------
 const persist = mkdtempSync(join(tmpdir(), "cap-android-e2e-"));
-execFileSync(process.execPath, [wrangler, "d1", "migrations", "apply", "DB", "--local", "--persist-to", persist], { cwd: serverDir, env, stdio: "pipe" });
+execFileSync(process.execPath, [wrangler, "d1", "migrations", "apply", "DB", "--local", "--persist-to", persist], { cwd: serverDir, env, stdio: "pipe", maxBuffer: 64 << 20 });
 const base = `http://localhost:${TEST_PORT}`;
 const child = spawn(
   process.execPath,
   [wrangler, "dev", "--local", "--enable-containers=false", "--port", String(TEST_PORT), "--ip", "127.0.0.1", "--persist-to", persist,
-    ...["EMAIL_VERIFY", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY", "TURNSTILE_ORIGIN", "ONION_ORIGIN"].flatMap((k) => ["--var", `${k}:`]), "--var", `PEPPER:${randomBytes(32).toString("hex")}`, "--var", "SIGNUP:open", "--var", `PUBLIC_ORIGIN:${base}`,
+    ...["EMAIL_VERIFY", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY", "TURNSTILE_ORIGIN", "ONION_ORIGIN", "ONION_RELAY_CERT"].flatMap((k) => ["--var", `${k}:`]), "--var", `PEPPER:${randomBytes(32).toString("hex")}`, "--var", "SIGNUP:open", "--var", `PUBLIC_ORIGIN:${base}`,
     "--show-interactive-dev-session=false"],
   { cwd: serverDir, env, stdio: ["ignore", "pipe", "pipe"] },
 );
@@ -273,11 +295,24 @@ try {
   }
   adb("shell", "pm", "clear", PKG);
 
+  // the lock screen can come up late after a boot: the app would start behind it and never be drawn (#3260).
+  // A "System UI isn't responding" dialog left from the boot kills System UI when Home closes it: do that now.
+  for (let i = 0; isEmulator && i < 5 && /Application Not Responding/.test(adb("shell", "dumpsys", "window", "windows")); i++) {
+    console.log("note  closing a \"not responding\" dialog left from the boot");
+    adb("shell", "input", "keyevent", "KEYCODE_HOME");
+    await sleep(20_000);
+  }
+  if (keyguardUp()) await wakeUnlock();
+
   // ---------- outside the test the screen cannot be captured ----------
   adb("shell", "am", "start", "-W", "-n", `${PKG}/.MainActivity`);
-  await sleep(2500);
-  const win = adb("shell", "dumpsys", "window", "windows");
-  const mine = win.split(/\n(?=\s*Window #)/).find((b) => b.includes(`${PKG}/${PKG}.MainActivity`)) ?? "";
+  // on a busy PC the first start's window can take longer than a fixed wait: read until it is there (#3259)
+  let mine = "";
+  for (const deadline = Date.now() + 60_000; !/\bfl=/.test(mine) && Date.now() < deadline; ) {
+    await sleep(2500);
+    const win = adb("shell", "dumpsys", "window", "windows");
+    mine = win.split(/\n(?=\s*Window #)/).find((b) => b.includes(`${PKG}/${PKG}.MainActivity`)) ?? "";
+  }
   ok(/\bSECURE\b/.test(mine), "the app's window is marked secure (no screenshots, blank in recent apps)");
   // MASVS-PLATFORM-3: other apps' overlays are hidden over the vault (Android 12+)
   if (Number(adb("shell", "getprop", "ro.build.version.sdk")) >= 31)
@@ -303,29 +338,26 @@ try {
     for (const deadline = Date.now() + ms; Date.now() < deadline; await sleep(300)) if (re.test(read())) return true;
     return false;
   };
-  /** The app asks for the fingerprint: give it finger 1 and wait until the vault is shown. */
+  /** The app is on the page's lock screen (#3259: nothing is asked for to get there). */
   const passGate = async () => {
-    if (!(await waitLog(/gate: asking/))) throw new Error(`the app did not ask for the fingerprint:\n${appLog()}`);
-    await sleep(1500);
-    const count = (re) => (appLog().match(re) ?? []).length;
     for (let i = 0; i < 3; i++) {
-      // the system can come back locked under the test (RegionSampling): unlock the phone, then the app asks again
+      if (await waitLog(/shows the lock screen/)) return;
+      // the system can come back locked under the test (RegionSampling): unlock the phone and bring the app up again
       if (keyguardUp()) await wakeUnlock();
-      // a slow phone can cancel the prompt while the screen is still coming on (#2195): press the gate's own button,
-      // as the owner would, so the app asks again
-      if (count(/gate: (open|closed)/g) >= count(/gate: asking/g)) {
-        const asked = count(/gate: asking/g);
-        adb("shell", "uiautomator", "dump", "/sdcard/gate.xml");
-        const btn = /<node [^>]*class="android\.widget\.Button"[^>]*package="com\.caplogue\.capsecurity"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(adb("shell", "cat", "/sdcard/gate.xml"));
-        if (btn) adb("shell", "input", "tap", String((+btn[1] + +btn[3]) >> 1), String((+btn[2] + +btn[4]) >> 1));
-        else adb("shell", "am", "start", "-n", `${PKG}/.MainActivity`);
-        for (const deadline = Date.now() + 15_000; Date.now() < deadline && count(/gate: asking/g) <= asked; ) await sleep(300);
-        await sleep(1500);
-      }
-      adb("emu", "finger", "touch", "1");
-      if (await waitLog(/gate: open/, 8000)) return;
+      adb("shell", "am", "start", "-n", `${PKG}/.MainActivity`);
     }
-    throw new Error(`the fingerprint did not open the vault:\n${appLog()}`);
+    throw new Error(`the app did not show its lock screen:\n${appLog()}`);
+  };
+  const logged = (re) => (appLog().match(re) ?? []).length;
+  /** The master password was sent: the app asks for the owner, finger 1 answers. `since` = logged(/gate: asking/g) before. */
+  const approve = async (since) => {
+    for (const deadline = Date.now() + 30_000; Date.now() < deadline && logged(/gate: asking/g) <= since; ) await sleep(300);
+    if (logged(/gate: asking/g) <= since) throw new Error(`the app did not ask for the fingerprint:\n${appLog()}`);
+    const opened = logged(/gate: open/g);
+    await sleep(1500);
+    adb("emu", "finger", "touch", "1");
+    for (const deadline = Date.now() + 10_000; Date.now() < deadline; await sleep(300)) if (logged(/gate: open/g) > opened) return;
+    throw new Error(`the fingerprint was not taken:\n${appLog()}`);
   };
   /** When the Keystore asks for the owner again (the minute after the gate is over), give it finger 1. */
   const fingerIfAsked = async (since) => {
@@ -351,36 +383,10 @@ try {
   page.on("pageerror", (e) => problems.push(String(e)));
   page.on("dialog", (d) => d.accept());
 
-  // ---------- the vault is shown only after the fingerprint (audit T-37) ----------
-  ok(await waitLog(/gate: asking/), "the app asks for the fingerprint before it shows the vault");
+  // ---------- the app opens on the lock screen; the master password needs the fingerprint (T-37, #3259) ----------
+  ok(await waitLog(/shows the lock screen/), "the app opens on the page's lock screen");
   await sleep(1500);
-  /** What is on the phone's screen (uiautomator): the gate is there and the WebView is not drawn. */
-  const hidden = async () => {
-    // the emulator sometimes kills uiautomator (status 137) while the WebView is being drawn: try again (#1802)
-    let ui = "";
-    for (let i = 0; ; i++) {
-      try {
-        adb("shell", "uiautomator", "dump", "/data/local/tmp/ui.xml");
-        ui = adb("shell", "cat", "/data/local/tmp/ui.xml");
-        break;
-      } catch (e) {
-        if (i >= 3) throw e;
-        await sleep(1500);
-      }
-    }
-    // the gate, or the system's fingerprint prompt over it (then the dump holds only the prompt)
-    return /content-desc="cap-gate"|text="(Open CAP SECURITY|CAP SECURITY を開く)"/.test(ui) && !/class="android.webkit.WebView"/.test(ui);
-  };
-  ok((await hidden()) === true && !/gate: open/.test(appLog()), "before the fingerprint the vault is not shown");
-  shot("android-gate.png");
-  adb("emu", "finger", "touch", "2");
-  ok(await waitLog(/gate: not recognized/), "a finger the phone does not know is refused");
-  await sleep(1000);
-  ok(!/gate: open/.test(appLog()) && (await hidden()) === true, "a refused finger does not open the vault");
-  adb("emu", "finger", "touch", "1");
-  ok(await waitLog(/gate: open/), "the enrolled finger opens the vault");
-  for (let i = 0; i < 20 && (await hidden()); i++) await sleep(250);
-  ok((await hidden()) === false, "after the fingerprint the vault is shown");
+  ok(!/gate: asking/.test(appLog()), "opening the app asks for no fingerprint");
   try {
     await page.getByRole("button", { name: "Create an account" }).or(page.getByTestId("unsupported")).waitFor({ timeout: 60_000 });
   } catch (e) {
@@ -413,6 +419,15 @@ try {
   // audit T-12: a new vault gets a device key by default; this flow uses the password alone
   await page.locator('input[name="register-device-key"]').setChecked(false, { timeout: 3000 }).catch(() => {});
   await page.getByRole("button", { name: "Create account" }).click();
+  ok(await waitLog(/gate: asking/), "sending the master password asks for the fingerprint");
+  await sleep(1500);
+  shot("android-gate.png");
+  adb("emu", "finger", "touch", "2");
+  ok(await waitLog(/gate: not recognized/), "a finger the phone does not know is refused");
+  await sleep(1000);
+  ok(!/gate: open/.test(appLog()) && !(await page.getByTestId("recovery-code").count()), "a refused finger sends nothing");
+  adb("emu", "finger", "touch", "1");
+  ok(await waitLog(/gate: open/), "the enrolled finger lets the master password be used");
   await page.getByTestId("recovery-code").waitFor({ timeout: 120_000 });
   await page.getByTestId("recovery-download").click();
   await page.getByRole("button", { name: "Continue" }).click();
@@ -456,6 +471,47 @@ try {
   });
   await page.getByTestId("items").getByText("Android Bank").waitFor({ timeout: 30_000 });
 
+  // ---------- #3260: a USB keyboard comes and goes (a YubiKey plugged in is one too): the vault stays open ----------
+  // A made-up keyboard with a YubiKey's USB numbers, through Android's own hid command (it lives while stdin is open).
+  // 1050:0403 (OTP+FIDO): Android 16 itself calls 1050:0407 (a YubiKey 5 as it comes) no alphabetic keyboard and changes
+  // nothing for it. The emulator always has a keyboard of its own: as root it is taken away for this check.
+  const root = isEmulator && adb("shell", "id", "-u") === "0";
+  const ownKeyboard = (way) => root && adb("shell", `cd /sys/bus/serio/drivers/atkbd && echo -n serio0 > ${way} 2>/dev/null; true`);
+  const keyboardNow = () => /-(nokeys|qwerty|12key)\b/.exec(adb("shell", "am", "get-config"))?.[1] ?? "?";
+  const starts = () => logged(/ready http/g);
+  const kbWait = async (want) => {
+    for (let i = 0; i < 40 && (keyboardNow() === "qwerty") !== want; i++) await sleep(500);
+    await sleep(2500);
+    return keyboardNow();
+  };
+  ownKeyboard("unbind");
+  const kbBefore = await kbWait(false);
+  // (taking it away is such a change already)
+  const startsBefore = starts();
+  if (startsBefore > 1) {
+    ok(false, `the screen was started over when the emulator's own keyboard went (${startsBefore} starts)`);
+    if (process.env.CAP_ONLY_KEYBOARD !== "1") throw new Error(appLog());
+  }
+  const hid = spawn(adbPath, ["shell", "hid", "-"], { stdio: ["pipe", "ignore", "pipe"] });
+  let hidLog = "";
+  hid.stderr.on("data", (d) => (hidLog += d));
+  // the standard boot keyboard report descriptor (USB HID 1.11, appendix B.1, without the LEDs)
+  const descriptor = [5, 1, 9, 6, 161, 1, 5, 7, 25, 224, 41, 231, 21, 0, 37, 1, 117, 1, 149, 8, 129, 2, 149, 1, 117, 8, 129, 1, 149, 6, 117, 8, 21, 0, 37, 101, 5, 7, 25, 0, 41, 101, 129, 0, 192];
+  hid.stdin.write(JSON.stringify({ id: 1, command: "register", name: "CAP test YubiKey", vid: 0x1050, pid: 0x0403, bus: "usb", descriptor }) + "\n");
+  const kbIn = await kbWait(true);
+  const inOk = starts() === startsBefore && (await page.getByText("Android Bank").count().catch(() => 0)) > 0;
+  hid.stdin.end();
+  const kbOut = await kbWait(false);
+  hid.kill();
+  ownKeyboard("bind");
+  await sleep(2000);
+  const outOk = starts() === startsBefore && (await page.getByText("Android Bank").count().catch(() => 0)) > 0;
+  ok(kbBefore === "nokeys" && kbIn === "qwerty" && kbOut === "nokeys", `a USB keyboard really came and went (${kbBefore} > ${kbIn} > ${kbOut})${hidLog ? ": " + hidLog.slice(0, 300) : ""}`);
+  ok(inOk, "plugging in a USB keyboard (a YubiKey) does not start the app's screen over: the vault stays open");
+  ok(outOk, "pulling it out does not either");
+  if (process.env.CAP_ONLY_KEYBOARD === "1") throw new Error(`stopped after the keyboard check:\n${appLog()}`);
+  if (!inOk || !outOk) throw new Error(`the screen was started over (${startsBefore} > ${starts()} starts):\n${appLog()}`);
+
   // CAP_ONLY_YUBIKEY=1: after register-and-save, go straight to the #1659 section (the emulator falls over
   // in the autofill and lock sections often enough that the YubiKey section is otherwise never reached; #1802)
   const onlyKey = process.env.CAP_ONLY_YUBIKEY === "1";
@@ -497,7 +553,9 @@ try {
   if (await page.getByLabel("Master password", { exact: true }).isVisible()) {
     await page.getByLabel("Master password", { exact: true }).fill(master);
     const asked2 = (keysLog().match(/asks for the owner again/g) ?? []).length;
+    const g2 = logged(/gate: asking/g);
     await page.getByRole("button", { name: /^(Sign in|Unlock)$/ }).click();
+    await approve(g2);
     await fingerIfAsked(asked2);
   }
   await page.evaluate(() => {
@@ -626,7 +684,9 @@ try {
     if (await emailBox.isVisible()) await emailBox.fill(email);
     await page.getByLabel("Master password", { exact: true }).fill(master);
     const asked = (keysLog().match(/asks for the owner again/g) ?? []).length;
+    const gates = logged(/gate: asking/g);
     await page.getByRole("button", { name: /^(Sign in|Unlock)$/ }).click();
+    await approve(gates);
     // the device key comes out of the Keystore (within a minute of the fingerprint, or after another one)
     await fingerIfAsked(asked);
     await page.getByTestId("items").getByText("Android Bank").waitFor({ timeout: 120_000 });
@@ -805,7 +865,9 @@ try {
         if (await emailBox.isVisible()) await emailBox.fill(email);
         await picker.getByLabel("Master password", { exact: true }).fill(master);
         const asked = (keysLog().match(/asks for the owner again/g) ?? []).length;
+        const gates = logged(/gate: asking/g);
         await picker.getByRole("button", { name: /^(Sign in|Unlock)$/ }).click();
+        await approve(gates);
         await fingerIfAsked(asked);
       }
       await picker.getByTestId("fill").waitFor({ timeout: 120_000 });
@@ -922,7 +984,9 @@ try {
         if (await emailBox.isVisible()) await emailBox.fill(email);
         await saver.getByLabel("Master password", { exact: true }).fill(master);
         const before = (keysLog().match(/asks for the owner again/g) ?? []).length;
+        const gates = logged(/gate: asking/g);
         await saver.getByRole("button", { name: /^(Sign in|Unlock)$/ }).click();
+        await approve(gates);
         await fingerIfAsked(before);
       }
       await saver.getByTestId("save").waitFor({ timeout: 120_000 });
@@ -974,7 +1038,7 @@ try {
   await sleep(1500);
   await wakeUnlock();
   await passGate();
-  ok(true, "after the screen was off the app asks for the fingerprint again");
+  ok(true, "after the screen was off the app is on the lock screen again");
   // the reload makes a new page in the same WebView
   await page.getByLabel("Master password", { exact: true }).waitFor({ timeout: 30_000 });
   ok(!(await page.getByText("Android Bank").count()), "turning the screen off reloads the vault: the items are gone from the screen");
@@ -1004,7 +1068,7 @@ try {
     if (alive && !keyguardUp() && systemPid() === sysBeforeHome2) throw e;
     await recover();
   }
-  ok(true, "home and back again: the app asks for the fingerprint again");
+  ok(true, "home and back again: the app is on the lock screen again");
   await page.getByLabel("Master password", { exact: true }).waitFor({ timeout: 30_000 });
   ok(!(await page.getByText("Android Bank").count()), "home and back again: the vault is locked (the unlock screen, no items)");
   ok(/lock background/.test(appLog()), "the background lock was logged");
@@ -1077,6 +1141,7 @@ try {
   await page.getByRole("button", { name: /^(Unlock|Sign in) with a passkey$/ }).waitFor({ timeout: 30_000 });
   await page.getByRole("button", { name: /^(Unlock|Sign in) with a passkey$/ }).click();
   await useKey("unlock");
+  ok(!/gate: asking/.test(appLog()), "a security key opens without the fingerprint");
   try {
     // the app comes back to the page it was on (the passkeys page): open the list (#1802)
     await page.getByText("Passkeys").first().waitFor({ timeout: 30_000 });
@@ -1090,20 +1155,86 @@ try {
     ok(false, `the security key opens the vault in the app: ${(await page.locator("body").innerText().catch(() => "")).slice(0, 400)}\n${yubiLog()}`);
   }
   ok(await waitLog(new RegExp(`locks in ${KEY_SECONDS} s \\(NFC\\)`), 10_000, yubiLog), "opened over NFC: the time limit is set");
+  // #3260: the reader is kept while the key lies on the phone (the fake one: 3 s), then given back, and the vault stays open
+  const heldThenFreed = () => /signed in over nfc[\s\S]*gives NFC back \(the key was lifted\)/.test(yubiLog()) && /keeps NFC until the key is lifted/.test(yubiLog());
+  ok(await waitLog(/gives NFC back \(the key was lifted\)/, 10_000, yubiLog) && heldThenFreed(), "after the key opened the vault the app keeps NFC until the key is lifted");
+  ok(!/: lock /.test(appLog().split(/shows the lock screen/).at(-1) ?? ""), "lifting the key does not lock the vault");
   shot("android-key-open.png");
   // the time limit passes: the vault locks by itself
   ok(await waitLog(/lock security key time limit/, (KEY_SECONDS + 15) * 1000), "the time limit locks the vault");
   await page.getByLabel("Master password", { exact: true }).or(page.getByRole("button", { name: /^(Unlock|Sign in) with a passkey$/ })).first().waitFor({ timeout: 30_000 });
   ok(!(await page.getByText("Android Bank").count()), "after the time limit the items are gone from the screen");
-  ok(/content-desc="cap-gate"/.test(screen()), "after the time limit the app shows its gate again");
-  // open again for the rest of the run: the gate, then the master password
-  adb("logcat", "-c");
-  // the gate's Open button (its text in English or Japanese, whichever the phone uses)
-  const open = /text="(?:Open|OPEN|開く)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(screen());
-  if (open) adb("shell", "input", "tap", String((+open[1] + +open[3]) >> 1), String((+open[2] + +open[4]) >> 1));
+  ok(!/content-desc="cap-gate"/.test(screen()), "after the time limit the app shows the lock screen, not a gate");
+  // open again for the rest of the run: the master password (and the fingerprint)
   await passGate();
   await unlock();
   ok(true, "after the time limit the vault opens again");
+
+  // ---------- #3262: "security key PIN not required": this device opens with a touch, without the PIN ----------
+  // the setting itself is changed in a browser (the app's switch is off): set it in the local database
+  const keyPinOptional = (on) =>
+    execFileSync(process.execPath, [wrangler, "d1", "execute", "DB", "--local", "--persist-to", persist, "--command", `UPDATE account SET key_pin_optional = ${on ? 1 : 0}`], { cwd: serverDir, env, stdio: "pipe" });
+  const passkeyButton = () => page.getByRole("button", { name: /^(Unlock|Sign in) with a passkey$/ });
+  /** Screen off and on: the vault must be closed; then the passkey button on the lock screen is pressed. */
+  const relockAndAsk = async () => {
+    adb("logcat", "-c");
+    adb("shell", "input", "keyevent", "KEYCODE_SLEEP");
+    await sleep(1500);
+    await wakeUnlock();
+    await passGate();
+    await passkeyButton().waitFor({ timeout: 30_000 });
+    ok(!(await page.getByText("Android Bank").count()), "after the screen went off the vault is closed");
+    await passkeyButton().click();
+  };
+  const itemsOpen = async () => {
+    await passkeyButton().waitFor({ state: "detached", timeout: 30_000 });
+    await page.evaluate(() => {
+      history.pushState(null, "", "/items");
+      dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await page.getByTestId("items").getByText("Android Bank").waitFor({ timeout: 15_000 });
+  };
+  /** The key screen of a touch without the PIN: Continue is there, the PIN field is not. */
+  const touchWithoutPin = async (what) => {
+    let ui = "";
+    for (let i = 0; i < 60 && !/content-desc="cap-key-use"/.test(ui); i++) {
+      await sleep(300);
+      ui = screen();
+    }
+    if (!/content-desc="cap-key-use"/.test(ui)) throw new Error(`the app did not show its security key screen (${what}):\n${yubiLog()}`);
+    ok(!/content-desc="cap-key-pin"/.test(ui), `${what}: the key screen has no PIN field`);
+    shot("android-key-nopin.png");
+    tapDesc("cap-key-use", ui);
+  };
+
+  keyPinOptional(true);
+  // the first opening still needs the PIN (this device has no half of its own yet); it gets one then
+  await relockAndAsk();
+  await useKey("first unlock with the PIN not required");
+  await itemsOpen();
+  await sleep(1500); // the page stores this device's wrap
+  await relockAndAsk();
+  await touchWithoutPin("PIN not required");
+  ok(await waitLog(/fake key answered without the PIN/, 20_000, yubiLog), "the key is asked without the PIN and without hmac-secret");
+  try {
+    await itemsOpen();
+    ok(true, "PIN not required: a touch of the security key opens the vault in the app");
+  } catch {
+    ok(false, `PIN not required: a touch opens the vault: ${(await page.locator("body").innerText().catch(() => "")).slice(0, 400)}\n${yubiLog()}`);
+  }
+  ok(!/with PRF/.test(yubiLog()), "no PRF output goes to the page for a touch without the PIN");
+  ok(await waitLog(/lock security key time limit/, (KEY_SECONDS + 15) * 1000), "opened without the PIN: the NFC time limit still locks");
+  // the setting goes back to required: the touch is refused by the server and the PIN is asked as before
+  keyPinOptional(false);
+  await relockAndAsk();
+  await touchWithoutPin("required again, the old wrap still here");
+  await useKey("required again");
+  await itemsOpen();
+  ok(true, "PIN required again: the server refuses the touch and the vault opens with the PIN");
+  await relockAndAsk();
+  await useKey("required, the wrap is gone");
+  await itemsOpen();
+  ok(true, "PIN required: the PIN field is there from the start");
 
   ok(!problems.length, `no errors on the page${problems.length ? ": " + problems.join(" | ") : ""}`);
   void logMark;

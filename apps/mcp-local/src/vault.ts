@@ -101,6 +101,11 @@ export class Vault {
     return this.session.server;
   }
 
+  /** Whether this vault runs on the given saved token (false after a new `cap login`). */
+  sameToken(token: string): boolean {
+    return this.session.token === token;
+  }
+
   get unlocked(): boolean {
     return this.client !== null;
   }
@@ -131,7 +136,7 @@ export class Vault {
       c.lock();
       if (e instanceof ApiError && (e.status === 401 || e.status === 403)) throw new UserError("the service account token was refused: it may be revoked or expired");
       if (e instanceof TorUnavailable) throw new UserError("Could not reach Tor. Start Tor or Tor Browser and try again.");
-      if (e instanceof ApiError || (e as Error).name === "TypeError") throw new UserError("Could not reach the vault server.");
+      if (e instanceof ApiError || (e as Error).name === "TypeError") throw new UserError(serverRefusal(e));
       throw new UserError(`the service account could not sign in: ${(e as Error).message}`);
     }
     if (epoch !== this.epoch) {
@@ -206,6 +211,24 @@ export class Vault {
     return c;
   }
 
+  /**
+   * #3362: whether the server still takes the saved session — one light GET /api/account on a locked client.
+   * "unknown" when the server could not be asked (no network, Tor down): the caller then goes on as before.
+   */
+  async sessionState(): Promise<"ok" | "expired" | "unknown"> {
+    if (this.isService) return "unknown";
+    let c: CapClient | null = null;
+    try {
+      c = await this.newClient();
+      await c.accountStatus();
+      return "ok";
+    } catch (e) {
+      return e instanceof ApiError && e.status === 401 ? "expired" : "unknown";
+    } finally {
+      c?.lock();
+    }
+  }
+
   /** A locked client on the kept session, to ask the owner's phone (#2697). */
   approvalClient(): Promise<CapClient> {
     return this.newClient();
@@ -219,7 +242,7 @@ export class Vault {
       await c.unlockWithApproval(keys);
     } catch (e) {
       c.lock();
-      if (e instanceof ApiError && e.status === 401) return "The saved session has expired. Run `cap login` again.";
+      if (e instanceof ApiError && e.status === 401) return SESSION_EXPIRED;
       return `The phone's approval did not open the vault: ${(e as Error).message}`;
     }
     if (epoch !== this.epoch) {
@@ -328,17 +351,31 @@ export class Vault {
 async function unlockError(c: CapClient, email: string, password: string): Promise<string | null> {
   try {
     await c.unlock(email, password);
+    // #3353: the unlock no longer waits for a due rotation of a shared vault: done here, as before (best effort)
+    await c.rotateDue();
     return null;
   } catch (e) {
     c.lock();
     if (e instanceof KeyOnlyRequired) return "This account opens only with a security key. Open it with your security key in the web vault or the app; this MCP cannot.";
     if (e instanceof DeviceKeyRequired) return "This account uses a device key. Run `cap login` on this computer once and enter it there.";
     if ((e as Error).message === "decryption failed") return "Wrong master password.";
-    if (e instanceof ApiError && e.status === 401) return "The saved session has expired. Run `cap login` again.";
     // --tor never falls back to a direct connection: say why nothing was sent
     if (e instanceof TorUnavailable) return "Could not reach Tor (this MCP was started with --tor or the session logged in through Tor). Start Tor or Tor Browser and try again.";
-    return "Could not reach the vault server.";
+    return serverRefusal(e);
   }
+}
+
+/** #3362: the one line for a session the server no longer takes (12 hours unused, or 7 days at most). */
+export const SESSION_EXPIRED = "The saved sign-in has expired (it ends after 12 hours unused, or 7 days at most). Run `cap login` in a terminal, then ask again.";
+
+/** #3362: a refusal says the server's word (403 "read-only member"), not "could not reach"; only a failed request says that. */
+export function serverRefusal(e: unknown): string {
+  if (e instanceof ApiError) {
+    const word = e.message.slice(String(e.status).length + 1);
+    if (e.status === 401) return SESSION_EXPIRED;
+    return `The vault server refused (${e.status}${word ? ` ${word}` : ""}).`;
+  }
+  return "Could not reach the vault server. Check the network and try again.";
 }
 
 /** An error whose message is safe to show to the AI. */

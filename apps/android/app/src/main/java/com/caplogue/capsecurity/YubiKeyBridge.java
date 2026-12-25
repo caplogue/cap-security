@@ -17,6 +17,7 @@ import androidx.webkit.WebMessageCompat;
 import androidx.webkit.WebViewCompat;
 import com.yubico.yubikit.android.YubiKitManager;
 import com.yubico.yubikit.android.transport.nfc.NfcConfiguration;
+import com.yubico.yubikit.android.transport.nfc.NfcYubiKeyDevice;
 import com.yubico.yubikit.android.transport.usb.UsbConfiguration;
 import com.yubico.yubikit.android.transport.usb.UsbYubiKeyDevice;
 import com.yubico.yubikit.core.YubiKeyDevice;
@@ -73,11 +74,25 @@ import org.json.JSONObject;
  * (5, 15 or 60 in the vault's settings, 15 by default) and tapping the key again opens it. The screen turning off
  * and the app leaving the screen still lock it as before (MainActivity).
  *
+ * After a key was used over NFC the app keeps the NFC reader until the key is lifted (#3260). Let go at once, Android
+ * finds the key still lying on the phone, opens the web address stored in it, and the app behind the browser locks.
+ *
+ * #3262: when the page asks with userVerification "discouraged" (this device already holds its half of the vault
+ * key, "security key PIN not required"), there is no PIN field: a tap or a touch is enough. No PIN goes to the key,
+ * the hmac-secret extension is not used and no PRF output goes to the page. A key that insists on its PIN ends the
+ * request, and the page asks again the usual way (with the PIN).
+ *
  * The debug build started by the test with cap.test.fakekey uses FakeKey instead of a real key (test/android.mjs).
  */
 final class YubiKeyBridge implements WebViewCompat.WebMessageListener {
     private static final String TAG = "cap-yubikey";
     static final int DEFAULT_MINUTES = 15;
+    /** The NFC reader is given back at the latest this long after the key was used, lifted or not (#3260). */
+    private static final long HOLD_MAX_MS = 60_000;
+    /** A key moving on the phone drops out for a moment: only this long after it went it counts as lifted. */
+    private static final long LIFT_MS = 1500;
+    /** Test builds: how long the fake key stays on the phone. */
+    private static final long FAKE_LIES_MS = 3000;
 
     private final Activity activity;
     private final String origin;
@@ -104,6 +119,13 @@ final class YubiKeyBridge implements WebViewCompat.WebMessageListener {
     private UsbYubiKeyDevice lastUsb;
     private UsbYubiKeyDevice armedUsb;
     private boolean usbDiscovery;
+    /** The key the NFC reader met last, and whether the reader is kept on only until that key is lifted. */
+    private NfcYubiKeyDevice nfcSeen;
+    private boolean fakeLies;
+    private boolean holding;
+    /** Goes up with every hold: a late answer about an earlier key ends nothing. */
+    private int holdNo;
+    private final Runnable holdOver = () -> endHold("the time limit");
     private final Runnable timeUp = () -> fire("security key time limit");
 
     YubiKeyBridge(Activity activity, String origin, Consumer<String> lock, FakeKey fake, int testSeconds) {
@@ -119,6 +141,8 @@ final class YubiKeyBridge implements WebViewCompat.WebMessageListener {
         JavaScriptReplyProxy reply;
         String id;
         boolean create;
+        /** #3262: a touch without the PIN (and without PRF). */
+        boolean pinless;
         JSONObject options;
         Map<String, String> salts = new HashMap<>();
         boolean busy;
@@ -149,12 +173,13 @@ final class YubiKeyBridge implements WebViewCompat.WebMessageListener {
             p.id = id;
             p.create = op.equals("create");
             p.options = m.getJSONObject("options");
+            p.pinless = !p.create && "discouraged".equals(p.options.optString("userVerification"));
             // the challenge must be the server's (base64url); the rp the vault's own host
             Ctap.clientDataJson(p.create ? "webauthn.create" : "webauthn.get", p.options.getString("challenge"), origin);
             String rp = p.create ? p.options.getJSONObject("rp").optString("id", rpId) : p.options.optString("rpId", rpId);
             if (!rpId.equals(rp)) throw new IllegalArgumentException("rp");
             JSONObject s = m.optJSONObject("salts");
-            if (s != null) {
+            if (s != null && !p.pinless) {
                 for (Iterator<String> k = s.keys(); k.hasNext(); ) {
                     String key = k.next();
                     p.salts.put(key, s.getString(key));
@@ -176,7 +201,8 @@ final class YubiKeyBridge implements WebViewCompat.WebMessageListener {
         box.setPadding(64, 32, 64, 0);
         dialogText = new TextView(activity);
         dialogText.setTextSize(16);
-        dialogText.setText(R.string.key_prompt);
+        boolean pinless = pending != null && pending.pinless;
+        dialogText.setText(pinless ? R.string.key_tap : R.string.key_prompt);
         dialogText.setContentDescription("cap-key-text");
         pinField = new EditText(activity);
         // single line first: setSingleLine() after setInputType() swaps the password masking for the
@@ -188,7 +214,7 @@ final class YubiKeyBridge implements WebViewCompat.WebMessageListener {
         box.addView(dialogText);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.topMargin = 32;
-        box.addView(pinField, lp);
+        if (!pinless) box.addView(pinField, lp);
         dialog = new AlertDialog.Builder(activity)
             .setTitle(R.string.key_title)
             .setView(box)
@@ -239,7 +265,7 @@ final class YubiKeyBridge implements WebViewCompat.WebMessageListener {
         dialogText = null;
         if (pinField != null) pinField.setText("");
         pinField = null;
-        stopNfc();
+        releaseNfc();
         if (armedUsb == null) stopUsb();
     }
 
@@ -251,9 +277,12 @@ final class YubiKeyBridge implements WebViewCompat.WebMessageListener {
     }
 
     private void startDiscovery() {
+        forgetHold();
         try {
             kit().startNfcDiscovery(new NfcConfiguration().timeout(30000), activity, nfc -> main.post(() -> {
+                nfcSeen = nfc;
                 if (pending != null && !pending.busy) start(nfc, "nfc");
+                else if (pending == null && holding) hold(nfc);
             }));
         } catch (Exception e) {
             // no NFC (or it is off): USB still works
@@ -269,8 +298,8 @@ final class YubiKeyBridge implements WebViewCompat.WebMessageListener {
             lastUsb = usb;
             usb.setOnClosed(() -> main.post(() -> unplugged(usb)));
             if (pending == null || pending.busy) return;
-            // plugged in: go on as soon as the PIN is there, otherwise wait for the button
-            if (pin().isEmpty()) {
+            // plugged in: go on as soon as the PIN is there (or none is asked), otherwise wait for the button
+            if (!pending.pinless && pin().isEmpty()) {
                 usbWaiting = usb;
                 say(R.string.key_pin_first);
             } else {
@@ -294,20 +323,66 @@ final class YubiKeyBridge implements WebViewCompat.WebMessageListener {
         }
     }
 
+    /** The dialog is done with NFC: give the reader back, but not while the key still lies on the phone (#3260). */
+    private void releaseNfc() {
+        if (nfcSeen == null && !fakeLies) {
+            stopNfc();
+            return;
+        }
+        holding = true;
+        main.removeCallbacks(holdOver);
+        main.postDelayed(holdOver, HOLD_MAX_MS);
+        Log.i(TAG, "yubikey: keeps NFC until the key is lifted");
+        hold(nfcSeen);
+    }
+
+    /** Waits for this key to go. It may come back within LIFT_MS (the reader finds it again and calls this again). */
+    private void hold(NfcYubiKeyDevice key) {
+        int n = ++holdNo;
+        Runnable gone = () -> main.postDelayed(() -> {
+            if (holding && n == holdNo) endHold("the key was lifted");
+        }, LIFT_MS);
+        if (key == null) {
+            main.postDelayed(gone, FAKE_LIES_MS);
+            return;
+        }
+        try {
+            key.remove(() -> main.post(gone));
+        } catch (Exception e) {
+            // the reader was already stopped
+            endHold(e.getClass().getSimpleName());
+        }
+    }
+
+    private void endHold(String why) {
+        if (!holding) return;
+        forgetHold();
+        stopNfc();
+        Log.i(TAG, "yubikey: gives NFC back (" + why + ")");
+    }
+
+    private void forgetHold() {
+        holding = false;
+        holdNo++;
+        nfcSeen = null;
+        fakeLies = false;
+        main.removeCallbacks(holdOver);
+    }
+
     // ---------- talking to the key (CTAP2) ----------
 
     private void start(YubiKeyDevice device, String transport) {
         Pending p = pending;
         if (p == null || p.busy) return;
         String pin = pin();
-        if (pin.isEmpty()) {
+        if (!p.pinless && pin.isEmpty()) {
             if (device instanceof UsbYubiKeyDevice) usbWaiting = (UsbYubiKeyDevice) device;
             say(R.string.key_pin_first);
             return;
         }
         p.busy = true;
         say(transport.equals("usb") ? R.string.key_touch : R.string.key_hold);
-        char[] pinChars = pin.toCharArray();
+        char[] pinChars = p.pinless ? null : pin.toCharArray();
         worker.execute(() -> {
             try {
                 Result r = talk(device, p, pinChars);
@@ -316,12 +391,15 @@ final class YubiKeyBridge implements WebViewCompat.WebMessageListener {
             } catch (AuthInvalidClientError e) {
                 main.post(() -> retry(p, activity.getString(R.string.key_pin_wrong, e.retries)));
             } catch (PinRequiredClientError e) {
-                main.post(() -> retry(p, activity.getString(R.string.key_pin_first)));
+                main.post(() -> {
+                    if (p.pinless) needsPin(p);
+                    else retry(p, activity.getString(R.string.key_pin_first));
+                });
             } catch (Exception e) {
                 Log.w(TAG, "yubikey: " + e);
                 main.post(() -> retry(p, activity.getString(R.string.key_failed)));
             } finally {
-                Arrays.fill(pinChars, '\0');
+                if (pinChars != null) Arrays.fill(pinChars, '\0');
             }
         });
     }
@@ -330,6 +408,13 @@ final class YubiKeyBridge implements WebViewCompat.WebMessageListener {
         if (pending != p) return;
         p.busy = false;
         say(why);
+    }
+
+    /** #3262: the key will not answer without its PIN: end this request, the page asks again with the PIN. */
+    private void needsPin(Pending p) {
+        if (pending != p) return;
+        closeDialog();
+        answerError(p.reply, p.id, "The security key asks for its PIN.");
     }
 
     private static final class Result {
@@ -384,13 +469,15 @@ final class YubiKeyBridge implements WebViewCompat.WebMessageListener {
     private void runFake() {
         Pending p = pending;
         if (p == null || p.busy) return;
-        if (pin().isEmpty()) {
+        if (!p.pinless && pin().isEmpty()) {
             say(R.string.key_pin_first);
             return;
         }
         try {
             Result r = new Result();
             r.transport = "nfc";
+            forgetHold();
+            fakeLies = true;
             if (p.create) {
                 byte[] cd = Ctap.clientDataJson("webauthn.create", p.options.getString("challenge"), origin);
                 byte[] att = fake.create(rpId, Ctap.unb64(p.options.getJSONObject("user").getString("id")));
@@ -402,11 +489,11 @@ final class YubiKeyBridge implements WebViewCompat.WebMessageListener {
                 JSONArray ids = p.options.optJSONArray("allowCredentials");
                 for (int i = 0; ids != null && i < ids.length(); i++) allow.add(Ctap.unb64(ids.getJSONObject(i).getString("id")));
                 byte[] salt = fake.id() == null ? null : Ctap.saltFor(p.salts, fake.id());
-                FakeKey.Assertion a = fake.get(rpId, cd, allow, salt == null ? null : Ctap.prfSalt(salt));
+                FakeKey.Assertion a = fake.get(rpId, cd, allow, salt == null ? null : Ctap.prfSalt(salt), !p.pinless);
                 r.credential = Ctap.assertionJson(a.id, cd, a.authData, a.signature, a.userHandle);
                 r.prf = a.prf;
             }
-            Log.i(TAG, "yubikey: fake key " + (p.create ? "created" : "answered"));
+            Log.i(TAG, "yubikey: fake key " + (p.create ? "created" : p.pinless ? "answered without the PIN" : "answered"));
             done(p, r, null);
         } catch (Exception e) {
             Log.w(TAG, "yubikey: fake key " + e);
@@ -495,9 +582,15 @@ final class YubiKeyBridge implements WebViewCompat.WebMessageListener {
         if (pending == null) stopUsb();
     }
 
+    /** The app left the screen (MainActivity.onStop): the reader is not kept for a key any more. */
+    void background() {
+        endHold("the app left the screen");
+    }
+
     void close() {
         disarm();
         if (dialog != null) cancel();
+        endHold("closed");
         stopUsb();
         worker.shutdownNow();
     }

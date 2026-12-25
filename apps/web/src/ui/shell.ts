@@ -9,6 +9,7 @@
 import { h } from "./dom.ts";
 import { translateTree } from "../i18n/index.ts";
 import { go } from "./router.ts";
+import { versionLine } from "./version.ts";
 
 export type NavDef = {
   key: string;
@@ -112,7 +113,7 @@ export function setupShell(o: ShellOptions) {
     "details",
     { class: "skm um" },
     h("summary", { class: "icb", "aria-label": "Account", title: "Account", "data-testid": "account-menu" }, h("span", { class: "avatar", "aria-hidden": "true" })),
-    h("div", { class: "dd r" }, whoBox, (menuBody = h("div", { class: "um-body" })), out),
+    h("div", { class: "dd r" }, whoBox, (menuBody = h("div", { class: "um-body" })), out, versionLine()),
   ) as HTMLDetailsElement;
   top = h(
     "header",

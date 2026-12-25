@@ -5,10 +5,12 @@ import { checkServerUrl } from "@cap/core";
 import { ext } from "./ext.ts";
 import { addPasskeySite, normalizePasskeyHost, passkeyOrigin, passkeySites, removePasskeySite } from "./passkey-setup.ts";
 import { hostPattern } from "./site.ts";
+import { checkInstance } from "./instance-check.ts";
 import { INLINE_KEY, INLINE_ORIGINS, SAVE_KEY, grantedInlineOrigins, inlineSetting, requestInline, saveSetting } from "./inline-setup.ts";
 import { AI_SITES, aiguardSetting, grantedAiOrigins, requestAiGuard, turnOffAiGuard } from "./aiguard.ts";
 import { RELEASE_ORIGINS } from "./integrity.ts";
 import { startI18n } from "./i18n.ts";
+import { recentTimings, TIMING_KEY } from "./timing.ts";
 
 /** Set by scripts/build.mjs from CAP_DEFAULT_SERVER (absent when the source runs unbundled, as in the tests). */
 declare const __CAP_DEFAULT_SERVER__: string | undefined;
@@ -52,10 +54,28 @@ form.addEventListener("submit", (e) => {
       msg.textContent = "the extension needs access to the instance to sign in";
       return;
     }
+    // #3371 (G-3): ask the address before keeping it, so a wrong URL shows here and not at the first unlock
+    msg.textContent = "Checking the server…";
+    const why = await checkInstance(url);
+    if (why) {
+      msg.textContent = why;
+      server.focus();
+      return;
+    }
     await ext.storage.local.set({ server: url, email: mail });
     msg.textContent = "Saved. Open the toolbar button to unlock.";
   });
 });
+
+
+// #3371 (G-2): "Use another account" on the locked popup opens this page at the email
+if (location.hash === "#account") {
+  history.replaceState(null, "", location.pathname);
+  setTimeout(() => {
+    email.focus();
+    email.select();
+  }, 0);
+}
 
 // ---------- 監査 T-13: the latest signed releases from GitHub ----------
 const cc = document.getElementById("codecheck") as HTMLInputElement;
@@ -220,3 +240,17 @@ pkForm.addEventListener("submit", (e) => {
     pkMsg.textContent = `Passkeys turned on for ${host}. Reload its open tabs to use them there.`;
   });
 });
+
+// #3355: the last unlocks' times (kept by the background in storage.local, never sent)
+const timingsPre = document.getElementById("timings")!;
+const timingsNone = document.getElementById("timings-none")!;
+const timingsClear = document.getElementById("timings-clear") as HTMLButtonElement;
+async function showTimings() {
+  const lines = await recentTimings(ext.storage.local);
+  timingsPre.textContent = lines.join("\n");
+  timingsPre.hidden = lines.length === 0;
+  timingsNone.hidden = lines.length > 0;
+  timingsClear.hidden = lines.length === 0;
+}
+timingsClear.addEventListener("click", () => void ext.storage.local.remove(TIMING_KEY).then(showTimings));
+void showTimings();

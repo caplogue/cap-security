@@ -176,4 +176,27 @@ describe("shared vault roster (T-60)", () => {
     await b.c.reloadVaults();
     expect(b.c.vaults().some((v) => v.id === vault)).toBe(true);
   });
+  it("one client's roster writes of a vault at once go one after another: no 409, every pin kept (#3235)", async () => {
+    const a = await account("race-own");
+    const ms = await Promise.all(["race-1", "race-2", "race-3"].map(account));
+    const vault = await a.c.createSharedVault();
+    const codes = await Promise.all(ms.map((m) => m.c.myContactCode(1)));
+    // a fresh sign-in, as the page has it after an unlock: its own key goes into the roster while members are added
+    const fresh = new CapClient(baseUrl);
+    await fresh.login(a.email, pw);
+    const real = globalThis.fetch;
+    const conflicts: string[] = [];
+    globalThis.fetch = async (input, init) => {
+      const r = await real(input, init);
+      if (r.status === 409 && String(input).includes(ROSTER_ID)) conflicts.push(String(input));
+      return r;
+    };
+    try {
+      await Promise.all([fresh.upgradeMyRosterKeys(), ...codes.map((code) => fresh.addVaultMember(vault, code, "read")), fresh.upgradeMyRosterKeys()]);
+    } finally {
+      globalThis.fetch = real;
+    }
+    expect(conflicts).toEqual([]);
+    expect(await states(a.c, vault)).toEqual({ [a.c.accountId!]: "self", ...Object.fromEntries(ms.map((m) => [m.c.accountId!, "checked"])) });
+  });
 });

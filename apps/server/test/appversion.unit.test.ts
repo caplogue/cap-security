@@ -1,6 +1,6 @@
 // MASVS-CODE-2 (#1518): phone apps older than MIN_APP are told to update.
 import { describe, expect, it } from "vitest";
-import { MIN_APP, appOf, compareVersions, updateRequired } from "../src/appversion.ts";
+import { LATEST_APP, type LatestApp, MIN_APP, appOf, compareVersions, newerApp, updateRequired } from "../src/appversion.ts";
 
 const android = (v: string) => `Mozilla/5.0 (Linux; Android 14; wv) AppleWebKit/537.36 Chrome/131 Mobile Safari/537.36 CAPSecurityAndroid/${v}`;
 const ios = (v: string, extra = "") => `Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CAPSecurityiOS/${v}${extra}`;
@@ -44,5 +44,27 @@ describe("updateRequired", () => {
   });
   it("never stops a browser", () => {
     expect(updateRequired("Mozilla/5.0 Chrome/40", { android: "99.0.0", ios: "99.0.0" })).toBeNull();
+  });
+});
+
+// #3367: the line for an app older than the newest one people can get (tells only; the gate above is apart)
+describe("newerApp", () => {
+  const latest: LatestApp = { android: "0.39.3", ios: "", desktop: "0.41.1", extension: { chrome: "0.11.0", firefox: "", edge: "", safari: "" } };
+  const get = { android: "https://play.google.com/store/apps/details?id=com.caplogue.capsecurity", ios: "", desktop: "" };
+  it("an older app gets its platform, both versions and where to get it", () => {
+    expect(newerApp("Mozilla/5.0 (Linux; Android 14; wv) CAPSecurityAndroid/0.38.0", latest, get)).toEqual({ platform: "android", version: "0.38.0", latest: "0.39.3", get: get.android });
+    expect(newerApp("Mozilla/5.0 Electron/38 CAPSecurityDesktop/0.41.0", latest, get)).toEqual({ platform: "desktop", version: "0.41.0", latest: "0.41.1", get: "" });
+  });
+  it("the same or a newer app, a platform with nothing published, a browser: null", () => {
+    expect(newerApp("x CAPSecurityAndroid/0.39.3", latest, get)).toBeNull();
+    expect(newerApp("x CAPSecurityAndroid/0.40.0", latest, get)).toBeNull();
+    expect(newerApp("x CAPSecurityiOS/0.1.0", latest, get)).toBeNull();
+    expect(newerApp("Mozilla/5.0 Chrome/140 Safari/537.36", latest, get)).toBeNull();
+    expect(newerApp("", latest, get)).toBeNull();
+  });
+  it("the table names only versions (or nothing) and never asks for more than the gate allows", () => {
+    for (const v of [LATEST_APP.android, LATEST_APP.ios, LATEST_APP.desktop, ...Object.values(LATEST_APP.extension)]) expect(v).toMatch(/^(\d+\.\d+\.\d+)?$/);
+    // what people can get is never older than what the server still serves
+    if (LATEST_APP.android) expect(compareVersions(LATEST_APP.android, MIN_APP.android)).toBeGreaterThanOrEqual(0);
   });
 });

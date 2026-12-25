@@ -39,7 +39,7 @@ let child = null;
 let base = live;
 if (!live) {
   const persist = mkdtempSync(join(tmpdir(), "cap-ai-"));
-  execFileSync(process.execPath, [wrangler, "d1", "migrations", "apply", "DB", "--local", "--persist-to", persist], { cwd: serverDir, env, stdio: "pipe" });
+  execFileSync(process.execPath, [wrangler, "d1", "migrations", "apply", "DB", "--local", "--persist-to", persist], { cwd: serverDir, env, stdio: "pipe", maxBuffer: 64 << 20 });
   const port = 22000 + Math.floor(Math.random() * 2000);
   child = spawn(
     process.execPath,
@@ -100,6 +100,9 @@ try {
       ok((await page.getByTestId("ai-mode-approve").isChecked()) && (await page.getByTestId("ai-mode-now").innerText()).includes("approve each write"), "pc: approve each write is the default");
       const ap = await page.getByTestId("ai-settings-approve").innerText();
       ok(ap.includes('"command": "cap-mcp"') && !ap.includes("CAP_SERVICE_TOKEN"), "approve: MCP settings with no secret");
+      // #3363: the sign-in is not "once": it ends after 12 hours without use
+      const steps = await page.getByTestId("ai-panel-approve").innerText();
+      ok(!/sign in once/i.test(steps) && steps.includes("12 hours without use"), "approve: says when the cap login ends (no \"sign in once\")");
       if (shots) await page.screenshot({ path: join(shots, "ai-approve-pc.png"), fullPage: true });
 
       await page.getByTestId("ai-mode-auto").check();
@@ -147,7 +150,20 @@ try {
       if (shots) await page.screenshot({ path: join(shots, "ai-approve-phone-ja.png"), fullPage: true });
       const w = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
       ok(w, "phone: no sideways scroll");
+      const ja = await page.getByTestId("ai-panel-approve").innerText();
+      ok(!ja.includes("一度サインイン") && ja.includes("12 時間使わないか"), "phone (ja): says when the cap login ends");
     }
+    // #3363: the remote MCP page says who can use the URL (a Bearer key in settings, not a browser's connector box)
+    await page.evaluate(() => {
+      history.pushState({}, "", "/security/agents");
+      dispatchEvent(new PopStateEvent("popstate"));
+    });
+    const who = page.getByTestId("mcp-remote-who");
+    await who.waitFor({ timeout: 20_000 });
+    const whoText = await who.innerText();
+    ok(label === "pc" ? whoText.includes("Bearer token") && whoText.includes("Add connector") : whoText.includes("コネクタを追加"), `${label}: remote MCP says who the URL is for`);
+    ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${label}: remote MCP page has no sideways scroll`);
+    if (shots) await page.screenshot({ path: join(shots, `mcp-remote-${label}.png`), fullPage: true });
     ok(!problems.length, `${label}: no page errors ${problems.join(" | ")}`);
     await ctx.close();
   }

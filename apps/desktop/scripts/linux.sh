@@ -38,9 +38,12 @@ set -euo pipefail
 what="$1"
 U="runuser -u pwuser --"
 apt-get update -qq >/dev/null && apt-get install -y -qq xz-utils binutils >/dev/null 2>&1   # .deb needs xz and ar
+chown pwuser /out   # a Linux host keeps its own owner on the mounted folder
 cd /home/pwuser
 [[ -f /work/shared.tgz ]] && $U tar xzf /work/shared.tgz
+[[ -f /work/wp.tgz ]] && $U tar xzf /work/wp.tgz
 $U mkdir -p cap && cd cap && $U tar xzf /work/src.tgz
+$U ln -s cap ../cap-security   # _shared imports the repo by its folder name
 $U npm ci --no-audit --no-fund >/dev/null
 $U npm i --no-save --no-audit --no-fund playwright@1.65.2 >/dev/null
 $U npm run build -w @cap/web >/dev/null
@@ -54,6 +57,8 @@ if [[ "$what" != build ]]; then
   $U node scripts/copy-web.mjs --test
   $U mkdir -p /out/shots
   $U xvfb-run -a -s "-screen 0 1280x900x24" node test/desktop.mjs --shots /out/shots 2>&1 | tee /out/e2e.log || status=1
+  # #3376: the lock reload against a server with another build of the web vault
+  $U xvfb-run -a -s "-screen 0 1280x900x24" node test/lock-mismatch.mjs 2>&1 | tee /out/lock-mismatch.log || status=1
 fi
 if [[ "$what" != test ]]; then
   $U env CAP_VAULT_ORIGIN="$CAP_VAULT_ORIGIN" node scripts/copy-web.mjs
@@ -76,6 +81,12 @@ fi
 chown -R pwuser /out
 exit $status
 EOS
+
+# the server's wrangler.jsonc points at ../capsec-wp's Dockerfile: wrangler refuses to start without the file
+if [[ -d "$repo/../capsec-wp" ]]; then tar -C "$repo/.." -czf "$work/wp.tgz" capsec-wp; fi
+
+# on a Linux host the container's test user is another user: let it read what mktemp made private
+chmod -R a+rX "$work"
 
 # Docker Desktop on Windows needs C:/ paths (Git Bash gives /tmp/...)
 dpath() { if command -v cygpath >/dev/null; then cygpath -m "$1"; else echo "$1"; fi; }

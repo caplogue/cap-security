@@ -47,6 +47,10 @@ export interface Edition {
   onAdmin?(c: C): void;
   /** right after an account is created (any sign-up path) */
   afterRegister?(db: D1Database, cfg: Config, accountId: string, now: number): Promise<void>;
+  /** #3101: ends loans past their end (deletes the read rows); the number ended. Absent = no loans in this edition */
+  expireLoans?(db: D1Database, now: number): Promise<number>;
+  /** #3493: a first pass over a new support request (run in waitUntil, never throws). Absent = only the operator answers */
+  supportAnswer?(env: Env, x: { ticketId: string; accountId: string; body: string }): Promise<unknown>;
 }
 
 const NO_LIMIT: AttachRule = { verdict: () => null, ceiling: () => Number.MAX_SAFE_INTEGER, counted: false };

@@ -1,1 +1,17 @@
-{ "releases": [] }
+{
+  "releases": [
+    {
+      "tag": "v0.40.0",
+      "lists": [
+        {
+          "index.html": "04f4b56c6ece55f681f4bbfec9f66251a4d8461cbe47882a53edaf53d9448a6f",
+          "app.js": "f660c5f1f7e00513523d7b7f6893a06b96e41b25d8aa44412170d1d50e0c5963"
+        },
+        {
+          "index.html": "3bb10d7bf4b68094f169c9de17e71936ed82a67ce1ca7cad467d633901bc1d5f",
+          "app.js": "eea73077f5f7ea8beaa7bffe01bfd8fb983786c73fef25d38185489c12ff1260"
+        }
+      ]
+    }
+  ]
+}

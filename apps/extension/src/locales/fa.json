@@ -1,5 +1,7 @@
 {
  "strings": {
+  "Updating…": "در حال به‌روزرسانی…",
+  "Your browser has not received it yet. It updates by itself, usually within a day.": "مرورگر شما هنوز آن را دریافت نکرده است. معمولاً ظرف یک روز خودش به‌روز می‌شود.",
   "the browser does not allow reading this page": "مرورگر اجازهٔ خواندن این صفحه را نمی‌دهد",
   "no filled-in username or password on this page": "در این صفحه نام کاربری یا گذرواژهٔ پرشده‌ای نیست",
   "enter a username or choose an email alias": "نام کاربری را وارد کنید یا یک نام مستعار ایمیل برگزینید",
@@ -135,7 +137,28 @@
   "AI guard": "نگهبان هوش مصنوعی",
   "Check what I paste into AI chats": "آنچه در گفتگوی هوش مصنوعی می‌چسبانم بررسی شود",
   "Sites:": "سایت‌ها:",
-  "When you paste or drop text into the prompt box, the extension looks for phone numbers, email addresses, keys, card numbers, My Number, corporate numbers and, while the vault is open, its usernames and names. If it finds any, it asks before pasting and can paste placeholders such as [電話1] instead. The check runs on this device only: the text is never sent. Turning it on asks the browser for access to these sites only.": "وقتی متنی را در کادر پرسش می‌چسبانید یا رها می‌کنید، افزونه شماره تلفن، نشانی ایمیل، کلید، شمارهٔ کارت، My Number، شمارهٔ شرکت و تا وقتی گاوصندوق باز است نام‌های کاربری و نام‌های آن را جست‌وجو می‌کند. اگر چیزی پیدا شود، پیش از چسباندن می‌پرسد و می‌تواند جای‌نگه‌دارهایی مانند [電話1] بچسباند. بررسی فقط روی همین دستگاه انجام می‌شود: متن هرگز فرستاده نمی‌شود. روشن کردن آن فقط برای این سایت‌ها از مرورگر اجازه می‌خواهد."
+  "When you paste or drop text into the prompt box, the extension looks for phone numbers, email addresses, keys, card numbers, My Number, corporate numbers and, while the vault is open, its usernames and names. If it finds any, it asks before pasting and can paste placeholders such as [電話1] instead. The check runs on this device only: the text is never sent. Turning it on asks the browser for access to these sites only.": "وقتی متنی را در کادر پرسش می‌چسبانید یا رها می‌کنید، افزونه شماره تلفن، نشانی ایمیل، کلید، شمارهٔ کارت، My Number، شمارهٔ شرکت و تا وقتی گاوصندوق باز است نام‌های کاربری و نام‌های آن را جست‌وجو می‌کند. اگر چیزی پیدا شود، پیش از چسباندن می‌پرسد و می‌تواند جای‌نگه‌دارهایی مانند [電話1] بچسباند. بررسی فقط روی همین دستگاه انجام می‌شود: متن هرگز فرستاده نمی‌شود. روشن کردن آن فقط برای این سایت‌ها از مرورگر اجازه می‌خواهد.",
+  "Checking the server…": "در حال بررسی سرور…",
+  "No CAP SECURITY server answered at this address. Check the URL (for example https://vault.example.com).": "در این نشانی سرور CAP SECURITY پاسخ نداد. نشانی را بررسی کنید (مثلاً https://vault.example.com).",
+  "Cannot reach this address. Check the URL and your connection.": "به این نشانی دسترسی نیست. نشانی و اتصال را بررسی کنید.",
+  "Open the vault in the browser": "باز کردن گاوصندوق در مرورگر",
+  "Use another account": "استفاده از حساب دیگر",
+  "unlocking…": "در حال باز کردن گاوصندوق…",
+  "The vault's code still differs from every signed release after checking again for 30 minutes. Do not enter your master password on that page. Tell the server's operator, and update this extension if a newer one is offered.": "حتی پس از ۳۰ دقیقه بررسی دوباره، کد صفحهٔ گاوصندوق با هیچ نسخهٔ امضاشده‌ای یکی نیست. گذرواژهٔ اصلی را در آن صفحه وارد نکنید. به گردانندهٔ سرور خبر دهید و اگر نسخهٔ تازه‌تری از افزونه هست، آن را به‌روز کنید.",
+  "Checking the vault's code against the signed releases. The extension looks again by itself.": "در حال سنجیدن کد صفحهٔ گاوصندوق با نسخه‌های امضاشده. افزونه خودش دوباره بررسی می‌کند.",
+  "This extension is older than the vault's code. Update the extension: it then knows the newer release.": "این افزونه از کد گاوصندوق قدیمی‌تر است. افزونه را به‌روز کنید تا نسخهٔ تازه را بشناسد.",
+  "Update now": "همین حالا به‌روز کن",
+  "this browser cannot open the vault with a passkey from the extension: use the master password": "در این مرورگر افزونه نمی‌تواند گاوصندوق را با گذرکلید باز کند: از گذرواژهٔ اصلی استفاده کنید",
+  "this passkey cannot open the vault: use the master password": "این گذرکلید نمی‌تواند گاوصندوق را باز کند: از گذرواژهٔ اصلی استفاده کنید",
+  "not allowed from this window": "از این پنجره مجاز نیست",
+  "Use the master password instead": "استفاده از گذرواژهٔ اصلی",
+  "This passkey cannot open the vault from here. Use the master password.": "این گذرکلید نمی‌تواند گاوصندوق را از اینجا باز کند. از گذرواژهٔ اصلی استفاده کنید.",
+  "Waiting for your passkey…": "در انتظار گذرکلید شما…",
+  "Opening the vault…": "در حال باز کردن گاوصندوق…",
+  "The passkey was not used. Try again, or use the master password.": "از گذرکلید استفاده نشد. دوباره تلاش کنید یا از گذرواژهٔ اصلی استفاده کنید.",
+  "This browser does not let the extension use the vault's passkey. Use the master password.": "این مرورگر به افزونه اجازه نمی‌دهد از گذرکلید گاوصندوق استفاده کند. از گذرواژهٔ اصلی استفاده کنید.",
+  "The server did not accept this passkey from the extension. Use the master password.": "سرور این گذرکلید را از افزونه نپذیرفت. از گذرواژهٔ اصلی استفاده کنید.",
+  "Use the passkey of your vault to open it.": "گاوصندوق را با گذرکلید آن باز کنید."
  },
  "patterns": [
   [

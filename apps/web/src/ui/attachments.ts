@@ -29,6 +29,7 @@ function attachmentsEditor(
   vaultOfItem: () => string,
   onFirstUpload: () => void,
   err: { set(msg: string): void },
+  readOnly = false,
 ) {
   let refs = [...initial];
   const removed: string[] = [];
@@ -47,7 +48,7 @@ function attachmentsEditor(
     sharedNote.hidden = vaultOfItem() === client.personalVaultId;
   };
   queueMicrotask(sharedCheck); // the caller's vault picker is made after this editor
-  const box = h("div", { class: "section", "data-testid": "attach-box" }, h("h2", {}, "Attachments"), sharedNote, usage, list, h("div", { class: "row" }, add), file);
+  const box = h("div", { class: "section", "data-testid": "attach-box" }, h("h2", {}, "Attachments"), sharedNote, usage, list, readOnly ? null : h("div", { class: "row" }, add), readOnly ? null : file);
   let info: PlanInfo | null = null;
 
   const draw = () => {
@@ -74,7 +75,7 @@ function attachmentsEditor(
           draw();
         });
         // offline: files cannot be downloaded or removed (both need the server)
-        return h("li", { class: "pk" }, h("span", {}, h("strong", { translate: "no" }, r.name), h("span", { class: "muted" }, ` · ${fmtSize(r.size)}`)), client.isOffline ? null : h("span", { class: "btns" }, dl, rm));
+        return h("li", { class: "pk" }, h("span", {}, h("strong", { translate: "no" }, r.name), h("span", { class: "muted" }, ` · ${fmtSize(r.size)}`)), client.isOffline ? null : h("span", { class: "btns" }, dl, readOnly ? null : rm));
       }),
     );
     if (!refs.length) list.append(h("li", { class: "muted pk" }, "No files."));
@@ -288,6 +289,7 @@ export function renderEdit(it: VaultItem | null, newKind: ItemKind = "login", ke
     setMasked(totpIn, !isMasked(totpIn));
     totpShow.textContent = isMasked(totpIn) ? "Show" : "Hide";
   });
+  const readOnly = !!it && client.vaults().find((v) => v.id === it.vault_id)?.role === "read";
   const aiNever = h("input", { type: "checkbox", name: "ai-never", checked: b.ai === "never" });
   const files = attachmentsEditor(
     Array.isArray(b.attachments) ? (b.attachments as AttachmentRef[]) : [],
@@ -298,6 +300,7 @@ export function renderEdit(it: VaultItem | null, newKind: ItemKind = "login", ke
       if (vaultSel) vaultSel.disabled = true;
     },
     { set: (m: string) => err.set(m) },
+    readOnly,
   );
   // A new item can go into any vault this account may write to; an existing one stays where it is.
   const writable = client.vaults().filter((v) => v.kind !== "emergency" && v.role !== "read");
@@ -306,7 +309,6 @@ export function renderEdit(it: VaultItem | null, newKind: ItemKind = "login", ke
       ? h("select", { name: "vault" }, ...writable.map((v) => h("option", { value: v.id }, vaultLabel(v))))
       : null;
   vaultSel?.addEventListener("change", () => files.vaultChanged());
-  const readOnly = !!it && client.vaults().find((v) => v.id === it.vault_id)?.role === "read";
 
   const toggle = h("button", { type: "button", class: "ghost" }, "Show");
   toggle.addEventListener("click", () => {
@@ -324,6 +326,13 @@ export function renderEdit(it: VaultItem | null, newKind: ItemKind = "login", ke
   const hist = historyBox(b, pw);
 
   const save = h("button", { type: "submit", class: "primary" }, "Save");
+  // the revision a save goes on top of: the opened one, or the newer one after a conflict (#3374)
+  let baseRev = it?.revision ?? 0;
+  const conflict = h("button", { type: "button", class: "ghost", hidden: true, "data-testid": "open-latest" }, "Open the latest version") as HTMLButtonElement;
+  conflict.addEventListener("click", () => {
+    const latest = it ? items.get(itemKey(it)) : undefined;
+    if (latest) renderEdit(latest);
+  });
   const del = it ? h("button", { type: "button", class: "danger" }, "Delete") : null;
   del?.addEventListener("click", async () => {
     // v0.29: online, a delete goes to the trash (30 days); an offline copy has no trash
@@ -420,7 +429,7 @@ export function renderEdit(it: VaultItem | null, newKind: ItemKind = "login", ke
         const vaultId = it?.vault_id ?? (vaultSel?.value || client.personalVaultId!);
         const done = busy(save, "Saving…");
         try {
-          const rev = await guarded(() => client.putItem(id, it?.revision ?? 0, body, vaultId));
+          const rev = await guarded(() => client.putItem(id, baseRev, body, vaultId));
           if (rev === undefined) return;
           const saved: VaultItem = { vault_id: vaultId, id, revision: rev, deleted: false, updated_at: Date.now(), body };
           items.set(itemKey(saved), saved);
@@ -430,14 +439,21 @@ export function renderEdit(it: VaultItem | null, newKind: ItemKind = "login", ke
         } catch (e2) {
           done();
           if (e2 instanceof ApiError && e2.status === 409) {
+            // #3374 (点検 H-7): the typed fields stay as they are. The next Save writes them over the newer version.
             await guarded(refresh);
-            return err.set("This item was changed on another device. Your edit was not saved; reopen the item to see the latest version.");
+            const latest = it ? items.get(itemKey(it)) : undefined;
+            if (latest) baseRev = latest.revision;
+            conflict.hidden = !latest;
+            return err.set(latest
+              ? "This item was changed on another device. Your edit is still here and was not saved. Press Save again to keep your version, or open the latest version instead."
+              : "This item was changed on another device. Your edit was not saved; reopen the item to see the latest version.");
           }
           err.set(explain(e2));
         }
       },
     },
-    h("h1", {}, it ? "Edit item" : "New item"),
+    h("h1", {}, readOnly ? "Item (read only)" : it ? "Edit item" : "New item"),
+    readOnly ? h("p", { class: "notice", "data-testid": "read-only-note" }, "You can read and copy this item, but not change it: your role in this shared vault is read only.") : null,
     vaultSel ? field("Vault", vaultSel) : null,
     it && it.vault_id !== client.personalVaultId ? h("p", { class: "muted" }, `In ${vaultLabel(vaultOf(it.vault_id))}${readOnly ? " — read only" : ""}`) : null,
     kindSel ? field("Type", kindSel) : null,
@@ -464,10 +480,20 @@ export function renderEdit(it: VaultItem | null, newKind: ItemKind = "login", ke
       "div",
       { class: "row end" },
       readOnly ? null : del,
-      h("button", { type: "button", class: "ghost", onclick: () => renderList() }, "Cancel"),
+      conflict,
+      h("button", { type: "button", class: "ghost", onclick: () => renderList() }, readOnly ? "Close" : "Cancel"),
       readOnly ? null : save,
     ),
   );
+  // #3374 (点検 H-7): a read-only member gets no field to type in (the server refuses the save anyway)
+  if (readOnly) {
+    for (const el of form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>("input, textarea, select")) {
+      if (el instanceof HTMLSelectElement || (el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "file"))) el.disabled = true;
+      else el.readOnly = true;
+      el.setAttribute("aria-readonly", "true");
+    }
+    for (const btn of [gen, genMail, qrBtn]) btn.hidden = true;
+  }
   show(
     header(
     ),

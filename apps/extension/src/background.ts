@@ -11,16 +11,19 @@
 // alive so the 15-minute auto-lock, not the browser, decides when to lock.
 import {
   ApiError, CapClient, KeyOnlyRequired, type ItemBody, type StoredPasskey, type SyncCursors, type VaultItem, allowedRpId, checkServerUrl, createPasskey, getAssertionWith,
-  applySync, cardBrand, generatePassword, hasTotp, itemKind, itemKey, newId, registrableDomain, siteOf, totpCode,
+  applySync, cardBrand, fromB64url, generatePassword, hasTotp, itemKind, itemKey, newId, registrableDomain, siteOf, totpCode,
   type SecondFactorHandler, DeviceKeyRequired, type DeviceKeyStore, RollbackDetected,
 } from "@cap/core";
 import { ROLLBACK_TEXT, manifestSeqsIn } from "./rollback.ts";
-import { CODE_WARNING, RELEASE_ORIGINS, type HashList, type Verdict, bundledLists, checkVaultCode, knownFrom, releaseLists } from "./integrity.ts";
+import { explain } from "./explain.ts";
+import { lookForNewer, newerSeen, storeOf } from "./newer.ts";
+import { CODE_CHECKING, CODE_OLD, CODE_RECHECK_MS, CODE_WARNING, RELEASE_ORIGINS, type CodeView, type HashList, type Verdict, bundledLists, checkVaultCode, codeView, knownFrom, releaseLists } from "./integrity.ts";
 import { AUTO_LOCK_MS, CLIPBOARD_CLEAR_MS, CREATE_REPEAT_MS, IDLE_DETECTION_SECONDS, KEEPALIVE_MS, NEW_LOGIN_DRAFT_KEY } from "./config.ts";
 import { type Port, type Tab, ext, uiPages } from "./ext.ts";
+import { type PasskeyAssertion, passkeyUnlockSupported } from "./unlock-support.ts";
 import {
   INLINE_PORT, type InlineEntry, type InlineFrame, inlineSender, parseInlineRequest,
-  type ItemMeta, PASSKEY_PORT, type PageInfo, type PasskeyPending, type PasskeyRequest, type Request, type StateInfo, UI_PORT, isTrustedPasskeyWindow, isTrustedUiSender,
+  type ItemMeta, PASSKEY_PORT, type PageInfo, type PasskeyPending, type PasskeyRequest, type PasskeyUnlockOptions, type Request, type StateInfo, UI_PORT, UNLOCK_WINDOW_OPS, isTrustedPasskeyWindow, isTrustedUiSender,
   parseEnvelope, parsePasskeyControl, parsePasskeyMessage, parsePasskeySignal, passkeySenderOrigin,
 } from "./protocol.ts";
 import { idbWrapKey, sealedDeviceKeys } from "./device-keys.ts";
@@ -30,11 +33,12 @@ import { applySignal } from "./passkey-signal.ts";
 import { canWrite, saveTarget, vaultLabel, writableVaults } from "./passkey-vaults.ts";
 import { recordPasskeyUse } from "./passkey-use.ts";
 import {
-  AIGUARD_KEY, AIGUARD_PENDING_KEY, AIGUARD_PORT, AIGUARD_RULES_KEY, type Pending as AiPending, addPending, aiSiteOf, aiguardSetting, currentRules, isAiPage, syncAiGuardScript, utcDay, vaultWords,
+  AIGUARD_KEY, AIGUARD_OUTCOME_KEY, AIGUARD_PENDING_KEY, AIGUARD_PORT, AIGUARD_RULES_KEY, type Pending as AiPending, type PendingOutcomes as AiPendingOutcomes, addOutcomes, addPending, aiSiteOf, aiguardSetting, countBodies, currentRules, isAiPage, syncAiGuardScript, utcDay, vaultWords,
 } from "./aiguard.ts";
 import { inlineActive, INLINE_KEY, SAVE_KEY, SAVE_NEVER_KEY, saveActive, saveNeverSites, syncInlineScript } from "./inline-setup.ts";
 import { type PendingSave, addNever, existingLogin, pendingFrom, saveVerdict } from "./save-offer.ts";
 import { type FrameReport, chooseFillFrame, hostKey, inlineFrameAllowed, inlineItems, inlineRelated, relatedForPage, hostPattern, isFillableOrigin, itemsForPage, matchModeOf, originOf, searchItems, siteKey, siteMatches } from "./site.ts";
+import { keepTiming, unlockTiming } from "./timing.ts";
 
 interface Settings {
   server: string | null;
@@ -188,7 +192,8 @@ export const approveInTab: SecondFactorHandler = async (step) => {
   }
 };
 
-async function openVault(server: string, email: string, password: string, since: number, deviceKey?: string) {
+/** The client for this instance and account (kept while they stay the same, so a kept session is renewed, not replaced). */
+function clientOf(server: string, email: string): CapClient {
   if (!client || clientFor !== `${server} ${email}`) {
     client = new CapClient(server);
     // 監査 T-59: the session is bound to a key made here that cannot be read out; like the token it lives
@@ -198,7 +203,15 @@ async function openVault(server: string, email: string, password: string, since:
   }
   client.deviceKeys = extDeviceKeys;
   client.manifestSeqs = manifestSeqsIn(ext.storage.local, server);
+  return client;
+}
+
+async function openVault(server: string, email: string, password: string, since: number, deviceKey?: string) {
+  const client = clientOf(server, email);
   if (deviceKey?.trim()) await client.rememberDeviceKey(email, deviceKey);
+  // #3355: this unlock's steps, kept in this browser (settings → Unlock times)
+  const timing = unlockTiming(client.token ? "unlock" : "signin");
+  client.onStage = timing.onStage;
   try {
     if (client.token) await client.unlock(email, password);
     else await client.login(email, password, { secondFactor: approveInTab });
@@ -209,9 +222,18 @@ async function openVault(server: string, email: string, password: string, since:
       await client.login(email, password, { secondFactor: approveInTab });
     } else throw e;
   }
+  await opened(client, since, timing);
+}
+
+/** After the keys are in the client (master password or passkey): the first sync, then the vault counts as open. */
+async function opened(client: CapClient, since: number, timing: ReturnType<typeof unlockTiming>) {
   stillOpen(since);
   await sync(true);
   stillOpen(since);
+  client.onStage = null;
+  void keepTiming(ext.storage.local, timing.line());
+  // #3353 (P7): a shared vault due a rotation is rotated once the list is there (best effort, in the background)
+  void client.rotateDue();
   unlocked = true;
   rollbackSeen = false;
   aiguardPolicyAt = 0;
@@ -221,6 +243,72 @@ async function openVault(server: string, email: string, password: string, since:
   if (keepalive) clearInterval(keepalive);
   keepalive = setInterval(() => void ext.runtime.getPlatformInfo(), KEEPALIVE_MS);
   ext.alarms.create("autolock", { periodInMinutes: 1 });
+}
+
+// ---------- #3396: the vault's own passkey, from a small window of the extension ----------
+// The window (unlock.html) asks the browser for the passkey with the vault as the relying party; the PRF output it
+// gets opens the vault key here. The server sees the assertion alone (assertionOf drops everything else), and
+// accepts the extension's origin only on the passkey sign-in and only for the project's extension id.
+
+const passkeyUnlockOk = () => passkeyUnlockSupported(ext.runtime.getURL(""), navigator.userAgent);
+/** The one unlock window: its id (the page's fragment), the window, and the tab to go back to. */
+let unlockWin: { id: string; windowId?: number; tab?: { id?: number; windowId?: number } } | null = null;
+
+async function openUnlockWindow() {
+  if (!passkeyUnlockOk()) throw new Error("this browser cannot open the vault with a passkey from the extension: use the master password");
+  if (unlockWin?.windowId !== undefined) {
+    try {
+      await ext.windows.update(unlockWin.windowId, { focused: true });
+      return;
+    } catch {
+      unlockWin = null; // it was closed
+    }
+  }
+  const [tab] = await ext.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => [] as Tab[]);
+  const mine = { id: newId(), tab: tab ? { id: tab.id, windowId: tab.windowId } : undefined } as NonNullable<typeof unlockWin>;
+  unlockWin = mine;
+  const w = await ext.windows.create({ url: ext.runtime.getURL(`unlock.html#${mine.id}`), type: "popup", width: 420, height: 420, focused: true });
+  if (unlockWin === mine) mine.windowId = w.id;
+}
+
+/** The server's options for the passkey of the account in the settings (the same call the vault's page makes). */
+async function passkeyUnlockOptions(): Promise<PasskeyUnlockOptions> {
+  if (!passkeyUnlockOk()) throw new Error("this browser cannot open the vault with a passkey from the extension: use the master password");
+  const s = await settings();
+  if (!s.server || !s.email) throw new Error("set the instance URL and email in the extension options first");
+  const server = checkServerUrl(s.server);
+  if (!(await ext.permissions.contains({ origins: [hostPattern(server)] }))) throw new Error("allow access to the instance in the extension options first");
+  const ch = await clientOf(server, s.email).passkeyLoginOptions(s.email);
+  return { challenge_id: ch.challenge_id, options: ch.options as Record<string, unknown>, prf_salts: ch.prf_salts, email: s.email };
+}
+
+async function unlockWithPasskey(challengeId: string, credential: PasskeyAssertion, prf: string) {
+  const s = await settings();
+  if (!s.server || !s.email) throw new Error("set the instance URL and email in the extension options first");
+  const c = clientOf(checkServerUrl(s.server), s.email);
+  const since = epoch;
+  const secret = fromB64url(prf);
+  try {
+    // a kept (locked) session is ended first: the passkey makes a new one
+    if (c.token) await c.logout().catch(() => {});
+    const timing = unlockTiming("signin");
+    c.onStage = timing.onStage;
+    // credential: the assertion and nothing else. The PRF output is used here and is not part of any request
+    if (!(await c.loginWithPasskey(challengeId, credential, secret))) throw new Error("this passkey cannot open the vault: use the master password");
+    await opened(c, since, timing);
+  } catch (e) {
+    c.onStage = null;
+    if (since !== epoch || !unlocked) c.lock();
+    throw e;
+  } finally {
+    secret.fill(0);
+  }
+  // back to where the person was: the window closes itself, the tab it came from gets the focus again
+  const w = unlockWin;
+  unlockWin = null;
+  if (w?.tab?.windowId !== undefined) await ext.windows.update(w.tab.windowId, { focused: true }).catch(() => {});
+  if (w?.tab?.id !== undefined) await ext.tabs.update(w.tab.id, { active: true }).catch(() => {});
+  if (w?.windowId !== undefined) void ext.windows.remove(w.windowId).catch(() => {});
 }
 
 function need(): CapClient {
@@ -771,7 +859,7 @@ async function saveOfferFor(tabId: number | undefined): Promise<{ p: PendingSave
 
 /** "+" on the toolbar button of that tab while a sign-in waits; the warnings ("!" and the approve number) win. */
 async function showSaveBadge(tabId: number) {
-  if (approveMatch !== null || codeVerdict?.state === "differs") return;
+  if (approveMatch !== null || codeShown.badge) return;
   const on = pendingSaves.has(tabId);
   await ext.action?.setBadgeText({ tabId, text: on ? "+" : "" }).catch(() => {});
   if (on) await ext.action?.setBadgeBackgroundColor?.({ tabId, color: "#0369a1" }).catch(() => {});
@@ -943,22 +1031,28 @@ function flushAiCounts(): Promise<void> {
   flushing = flushing.catch(() => {}).then(async () => {
     await refreshAiPolicy();
     if (!unlocked || !client) return;
-    const pending = ((await ext.storage.local.get([AIGUARD_PENDING_KEY]))[AIGUARD_PENDING_KEY] ?? {}) as AiPending;
+    const got = await ext.storage.local.get([AIGUARD_PENDING_KEY, AIGUARD_OUTCOME_KEY]);
+    const pending = (got[AIGUARD_PENDING_KEY] ?? {}) as AiPending;
+    const outcomes = (got[AIGUARD_OUTCOME_KEY] ?? {}) as AiPendingOutcomes;
     if (!aiguardCompany) {
-      if (Object.keys(pending).length) await ext.storage.local.remove(AIGUARD_PENDING_KEY);
+      if (Object.keys(pending).length || Object.keys(outcomes).length) await ext.storage.local.remove([AIGUARD_PENDING_KEY, AIGUARD_OUTCOME_KEY]);
       return;
     }
     const left: AiPending = {};
-    for (const [key, counts] of Object.entries(pending)) {
-      const [day, site] = key.split("|");
+    const leftOut: AiPendingOutcomes = {};
+    // #3103: one body per day and site with the counts and what the person did (numbers only)
+    for (const { key, body } of countBodies(pending, outcomes)) {
       try {
-        await client.request("POST", "/api/aiguard/counts", { site, day, counts });
+        await client.request("POST", "/api/aiguard/counts", body);
       } catch (e) {
         // 400 (too old, unknown) or 403 (left the company): drop it; anything else: keep for the next try
-        if (!(e instanceof ApiError && (e.status === 400 || e.status === 403))) left[key] = counts;
+        if (!(e instanceof ApiError && (e.status === 400 || e.status === 403))) {
+          if (pending[key]) left[key] = pending[key];
+          if (outcomes[key]) leftOut[key] = outcomes[key];
+        }
       }
     }
-    await ext.storage.local.set({ [AIGUARD_PENDING_KEY]: left });
+    await ext.storage.local.set({ [AIGUARD_PENDING_KEY]: left, [AIGUARD_OUTCOME_KEY]: leftOut });
   });
   return flushing;
 }
@@ -972,7 +1066,16 @@ ext.runtime.onConnect.addListener((port: Port) => {
   }
   const site = aiSiteOf(new URL(f.tabUrl).hostname)!.id;
   port.onMessage.addListener((msg) => {
-    const m = msg as { op?: unknown; counts?: unknown } | null;
+    const m = msg as { op?: unknown; counts?: unknown; outcomes?: unknown } | null;
+    if (m?.op === "outcome") {
+      void aiguardSetting().then(async (on) => {
+        if (!on) return;
+        const p = ((await ext.storage.local.get([AIGUARD_OUTCOME_KEY]))[AIGUARD_OUTCOME_KEY] ?? {}) as AiPendingOutcomes;
+        await ext.storage.local.set({ [AIGUARD_OUTCOME_KEY]: addOutcomes(p, utcDay(), site, m.outcomes) });
+        void flushAiCounts().catch(() => {});
+      });
+      return;
+    }
     if (m?.op === "count") {
       void aiguardSetting().then(async (on) => {
         if (!on) return;
@@ -1031,9 +1134,16 @@ async function handle(req: Request): Promise<unknown> {
       const s = await settings();
       const st: StateInfo = {
         configured: !!(s.server && s.email), server: s.server, email: s.email, unlocked,
-        ...(rollbackSeen ? { rollback: ROLLBACK_TEXT } : {}), ...(codeVerdict?.state === "differs" ? { code: CODE_WARNING } : {}),
+        ...(rollbackSeen ? { rollback: ROLLBACK_TEXT } : {}), ...(codeShown.level === "danger" ? { code: CODE_WARNING } : codeShown.level === "checking" ? { codeChecking: CODE_CHECKING } : codeShown.level === "old" ? { codeOld: CODE_OLD } : {}),
         ...(approveMatch !== null ? { approveMatch } : {}),
+        // #3396: the locked screen offers the passkey only where it can work (Chrome 122+)
+        ...(!unlocked && s.server && s.email && passkeyUnlockOk() ? { passkey: true } : {}),
       };
+      // #3367: one line in the popup while this copy is older than its store's; the look itself is once a day
+      const newer = await newerSeen(ext.storage.local, extStore(), ownVersion()).catch(() => null);
+      if (newer) st.update = newer;
+      const instance = s.server ? originOf(s.server) : null;
+      if (instance) void lookForNewer({ fetch: (u, i) => fetch(u, i), storage: ext.storage.local, instance, store: extStore() });
       return st;
     }
     case "unlock":
@@ -1108,6 +1218,14 @@ async function handle(req: Request): Promise<unknown> {
     case "saveDecide":
       if (req.decision === "save") need();
       return decideSave(req.decision);
+    case "pkUnlockOpen":
+      await openUnlockWindow();
+      return true;
+    case "pkUnlockOptions":
+      return passkeyUnlockOptions();
+    case "pkUnlock":
+      await unlockWithPasskey(req.challengeId, req.credential, req.prf);
+      return true;
     case "pkPending":
       return pendingInfo(req.id);
     case "pkDecide":
@@ -1154,20 +1272,6 @@ async function handle(req: Request): Promise<unknown> {
   }
 }
 
-function explain(e: unknown): string {
-  if (e instanceof KeyOnlyRequired) return "this account opens only with a security key: open it with your security key in the web vault";
-  if (e instanceof ApiError) {
-    if (e.status === 401) return "wrong email or master password";
-    if (e.status === 404 && /alias/.test(e.message)) return "email aliases are not enabled on this instance";
-    if (e.status === 409) return "the item changed elsewhere; reopen the popup";
-    if (e.status === 429) return "too many attempts; wait a moment";
-    return `the instance answered ${e.status}`;
-  }
-  if (e instanceof RollbackDetected) return ROLLBACK_TEXT;
-  if (e instanceof DeviceKeyRequired) return "this account uses a device key: enter it below";
-  if (e instanceof TypeError) return "cannot reach the instance";
-  return e instanceof Error ? e.message : String(e);
-}
 
 ext.runtime.onConnect.addListener((port: Port) => {
   // Only the extension's own popup. The content scripts' ports (passkey bridge,
@@ -1175,7 +1279,13 @@ ext.runtime.onConnect.addListener((port: Port) => {
   // no way to reach this (no externally_connectable, no external listeners).
   if (port.name === PASSKEY_PORT || port.name === INLINE_PORT || port.name === AIGUARD_PORT) return; // handled above
   // The approval window (windows.create) is a tab, so it is checked against the pending requests.
+  // #3396: the unlock window is a tab too: trusted the same way (the extension's own page, the fragment names the
+  // window the background opened), and it may ask only what it needs
+  const fromUnlock =
+    !isTrustedUiSender(port.sender, ext.runtime.id, uiPages()) &&
+    isTrustedPasskeyWindow(port.sender, ext.runtime.id, ext.runtime.getURL("unlock.html"), (id) => (unlockWin?.id === id ? unlockWin.windowId : null));
   const trusted =
+    fromUnlock ||
     isTrustedUiSender(port.sender, ext.runtime.id, uiPages()) ||
     isTrustedPasskeyWindow(port.sender, ext.runtime.id, ext.runtime.getURL("passkey.html"), (id) => {
       const p = pending.get(id);
@@ -1188,6 +1298,7 @@ ext.runtime.onConnect.addListener((port: Port) => {
   port.onMessage.addListener(async (msg) => {
     const env = parseEnvelope(msg);
     if (!env) return;
+    if (fromUnlock && !UNLOCK_WINDOW_OPS.includes(env.req.op)) return void port.postMessage({ seq: env.seq, ok: false, error: "not allowed from this window" });
     if (unlocked) touch();
     try {
       const result = await handle(env.req);
@@ -1212,6 +1323,10 @@ ext.commands?.onCommand.addListener(async (command) => {
   }
 });
 
+// ---------- #3367: a newer extension in this browser's store (newer.ts) ----------
+const ownVersion = () => ext.runtime.getManifest?.().version ?? "";
+const extStore = () => storeOf(ext.runtime.getURL(""), ext.runtime.getManifest?.().update_url);
+
 // ---------- 監査 T-13: the vault page's code against signed releases (integrity.ts) ----------
 
 let codeVerdict: Verdict | null = null;
@@ -1219,10 +1334,10 @@ let codeCheckedAt = 0;
 let remoteLists: { at: number; lists: HashList[] } | null = null;
 
 /** Shipped lists, and the latest releases' when the user allowed GitHub in the options (kept an hour). */
-async function knownLists() {
+async function knownLists(maxAge = 3_600_000) {
   const lists = bundledLists();
   if (await ext.permissions.contains({ origins: RELEASE_ORIGINS }).catch(() => false)) {
-    if (!remoteLists || Date.now() - remoteLists.at > 3_600_000) {
+    if (!remoteLists || Date.now() - remoteLists.at > maxAge) {
       const got = await releaseLists((u, i) => fetch(u, i)).catch(() => null);
       if (got) remoteLists = { at: Date.now(), lists: got };
     }
@@ -1232,26 +1347,63 @@ async function knownLists() {
 }
 
 /** Checks the instance's index.html and app.js (at most once a minute) and shows the result on the toolbar button. */
-export async function checkCode(): Promise<Verdict | null> {
+export async function checkCode(again = false): Promise<Verdict | null> {
   const s = await settings();
   const instance = s.server ? originOf(s.server) : null;
   if (!instance) return null;
-  if (Date.now() - codeCheckedAt < 60_000 && codeVerdict) return codeVerdict;
+  if (!again && Date.now() - codeCheckedAt < 60_000 && codeVerdict) return codeVerdict;
   codeCheckedAt = Date.now();
-  const v = await checkVaultCode((u, i) => fetch(u, i), instance, await knownLists());
+  // #3395: while it is "checking", the latest releases are read again too (not the hour-old copy)
+  const v = await checkVaultCode((u, i) => fetch(u, i), instance, await knownLists(codeShown.level === "checking" ? CODE_RECHECK_MS : 3_600_000));
   // an unknown result (offline, no release known yet) keeps the last answer
   if (v.state !== "unknown" || !codeVerdict) codeVerdict = v;
+  await noteCodeSince(codeVerdict);
   await showCodeVerdict();
   return codeVerdict;
 }
 
-/** The toolbar button: the number to pick while a sign-in waits for approval, else "!" when the code differs. */
+// #3395: when the code was first seen differing (kept across restarts of the background, so the 30 minutes run on)
+const CODE_SINCE_KEY = "codeDiffersSince";
+let codeSince: number | null | undefined;
+async function noteCodeSince(v: Verdict | null) {
+  if (codeSince === undefined) {
+    const k = (await ext.storage.local.get([CODE_SINCE_KEY]).catch(() => ({}) as Record<string, unknown>))[CODE_SINCE_KEY];
+    codeSince = typeof k === "number" && k <= Date.now() ? k : null;
+  }
+  const next = v?.state === "differs" ? (codeSince ?? Date.now()) : v?.state === "match" ? null : codeSince;
+  if (next !== codeSince) {
+    codeSince = next;
+    await ext.storage.local.set({ [CODE_SINCE_KEY]: next }).catch(() => {});
+  }
+}
+
+// #3395: the browser's own store has a newer copy of this extension (asked at most once an hour; "throttled" keeps the last answer)
+let storeAnswer: { at: number; yes: boolean } | null = null;
+async function storeHasNewer(): Promise<boolean> {
+  const ask = ext.runtime.requestUpdateCheck;
+  if (typeof ask !== "function") return false;
+  if (storeAnswer && Date.now() - storeAnswer.at < 3_600_000) return storeAnswer.yes;
+  try {
+    const r = await ask.call(ext.runtime);
+    if (r?.status === "update_available" || r?.status === "no_update") storeAnswer = { at: Date.now(), yes: r.status === "update_available" };
+  } catch {
+    /* refused: as before */
+  }
+  return storeAnswer?.yes ?? false;
+}
+
+let codeShown: CodeView = { level: "ok", badge: "" };
+/** The toolbar button: the number to pick while a sign-in waits for approval, else the code's state (#3395: grey "…" checking, red "!" only after checking again). */
 async function showCodeVerdict() {
+  const store = codeVerdict?.state === "differs" ? await storeHasNewer() : false;
+  codeShown = codeView(codeVerdict, codeSince ?? null, Date.now(), { store });
+  // looked at again by itself while it is checking (also after a restart of the background: the alarm stays)
+  if (codeShown.level === "checking") ext.alarms.create("codecheck", { delayInMinutes: CODE_RECHECK_MS / 60_000 });
+  else void ext.alarms.clear("codecheck");
   if (approveMatch !== null) return;
-  const bad = codeVerdict?.state === "differs";
-  await ext.action?.setBadgeText({ text: bad ? "!" : "" }).catch(() => {});
-  if (bad) await ext.action?.setBadgeBackgroundColor?.({ color: "#b00012" }).catch(() => {});
-  await ext.action?.setTitle?.({ title: bad ? `CAP SECURITY — ${CODE_WARNING}` : "CAP SECURITY" }).catch(() => {});
+  await ext.action?.setBadgeText({ text: codeShown.badge }).catch(() => {});
+  if (codeShown.color) await ext.action?.setBadgeBackgroundColor?.({ color: codeShown.color }).catch(() => {});
+  await ext.action?.setTitle?.({ title: codeShown.line ? `CAP SECURITY — ${codeShown.line}` : "CAP SECURITY" }).catch(() => {});
 }
 
 ext.tabs.onUpdated?.addListener((_id, info, tab) => {
@@ -1292,6 +1444,7 @@ ext.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === "autolock") {
     if (!unlocked || Date.now() - lastActivity >= AUTO_LOCK_MS) lock();
   } else if (alarm.name === "clipboard") void clearClipboard();
+  else if (alarm.name === "codecheck") void checkCode(true).catch(() => {}); // #3395
 });
 
 ext.storage.onChanged.addListener((changes, area) => {

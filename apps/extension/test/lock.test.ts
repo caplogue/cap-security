@@ -22,6 +22,7 @@ vi.mock("@cap/core", async (orig) => {
       this.token = "t";
     }
     async unlock() {}
+    async rotateDue() {}
     async sync() {
       await held();
       return {
@@ -41,7 +42,7 @@ const event = (name: string) => ({ addListener: (cb: (...a: unknown[]) => unknow
 const BASE = "chrome-extension://abcdefghijklmnopabcdefghijklmnop";
 (globalThis as { chrome?: unknown }).chrome = {
   runtime: { id: "abcdefghijklmnopabcdefghijklmnop", getURL: (p: string) => `${BASE}/${p}`, onConnect: event("connect"), getPlatformInfo: async () => ({}) },
-  storage: { local: { get: async () => ({ server: "https://vault.example.test", email: "a@example.test" }) }, onChanged: event("storage") },
+  storage: { local: { get: async () => ({ server: "https://vault.example.test", email: "a@example.test" }), set: async () => {} }, onChanged: event("storage") },
   permissions: { contains: async () => true },
   tabs: { query: async () => [{ id: 1, url: "https://shop.example.com/login", windowId: 1 }] },
   windows: { onRemoved: event("windowRemoved") },

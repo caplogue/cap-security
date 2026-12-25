@@ -16,10 +16,13 @@ import { approveMessage } from "./approve.ts";
 import { describeError } from "./errors.ts";
 import { fileManifestSeqs } from "./manifests.ts";
 import { envCommand, injectCommand, readCommand, runCommand } from "./envcmd.ts";
+import { relayCommand } from "./relay.ts";
 import { processIo, secretArg, secretOption } from "./secretarg.ts";
 import { machineToken, readMachine, removeMachine, writeMachine } from "./machine.ts";
 import { exportFormat, importReport, plaintextWarning } from "./transfer.ts";
 import { mcpCommand } from "./aimcp.ts";
+import { loanCommand } from "./loan.ts";
+import { timingStage, watchTiming } from "./timing.ts";
 
 const DIR = join(homedir(), ".cap");
 /** Session file (no token) + token and device keys in the OS credential store. */
@@ -28,6 +31,8 @@ const FILE = store.sessionFile;
 
 /** --tor or CAP_TOR=1 on this command line (a saved session may also ask for Tor). */
 let torAsked = false;
+/** #3355: the command being run (named in the CAP_TIMING line). */
+let currentCommand = "";
 
 /** Tor for this server: asked now, kept by the session that logged in through Tor, or a .onion server. */
 function torFor(server: string, saved: Saved | null = null): TorSettings | null {
@@ -52,6 +57,8 @@ async function newClient(server: string, token?: string, saved: Saved | null = n
   c.manifestSeqs = fileManifestSeqs(DIR, c.baseUrl);
   const tor = torFor(server, saved);
   if (tor) c.fetch = torFetch(tor);
+  // #3355: CAP_TIMING=1 prints each step's time on stderr when the command ends
+  watchTiming(c, currentCommand);
   return c;
 }
 
@@ -105,6 +112,10 @@ const USAGE = `usage:
   cap rm <id-or-title>               move the item to the trash
   cap vaults                         the vaults you (or the service account) can open
   cap vaults new                     make a shared vault owned by you (prints its id)
+  cap loan list [--vault ID]         your requests and loans, the vaults your company lends (Business)
+  cap loan request <vault> --reason TEXT [--min MINUTES]
+  cap loan approve <id> --vault ID --code CONTACT_CODE
+  cap loan return <id>               end a loan now (borrower or owner)
   cap get <id-or-title> [--show]
   cap totp <id-or-title>            current two-step code and seconds left
   cap totp set <id-or-title> [-]     store the otpauth:// URI or setup key, typed without echo
@@ -125,6 +136,11 @@ const USAGE = `usage:
   cap run [--env TITLE[,TITLE…]] -- <command> [args…]
                                      start a program with the variables; any variable whose
                                      value is cap://<item>/<field> gets the value it points at
+  cap relay --env TITLE[,TITLE…] --allow HOST[,HOST…] [--mode plain|tls] [--port N] -- <command> [args…]
+                                     start a program that never holds the values: it gets stand-ins, and a
+                                     relay on 127.0.0.1 puts the real value into request headers toward the
+                                     --allow hosts only (plain: call $CAPRELAY_URL/<host>/<path>; tls: the
+                                     program's own https:// URLs through HTTPS_PROXY and the relay's CA)
   cap inject <template|-> [--out FILE [--force]]
                                      fill every {{ cap://<item>/<field> }} in a template
   cap read cap://<item>/<field>      print one value (field: password, username, otp, a variable…)
@@ -159,6 +175,8 @@ With ~/.cap/machine.json (cap machine add) or CAP_MACHINE_TOKEN set, cap read, c
 machine key the same way: no master password, its one vault, read only. CAP_MACHINE_TOKEN applies to every command.
 If the account uses a device key, it is asked once (or CAP_DEVICE_KEY) and kept in the OS credential store (Windows Credential Manager, macOS Keychain, Linux Secret Service), as is the session token.
 The server URL comes from --server, CAP_SERVER, or the saved session.
+CAP_TIMING=1 prints, when the command ends, one line on stderr with the time of each step (prelogin, kdf, login,
+vaults, sync …) in ms: no email, token, id or value is in it.
 --tor (or CAP_TOR=1) sends everything through the local Tor (SOCKS5 127.0.0.1:9050, or
 CAP_TOR_SOCKS=host:port; Tor Browser uses 127.0.0.1:9150). Tor resolves the server's name.
 A login through Tor is remembered: later commands use Tor too. A .onion server always uses Tor.
@@ -281,7 +299,14 @@ async function serviceClient(token: string): Promise<{ client: CapClient; saved:
   const server = checkServerUrl(process.env.CAP_SERVER || parseServiceToken(token).server);
   const client = await newClient(server);
   await client.loginService(token);
-  process.once("beforeExit", () => void client.logout().catch(() => {}));
+  // the session ends with the command (its logout is in the audit log); #3359: timed for CAP_TIMING
+  process.once("beforeExit", () => {
+    const t0 = performance.now();
+    void client
+      .logout()
+      .catch(() => {})
+      .finally(() => timingStage("logout", performance.now() - t0));
+  });
   return { client, saved: { server, email: "", token: "" } };
 }
 
@@ -293,6 +318,8 @@ async function unlocked(): Promise<{ client: CapClient; saved: Saved }> {
   const client = await newClient(saved.server, saved.token, saved);
   const pw = await askHidden("Master password: ");
   await withDeviceKey(client, saved.email, () => client.unlock(saved.email, pw));
+  // #3353: the unlock no longer waits for a due rotation of a shared vault; a command still does it (best effort)
+  await client.rotateDue();
   return { client, saved };
 }
 
@@ -354,10 +381,11 @@ function vaultFlag(client: CapClient, flags: Record<string, string | true>): str
 }
 
 /** Commands a service account cannot run: they need the master password or touch the whole account. */
-const NOT_FOR_SERVICE = new Set(["register", "login", "passwd", "export", "import", "service", "machine", "mcp"]);
+const NOT_FOR_SERVICE = new Set(["register", "login", "passwd", "export", "import", "service", "machine", "mcp", "loan"]);
 
 async function main() {
   const [cmd, ...all] = process.argv.slice(2);
+  currentCommand = cmd ?? "";
   // --tor is a switch: take it out before parsing (so "--tor you@example.com" keeps the email),
   // but never from a program's own arguments after "--" (cap run).
   const end = all.indexOf("--");
@@ -367,12 +395,16 @@ async function main() {
   if (cmd && cmd !== "help" && cmd !== "--help") migrateLegacy();
   // env --names only lists titles and variable names (no values): a machine key may answer it too
   // (2026-12-18 #1633: a script lists the names with it before cap inject; without this it asked for the master password)
-  readingCommand = cmd === "read" || cmd === "run" || cmd === "inject" || (cmd === "env" && own.includes("--names"));
+  readingCommand = cmd === "read" || cmd === "run" || cmd === "relay" || cmd === "inject" || (cmd === "env" && own.includes("--names"));
   const io = processIo(askSecret);
   const envDeps = { unlocked, liveItems, usage: USAGE, io };
   // the program's own arguments (after --) are not ours to parse
   if (cmd === "run") {
     process.exitCode = await runCommand(rest, envDeps);
+    return;
+  }
+  if (cmd === "relay") {
+    process.exitCode = await relayCommand(rest, envDeps);
     return;
   }
   const { pos, flags } = parseArgs(rest);
@@ -424,6 +456,8 @@ async function main() {
           return step.poll();
         },
       }));
+      // #3353: a shared vault due a rotation is rotated before the keys leave memory (best effort)
+      await client.rotateDue();
       const proof = client.sessionKey ? await sessionKeyToStore(client.sessionKey) : undefined;
       save({ server, email, token: client.token!, ...(torFor(server) ? { tor: true } : {}), ...(proof ? { proof } : {}) });
       client.lock();
@@ -555,6 +589,16 @@ async function main() {
       }
       return;
     }
+    case "loan": {
+      // #3106: lending a shared vault read only for a while (src/loan.ts)
+      const { client } = await unlocked();
+      try {
+        await loanCommand(pos, flags, { client, out: (t) => void stdout.write(t) });
+      } finally {
+        client.lock();
+      }
+      return;
+    }
     case "service":
       await serviceCommand(pos, flags);
       return;
@@ -644,6 +688,7 @@ async function main() {
       const client = await newClient(saved.server, saved.token, saved);
       const master = await askHidden("Master password: ");
       await withDeviceKey(client, saved.email, () => client.unlock(saved.email, master));
+      await client.rotateDue(); // #3353: as unlocked() does
       try {
         const items = await client.exportItems(saved.email, master);
         let exportPassword: string | undefined;

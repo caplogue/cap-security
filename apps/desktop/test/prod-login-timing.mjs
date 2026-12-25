@@ -1,6 +1,9 @@
 // How long a master-password sign-in takes in the Windows (Electron) app against the real instance (#2466).
 //
-//   npm run web -w @cap/desktop && BASE=https://vault.example.com ADMIN_TOKEN=<invites scope> node apps/desktop/test/prod-login-timing.mjs [--items N] [--runs N]
+//   npm run web -w @cap/desktop && BASE=https://vault.example.com ADMIN_TOKEN=<invites scope> node apps/desktop/test/prod-login-timing.mjs [--vaults N] [--items N] [--runs N] [--max MS]
+//
+// #3356: --vaults N = the personal vault and N-1 shared vaults (items spread over them, batched as an import);
+// each run prints the Cf-Placement the answers carried; --max MS exits 1 when a run is over MS.
 //
 // Starts the app from source pointed at BASE (CAP_VAULT_ORIGIN), drives its window over the DevTools
 // protocol (as desktop.mjs does) and signs a throwaway account (@example.test, password only, made beforehand
@@ -24,7 +27,8 @@ const base = (process.env.BASE ?? "").replace(/\/$/, "");
 const admin = process.env.ADMIN_TOKEN ?? "";
 if (!base || !admin) throw new Error("set BASE and ADMIN_TOKEN");
 const arg = (n, d) => { const i = process.argv.indexOf(n); return i > 0 ? Number(process.argv[i + 1]) : d; };
-const nItems = arg("--items", 1), runs = arg("--runs", 3);
+const nItems = arg("--items", 1), runs = arg("--runs", 3), nVaults = Math.max(1, arg("--vaults", 1)), max = arg("--max", 0);
+let over = 0;
 
 const h = await (await fetch(base + "/api/health")).json();
 let invite;
@@ -42,7 +46,15 @@ let registered = false;
   await setup.register(email, master, undefined, invite);
   registered = true;
   await setup.login(email, master);
-  for (let i = 0; i < Math.max(1, nItems); i++) await setup.putItem(newId(), 0, { title: `Timing item ${String(i).padStart(4, "0")}`, username: `user${i}@example.org`, url: `https://site${i}.example.org/login` });
+  await setup.sync();
+  const vaultIds = [undefined];
+  for (let v = 1; v < nVaults; v++) vaultIds.push(await setup.createSharedVault());
+  const per = Math.ceil(Math.max(1, nItems) / nVaults);
+  for (let v = 0, i = 0; v < nVaults && i < Math.max(1, nItems); v++) {
+    const bodies = [];
+    for (let k = 0; k < per && i < Math.max(1, nItems); k++, i++) bodies.push({ body: { title: `Timing item ${String(i).padStart(4, "0")}`, username: `user${i}@example.org`, url: `https://site${i}.example.org/login` } });
+    await setup.importItems(bodies, vaultIds[v]);
+  }
   await setup.logout();
 }
 
@@ -92,14 +104,18 @@ try {
     const t0 = Date.now();
     const onReq = (q) => { if (q.url().startsWith(base + "/api/")) reqs.push({ q, s: Date.now() - t0 }); };
     const onFin = (q) => { const x = reqs.find((y) => y.q === q); if (x) x.e = Date.now() - t0; };
-    pg.on("request", onReq); pg.on("requestfinished", onFin); pg.on("requestfailed", onFin);
+    const places = new Set();
+    const onRes = (r) => { if (r.url().startsWith(base + "/api/")) places.add(r.headers()["cf-placement"] ?? "none"); };
+    pg.on("request", onReq); pg.on("requestfinished", onFin); pg.on("requestfailed", onFin); pg.on("response", onRes);
     await pg.getByRole("button", { name: "Sign in", exact: true }).click();
     await pg.getByTestId("items").getByText("Timing item 0000").waitFor({ timeout: 120_000 });
     const total = Date.now() - t0;
     totals.push(total);
     await pg.waitForTimeout(1500);
-    pg.off("request", onReq); pg.off("requestfinished", onFin); pg.off("requestfailed", onFin);
-    console.log(`run ${r + 1}: click → list ${total} ms (desktop, items ${nItems})`);
+    pg.off("request", onReq); pg.off("requestfinished", onFin); pg.off("requestfailed", onFin); pg.off("response", onRes);
+    const bad = max > 0 && total > max;
+    if (bad) over++;
+    console.log(`run ${r + 1}: click → list ${total} ms (desktop, vaults ${nVaults}, items ${nItems}) · place ${[...places].join("+")}${bad ? `  OVER --max ${max}` : ""}`);
     for (const x of reqs) {
       const u = new URL(x.q.url());
       console.log(`  ${String(x.s).padStart(6)} → ${String(x.e ?? "-").padStart(6)}  ${x.q.method()} ${u.pathname}${u.search ? "?…" : ""}`);
@@ -108,6 +124,10 @@ try {
   const sorted = [...totals].sort((a, b) => a - b);
   console.log(`median ${sorted[Math.floor(sorted.length / 2)]} ms`);
   console.log(errors.length ? `JS errors: ${errors.join(" | ")}` : "JS errors: 0");
+  if (over) {
+    console.log(`${over} run(s) over --max ${max} ms`);
+    process.exitCode = 1;
+  }
 } finally {
   proc.kill();
   try {

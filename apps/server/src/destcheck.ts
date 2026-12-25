@@ -117,6 +117,9 @@ export function destRoutes(app: Hono<App>) {
           msg("Press the button to receive alias mail at this address.", "ボタンを押すと、このアドレスで別名メールあてのメールを受け取れるようになります。") +
           `<form method="post" action="${VERIFY_PATH}"><input type="hidden" name="t" value="${escHtml(t ?? "")}"><button type="submit">Confirm / 確認する</button></form>`,
       ),
+      200,
+      // #3365: the page with the POST form says same-origin, else the browser sends the form with "Origin: null"
+      { "Referrer-Policy": "same-origin" },
     );
   });
 

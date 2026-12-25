@@ -1,5 +1,5 @@
 // ASVS V16.1.1・V16.2.3 (#1498): the server logs only where docs/LOGGING.md says.
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { OUTBOUND } from "../src/outbound.ts";
@@ -10,9 +10,12 @@ const files = (d: string): string[] => readdirSync(d).flatMap((n) => (statSync(j
 const all = files(SRC).map((f) => ({ f: f.slice(SRC.length + 1).replaceAll("\\", "/"), text: readFileSync(f, "utf8") }));
 
 describe("docs/LOGGING.md is the logging inventory", () => {
-  it("audit rows are written only by the code the inventory names (audit() in http.ts and two system rows)", () => {
+  it("audit rows are written only by the code the inventory names (audit() in http.ts and three system rows)", () => {
     const writers = all.filter((x) => /INSERT INTO audit\b/.test(x.text)).map((x) => x.f).sort();
-    expect(writers).toEqual(["emailcheck.ts", "http.ts", "routes/account.ts"]);
+    // #3101: cloud/routes/loans.ts expireLoans writes loan_expire for the borrower (it runs from the cron too)
+    // an edition without src/cloud/ has no row there; where the directory is, its row is required too
+    const hosted = existsSync(join(SRC, "cloud")) ? ["cloud/routes/loans.ts"] : [];
+    expect(writers).toEqual([...hosted, "emailcheck.ts", "http.ts", "routes/account.ts"]);
     expect(doc).toContain("D1 table `audit`");
   });
 

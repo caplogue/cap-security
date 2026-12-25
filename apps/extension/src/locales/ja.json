@@ -1,5 +1,7 @@
 {
  "strings": {
+  "Updating…": "更新しています…",
+  "Your browser has not received it yet. It updates by itself, usually within a day.": "お使いのブラウザにまだ届いていません。ふつう 1 日以内に自動で更新されます。",
   "the browser does not allow reading this page": "このページはブラウザーが読み取りを許していません",
   "no filled-in username or password on this page": "このページに入力済みのユーザー名・パスワードがありません",
   "enter a username or choose an email alias": "ユーザー名を入れるか、メールの別名を選んでください",
@@ -135,7 +137,28 @@
   "AI guard": "AI ガード",
   "Check what I paste into AI chats": "AI のチャットに貼る文を調べる",
   "Sites:": "サイト：",
-  "When you paste or drop text into the prompt box, the extension looks for phone numbers, email addresses, keys, card numbers, My Number, corporate numbers and, while the vault is open, its usernames and names. If it finds any, it asks before pasting and can paste placeholders such as [電話1] instead. The check runs on this device only: the text is never sent. Turning it on asks the browser for access to these sites only.": "入力欄に文を貼る・落とすと、電話番号・メールアドレス・鍵・カード番号・マイナンバー・法人番号と、金庫が開いているときはそのユーザー名と名前を探します。見つかると貼る前に聞き、[電話1] のような伏せ字に置き換えて貼れます。調べるのはこの端末の中だけで、文はどこにも送りません。オンにすると、これらのサイトだけへのアクセスをブラウザーが求めます。"
+  "When you paste or drop text into the prompt box, the extension looks for phone numbers, email addresses, keys, card numbers, My Number, corporate numbers and, while the vault is open, its usernames and names. If it finds any, it asks before pasting and can paste placeholders such as [電話1] instead. The check runs on this device only: the text is never sent. Turning it on asks the browser for access to these sites only.": "入力欄に文を貼る・落とすと、電話番号・メールアドレス・鍵・カード番号・マイナンバー・法人番号と、金庫が開いているときはそのユーザー名と名前を探します。見つかると貼る前に聞き、[電話1] のような伏せ字に置き換えて貼れます。調べるのはこの端末の中だけで、文はどこにも送りません。オンにすると、これらのサイトだけへのアクセスをブラウザーが求めます。",
+  "Checking the server…": "サーバーを確かめています…",
+  "No CAP SECURITY server answered at this address. Check the URL (for example https://vault.example.com).": "このアドレスでは CAP SECURITY のサーバーが答えませんでした。URL を確かめてください（例：https://vault.example.com）。",
+  "Cannot reach this address. Check the URL and your connection.": "このアドレスにつながりません。URL と通信を確かめてください。",
+  "Open the vault in the browser": "ブラウザで金庫を開く",
+  "Use another account": "別のアカウントを使う",
+  "unlocking…": "金庫を開いています…",
+  "The vault's code still differs from every signed release after checking again for 30 minutes. Do not enter your master password on that page. Tell the server's operator, and update this extension if a newer one is offered.": "30 分確かめ直しても、金庫のページのコードが署名されたどのリリースとも合いません。そのページにマスターパスワードを入れないでください。サーバーの運営者に知らせ、新しい拡張機能が出ていれば更新してください。",
+  "Checking the vault's code against the signed releases. The extension looks again by itself.": "金庫のページのコードを署名されたリリースと照らしています。拡張機能が自動で確かめ直します。",
+  "This extension is older than the vault's code. Update the extension: it then knows the newer release.": "この拡張機能は金庫のページより古い版です。拡張機能を更新すると、新しいリリースと照らせるようになります。",
+  "Update now": "今すぐ更新",
+  "this browser cannot open the vault with a passkey from the extension: use the master password": "このブラウザーでは、拡張機能からパスキーで保管庫を開けません。マスターパスワードを使ってください",
+  "this passkey cannot open the vault: use the master password": "このパスキーでは保管庫を開けません。マスターパスワードを使ってください",
+  "not allowed from this window": "このウィンドウからはできません",
+  "Use the master password instead": "マスターパスワードで開く",
+  "This passkey cannot open the vault from here. Use the master password.": "このパスキーでは、ここから保管庫を開けません。マスターパスワードを使ってください。",
+  "Waiting for your passkey…": "パスキーを待っています…",
+  "Opening the vault…": "保管庫を開いています…",
+  "The passkey was not used. Try again, or use the master password.": "パスキーが使われませんでした。もう一度試すか、マスターパスワードを使ってください。",
+  "This browser does not let the extension use the vault's passkey. Use the master password.": "このブラウザーでは、拡張機能から保管庫のパスキーを使えません。マスターパスワードを使ってください。",
+  "The server did not accept this passkey from the extension. Use the master password.": "サーバーが、拡張機能からのこのパスキーを受け付けませんでした。マスターパスワードを使ってください。",
+  "Use the passkey of your vault to open it.": "保管庫のパスキーで開きます。"
  },
  "patterns": [
   [

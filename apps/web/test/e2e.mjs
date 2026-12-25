@@ -71,7 +71,7 @@ const ok = (cond, msg) => {
 };
 
 const persist = mkdtempSync(join(tmpdir(), "cap-e2e-"));
-execFileSync(process.execPath, [wrangler, "d1", "migrations", "apply", "DB", "--local", "--persist-to", persist], { cwd: serverDir, env, stdio: "pipe" });
+execFileSync(process.execPath, [wrangler, "d1", "migrations", "apply", "DB", "--local", "--persist-to", persist], { cwd: serverDir, env, stdio: "pipe", maxBuffer: 64 << 20 });
 // reads/writes the local D1 the dev server uses (only to reset rate-limit counters between steps)
 const sql = (q) =>
   JSON.parse(execFileSync(process.execPath, [wrangler, "d1", "execute", "DB", "--local", "--persist-to", persist, "--json", "--command", q], { cwd: serverDir, env, encoding: "utf8" }))[0].results;

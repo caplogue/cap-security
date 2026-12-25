@@ -110,22 +110,73 @@ export function checkSignature(dir, raw) {
 }
 
 /**
- * What to do with a request: { local: name } to answer from the bundle, or { network: true }.
+ * What to do with a request: { local: name } to answer from the bundle, { missing: true } to
+ * answer 404 without asking anyone, or { network: true }.
  * Only GET and HEAD for the vault's own origin are answered locally.
+ *
+ * #3348: decided by the path alone. It used to take a `navigate` flag (sec-fetch-mode / destination
+ * of the request), and when that flag was not set on a reload at /items the request went out to the
+ * server: the server's index.html (another build, another integrity for app.js) came back and the
+ * app's own app.js was refused: the window stayed on "Loading…". Now nothing of the vault's own
+ * origin that is a page or a file is ever fetched: a path without an extension is a screen of the
+ * vault (the app's index.html), a path with one that the bundle does not have does not exist.
  */
-export function route(bundle, origin, { url, method, navigate }) {
+export function route(bundle, origin, { url, method }) {
   const u = new URL(url);
   if (u.origin !== origin) return { network: true };
   if (method !== "GET" && method !== "HEAD") return { network: true };
-  const p = decodeURIComponent(u.pathname);
+  let p;
+  try {
+    p = decodeURIComponent(u.pathname);
+  } catch {
+    return { missing: true };
+  }
   if (isServerPath(p)) return { network: true };
   if (p === "/" || p === "/index.html") return { local: "index.html" };
   const name = p.slice(1);
   // build.json is the server's; the app's own copy is not something to serve
-  if (name !== "build.json" && bundle.files.has(name)) return { local: name };
-  // any other page of the vault (links like /#… or /emergency) opens the app's own page
-  if (navigate) return { local: "index.html" };
-  return { network: true };
+  if (name === "build.json") return { network: true };
+  if (bundle.files.has(name)) return { local: name };
+  // a file name the app does not have (/nope.js, /old.css): not the server's to answer either
+  if (p.slice(p.lastIndexOf("/") + 1).includes(".")) return { missing: true };
+  // any screen of the vault (/items, /security/passkeys, /items/<id>) is the app's own page
+  return { local: "index.html" };
+}
+
+/** Words that name a screen (apps/web routes); anything else in a path may be an id and is not written down. */
+const SCREEN_WORD = /^[a-z][a-z-]{0,31}$/;
+const SUB_SCREENS = new Set(["new", "settings", "forward", "domains", "vaults"]);
+const ALL_SUB = new Set(["security", "account"]);
+/**
+ * The name of a screen for the log: /items/<id> → /items/*, /sharing/vaults/<id> → /sharing/vaults/*.
+ * No query, no fragment, and nothing that is not a known screen word.
+ */
+export function pageLabel(pathname) {
+  const seg = String(pathname).split("/").filter(Boolean);
+  if (!seg.length) return "/";
+  const out = seg.slice(0, 3).map((s, i) => {
+    if (i === 0) return SCREEN_WORD.test(s) ? s : "*";
+    if (i === 1) return SUB_SCREENS.has(s) || (ALL_SUB.has(seg[0]) && SCREEN_WORD.test(s)) ? s : "*";
+    return "*";
+  });
+  return "/" + out.join("/");
+}
+
+/**
+ * The log line for a request for a page of the vault's origin ("page /items/* local"), or null for
+ * anything else (files of the bundle, API calls, other origins, other methods). `r` is route()'s answer.
+ */
+export function pageLine(origin, { url, method }, r) {
+  const u = new URL(url);
+  if (u.origin !== origin || (method !== "GET" && method !== "HEAD")) return null;
+  if (r.local === "index.html") return `page ${pageLabel(u.pathname)} local`;
+  if (r.network && u.pathname !== "/build.json" && u.pathname !== "/api" && !u.pathname.startsWith("/api/")) return `page ${pageLabel(u.pathname)} network`;
+  return null;
+}
+
+/** 404 for a file name the bundle does not have, with the same headers as the bundle's files. */
+export function notFound(bundle) {
+  return new Response(null, { status: 404, headers: { ...headersFor(bundle.turnstileOrigin) } });
 }
 
 /** The Response for a file of the bundle. */

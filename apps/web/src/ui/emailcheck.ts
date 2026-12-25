@@ -23,14 +23,21 @@ export function turnstileBox() {
     loading: "eager",
     referrerpolicy: "no-referrer",
   });
+  // #3372 (H-4): the check takes a moment to come (another origin, Cloudflare's script): say so until the frame speaks
+  const waiting = h("p", { class: "muted", role: "status", "data-testid": "turnstile-wait" }, "Loading the security check…");
   const onMsg = (e: MessageEvent) => {
     if (e.origin !== from || e.source !== frame.contentWindow) return;
     const d = e.data as { capTurnstile?: unknown; capTurnstileHeight?: unknown } | null;
     const t = d?.capTurnstile;
     if (typeof t === "string" && t.length <= 2048) token = t;
+    // the check is there once it has a height of its own (the empty frame posts a height first) or has passed
+    if (token) waiting.hidden = true;
     // the frame's own height (a larger text size, the compact form, a growing challenge): never cut it off
     const ht = d?.capTurnstileHeight;
-    if (typeof ht === "number" && Number.isFinite(ht) && ht >= 40 && ht <= 800) frame.style.height = `${Math.ceil(ht)}px`;
+    if (typeof ht === "number" && Number.isFinite(ht) && ht >= 40 && ht <= 800) {
+      frame.style.height = `${Math.ceil(ht)}px`;
+      waiting.hidden = true;
+    }
   };
   addEventListener("message", onMsg);
   // the listener goes with the form
@@ -42,10 +49,11 @@ export function turnstileBox() {
   });
   queueMicrotask(() => gone.observe(document.body, { childList: true, subtree: true }));
   return {
-    node: h("div", { class: "field" }, frame),
+    node: h("div", { class: "field" }, waiting, frame),
     token: () => token,
     reset: () => {
       token = "";
+      waiting.hidden = false;
       frame.src = src;
     },
   };
@@ -93,9 +101,19 @@ export function emailBanner() {
       type: "button",
       class: "link",
       onclick: async () => {
-        await loadEmailStatus();
-        if (!state.emailUnverified) box.remove();
-        else status.textContent = "Not confirmed yet.";
+        // #3372 (H-4): only the server's "verified" takes the reminder away; a check that fails says so and keeps it
+        const done = busy(check, "Checking…");
+        let verified: boolean | null = null;
+        try {
+          verified = (await client.emailStatus()).verified === true;
+        } catch {
+          verified = null;
+        }
+        done();
+        if (verified) {
+          state.emailUnverified = false;
+          box.remove();
+        } else status.textContent = verified === false ? "Not confirmed yet. Open the link in the mail we sent, then press this again." : "Could not check just now. Check your connection and try again.";
       },
     },
     "I have confirmed it",

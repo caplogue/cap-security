@@ -204,7 +204,7 @@ apps/extension    Browser extension, Manifest V3, one codebase built for
   password from the form and starts `AutofillSaveActivity` with them **in the
   Intent only** (never on disk or in the log; the password extra is removed as
   the screen starts and both values are dropped when it closes). That screen
-  is the vault behind the fingerprint at `/save` (`apps/web/src/ui/appsave.ts`,
+  is the vault's lock screen at `/save` (`apps/web/src/ui/appsave.ts`,
   bridge `CAPSave`, top frame of the vault origin only): after unlocking it
   asks "Save this login?" or, for the same site and username in a vault this
   account may change, "Update the saved password?", and writes only on a tap
@@ -452,6 +452,30 @@ Rules:
 Passkey unlock uses the same session flow with a WebAuthn assertion instead of
 AK, and returns the PRF-wrapped VK.
 
+**From the browser extension (#3396).** The extension's locked screen offers
+"Unlock with a passkey" next to the master password. It opens a small window
+of the extension (`apps/extension/src/unlock.ts`; the browser's passkey sheet
+would close the toolbar popup), which asks the browser for the vault's passkey
+with the vault as the relying party. Chrome 122 and later allows that from an
+extension page that holds the host permission of the vault; the browser then
+writes the extension's origin (`chrome-extension://<id>`) into what the
+passkey signs. `POST /api/passkey/login`, and only it, accepts that origin
+next to the vault's own, and only for the ids the server lists:
+`EXTENSION_ORIGINS` (comma-separated; unset = the project's extension in the
+Chrome Web Store, `OWN_EXTENSION_ORIGINS` in `apps/server/src/config.ts`;
+empty = none; a self-built copy needs its own id listed). Registration and the
+second step keep the vault's origin alone. The PRF output goes from the window
+to the extension's background over its internal port and opens the vault key
+there; the request to the server carries the assertion and nothing else
+(`assertionOf` in `apps/extension/src/unlock-support.ts` rebuilds it field by
+field). Company sign-in required (`sso required`), the rate limit and user
+verification are the route's own, the same as from the vault's page. The
+button is not shown where it cannot work: Chrome before 122, Firefox (each
+install has its own random origin, which no server can list) and Safari
+(`passkeyUnlockSupported`). Tests: `apps/server/test/passkey-extension.test.ts`,
+`apps/extension/test/unlock-support.test.ts`, and with a real Chromium and a
+virtual authenticator `apps/extension/test/unlock-passkey-browser.mjs`.
+
 ### World ID as a second step (#568)
 
 World ID 4.0 (IDKit) is one more answer to the second step of a master-password sign-in, next to a
@@ -537,6 +561,62 @@ client keeps one per vault (`SyncCursors`). Without `vault` the personal vault
 is meant, so clients from before v0.6 keep working. `PUT /api/items/:id?vault=`
 requires `If-Match: <revision>`; a mismatch returns 409 and the client merges.
 Last-writer-wins is never silent.
+
+### The first sync in the sign-in's answer (#3352)
+
+After a sign-in the app reads its vaults, its account and each vault's first
+page: one request after the other. A sign-in may ask for them in its own
+answer with the optional body field `include`, a list of any of `"vaults"`,
+`"sync"`, `"status"`:
+
+| route | when |
+|---|---|
+| `POST /api/login` | when it ends with a session (not while a second step is open, not for an enroll-only session) |
+| `POST /api/login/2fa` | when the second step is done |
+| `POST /api/passkey/login` | when the passkey is right |
+| `POST /api/session/renew` | when the password is right (the unlock after a lock) |
+| `POST /api/service-accounts/login` | when the token is right; only what its kind may read |
+
+The answer then has `first`:
+
+- `first.vaults`: the body of `GET /api/vaults`
+- `first.status`: the body of `GET /api/account`
+- `first.sync[<vault id>]`: the body of `GET /api/sync?vault=<id>&since=0&trash=1`
+  (the first page: `has_more` and `cursor` say how to go on), or
+  `{ "vault_id": <id>, "next": 0 }` when the vault did not fit: at most
+  `POLICY.firstSyncRows` item rows over all vaults and `POLICY.firstSyncVaults`
+  vaults are read. Such a vault is read the usual way, from cursor 0.
+
+Without `include` the answer is what it was, and a server from before this
+ignores the field: the app must go on with the three GETs when `first` (or a
+part of it) is missing. Nothing more is readable than before: each part is
+made by the function its GET uses, for the account that signed in, only if
+that kind of session may call that GET (`refusedFor` in `apps/server/src/http.ts`,
+what `requireSession` asks on every request) and, per vault, through the
+vault's own access check. A failure and an open second step carry nothing.
+Code: `apps/server/src/first.ts`; test `apps/server/test/first-include.test.ts`.
+
+The client (`packages/core`, #3353) sends `include: ["vaults","sync","status"]`
+on each of the first four routes and uses each part once, through the same
+checks as a fetched answer (public keys, manifest, rollback): the vault list
+when it opens the vaults, a vault's page when a sync reads it from cursor 0,
+the status for `accountStatus()`. The parts are dropped after 60 seconds, at
+`lock()`, and as soon as the client sends anything that is not a GET (a write
+may have moved a vault past them). The unlock after a lock renews first and
+opens the vault key from `first.status`: a sign-in to 3 vaults and an unlock
+are 2 round trips each (prelogin, then the sign-in). Without `first` the
+client reads as before. A due rotation of a shared vault key (`rotate_due`) is
+no longer run inside the unlock: the apps call `rotateDue()` once the list is
+shown.
+
+The service account sign-in of the core (`loginService` in
+`packages/core/src/client.ts`, #3408: the command line, the local MCP, CI)
+sends `include: ["vaults"]` and opens the vault keys from `first.vaults`.
+The list goes through the same checks as the one from `GET /api/vaults` (the
+public key and the X-Wing key on file must be the token's). When `first.vaults`
+is missing or is not a vault list, it sends `GET /api/vaults` as before. `cap read`
+with a machine key is then login, sync, logout: one round trip less. Test:
+`apps/server/test/machine.test.ts`.
 
 ### Export and import (v0.6)
 
@@ -653,6 +733,7 @@ API (session auth):
 | `POST` | `/api/aliases/:id/disable`, `/api/aliases/:id/enable` | |
 | `GET` / `POST` / `DELETE` | `/api/mcp-tokens[/:id]` | remote MCP tokens (v0.2) |
 | `GET` / `POST` / `DELETE` | `/api/approvals[/:id[/answer]]` | phone approval for the local MCP (#2697, PHONE_APPROVAL.md) |
+| `GET` / `POST` | `/api/push/key`, `/api/push/subscribe`, `/api/push/unsubscribe` | notifications of those approvals on the phone (Web Push, #2704) |
 
 Email handler (`apps/server/src/email.ts`; the decision is the pure `planEmail`):
 
@@ -929,6 +1010,10 @@ if it did not exist (no hint that it exists).
 | `POST /api/account/password` | person + current password | own password wrap |
 | `POST /api/account/key-only` | person + password + recovery code (two security keys) | own key-only mode on: password wrap removed (#1656) |
 | `POST /api/account/key-only/off` | person + password | own key-only mode off: password wrap stored again (#1656) |
+| `GET /api/account/key-pin` | person | own "security key PIN" setting and the devices that open without it (#3506) |
+| `POST /api/account/key-pin/options` | person + password | two challenges for own security keys: with the PIN, and the try without it (#3506) |
+| `POST /api/account/key-pin` | person + password (+ a touch of an own security key with the PIN and one without, to turn the PIN off) | own setting; back to required drops every device's wrap (#3506) |
+| `DELETE /api/account/key-pin/devices/:id` | person + password | one own device's wrap (#3506) |
 | `POST /api/account/delete` | person + password | own account; refused while the caller is the only owner of a shared vault with other people |
 | `PUT /api/account/keys` | person | own key pair, set once |
 | `PUT /api/account/keys/v2` | person | own X-Wing key pair (PQ_SHARING.md §2.1), set once, only after the v1 pair (#1759) |
@@ -984,6 +1069,9 @@ if it did not exist (no hint that it exists).
 | `GET /api/approvals/:id` | person, the asking session only | state of its own request; the answer is handed out once |
 | `DELETE /api/approvals/:id` | person, the asking session only | take its own request back |
 | `POST /api/approvals/:id/answer` | person | approve (sealed vault key / vault-key HMAC: only a device holding the vault key makes one that works) or deny |
+| `GET /api/push/key` | person | the server's public VAPID key for Web Push, or null when notifications are off (#2704, PHONE_APPROVAL.md) |
+| `POST /api/push/subscribe` | person | save this browser's push subscription (https endpoint on a known push service; 10 per account) |
+| `POST /api/push/unsubscribe` | person | remove this account's subscription with that endpoint |
 | `POST /mcp` | MCP token | tools of the token's scope on its account |
 | `GET /api/service-accounts` | person | service accounts the caller made |
 | `POST /api/service-accounts` | person + password (not a service account) | grants only to vaults the caller owns; `kind: "machine"` = exactly one grant, role `read` (else 400) |

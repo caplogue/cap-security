@@ -12,6 +12,10 @@ import { checkProof, parseSessionJwk, PROOF_HEADER, type SessionJwk } from "@cap
 export interface Session {
   tokenHash: string;
   accountId: string;
+  /** signed in under REQUIRE_SECOND_FACTOR with no second step yet: may only set one up */
+  enrollOnly?: boolean;
+  /** a service account's (or machine key's) session */
+  service?: boolean;
 }
 
 export type App = { Bindings: Env; Variables: { cfg: Config; session: Session; audited?: boolean; admin?: { name: string; scope: readonly AdminScope[] } } };
@@ -80,17 +84,31 @@ export const requireSession: MiddlewareHandler<App> = async (c, next) => {
   if (row.email_verified_at === null && needsVerified(c.req.method, c.req.path)) {
     return c.json({ error: "email not verified" }, 403);
   }
+  const kind = { accountId: row.account_id, enrollOnly: row.enroll_only === 1, service };
+  const refused = await refusedFor(c, kind, c.req.method, c.req.path);
   // ASVS V6.3.3: signed in with the password alone under REQUIRE_SECOND_FACTOR: setting up a second step only
-  if (row.enroll_only === 1 && !enrollAllowed(c.req.method, c.req.path)) {
-    return c.json({ error: "second factor setup required" }, 403);
-  }
-  if (service && !((await serviceKindOf(c, row.account_id)) === "machine" ? machineAllowed : serviceAllowed)(c.req.method, c.req.path)) {
+  if (refused === "enroll") return c.json({ error: "second factor setup required" }, 403);
+  if (refused === "service") {
     await audit(c, row.account_id, "service_denied");
     return c.json({ error: "not allowed for a service account" }, 403);
   }
-  c.set("session", { tokenHash, accountId: row.account_id });
+  c.set("session", { tokenHash, accountId: row.account_id, enrollOnly: kind.enrollOnly, service });
   await next();
 };
+
+/** The kind of a session, for refusedFor: whose it is, whether it may only set up a second step, whether it is a service account's. */
+export type SessionKind = { accountId: string; enrollOnly: boolean; service: boolean };
+/**
+ * What the kind of session rules out for a route (requireSession asks this for every request; #3352: src/first.ts
+ * asks it for the reads it puts into a sign-in's answer, so those are let through or not by the same rule):
+ * "enroll" = an enroll-only session outside ENROLL_PATHS, "service" = a service account (or machine key) outside
+ * its paths, null = allowed.
+ */
+export async function refusedFor(c: C, s: SessionKind, method: string, path: string): Promise<"enroll" | "service" | null> {
+  if (s.enrollOnly && !enrollAllowed(method, path)) return "enroll";
+  if (s.service && !((await serviceKindOf(c, s.accountId)) === "machine" ? machineAllowed : serviceAllowed)(method, path)) return "service";
+  return null;
+}
 
 /** The caller's country: "onion" through the relay, else Cloudflare's cf-ipcountry (two letters, XX / T1 as given), or null. */
 export const countryOf = (c: C): string | null => {
@@ -349,12 +367,17 @@ export async function json(c: C): Promise<Record<string, unknown> | null> {
   }
 }
 
-export async function audit(c: C, accountId: string | null, kind: string) {
-  const r = await c.env.DB.prepare("INSERT INTO audit (account_id, at, kind, ip) VALUES (?, ?, ?, ?)")
-    .bind(accountId, Date.now(), kind, ipOf(c))
-    .run();
+/** The audit row as a statement, for a batch (#3351). After the batch went through: audited(c). */
+export const auditStatement = (c: C, accountId: string | null, kind: string): D1PreparedStatement =>
+  c.env.DB.prepare("INSERT INTO audit (account_id, at, kind, ip) VALUES (?, ?, ?, ?)").bind(accountId, Date.now(), kind, ipOf(c));
+/** What audit() does after its row is written. */
+export function audited(c: C) {
   c.set("audited", true);
   sealSoon(c);
+}
+export async function audit(c: C, accountId: string | null, kind: string) {
+  const r = await auditStatement(c, accountId, kind).run();
+  audited(c);
   return r;
 }
 
@@ -405,6 +428,43 @@ export const SENSITIVE_READS: readonly (readonly [string, RegExp])[] = [
 /** The path with ids and other long segments made one shape, so one route is one counter. */
 export const routeShape = (path: string) => path.replace(/\/[^/]{16,}/g, "/:id").slice(0, 80);
 
+/** The route of a refusal as refused_hour keeps it (#3369): routeShape, and a segment with an address or an email in it folded too. */
+export const refusedRoute = (path: string) =>
+  routeShape(path)
+    .split("/")
+    .map((s) => (/@|%40|^\d{1,3}(\.\d{1,3}){3}$|:.*:/.test(s) && s !== ":id" ? ":id" : s))
+    .join("/");
+
+/** The hour of refused_hour. */
+export const hourOf = (ms: number) => Math.floor(ms / 3_600_000);
+
+/**
+ * The production run-throughs (apps/web/test/prod-lib.mjs, prod-check.mjs) send this header so their own refusals are
+ * not counted into refused_hour (#3369). Its value is selftestMark(<SHA-256 of a test- key of ADMIN_TOKENS>): the run
+ * holds the key, the server only the hash, and the mark is no admin key (it opens nothing, it only keeps a count out).
+ */
+export const SELFTEST_HEADER = "x-cap-selftest";
+export const selftestMark = (keyHash: string) => sha256Hex(utf8(`cap-selftest:${keyHash}`));
+async function isSelftest(c: C): Promise<boolean> {
+  const given = c.req.header(SELFTEST_HEADER) ?? "";
+  if (!/^[0-9a-f]{64}$/.test(given)) return false;
+  const now = Date.now();
+  let hit = false;
+  for (const k of c.get("cfg")?.adminTokens ?? []) {
+    if (!k.name.startsWith("test-") || k.expires <= now) continue;
+    if (constantTimeEqual(given, await selftestMark(k.hash))) hit = true;
+  }
+  return hit;
+}
+
+/** One more refusal of `status` on `path` in this hour (#3369). */
+async function countRefused(c: C, status: number, path: string) {
+  if (await isSelftest(c)) return;
+  await c.env.DB.prepare("INSERT INTO refused_hour (hour, status, route, n) VALUES (?1, ?2, ?3, 1) ON CONFLICT(hour, status, route) DO UPDATE SET n = n + 1")
+    .bind(hourOf(Date.now()), status, refusedRoute(path))
+    .run();
+}
+
 /**
  * Middleware on /api/* and /mcp (ASVS V16.3.1–V16.3.3, #1499), after the handler: a refused request is counted by
  * kind (REFUSED_KIND) per caller address and route; a successful sensitive read (SENSITIVE_READS) per account and
@@ -422,6 +482,11 @@ export const securityEvents: MiddlewareHandler<App> = async (c, next) => {
   if (kind && !c.get("audited")) p = auditCounted(c, accountId, kind, `${ipOf(c)}|${c.req.method} ${routeShape(path)}`);
   else if (status >= 200 && status < 300 && accountId && SENSITIVE_READS.some(([m, re]) => m === c.req.method && re.test(path)))
     p = auditCounted(c, accountId, "data_read", `${accountId}|${routeShape(path)}`);
+  // #3369: every 401 and 403, whoever wrote its audit row, into the hourly count per route
+  if (status === 401 || status === 403) {
+    const r = countRefused(c, status, path);
+    p = p ? Promise.all([p, r]) : r;
+  }
   if (!p) return;
   const q = p.catch((e) => console.error("security event", String((e as Error).message).slice(0, 200)));
   try {
@@ -554,11 +619,21 @@ const claims = new WeakMap<object, Claim[]>();
  * failAttempt keeps it or releaseAttempts takes it back.
  */
 export async function claimAttempt(c: Context, keys: [string, number][], now: number): Promise<number> {
+  return (await claimAttemptWith(c, keys, now, [])).wait;
+}
+
+/**
+ * #3351: claimAttempt, with `more` statements sent in the same round trip, after the counting ones (what the
+ * check needs next and would be read anyway, like the account's row: reads only). Their results come back in
+ * `more` when wait is 0. When the try has to wait before it is counted, they are not run at all.
+ */
+export async function claimAttemptWith(c: Context, keys: [string, number][], now: number, more: D1PreparedStatement[]): Promise<{ wait: number; more: D1Result[] }> {
   const db = (c.env as Env).DB;
   const wait = await limitWait(db, keys, now);
-  if (wait > 0) return wait;
+  if (wait > 0) return { wait, more: [] };
   const stmt = db.prepare(`${COUNT_SQL} RETURNING key, window_start, failures`);
-  const res = (await db.batch(keys.map(([k]) => stmt.bind(k, now, POLICY.loginWindowMs)))) as unknown as D1Result<{ key: string; window_start: number; failures: number }>[];
+  const all = await db.batch([...keys.map(([k]) => stmt.bind(k, now, POLICY.loginWindowMs)), ...more]);
+  const res = all.slice(0, keys.length) as unknown as D1Result<{ key: string; window_start: number; failures: number }>[];
   const rows = new Map<string, { window_start: number; failures: number }>();
   keys.forEach(([k], i) => {
     const r = res[i]?.results?.[0];
@@ -570,12 +645,12 @@ export async function claimAttempt(c: Context, keys: [string, number][], now: nu
   const over = keys.some(([k, max]) => k !== ek && (rows.get(k)?.failures ?? 0) > limitFor(k, max));
   if (over) {
     await release(db, claim);
-    return Math.max(await limitWait(db, keys, now), 1);
+    return { wait: Math.max(await limitWait(db, keys, now), 1), more: [] };
   }
   const list = claims.get(c) ?? [];
   list.push(claim);
   claims.set(c, list);
-  return 0;
+  return { wait: 0, more: all.slice(keys.length) };
 }
 
 /** The claimed try failed: it stays counted. Without a claim for these keys, counts it as recordFailure does. */
@@ -589,10 +664,31 @@ export async function failAttempt(c: Context, keys: [string, number][], now: num
   if (ek) await setEmailWait(db, ek, claim.rows.get(ek)?.failures ?? 0, now);
 }
 
-async function release(db: D1Database, claim: Claim) {
+const releaseStatements = (db: D1Database, claim: Claim): D1PreparedStatement[] => {
   const stmt = db.prepare("UPDATE login_limit SET failures = failures - 1 WHERE key = ? AND window_start = ? AND failures > 0");
-  const binds = [...claim.rows].map(([k, r]) => stmt.bind(k, r.window_start));
+  return [...claim.rows].map(([k, r]) => stmt.bind(k, r.window_start));
+};
+async function release(db: D1Database, claim: Claim) {
+  const binds = releaseStatements(db, claim);
   if (binds.length) await db.batch(binds);
+}
+
+/**
+ * #3351: the credential was right and the caller writes its last statements in one batch: the statements that
+ * take the claimed try back off the counts (what releaseAttempts would send after the request), to put at the
+ * end of that batch. `settled()` is called once the batch went through: releaseAttempts then leaves this claim
+ * alone. If the batch fails, nothing is settled and releaseAttempts takes the try back as before.
+ */
+export function releaseWith(c: Context, keys: [string, number][]): { statements: D1PreparedStatement[]; settled: () => void } {
+  const claim = claims.get(c)?.find((x) => !x.failed && x.keys === keys);
+  if (!claim) return { statements: [], settled: () => {} };
+  return {
+    statements: releaseStatements((c.env as Env).DB, claim),
+    settled: () => {
+      const list = claims.get(c);
+      if (list) claims.set(c, list.filter((x) => x !== claim));
+    },
+  };
 }
 
 /** Takes every claim of this request that did not fail back off the counts (index.ts, after each request). */
@@ -674,23 +770,37 @@ export const requireAdmin = (scope: AdminScope | "any"): MiddlewareHandler<App> 
 /** `pubJwk` (from sessionKeyOf): the device's public key; the session is then bound to it (監査 T-59). */
 export async function newSession(c: C, accountId: string, now: number, pubJwk: string | null, enrollOnly = false) {
   await noteSignIn(c, accountId, now); // audit T-06: a new device mails the owner (before this session counts as known)
+  const s = await sessionStatements(c, accountId, now, pubJwk, enrollOnly);
+  await s.insert
+    .run()
+    // before migration 0051 (no country column): the row without it, so sign-in keeps working
+    .catch(() => s.insertOld.run());
+  const ended = await s.trim.run();
+  if (ended.meta.changes) await audit(c, accountId, "session_limit_end");
+  return s.answer;
+}
+
+/**
+ * The statements of a new session and what the client is told (newSession runs them one by one; #3351: the
+ * sign-in sends them in one batch with its other last statements, src/signin.ts).
+ */
+export async function sessionStatements(c: C, accountId: string, now: number, pubJwk: string | null, enrollOnly = false) {
   const token = toB64url(randomToken());
   const tokenHash = await sha256Hex(utf8(token));
   const cols = [tokenHash, accountId, now, now, ipOf(c), uaOf(c), pubJwk, pubJwk ? 1 : 0, enrollOnly ? 1 : 0];
-  await c.env.DB.prepare("INSERT INTO session (token_hash, account_id, created_at, last_seen_at, ip, ua, pub_jwk, bound, enroll_only, country) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-    .bind(...cols, countryOf(c))
-    .run()
-    // before migration 0051 (no country column): the row without it, so sign-in keeps working
-    .catch(() => c.env.DB.prepare("INSERT INTO session (token_hash, account_id, created_at, last_seen_at, ip, ua, pub_jwk, bound, enroll_only) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(...cols).run());
-  // ASVS V7.1.2: at most POLICY.maxSessions at once; past it the ones used least recently end (the new one is the newest)
-  const ended = await c.env.DB.prepare(
-    `DELETE FROM session WHERE account_id = ?1 AND token_hash NOT IN
+  return {
+    insert: c.env.DB.prepare("INSERT INTO session (token_hash, account_id, created_at, last_seen_at, ip, ua, pub_jwk, bound, enroll_only, country) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(
+      ...cols,
+      countryOf(c),
+    ),
+    insertOld: c.env.DB.prepare("INSERT INTO session (token_hash, account_id, created_at, last_seen_at, ip, ua, pub_jwk, bound, enroll_only) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(...cols),
+    // ASVS V7.1.2: at most POLICY.maxSessions at once; past it the ones used least recently end (the new one is the newest)
+    trim: c.env.DB.prepare(
+      `DELETE FROM session WHERE account_id = ?1 AND token_hash NOT IN
        (SELECT token_hash FROM session WHERE account_id = ?1 ORDER BY last_seen_at DESC, created_at DESC LIMIT ?2)`,
-  )
-    .bind(accountId, POLICY.maxSessions)
-    .run();
-  if (ended.meta.changes) await audit(c, accountId, "session_limit_end");
-  return { token, idle_timeout_ms: POLICY.sessionIdleMs, expires_at: now + POLICY.sessionAbsoluteMs, bound: !!pubJwk, server_time: now };
+    ).bind(accountId, POLICY.maxSessions),
+    answer: { token, idle_timeout_ms: POLICY.sessionIdleMs, expires_at: now + POLICY.sessionAbsoluteMs, bound: !!pubJwk, server_time: now },
+  };
 }
 
 /**

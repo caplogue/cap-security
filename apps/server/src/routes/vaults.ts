@@ -9,6 +9,7 @@ import { fromB64url, ID_RE, toB64url } from "@cap/core/encoding";
 import { isBlob } from "../util.ts";
 import { emergencyGranted, type EmergencyRow } from "./emergency.ts";
 import { type App, audit, type C, json, requireSession, unauthorized } from "../http.ts";
+import { edition } from "../edition.ts";
 
 export type Role = "owner" | "write" | "read";
 const WRITE_ROLES: readonly Role[] = ["owner", "write"];
@@ -65,6 +66,8 @@ async function roleIn(c: C, vaultId: string, accountId: string): Promise<Role | 
   const r = await c.env.DB.prepare("SELECT role FROM vault_member WHERE vault_id = ? AND account_id = ?")
     .bind(vaultId, accountId)
     .first<{ role: Role }>();
+  // #3101: a read row may be a loan past its end: end it first (the edition's expireLoans), then it is gone
+  if (r?.role === "read" && edition.expireLoans && (await edition.expireLoans(c.env.DB, Date.now()))) return roleIn(c, vaultId, accountId);
   if (r) return r.role;
   // Emergency access: a grantee whose access is granted may open the grantor's
   // personal vault (id = grantor id) — read for "view", read/write for "takeover".
@@ -81,7 +84,12 @@ async function roleIn(c: C, vaultId: string, accountId: string): Promise<Role | 
 export async function vaultAccess(c: C, write: boolean): Promise<{ vaultId: string } | { res: Response }> {
   const vaultId = vaultParam(c);
   if (!vaultId) return { res: c.json({ error: "invalid vault id" }, 400) };
-  const s = c.get("session");
+  return vaultAccessOf(c, c.get("session").accountId, vaultId, write);
+}
+
+/** vaultAccess for a given account and vault (#3352: src/first.ts reads a sign-in's vaults through the same check). */
+export async function vaultAccessOf(c: C, accountId: string, vaultId: string, write: boolean): Promise<{ vaultId: string } | { res: Response }> {
+  const s = { accountId };
   const role = await roleIn(c, vaultId, s.accountId);
   if (!role) {
     await audit(c, s.accountId, "vault_denied");
@@ -91,28 +99,35 @@ export async function vaultAccess(c: C, write: boolean): Promise<{ vaultId: stri
   return { vaultId };
 }
 
+/** The answer of GET /api/vaults for an account (null: no such account). #3352: also what a sign-in's `first.vaults` is. */
+export async function vaultsBody(c: C, accountId: string) {
+  // #3101: loans past their end lose their rows before the list is read
+  if (edition.expireLoans) await edition.expireLoans(c.env.DB, Date.now());
+  const [acct, members] = await c.env.DB.batch<Record<string, unknown>>([
+    c.env.DB.prepare("SELECT public_key, wrapped_private_key, public_key_v2, wrapped_private_key_v2 FROM account WHERE id = ?").bind(accountId),
+    c.env.DB.prepare(
+      `SELECT v.id, v.kind, v.key_gen, v.v1_off, v.rotate_due, m.role, m.wrapped_vault_key FROM vault_member m JOIN vault v ON v.id = m.vault_id
+         WHERE m.account_id = ? ORDER BY v.created_at, v.id`,
+    ).bind(accountId),
+  ]);
+  const a = acct!.results[0] as
+    | { public_key: string | null; wrapped_private_key: string | null; public_key_v2: string | null; wrapped_private_key_v2: string | null }
+    | undefined;
+  if (!a) return null;
+  return {
+    public_key: a.public_key,
+    wrapped_private_key: a.wrapped_private_key,
+    public_key_v2: a.public_key_v2,
+    wrapped_private_key_v2: a.wrapped_private_key_v2,
+    vaults: members!.results,
+  };
+}
+
 export function vaultRoutes(app: Hono<App>) {
   /** The caller's key pair (public + wrapped private) and every vault they belong to. */
   app.get("/api/vaults", requireSession, async (c) => {
-    const accountId = c.get("session").accountId;
-    const [acct, members] = await c.env.DB.batch<Record<string, unknown>>([
-      c.env.DB.prepare("SELECT public_key, wrapped_private_key, public_key_v2, wrapped_private_key_v2 FROM account WHERE id = ?").bind(accountId),
-      c.env.DB.prepare(
-        `SELECT v.id, v.kind, v.key_gen, v.v1_off, m.role, m.wrapped_vault_key FROM vault_member m JOIN vault v ON v.id = m.vault_id
-         WHERE m.account_id = ? ORDER BY v.created_at, v.id`,
-      ).bind(accountId),
-    ]);
-    const a = acct!.results[0] as
-      | { public_key: string | null; wrapped_private_key: string | null; public_key_v2: string | null; wrapped_private_key_v2: string | null }
-      | undefined;
-    if (!a) return unauthorized(c);
-    return c.json({
-      public_key: a.public_key,
-      wrapped_private_key: a.wrapped_private_key,
-      public_key_v2: a.public_key_v2,
-      wrapped_private_key_v2: a.wrapped_private_key_v2,
-      vaults: members!.results,
-    });
+    const body = await vaultsBody(c, c.get("session").accountId);
+    return body ? c.json(body) : unauthorized(c);
   });
 
   /**

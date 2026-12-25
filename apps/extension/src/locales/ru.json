@@ -1,5 +1,7 @@
 {
  "strings": {
+  "Updating…": "Обновление…",
+  "Your browser has not received it yet. It updates by itself, usually within a day.": "Ваш браузер ещё не получил её. Обычно он обновляется сам в течение суток.",
   "the browser does not allow reading this page": "браузер не разрешает читать эту страницу",
   "no filled-in username or password on this page": "на этой странице нет заполненного имени пользователя или пароля",
   "enter a username or choose an email alias": "введите имя пользователя или выберите почтовый псевдоним",
@@ -135,7 +137,28 @@
   "AI guard": "Защита для ИИ",
   "Check what I paste into AI chats": "Проверять то, что я вставляю в чаты ИИ",
   "Sites:": "Сайты:",
-  "When you paste or drop text into the prompt box, the extension looks for phone numbers, email addresses, keys, card numbers, My Number, corporate numbers and, while the vault is open, its usernames and names. If it finds any, it asks before pasting and can paste placeholders such as [電話1] instead. The check runs on this device only: the text is never sent. Turning it on asks the browser for access to these sites only.": "Когда вы вставляете или перетаскиваете текст в поле запроса, расширение ищет телефоны, адреса почты, ключи, номера карт, My Number, номера компаний, а пока хранилище открыто — его имена пользователей и имена. Если что-то найдено, оно спрашивает перед вставкой и может вставить заменители вроде [電話1]. Проверка идёт только на этом устройстве: текст никуда не отправляется. При включении браузер запросит доступ только к этим сайтам."
+  "When you paste or drop text into the prompt box, the extension looks for phone numbers, email addresses, keys, card numbers, My Number, corporate numbers and, while the vault is open, its usernames and names. If it finds any, it asks before pasting and can paste placeholders such as [電話1] instead. The check runs on this device only: the text is never sent. Turning it on asks the browser for access to these sites only.": "Когда вы вставляете или перетаскиваете текст в поле запроса, расширение ищет телефоны, адреса почты, ключи, номера карт, My Number, номера компаний, а пока хранилище открыто — его имена пользователей и имена. Если что-то найдено, оно спрашивает перед вставкой и может вставить заменители вроде [電話1]. Проверка идёт только на этом устройстве: текст никуда не отправляется. При включении браузер запросит доступ только к этим сайтам.",
+  "Checking the server…": "Проверяем сервер…",
+  "No CAP SECURITY server answered at this address. Check the URL (for example https://vault.example.com).": "По этому адресу не ответил сервер CAP SECURITY. Проверьте URL (например, https://vault.example.com).",
+  "Cannot reach this address. Check the URL and your connection.": "Не удаётся связаться с этим адресом. Проверьте URL и подключение.",
+  "Open the vault in the browser": "Открыть хранилище в браузере",
+  "Use another account": "Другая учётная запись",
+  "unlocking…": "Открываем хранилище…",
+  "The vault's code still differs from every signed release after checking again for 30 minutes. Do not enter your master password on that page. Tell the server's operator, and update this extension if a newer one is offered.": "Даже после повторной проверки в течение 30 минут код страницы хранилища не совпадает ни с одним подписанным выпуском. Не вводите мастер-пароль на этой странице. Сообщите оператору сервера и обновите расширение, если доступна новая версия.",
+  "Checking the vault's code against the signed releases. The extension looks again by itself.": "Сверяем код страницы хранилища с подписанными выпусками. Расширение проверит снова само.",
+  "This extension is older than the vault's code. Update the extension: it then knows the newer release.": "Это расширение старше кода хранилища. Обновите расширение: тогда оно узнает новый выпуск.",
+  "Update now": "Обновить сейчас",
+  "this browser cannot open the vault with a passkey from the extension: use the master password": "в этом браузере расширение не может открыть хранилище ключом доступа: используйте мастер-пароль",
+  "this passkey cannot open the vault: use the master password": "этот ключ доступа не может открыть хранилище: используйте мастер-пароль",
+  "not allowed from this window": "из этого окна это недоступно",
+  "Use the master password instead": "Использовать мастер-пароль",
+  "This passkey cannot open the vault from here. Use the master password.": "Этот ключ доступа не может открыть хранилище отсюда. Используйте мастер-пароль.",
+  "Waiting for your passkey…": "Ожидание ключа доступа…",
+  "Opening the vault…": "Открываем хранилище…",
+  "The passkey was not used. Try again, or use the master password.": "Ключ доступа не был использован. Повторите попытку или используйте мастер-пароль.",
+  "This browser does not let the extension use the vault's passkey. Use the master password.": "Этот браузер не позволяет расширению использовать ключ доступа хранилища. Используйте мастер-пароль.",
+  "The server did not accept this passkey from the extension. Use the master password.": "Сервер не принял этот ключ доступа от расширения. Используйте мастер-пароль.",
+  "Use the passkey of your vault to open it.": "Откройте хранилище его ключом доступа."
  },
  "patterns": [
   [

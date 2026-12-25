@@ -19,6 +19,7 @@ import { type Hono } from "hono";
 import { ID_RE } from "@cap/core/encoding";
 import { POLICY } from "../config.ts";
 import { b64Bytes, currentAuthHash, isBlob, matchesAuth } from "../util.ts";
+import { withFirst } from "../first.ts";
 import { type App, audit, claimAttempt, failAttempt, idParam, ipOf, json, loginKeys, newSession, requireSession, sessionKeyOf, stepUp, tooFast, tooManyAttempts } from "../http.ts";
 import { needPassword } from "./seckeys.ts";
 import { V1_OFF_ERROR } from "./members.ts";
@@ -258,6 +259,7 @@ export function serviceAccountRoutes(app: Hono<App>) {
         return c.env.DB.prepare("UPDATE account SET service_last_used_at = ? WHERE id = ?").bind(now, row.id).run();
       });
     await audit(c, row.id, "service_login");
-    return c.json({ ...(await newSession(c, row.id, now, sk)), account_id: row.id });
+    // #3352: with `include`, what it reads next comes in the same answer, by the rules of its kind (src/first.ts)
+    return c.json(await withFirst(c, { ...(await newSession(c, row.id, now, sk)), account_id: row.id }, b?.include, { accountId: row.id, enrollOnly: false, service: true }));
   });
 }

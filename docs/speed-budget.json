@@ -1,0 +1,22 @@
+{
+  "_about": "#3358 (点検書「時間」D9): the one place for the speed limits. Round trips are counted by unit tests (packages/core/test/roundtrips.test.ts, apps/server/test/login-roundtrips.test.ts); seconds are the median of apps/web/test/prod-login-timing.mjs --budget, which prod-check.mjs runs. Seconds are wall time from the person's last action (typing and touching a key are not in them), on a line in Japan, under `conditions`. `phase` picks the column in force: after3 until the 2-round-trip unlock is in production (#3379 measures it and moves this to after4).",
+  "phase": "after3",
+  "conditions": { "vaults": 3, "items": 300, "runs": 3 },
+  "roundtrips": {
+    "signin": 2,
+    "unlock": 2,
+    "login_d1": 5
+  },
+  "seconds": {
+    "windows.start": { "what": "Windows app: start → the key screen", "after3": 1.5, "after4": 1.5 },
+    "windows.lock": { "what": "Windows app: lock → the key screen", "after3": 0.5, "after4": 0.5 },
+    "windows.signin": { "what": "Windows app: password → the list", "after3": 5.0, "after4": 2.5 },
+    "web.open": { "what": "web vault: open the page → the first screen one can type in", "after3": 1.5, "after4": 1.5 },
+    "web.signin": { "what": "web vault: sign in with the password → the list", "after3": 3.7, "after4": 2.0 },
+    "web.unlock": { "what": "web vault: unlock after a lock with the password → the list", "after3": 3.7, "after4": 2.0 },
+    "extension.unlock": { "what": "extension: password → usable (first time and after a lock)", "after3": 3.8, "after4": 2.0 },
+    "android.signin": { "what": "Android: password → the list (Argon2id on the phone 1.3–1.7 s included)", "after3": 6.0, "after4": 4.0 },
+    "passkey.signin": { "what": "passkey: after the authenticator answers → the list", "after3": 3.0, "after4": 2.0 },
+    "cli.read": { "what": "cap read with a machine key: the whole command", "after3": 4.5, "after4": 2.5 }
+  }
+}

@@ -10,7 +10,12 @@
   // D1 queries one after another; from an edge far from the database each one is a long round trip
   // (measured 12/17: /api/login 2.5–3.6 s, /api/plan ~3 s, even one-query routes ~350 ms in the Worker).
   // Smart Placement moves only the Worker's code; static assets are still served from the edge.
-  "placement": { "mode": "smart" },
+  // #3357 (点検「時間」P4・D4): Smart Placement moved between HKG and WAW (12/25), and from a far entry some
+  // requests ran at the edge (local-DFW/MIA, 1.5–3.5 s slower sign-ins). The D1 primary answers from KIX
+  // (served_by_region APAC, served_by_colo KIX, 12/25), so the Worker is pinned next to Osaka with a Placement
+  // Hint (developers.cloudflare.com/workers/configuration/placement/: region, mutually exclusive with mode).
+  // To go back: "placement": { "mode": "smart" }.
+  "placement": { "region": "aws:ap-northeast-3" },
   // Your own domain (must be a zone in the same Cloudflare account). Wrangler
   // creates the DNS record and certificate. Keep PUBLIC_ORIGIN below in step.
   // "routes": [{ "pattern": "vault.example.com", "custom_domain": true }],

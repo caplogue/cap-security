@@ -113,3 +113,53 @@ describe("#2906 company rules", async () => {
     expect(buildManifest("firefox", "1.0.0").storage).toBeUndefined();
   });
 });
+
+// #3103: what the person did with a paste — counted per kind, sent next to the counts, numbers only
+import { AIGUARD_OUTCOME_KEY, OUTCOMES, addOutcomes, countBodies, decide, outcomesOf } from "../src/aiguard.ts";
+import { readFileSync } from "node:fs";
+
+describe("AI guard outcomes (#3103)", () => {
+  const counts = { phone: 2, email: 1, apikey: 1 };
+  it("redacted / pasted / cancelled / blocked per kind, from the decision and the button", () => {
+    const ask = decide(Object.keys(counts), { email: "notify" });
+    expect(outcomesOf(counts, ask, "masked")).toEqual({ redacted: { phone: 2, apikey: 1 }, pasted: { email: 1 } });
+    expect(outcomesOf(counts, ask, "asis")).toEqual({ pasted: { phone: 2, email: 1, apikey: 1 } });
+    expect(outcomesOf(counts, ask, "cancel")).toEqual({ cancelled: { phone: 2, email: 1, apikey: 1 } });
+    const blocked = decide(Object.keys(counts), { apikey: "block" });
+    expect(outcomesOf(counts, blocked, "cancel")).toEqual({ blocked: { phone: 2, email: 1, apikey: 1 } });
+    expect(outcomesOf(counts, blocked, "asis")).toEqual({ blocked: { phone: 2, email: 1, apikey: 1 } }); // as is was taken away
+    expect(outcomesOf({ email: 3 }, decide(["email"], { email: "notify" }), null)).toEqual({ pasted: { email: 3 } });
+    expect(OUTCOMES).toEqual(["redacted", "pasted", "cancelled", "blocked"]);
+  });
+  it("adds up only known outcomes and kinds, whole numbers, capped", () => {
+    let p = addOutcomes({}, "2026-12-24", "claude", { redacted: { phone: 2 }, pasted: { email: 1 } });
+    p = addOutcomes(p, "2026-12-24", "claude", { redacted: { phone: 3, text: 9 }, deleted: { phone: 1 }, cancelled: { email: "090-1234-5678", apikey: 1.5 } });
+    p = addOutcomes(p, "2026-12-24", "claude", { blocked: { apikey: 5000 } });
+    expect(p).toEqual({ "2026-12-24|claude": { redacted: { phone: 5 }, pasted: { email: 1 }, blocked: { apikey: 1000 } } });
+    expect(addOutcomes(p, "2026-12-24", "claude", "x")).toEqual(p);
+  });
+  it("the bodies sent are site, day, counts and outcomes only — no text, no found value", () => {
+    const pending = { "2026-12-24|claude": { phone: 2 }, "2026-12-23|chatgpt": { email: 1 } };
+    const outcomes = { "2026-12-24|claude": { redacted: { phone: 2 } }, "2026-12-24|gemini": { pasted: { email: 1 } } };
+    const bodies = countBodies(pending, outcomes);
+    expect(bodies.map((b) => b.body)).toEqual([
+      { site: "chatgpt", day: "2026-12-23", counts: { email: 1 } }, // no outcomes: the old form
+      { site: "claude", day: "2026-12-24", counts: { phone: 2 }, outcomes: { redacted: { phone: 2 } } },
+      { site: "gemini", day: "2026-12-24", counts: {}, outcomes: { pasted: { email: 1 } } },
+    ]);
+    for (const { body } of bodies) {
+      expect(Object.keys(body).every((k) => ["site", "day", "counts", "outcomes"].includes(k))).toBe(true);
+      const nums = [...Object.values(body.counts), ...Object.values(body.outcomes ?? {}).flatMap((x) => Object.values(x ?? {}))];
+      expect(nums.every((n) => Number.isInteger(n))).toBe(true);
+    }
+    expect(AIGUARD_OUTCOME_KEY).toBe("aiGuardOutcomes");
+  });
+  it("the page tells the background only counts and outcomes (no text in the messages)", () => {
+    const page = readFileSync(new URL("../src/aiguard-page.ts", import.meta.url), "utf8");
+    const posts = [...page.matchAll(/postMessage\(([^)]*)\)/g)].map((m) => m[1]);
+    expect(posts.sort()).toEqual(["msg", '{ op: "words" }'].sort());
+    expect(page).toMatch(/tell\(\{ op: "count", counts \}\)/);
+    expect(page).toMatch(/tell\(\{ op: "outcome", outcomes \}\)/);
+    expect(page).toMatch(/function tell\(msg: \{ op: "count"; counts: Partial<Record<RedactKind, number>> \} \| \{ op: "outcome"; outcomes: Outcomes \}\)/);
+  });
+});

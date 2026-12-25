@@ -5,7 +5,9 @@
 // the account menu at the top right. A feature's section keeps its own content; on its page the
 // page title (h1) replaces the section's own heading.
 
-import { createPasskey, passkeysAvailable } from "../webauthn.ts";
+import { createPasskey, passkeysAvailable, touchSecurityKey } from "../webauthn.ts";
+import { appKey } from "../appkey.ts";
+import { pinWraps, sealedUsable } from "./dkstore.ts";
 import { busy, errorBox, explain, field, h, show } from "./dom.ts";
 import { ApiError, type PasskeyKind, parseRecoveryCode } from "@cap/core";
 import { client, state } from "./state.ts";
@@ -17,6 +19,8 @@ import { deleteAccountSection } from "./account.ts";
 import { emergencySection, mcpSection } from "./mcp.ts";
 import { serviceSection } from "./service.ts";
 import { aiConnectSection } from "./aiconnect.ts";
+import { versionLine } from "./version.ts";
+import { pushSection } from "./approvalpush.ts";
 import { secondStepPage } from "./second.ts";
 import { deviceKeySection } from "./devicekey.ts";
 import { masterPasswordSection } from "./masterpw.ts";
@@ -76,6 +80,144 @@ const keyOnlyError = (e: unknown) =>
       : e instanceof ApiError && e.status === 409 && /recovery code/.test(e.message)
         ? "This account has no recovery code. Make one first."
         : passkeyError(e);
+
+const REREGISTER =
+  "This security key asks for its PIN on every touch (it was added with the PIN made compulsory), so the PIN stays required. Remove the key and add it again, then try once more.";
+
+/**
+ * #3506: the security key's PIN — required (the default) or not on devices opened with it once. Turning it off
+ * asks for the master password, a touch with the PIN and a try without it; a key that refuses the try keeps the
+ * PIN required and says the key has to be added again.
+ */
+function keyPinSection(master: HTMLInputElement) {
+  const err = errorBox();
+  const stateLine = h("p", { "data-testid": "keypin-state" });
+  const devices = h("ul", { class: "items", "data-testid": "keypin-devices" });
+  const btn = h("button", { type: "button", "data-testid": "keypin-toggle" });
+  let optional = false;
+  let keys = 0;
+  const needMaster = (what: string) => {
+    if (master.value) return true;
+    master.focus();
+    err.set(what);
+    return false;
+  };
+  const reload = async () => {
+    const st = await guarded(() => client.keyPinStatus());
+    if (!st) return;
+    optional = st.optional;
+    const mine = await pinWraps.get(state.email).catch(() => null);
+    // this device's copy is dropped when the server no longer has it (turned back on elsewhere, removed)
+    if (mine && !st.devices.some((d) => d.id === mine.id)) await pinWraps.remove(state.email).catch(() => undefined);
+    stateLine.textContent = optional
+      ? "Not required: a device that was opened with the key and its PIN once opens with a touch alone."
+      : "Required (the default): the PIN is asked at every touch.";
+    btn.textContent = optional ? "Ask for the PIN again" : "Stop asking for the PIN";
+    btn.className = optional ? "" : "ghost";
+    btn.disabled = !optional && (!keys || !passkeysAvailable() || !!appKey());
+    devices.hidden = !optional;
+    devices.replaceChildren(
+      ...st.devices.map((d) =>
+        h(
+          "li",
+          { class: "pk" },
+          h(
+            "span",
+            { class: "dev" },
+            h("strong", {}, deviceName(d.label)),
+            mine?.id === d.id ? h("span", { class: "tag" }, "This device") : null,
+            h("span", { class: "sub" }, `last opened ${new Date(d.last_used_at ?? d.created_at).toLocaleString()}`),
+          ),
+          h(
+            "button",
+            {
+              type: "button",
+              class: "danger",
+              onclick: async () => {
+                err.set("");
+                if (!needMaster("Enter your master password to remove a device.")) return;
+                try {
+                  await guarded(() => client.removeKeyPinDevice(d.id, state.email, master.value));
+                  master.value = "";
+                } catch (e) {
+                  return err.set(passkeyError(e));
+                }
+                if (mine?.id === d.id) await pinWraps.remove(state.email).catch(() => undefined);
+                await reload();
+              },
+            },
+            "Remove",
+          ),
+        ),
+      ),
+    );
+    if (optional && !st.devices.length) devices.append(h("li", { class: "muted pk" }, "No device opens without the PIN yet. Open the vault with the key and its PIN once on a device."));
+  };
+  btn.addEventListener("click", async () => {
+    err.set("");
+    if (optional) {
+      if (!needMaster("Enter your master password to change this setting.")) return;
+      const done = busy(btn, "Saving…");
+      try {
+        await guarded(() => client.requireKeyPin(state.email, master.value));
+        master.value = "";
+        await pinWraps.remove(state.email).catch(() => undefined);
+      } catch (e) {
+        done();
+        return err.set(passkeyError(e));
+      }
+      done();
+      return reload();
+    }
+    if (!needMaster("Enter your master password to change this setting.")) return;
+    if (!(await sealedUsable())) return err.set("This browser cannot keep the device's half safely, so the PIN stays required here.");
+    if (!confirm("Stop asking for the PIN? Whoever has both your security key and a device opened with it can open the vault without the PIN.")) return;
+    let done = busy(btn, "Touch your security key and enter its PIN…");
+    try {
+      const ch = await guarded(() => client.keyPinOptions(state.email, master.value));
+      if (!ch) return done();
+      const withPin = await touchSecurityKey(ch.pin.options);
+      done();
+      done = busy(btn, "Touch your security key again, without the PIN…");
+      let trial;
+      try {
+        trial = await touchSecurityKey(ch.trial.options);
+      } catch {
+        done();
+        return err.set(REREGISTER);
+      }
+      const wrap = await guarded(() => client.allowKeyWithoutPin(ch, withPin, trial));
+      master.value = "";
+      if (wrap) await pinWraps.set(state.email, wrap).catch(() => undefined);
+    } catch (e) {
+      done();
+      return err.set(e instanceof ApiError && e.status === 409 && e.body.reregister ? REREGISTER : e instanceof ApiError && e.status === 400 ? "The key's PIN was not confirmed. Try again and enter the PIN when asked." : passkeyError(e));
+    }
+    done();
+    await reload();
+  });
+  const el = h(
+    "div",
+    { "data-testid": "keypin" },
+    h("h3", {}, "Security key PIN"),
+    stateLine,
+    h(
+      "p",
+      { class: "muted" },
+      "If the PIN is not required, whoever has both the key and one of these devices can open the vault without the PIN. A device you have not opened with the PIN yet still asks for it once. Devices that are passkeys of their own (Windows Hello and the like) always ask.",
+    ),
+    devices,
+    err,
+    h("div", { class: "row" }, btn),
+  );
+  return {
+    el,
+    update: async (keyCount: number) => {
+      keys = keyCount;
+      await reload();
+    },
+  };
+}
 
 /**
  * #1657: key-only mode — the vault opens only with a security key (or the recovery code). Three steps,
@@ -231,6 +373,7 @@ function passkeysPage(): { el: HTMLElement; load: () => Promise<void> } {
       ),
     );
   const ko = keyOnlySection(master, () => load());
+  const kp = keyPinSection(master);
   const load = async () => {
     const r = await guarded(() => client.listPasskeys());
     if (!r) return;
@@ -242,6 +385,7 @@ function passkeysPage(): { el: HTMLElement; load: () => Promise<void> } {
     if (!own.length) list.append(h("li", { class: "muted pk" }, "No passkeys yet."));
     keyList.replaceChildren(...keys.map(row));
     if (!keys.length) keyList.append(h("li", { class: "muted pk" }, "No security keys yet."));
+    await kp.update(keys.length);
   };
   const adder = (kind: PasskeyKind) => {
     const label = kind === "security_key" ? "Add a security key (YubiKey)" : "Add a passkey";
@@ -300,6 +444,7 @@ function passkeysPage(): { el: HTMLElement; load: () => Promise<void> } {
     h("p", { class: "muted" }, "Asked again to add or remove a passkey."),
     err,
     h("div", { class: "row" }, adder("platform"), adder("security_key")),
+    kp.el,
     ko.el,
   );
   return { el, load };
@@ -429,11 +574,18 @@ export async function renderSecurity(page: SecurityPage = "passkeys", notice = "
   let body: HTMLElement | null = null;
   let load: () => unknown = () => undefined;
   switch (page) {
-    case "passkeys":
-    case "devices": {
-      const p = page === "passkeys" ? passkeysPage() : devicesPage();
+    case "passkeys": {
+      const p = passkeysPage();
       body = p.el;
       load = p.load;
+      break;
+    }
+    case "devices": {
+      // #2704: below the list, the switch for notifications of a computer's approval request on this device
+      const p = devicesPage();
+      const n = pushSection();
+      body = h("div", {}, p.el, n.el);
+      load = () => Promise.all([p.load(), n.load()]);
       break;
     }
     case "keys": {
@@ -494,7 +646,7 @@ export async function renderSecurity(page: SecurityPage = "passkeys", notice = "
   }
   show(
     header(h("button", { type: "button", class: "ghost", onclick: () => renderList() }, "Back")),
-    h("section", { class: "card wide", "data-testid": `security-${page}` }, h("h1", {}, title), notice ? h("p", { class: "notice", role: "status" }, notice) : null, body),
+    h("section", { class: "card wide", "data-testid": `security-${page}` }, h("h1", {}, title), notice ? h("p", { class: "notice", role: "status" }, notice) : null, body, versionLine()),
   );
   await load();
 }

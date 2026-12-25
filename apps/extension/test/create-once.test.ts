@@ -19,6 +19,7 @@ vi.mock("@cap/core", async (orig) => {
       this.token = "t";
     }
     async unlock() {}
+    async rotateDue() {}
     personalVaultId = "pv";
     async putItem(_id: string, _rev: number, _body: unknown) {
       const g = globalThis as { __puts?: unknown[] };
@@ -45,7 +46,7 @@ const BASE = "chrome-extension://abcdefghijklmnopabcdefghijklmnop";
 (globalThis as { chrome?: unknown }).chrome = {
   runtime: { id: "abcdefghijklmnopabcdefghijklmnop", getURL: (p: string) => `${BASE}/${p}`, onConnect: event("connect"), getPlatformInfo: async () => ({}) },
   storage: {
-    local: { get: async () => ({ server: "https://vault.example.test", email: "a@example.test" }) },
+    local: { get: async () => ({ server: "https://vault.example.test", email: "a@example.test" }), set: async () => {} },
     session: { removed: [] as string[], remove: async (k: string) => void (globalThis as { __sessionRemoved?: string[] }).__sessionRemoved?.push(k) },
     onChanged: event("storage"),
   },

@@ -1,8 +1,9 @@
 // ---------- tiny DOM helpers (no innerHTML anywhere: item data is untrusted) ----------
 
-import { ApiError, DeviceKeyRequired, KeyOnlyRequired, MemberKeyChanged, OldKeyMembers, RollbackDetected, UncheckedMembers } from "@cap/core";
+import { DeviceKeyRequired, KeyOnlyRequired, MemberKeyChanged, OldKeyMembers, RollbackDetected, UncheckedMembers } from "@cap/core";
 import { state } from "./state.ts";
-import { translateTree } from "../i18n/index.ts";
+import { explainServer } from "./explain.ts";
+import { t, translateTree } from "../i18n/index.ts";
 import { refreshBand, syncShell } from "./shell.ts";
 
 type Attrs = Record<string, string | boolean | ((e: Event) => void)>;
@@ -110,20 +111,8 @@ export function busy(btn: HTMLButtonElement, label: string): () => void {
 export function explain(e: unknown): string {
   // #1656: key-only mode — the master password opens nothing
   if (e instanceof KeyOnlyRequired) return "This account opens only with a security key. Sign in with a passkey using your key, or use the recovery code.";
-  if (e instanceof ApiError) {
-    if (e.status === 401) return "Wrong email or master password.";
-    if (e.status === 429) return "Too many attempts. Wait 15 minutes and try again.";
-    if (e.status === 403 && e.message.endsWith("invalid invite")) return "This invite code is not valid, has expired or was already used.";
-    if (e.status === 403 && e.message.endsWith("sso required")) return "Sign in with your company account first.";
-    if (e.status === 403 && e.message.endsWith("not provisioned")) return "Your company has not given you access to this server yet. Ask your administrator.";
-    if (e.status === 403 && e.message.endsWith("account disabled")) return "This account was turned off by your company. Ask your administrator.";
-    if (e.status === 403 && e.message.endsWith("turnstile failed")) return "The security check did not pass. Complete it again.";
-    if (e.status === 403 && e.message.endsWith("second factor setup required")) return "Set up a security key or an authenticator app first, then sign in again.";
-    if (e.status === 403 && e.message.endsWith("email not verified")) return "Confirm your email address first. Use the link we mailed you.";
-    if (e.status === 403) return "Creating accounts is turned off on this server.";
-    if (e.status === 409) return "An account with this email already exists.";
-    return `Server error (${e.status}).`;
-  }
+  const said = explainServer(e);
+  if (said) return said;
   if (e instanceof RollbackDetected) {
     // the band at the top says it too (rollback.ts); shown here as well where the action failed
     document.dispatchEvent(new CustomEvent("cap-rollback", { detail: e }));
@@ -163,7 +152,53 @@ export function subLine(parts: [string, boolean][]): HTMLElement {
 }
 
 /** Hands a file made on this device to the browser to save (attachments, exports). */
+type SaveBridge = { postMessage(m: string): void; addEventListener(t: "message", f: (e: { data: unknown }) => void): void };
+const saveBridge = (): SaveBridge | null => {
+  const b = (window as unknown as { CAPSave?: SaveBridge }).CAPSave;
+  return b && typeof b.postMessage === "function" && typeof b.addEventListener === "function" ? b : null;
+};
+let saveWaiting: ((ok: boolean) => void) | null = null;
+let saveListening = false;
+
+/**
+ * #3370 (点検書 F-2): in the Android app a WebView cannot follow a blob: download, so the file goes to the app
+ * (window.CAPSave, SaveBridge.java), which writes it into Downloads. true = saved.
+ */
+async function saveThroughApp(b: SaveBridge, blob: Blob, filename: string): Promise<boolean> {
+  if (!saveListening) {
+    saveListening = true;
+    b.addEventListener("message", (e) => {
+      const done = saveWaiting;
+      saveWaiting = null;
+      done?.(e.data === "ok");
+    });
+  }
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return new Promise<boolean>((resolve) => {
+    saveWaiting?.(false);
+    const t = setTimeout(() => {
+      saveWaiting = null;
+      resolve(false);
+    }, 30_000);
+    saveWaiting = (v) => {
+      clearTimeout(t);
+      resolve(v);
+    };
+    b.postMessage(JSON.stringify({ name: filename, type: blob.type || "application/octet-stream", data: btoa(bin) }));
+  });
+}
+
+/** Saves a file the page made. In the Android app it goes into Downloads; a failure there is said on the screen. */
 export function download(blob: Blob, filename: string): void {
+  const b = saveBridge();
+  if (b) {
+    void saveThroughApp(b, blob, filename).then((ok) =>
+      alert(ok ? `${t("Saved in Downloads:")} ${filename}` : t("This file could not be saved on this phone. Try again, or copy the text instead.")),
+    );
+    return;
+  }
   const url = URL.createObjectURL(blob);
   const a = h("a", { href: url, download: filename });
   document.body.append(a);

@@ -38,6 +38,54 @@ async function conflict(c: C, vaultId: string, id: string, gen?: number) {
 /** 監査 T-09: trash and delete-for-good share one per-account budget a minute. */
 const deleteLimited = (c: C, accountId: string) => overLimit(c, `del:${accountId}`, POLICY.deleteMaxPerMinute, 60_000);
 
+/** The rows of one page of GET /api/sync. */
+export const SYNC_PAGE_ROWS = SYNC_PAGE;
+
+/**
+ * The answer of GET /api/sync for a vault the caller may read (the route checks that with vaultAccess first).
+ * #3352: also what a sign-in's `first.sync[<vault>]` is, after the same check (src/first.ts).
+ */
+export async function syncBody(c: C, vaultId: string, since: number, withTrash: boolean) {
+  // 監査 T-10: the manifest is read in the same batch as the rows, so it never signs a seq
+  // beyond the last row of the last page (the client treats that as withholding).
+  const [rows, man] = await c.env.DB.batch<Record<string, unknown>>([
+    c.env.DB.prepare(
+      `SELECT id, revision, seq, wrapped_ik, body, updated_at, deleted_at, trashed_at FROM item
+         WHERE vault_id = ? AND seq > ? ORDER BY seq LIMIT ?`,
+    ).bind(vaultId, since, SYNC_PAGE + 1),
+    c.env.DB.prepare("SELECT seq, key_gen, hash, mac FROM vault_manifest WHERE vault_id = ?").bind(vaultId),
+  ]);
+  const results = rows!.results as {
+    id: string;
+    revision: number;
+    seq: number;
+    wrapped_ik: string | null;
+    body: string | null;
+    updated_at: number;
+    deleted_at: number | null;
+    trashed_at: number | null;
+  }[];
+  const page = results.slice(0, SYNC_PAGE);
+  return {
+    vault_id: vaultId,
+    cursor: page.length ? page[page.length - 1]!.seq : since,
+    has_more: results.length > SYNC_PAGE,
+    manifest: (man!.results[0] as { seq: number; key_gen: number; hash: string; mac: string } | undefined) ?? null,
+    items: page.map((r) => {
+      const hidden = r.trashed_at !== null && !withTrash;
+      return {
+        id: r.id,
+        revision: r.revision,
+        wrapped_ik: hidden ? null : r.wrapped_ik,
+        body: hidden ? null : r.body,
+        updated_at: r.updated_at,
+        deleted: r.deleted_at !== null || hidden,
+        ...(withTrash && r.trashed_at !== null && r.deleted_at === null ? { trashed: true, trashed_at: r.trashed_at } : {}),
+      };
+    }),
+  };
+}
+
 export function itemRoutes(app: Hono<App>) {
   app.get("/api/sync", requireSession, async (c) => {
     const sinceRaw = c.req.query("since") ?? "0";
@@ -47,44 +95,7 @@ export function itemRoutes(app: Hono<App>) {
     const withTrash = c.req.query("trash") === "1";
     const v = await vaultAccess(c, false);
     if ("res" in v) return v.res;
-    // 監査 T-10: the manifest is read in the same batch as the rows, so it never signs a seq
-    // beyond the last row of the last page (the client treats that as withholding).
-    const [rows, man] = await c.env.DB.batch<Record<string, unknown>>([
-      c.env.DB.prepare(
-        `SELECT id, revision, seq, wrapped_ik, body, updated_at, deleted_at, trashed_at FROM item
-         WHERE vault_id = ? AND seq > ? ORDER BY seq LIMIT ?`,
-      ).bind(v.vaultId, Number(sinceRaw), SYNC_PAGE + 1),
-      c.env.DB.prepare("SELECT seq, key_gen, hash, mac FROM vault_manifest WHERE vault_id = ?").bind(v.vaultId),
-    ]);
-    const results = rows!.results as {
-      id: string;
-      revision: number;
-      seq: number;
-      wrapped_ik: string | null;
-      body: string | null;
-      updated_at: number;
-      deleted_at: number | null;
-      trashed_at: number | null;
-    }[];
-    const page = results.slice(0, SYNC_PAGE);
-    return c.json({
-      vault_id: v.vaultId,
-      cursor: page.length ? page[page.length - 1]!.seq : Number(sinceRaw),
-      has_more: results.length > SYNC_PAGE,
-      manifest: (man!.results[0] as { seq: number; key_gen: number; hash: string; mac: string } | undefined) ?? null,
-      items: page.map((r) => {
-        const hidden = r.trashed_at !== null && !withTrash;
-        return {
-          id: r.id,
-          revision: r.revision,
-          wrapped_ik: hidden ? null : r.wrapped_ik,
-          body: hidden ? null : r.body,
-          updated_at: r.updated_at,
-          deleted: r.deleted_at !== null || hidden,
-          ...(withTrash && r.trashed_at !== null && r.deleted_at === null ? { trashed: true, trashed_at: r.trashed_at } : {}),
-        };
-      }),
-    });
+    return c.json(await syncBody(c, v.vaultId, Number(sinceRaw), withTrash));
   });
 
   app.put("/api/items/:id", requireSession, async (c) => {
