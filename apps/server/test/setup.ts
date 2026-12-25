@@ -25,6 +25,7 @@ function writeTestConfig() {
     .replace(/\r\n/g, "\n")
     .replace(/,\n {4}\/\/ --- hosted edition[^\n]*\n[\s\S]*? {4}\/\/ --- end hosted edition ---\n/, "\n")
     .replace(/ {2}\/\/ --- hosted send_email ---\n[\s\S]*? {2}\/\/ --- end hosted send_email ---\n/, "")
+    .replace(/ {2}\/\/ --- hosted ai ---\n[\s\S]*? {2}\/\/ --- end hosted ai ---\n/, "")
     .replace(/ {2}\/\/ --- hosted wp lab ---\n[\s\S]*? {2}\/\/ --- end hosted wp lab ---\n/, "")
     .replace(/ {4}\/\/ --- hosted geoip ---\n[\s\S]*? {4}\/\/ --- end hosted geoip ---\n/, "")
     .replace(/ {4}\/\/ --- hosted backup lock ---\n[\s\S]*? {4}\/\/ --- end hosted backup lock ---\n/, "")

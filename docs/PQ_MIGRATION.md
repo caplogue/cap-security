@@ -35,7 +35,7 @@ whole map.
 | Account key pair, private half wrapped under the vault (`wrapPrivateKeyV2`) | AES-256-GCM wrap | no (symmetric) | — | `cap/v2/sk` | — | — | — |
 | Service accounts (`service.ts`) | X25519 v1; X-Wing seed from HKDF since #1818 | yes | X-Wing v2 — **done for new accounts** | `cap/v2/sa-xwing` | until the account is made again | the operator screen counts pre-#1818 accounts and asks to make them again | #1818, counting #3640 |
 | Vaults not yet rotated to v2 / with a person still on v1 | v1 seals still in D1 | yes | phase-2 rotation by the owner | — | until rotated | owner presses rotate (the server cannot, it has no key) | counting and notice #3640 |
-| **Phone approval answer** (`approve.ts`, `cap-approval-v1`) | ephemeral ECDH P-256 seals the vault key to the computer | **yes** | `cap-approval-v2`: the asking side also sends an ephemeral X-Wing public key; the phone seals with the `sealKeyV2` construction; the P-256 signature stays | `cap-approval-v2` | as long as any registered device speaks only v1 | every device of the account reports v2 (needs a per-device version record) and a sticky per-account flag is set | **#3638** |
+| Phone approval answer (`approve.ts`) | `cap-approval-v2` (#3638): the request carries an ephemeral X-Wing public key under a second P-256 signature (`sig2`); a v2 phone seals the vault key under HKDF(P-256 ECDH secret ∥ X-Wing secret ∥ keys); an old phone checks `sig` only and answers v1 | yes | X-Wing + P-256 — **done** (both ends v2) | `cap-approval-v2`, answer `v: 2` with `ct` | as long as any device of the account speaks only v1 | every device reports v2 (needs a per-device version record), then `APPROVAL_V1_OFF` / `openUnlockAnswer({ v1Off })` refuses v1 answers. A server that strips `pq_pub` + `sig2` only gets a v1 answer (today's strength) until then | #3638 (done); release of the clients #3641 |
 | Push of phone approvals (`webpush.ts`, RFC 8291) | ECDH P-256 aes128gcm to the browser | no secret inside (kind and computer name only; the vault-key answer is the row above) | follows the Web Push standard | — | — | — | not needed |
 | **Daily backup of CAP SECURITY** (`apps/server/src/cloud/backup.ts`) | ECDH P-256 + HKDF + AES-256-GCM, `CAPBAK01` | **yes** (stored copies) | `CAPBAK02`: P-256 and X-Wing shared secrets mixed in HKDF | magic `CAPBAK02` | 01 always (old copies stay) | write 02 as soon as the X-Wing public key is configured; without it 01 is still written | **#3639** |
 | **Operator D1 backups** (operator tooling outside this repository, `d1-backup.py`) | same, `KDBBAK01` | **yes** | `KDBBAK02` | magic | 01 always | as above | **#3639** |
@@ -51,7 +51,7 @@ whole map.
 | TLS to the vault | the platform's and Cloudflare's TLS (hybrid ML-KEM key exchange at the edge); we only pin CA keys by SHA-256 (`vault-pins.mjs`) | handled by the platform | — | — | — | — | not needed |
 
 Per-file status: `docs/crypto-inventory.json` (`pq`, `pq_why`). Counts on 2026-12-25:
-done 5, planned 2, not-needed 88, waiting 21.
+done 6, planned 1, not-needed 88, waiting 21 (after #3638).
 
 ## 3. Signals to watch for the "waiting" rows (checked at the yearly review)
 
@@ -67,7 +67,7 @@ When one fires, open a task per affected row; the version-prefix rule of §1 app
 
 ## 4. What this plan does not do
 
-- No change to cryptographic code here: the two `planned` rows are #3638 and #3639,
+- No change to cryptographic code in this plan itself: the `planned` rows were #3638 (done 2026-12-25) and #3639,
   the counting of not-yet-moved vaults and service accounts is #3640.
 - Creating the X-Wing backup keys (kept only in the operator's vault) is a person's
   step on the operator's PC (#3641).

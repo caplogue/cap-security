@@ -7,14 +7,17 @@ import { type Hono } from "hono";
 import { newId } from "@cap/core/encoding";
 
 // The shapes of packages/core/src/approve.ts (not imported: the server does no approval crypto)
-type ApprovalRequest = { v: 1; detail: { kind: "unlock" | "fill" }; pc_pub: string; id_pub: string; nonce: string; sig: string };
-type ApprovalAnswer = { approve: false } | { approve: true; phone_pub: string; sealed: string } | { approve: true; tag: string };
+type ApprovalRequest = { v: 1; detail: { kind: "unlock" | "fill" }; pc_pub: string; id_pub: string; nonce: string; sig: string; pq_pub?: string; sig2?: string };
+type ApprovalAnswer = { approve: false } | { approve: true; phone_pub: string; sealed: string } | { approve: true; v: 2; phone_pub: string; ct: string; sealed: string } | { approve: true; tag: string };
 import { type App, audit, json, requireSession } from "../http.ts";
 import { PUSH_MAX_PER_ACCOUNT, b64u, endpointOk, keysOk, pushAccount, vapidOf } from "../webpush.ts";
 
 export const APPROVAL_TTL_MS = 5 * 60_000;
 const MAX_PENDING = 5;
 const MAX_JSON = 4096;
+// v2 (#3638, cap-approval-v2): the request's X-Wing public key (1,216 bytes) and the answer's X-Wing ciphertext (1,120 bytes)
+const PQ_PUB_B64 = 1622;
+const PQ_CT_B64 = 1494;
 const ID = /^[A-Za-z0-9_-]{16,64}$/;
 
 const b64 = (x: unknown, max: number) => typeof x === "string" && x.length > 0 && x.length <= max && /^[A-Za-z0-9_-]+$/.test(x);
@@ -27,7 +30,10 @@ function requestOk(v: unknown): v is ApprovalRequest {
   const d = r.detail as Record<string, unknown> | undefined;
   if (r.v !== 1 || !d || typeof d !== "object" || (d.kind !== "unlock" && d.kind !== "fill")) return false;
   if (!str(d.device, 64) || !str(d.email, 254) || !str(d.item_id, 160) || !str(d.title, 200) || !str(d.field, 16)) return false;
-  return b64(r.pc_pub, 120) && b64(r.id_pub, 120) && b64(r.nonce, 64) && b64(r.sig, 200);
+  if (!(b64(r.pc_pub, 120) && b64(r.id_pub, 120) && b64(r.nonce, 64) && b64(r.sig, 200))) return false;
+  // the v2 half is both or neither (the phone checks its size and signature)
+  if (r.pq_pub === undefined && r.sig2 === undefined) return true;
+  return b64(r.pq_pub, PQ_PUB_B64) && b64(r.sig2, 200);
 }
 
 function answerOf(v: unknown): ApprovalAnswer | null {
@@ -35,7 +41,9 @@ function answerOf(v: unknown): ApprovalAnswer | null {
   const a = v as Record<string, unknown>;
   if (a.approve === false) return { approve: false };
   if (a.approve !== true) return null;
-  if (b64(a.phone_pub, 120) && b64(a.sealed, 1024) && a.tag === undefined) return { approve: true, phone_pub: a.phone_pub as string, sealed: a.sealed as string };
+  if (a.v === 2 && b64(a.phone_pub, 120) && b64(a.ct, PQ_CT_B64) && b64(a.sealed, 1024) && a.tag === undefined)
+    return { approve: true, v: 2, phone_pub: a.phone_pub as string, ct: a.ct as string, sealed: a.sealed as string };
+  if (a.v === undefined && a.ct === undefined && b64(a.phone_pub, 120) && b64(a.sealed, 1024) && a.tag === undefined) return { approve: true, phone_pub: a.phone_pub as string, sealed: a.sealed as string };
   if (b64(a.tag, 64) && a.sealed === undefined) return { approve: true, tag: a.tag as string };
   return null;
 }

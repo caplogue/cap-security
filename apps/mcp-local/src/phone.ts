@@ -106,7 +106,7 @@ export class PhoneApprover {
           return;
         }
         if (req.kind === "unlock") {
-          const keys = await openUnlockAnswer(rid, made.request, made.ecdh, st.answer);
+          const keys = await openUnlockAnswer(rid, made.request, made.ecdh, st.answer, { pq: made.pq });
           const err = await v.unlockWithKeys(keys);
           keys.vk.fill(0);
           if (err) this.log(`CAP SECURITY: ${err}`);

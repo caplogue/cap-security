@@ -55,6 +55,19 @@ Steps:
    key does not unwrap. Fill: checks the HMAC against its own vault key. Anything that fails is a denial and is
    logged on stderr.
 
+**v2 — post-quantum seal (#3638, `cap-approval-v2`, docs/PQ_MIGRATION.md).** A current cap-mcp also makes an
+X-Wing (ML-KEM-768 + X25519) key pair for the request, adds `pq_pub` (1,216 bytes) and `sig2` = ECDSA over
+`["cap-approval-v2", 1, detail, pc_pub, id_pub, nonce, pq_pub]` (the v1 `sig` stays as it was). A current phone
+checks both signatures (a request with only one of `pq_pub` / `sig2`, or a bad one, is dropped) and answers
+`{approve, v:2, phone_pub, ct, sealed}`: `ct` = X-Wing encapsulation to `pq_pub`,
+`K = HKDF-SHA-256(ECDH(phone, pc_pub) ∥ X-Wing secret ∥ phone_pub ∥ pc_pub ∥ SHA-256(pq_pub), "cap-approval-v2 seal")`,
+AAD `"cap-approval-v2|" + id + "|" + hex(SHA-256(v2 signed bytes ∥ sig2))`. Opening needs both the ECDH key and the
+X-Wing seed. An old phone ignores the new fields, checks `sig` and answers v1, which a current cap-mcp still opens; an
+old cap-mcp sends no `pq_pub` and gets v1. A server that strips `pq_pub` and `sig2` gets only a v1 answer (the v1
+strength); `APPROVAL_V1_OFF` (core, not set) is the switch to refuse v1 answers once every device speaks v2. The
+server only checks the sizes (`pq_pub` ≤ 1,622 and `ct` ≤ 1,494 base64url characters). Fill answers are unchanged
+(an HMAC, not a seal).
+
 Requests lapse after 5 minutes; at most 5 can wait per account. A lock (`lock`, idle lock) takes the request back.
 
 ## Notifications (#2704)

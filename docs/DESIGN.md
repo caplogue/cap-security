@@ -1066,7 +1066,7 @@ if it did not exist (no hint that it exists).
 | `GET /api/mcp-tokens` | person | own tokens (hash never returned) |
 | `POST /api/mcp-tokens` | person + password | new own token, scope `read` or `alias` |
 | `DELETE /api/mcp-tokens/:id` | person | own token |
-| `POST /api/approvals` | person | ask the account's phone to approve a local MCP unlock or fill (#2697, PHONE_APPROVAL.md); 5 pending at most, 5 min |
+| `POST /api/approvals` | person | ask the account's phone to approve a local MCP unlock or fill (#2697, PHONE_APPROVAL.md; the optional v2 half `pq_pub` + `sig2` and the answer's `ct` of cap-approval-v2, #3638); 5 pending at most, 5 min |
 | `GET /api/approvals` | person | the account's pending requests (signed by the asking computer; no secret) |
 | `GET /api/approvals/:id` | person, the asking session only | state of its own request; the answer is handed out once |
 | `DELETE /api/approvals/:id` | person, the asking session only | take its own request back |

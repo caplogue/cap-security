@@ -101,6 +101,8 @@ describe("phone approval", () => {
     // what went from the phone holds neither the master password nor anything the server could open
     expect(sent.join("\n")).not.toContain(master);
     expect(sent.some((b) => b.includes('"sealed"'))).toBe(true);
+    // #3638: a new computer and a new phone use cap-approval-v2 (the X-Wing ciphertext went through the server)
+    expect(sent.some((b) => b.includes('"v":2') && b.includes('"ct"'))).toBe(true);
   });
 
   it("fill: approved on the phone, the password goes to the clipboard and not to the assistant", async () => {

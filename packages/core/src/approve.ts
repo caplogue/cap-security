@@ -8,14 +8,25 @@
 //   after the owner compared a 6-digit code shown on both sides (a server that swaps keys changes the code).
 // - unlock: the phone seals {account id, vault key, KDF params} to the request's ECDH key (ECDH → HKDF →
 //   AES-256-GCM, bound to the request id and its signed content). The server sees ciphertext only.
+// - cap-approval-v2 (#3638, docs/PQ_MIGRATION.md): a new computer also puts a fresh X-Wing (ML-KEM-768 +
+//   X25519) public key in the request and signs it a second time (sig2 over the v2 bytes, which include it).
+//   A new phone then seals the unlock answer under HKDF(P-256 ECDH secret ∥ X-Wing secret ∥ …) — both must
+//   break to open it, so a copy kept today does not open with a future quantum computer. An old phone checks
+//   sig (the v1 bytes) and answers v1, which the new computer still opens: no device is locked out.
+//   A server that strips pq_pub and sig2 only gets a v1 answer (today's strength); APPROVAL_V1_OFF is the
+//   switch to refuse v1 answers once every device speaks v2 (made, not set: the condition is in the plan).
 // - fill: the computer is already unlocked; the phone answers with an HMAC under a key derived from the vault
 //   key. The server cannot make one, so it cannot approve a copy by itself.
 import { hkdf, unwrap, wrap } from "./crypto.ts";
 import { concat, fromB64url, fromUtf8, toB64url, toHex, utf8, type Bytes } from "./encoding.ts";
 import { type KdfParams, isKdfParams } from "./params.ts";
+import { XWING, xwingDecapsulate, xwingEncapsulate, xwingKeyPair } from "./xwing.ts";
 
 const subtle = () => globalThis.crypto.subtle;
 const V = "cap-approval-v1";
+const V2 = "cap-approval-v2";
+/** Refuse v1 unlock answers on the computer. Not set: v1 goes only when every device of an account speaks v2 (docs/PQ_MIGRATION.md §2). */
+export const APPROVAL_V1_OFF = false;
 const P256 = { name: "ECDSA", namedCurve: "P-256" } as const;
 const ECDH = { name: "ECDH", namedCurve: "P-256" } as const;
 
@@ -44,12 +55,17 @@ export interface ApprovalRequest {
   nonce: string;
   /** ECDSA P-256 / SHA-256 over signedBytes() */
   sig: string;
+  /** v2 (#3638): X-Wing public key for this request only (1,216 bytes, base64url) */
+  pq_pub?: string;
+  /** v2: ECDSA P-256 / SHA-256 over signedBytesV2() (the v1 bytes plus pq_pub) */
+  sig2?: string;
 }
 
 /** The phone's answer. */
 export type ApprovalAnswer =
   | { approve: false }
-  | { approve: true; phone_pub: string; sealed: string }
+  | { approve: true; phone_pub: string; sealed: string; v?: 1 }
+  | { approve: true; v: 2; phone_pub: string; ct: string; sealed: string }
   | { approve: true; tag: string };
 
 /** What an unlock answer opens to on the computer. */
@@ -83,10 +99,31 @@ function signedBytes(r: Omit<ApprovalRequest, "sig">): Bytes {
   return utf8(JSON.stringify([V, r.v, detail, r.pc_pub, r.id_pub, r.nonce]));
 }
 
+/** The v2 bytes: the v1 fields and the X-Wing public key, under the v2 label. */
+function signedBytesV2(r: Omit<ApprovalRequest, "sig" | "sig2">): Bytes {
+  const d = normalDetail(r.detail);
+  const detail = [d.kind, d.device, d.email, d.item_id ?? "", d.title ?? "", d.field ?? ""];
+  return utf8(JSON.stringify([V2, r.v, detail, r.pc_pub, r.id_pub, r.nonce, r.pq_pub ?? ""]));
+}
+
 /** What an answer is bound to: the server's request id and the signed request. */
 async function transcript(id: string, r: ApprovalRequest): Promise<string> {
   const h = new Uint8Array(await subtle().digest("SHA-256", concat(signedBytes(r), fromB64url(r.sig))));
   return `${V}|${id}|${toHex(h)}`;
+}
+async function transcriptV2(id: string, r: ApprovalRequest): Promise<string> {
+  const h = new Uint8Array(await subtle().digest("SHA-256", concat(signedBytesV2(r), fromB64url(r.sig2!))));
+  return `${V2}|${id}|${toHex(h)}`;
+}
+
+/** The request carries the v2 half (an X-Wing key of the right size and its signature). Checked by verifyApprovalRequest. */
+export function approvalVersion(r: ApprovalRequest): 1 | 2 {
+  if (typeof r.pq_pub !== "string" || typeof r.sig2 !== "string") return 1;
+  try {
+    return fromB64url(r.pq_pub).length === XWING.publicKey ? 2 : 1;
+  } catch {
+    return 1;
+  }
 }
 
 /** A device identity key pair, exportable so cap-mcp can keep it in ~/.cap (0600). */
@@ -95,11 +132,15 @@ export async function newDeviceIdentity(): Promise<{ privateJwk: JsonWebKey; pub
   return { privateJwk: await subtle().exportKey("jwk", kp.privateKey), publicJwk: await subtle().exportKey("jwk", kp.publicKey) };
 }
 
-/** The computer: a signed request plus the ECDH private key that opens the answer (kept in memory only). */
+/**
+ * The computer: a signed request plus the keys that open the answer (kept in memory only): the ECDH private key
+ * and, for v2 (the default), the X-Wing seed. o.v1 makes a v1-only request (as an old computer does; tests).
+ */
 export async function newApprovalRequest(
   identity: { privateJwk: JsonWebKey; publicJwk: JsonWebKey },
   detail: ApprovalDetail,
-): Promise<{ request: ApprovalRequest; ecdh: CryptoKey }> {
+  o: { v1?: boolean } = {},
+): Promise<{ request: ApprovalRequest; ecdh: CryptoKey; pq?: Bytes }> {
   const signKey = await subtle().importKey("jwk", identity.privateJwk, P256, false, ["sign"]);
   const idPub = await subtle().importKey("jwk", identity.publicJwk, P256, true, ["verify"]);
   const eph = (await subtle().generateKey(ECDH, false, ["deriveBits"])) as CryptoKeyPair;
@@ -111,7 +152,11 @@ export async function newApprovalRequest(
     nonce: toB64url(globalThis.crypto.getRandomValues(new Uint8Array(16))),
   };
   const sig = new Uint8Array(await subtle().sign({ name: "ECDSA", hash: "SHA-256" }, signKey, signedBytes(unsigned)));
-  return { request: { ...unsigned, sig: toB64url(sig) }, ecdh: eph.privateKey };
+  if (o.v1) return { request: { ...unsigned, sig: toB64url(sig) }, ecdh: eph.privateKey };
+  const pq = xwingKeyPair();
+  const withPq = { ...unsigned, pq_pub: toB64url(pq.publicKey) };
+  const sig2 = new Uint8Array(await subtle().sign({ name: "ECDSA", hash: "SHA-256" }, signKey, signedBytesV2(withPq)));
+  return { request: { ...withPq, sig: toB64url(sig), sig2: toB64url(sig2) }, ecdh: eph.privateKey, pq: pq.seed };
 }
 
 /** The phone: true when the request is well formed and signed by its id_pub. */
@@ -120,7 +165,11 @@ export async function verifyApprovalRequest(r: ApprovalRequest): Promise<boolean
     if (r.v !== 1 || typeof r.pc_pub !== "string" || typeof r.id_pub !== "string" || typeof r.nonce !== "string" || typeof r.sig !== "string") return false;
     const pub = await subtle().importKey("raw", fromB64url(r.id_pub), P256, false, ["verify"]);
     await subtle().importKey("raw", fromB64url(r.pc_pub), ECDH, false, []);
-    return await subtle().verify({ name: "ECDSA", hash: "SHA-256" }, pub, fromB64url(r.sig), signedBytes(r));
+    if (!(await subtle().verify({ name: "ECDSA", hash: "SHA-256" }, pub, fromB64url(r.sig), signedBytes(r)))) return false;
+    // the v2 half: absent (an old computer), or whole and signed. Half of it, or a bad size or signature, is refused.
+    if (r.pq_pub === undefined && r.sig2 === undefined) return true;
+    if (approvalVersion(r) !== 2) return false;
+    return await subtle().verify({ name: "ECDSA", hash: "SHA-256" }, pub, fromB64url(r.sig2!), signedBytesV2(r));
   } catch {
     return false;
   }
@@ -146,6 +195,11 @@ export async function deviceFingerprint(idPub: string): Promise<string> {
 async function sealKey(shared: Uint8Array, phonePub: Uint8Array, pcPub: Uint8Array): Promise<Bytes> {
   return hkdf(concat(shared, phonePub, pcPub), `${V} seal`);
 }
+/** v2: both secrets into one HKDF (as sealKeyV2 in keys.ts binds SHA-256 of the recipient's X-Wing key). */
+async function sealKeyV2(shared: Uint8Array, ss: Uint8Array, phonePub: Uint8Array, pcPub: Uint8Array, pqPub: Uint8Array): Promise<Bytes> {
+  const pqh = new Uint8Array(await subtle().digest("SHA-256", pqPub as Bytes));
+  return hkdf(concat(shared, ss, phonePub, pcPub, pqh), `${V2} seal`);
+}
 
 /** The phone approves an unlock: the vault key, sealed to this request's ECDH key. */
 export async function sealUnlockAnswer(id: string, r: ApprovalRequest, keys: ApprovalKeys): Promise<ApprovalAnswer> {
@@ -155,9 +209,22 @@ export async function sealUnlockAnswer(id: string, r: ApprovalRequest, keys: App
   const eph = (await subtle().generateKey(ECDH, true, ["deriveBits"])) as CryptoKeyPair;
   const phonePub = new Uint8Array(await subtle().exportKey("raw", eph.publicKey));
   const shared = new Uint8Array(await subtle().deriveBits({ name: "ECDH", public: peer }, eph.privateKey, 256));
+  const body = utf8(JSON.stringify({ account_id: keys.account_id, vk: toB64url(keys.vk), kdf: keys.kdf }));
+  if (approvalVersion(r) === 2) {
+    const pqPub = fromB64url(r.pq_pub!);
+    const { cipherText, sharedSecret } = xwingEncapsulate(pqPub);
+    const k2 = await sealKeyV2(shared, sharedSecret, phonePub, pcPub, pqPub);
+    shared.fill(0);
+    sharedSecret.fill(0);
+    try {
+      return { approve: true, v: 2, phone_pub: toB64url(phonePub), ct: toB64url(cipherText), sealed: await wrap(k2, body, await transcriptV2(id, r)) };
+    } finally {
+      k2.fill(0);
+      body.fill(0);
+    }
+  }
   const k = await sealKey(shared, phonePub, pcPub);
   shared.fill(0);
-  const body = utf8(JSON.stringify({ account_id: keys.account_id, vk: toB64url(keys.vk), kdf: keys.kdf }));
   try {
     return { approve: true, phone_pub: toB64url(phonePub), sealed: await wrap(k, body, await transcript(id, r)) };
   } finally {
@@ -166,17 +233,37 @@ export async function sealUnlockAnswer(id: string, r: ApprovalRequest, keys: App
   }
 }
 
-/** The computer opens an unlock answer. Throws when it was not sealed for this request. */
-export async function openUnlockAnswer(id: string, r: ApprovalRequest, ecdh: CryptoKey, a: ApprovalAnswer): Promise<ApprovalKeys> {
+/**
+ * The computer opens an unlock answer (v2 with opt.pq = the request's X-Wing seed, or v1 from an old phone).
+ * Throws when it was not sealed for this request, or on a v1 answer when o.v1Off (default APPROVAL_V1_OFF).
+ */
+export async function openUnlockAnswer(id: string, r: ApprovalRequest, ecdh: CryptoKey, a: ApprovalAnswer, opt: { pq?: Uint8Array; v1Off?: boolean } = {}): Promise<ApprovalKeys> {
   if (!a.approve || !("sealed" in a)) throw new Error("not an unlock answer");
   const phonePub = fromB64url(a.phone_pub);
   const peer = await subtle().importKey("raw", phonePub, ECDH, false, []);
   const shared = new Uint8Array(await subtle().deriveBits({ name: "ECDH", public: peer }, ecdh, 256));
-  const k = await sealKey(shared, phonePub, fromB64url(r.pc_pub));
+  let k: Bytes, aad: string;
+  if ("ct" in a && a.v === 2) {
+    if (!opt.pq || approvalVersion(r) !== 2) {
+      shared.fill(0);
+      throw new Error("a v2 answer to a request without the X-Wing key");
+    }
+    const ss = xwingDecapsulate(fromB64url(a.ct), opt.pq);
+    k = await sealKeyV2(shared, ss, phonePub, fromB64url(r.pc_pub), fromB64url(r.pq_pub!));
+    ss.fill(0);
+    aad = await transcriptV2(id, r);
+  } else {
+    if (opt.v1Off ?? APPROVAL_V1_OFF) {
+      shared.fill(0);
+      throw new Error("v1 approval answers are switched off");
+    }
+    k = await sealKey(shared, phonePub, fromB64url(r.pc_pub));
+    aad = await transcript(id, r);
+  }
   shared.fill(0);
   let pt: Bytes;
   try {
-    pt = await unwrap(k, a.sealed, await transcript(id, r));
+    pt = await unwrap(k, a.sealed, aad);
   } finally {
     k.fill(0);
   }
