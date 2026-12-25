@@ -55,8 +55,9 @@ const log = (...a) => LOG && console.log("[cap-desktop]", ...a);
 if (!app.requestSingleInstanceLock()) app.exit(0);
 // #3258: started as administrator, Windows' security windows can open behind the app: start again through Explorer,
 // which runs with the usual rights. Installed app only (not the portable or the Store build, which Explorer cannot
-// start the same way).
-else if (process.platform === "win32" && app.isPackaged && !process.windowsStore && !process.env.PORTABLE_EXECUTABLE_FILE && leaveElevation()) app.exit(0);
+// start the same way). CAP_KEEP_ELEVATION=1: a test that starts the packaged exe with its own --user-data-dir from an
+// elevated shell (test/packaged-look.mjs) - the copy Explorer starts would lose those switches and the test its window.
+else if (process.platform === "win32" && app.isPackaged && !process.windowsStore && !process.env.PORTABLE_EXECUTABLE_FILE && process.env.CAP_KEEP_ELEVATION !== "1" && leaveElevation()) app.exit(0);
 
 function leaveElevation() {
   const system = (name) => join(process.env.SystemRoot ?? "C:\\Windows", name);

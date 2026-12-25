@@ -5,8 +5,9 @@
 // plus Math.random (allowed only for non-secret values) — and compares what it finds with the
 // written inventory in docs/crypto-inventory.json.
 //
-// Exit 1 when the code uses cryptography the inventory does not list (undocumented) or the
-// inventory lists a use the code no longer has (stale). Both mean the inventory must be updated
+// Exit 1 when the code uses cryptography the inventory does not list (undocumented), the
+// inventory lists a use the code no longer has (stale), or an entry has no post-quantum status
+// (pq: done | planned | not-needed | waiting, and its reason pq_why — docs/PQ_MIGRATION.md, ASVS V11.1.4). Both mean the inventory must be updated
 // in the same change (docs/crypto-inventory.json, and the operator's crypto policy).
 //
 //   node scripts/crypto-inventory.mjs            # report + check
@@ -94,6 +95,17 @@ export function scan() {
   return found;
 }
 
+export const PQ = ["done", "planned", "not-needed", "waiting"];
+/** Entries whose post-quantum status is missing or unknown, or whose reason is empty. */
+export function pqProblems(entries) {
+  const out = [];
+  for (const e of entries) {
+    if (!PQ.includes(e.pq)) out.push(`${e.file}  pq=${e.pq === undefined ? "(missing)" : JSON.stringify(e.pq)}`);
+    else if (typeof e.pq_why !== "string" || e.pq_why.trim().length < 10) out.push(`${e.file}  pq_why (missing or too short)`);
+  }
+  return out;
+}
+
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const found = scan();
@@ -118,6 +130,13 @@ if (isMain) {
     for (const u of undocumented) console.log(`  + ${u}`);
     console.log(`stale (in the inventory, not in code): ${stale.length}`);
     for (const s of stale) console.log(`  - ${s}`);
+    const by = Object.fromEntries(PQ.map((k) => [k, inv.entries.filter((e) => e.pq === k).length]));
+    console.log(`post-quantum (docs/PQ_MIGRATION.md): ${PQ.map((k) => `${k} ${by[k]}`).join(", ")}`);
   }
-  if (undocumented.length || stale.length) process.exit(1);
+  const pq = pqProblems(inv.entries);
+  if (pq.length) {
+    console.log(`no post-quantum status (pq / pq_why): ${pq.length}`);
+    for (const p of pq) console.log(`  ? ${p}`);
+  }
+  if (undocumented.length || stale.length || pq.length) process.exit(1);
 }

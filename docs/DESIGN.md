@@ -300,7 +300,9 @@ Post-quantum keys (v2, audit T-60, docs/PQ_SHARING.md) — next to the X25519 pa
                    person in an add, removal or rotation. The device decides from the roster (under SVK), so
                    a server that clears the flag does not bring v1 seals back. There is one seal per member,
                    so the phase-2 rotation is what replaced the v1 seals; key_gen is not changed by phase 3.
-                   Service accounts have no X-Wing key yet and keep v1 seals (THREAT_MODEL C12).
+                   Service accounts made since #1818 derive an X-Wing key (packages/core/src/service.ts, label
+                   cap/v2/sa-xwing) and get v2 seals; ones made before keep v1 seals until made again (THREAT_MODEL
+                   C12; counted by #3640, docs/PQ_MIGRATION.md).
                    v1 opening stays in the code for old exports and offline copies.
 ```
 

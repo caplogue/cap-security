@@ -43,7 +43,7 @@ try {
     throw new Error(`timed out: ${what}`);
   };
   await until("wrangler dev", async () => (await fetch(`${local}/api/health`)).ok);
-  children.push(spawn(exe, [`--user-data-dir=${join(tmp, "ud")}`, `--remote-debugging-port=${cdpPort}`, "--lang=ja", "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"], { stdio: "ignore" }));
+  children.push(spawn(exe, [`--user-data-dir=${join(tmp, "ud")}`, `--remote-debugging-port=${cdpPort}`, "--lang=ja", "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"], { stdio: "ignore", env: { ...process.env, CAP_KEEP_ELEVATION: "1" } }));
   const browser = await until("the app", () => chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`));
   const ctx = browser.contexts()[0];
   const page = await until("the window", () => ctx.pages().find((p) => p.url().startsWith(origin)));

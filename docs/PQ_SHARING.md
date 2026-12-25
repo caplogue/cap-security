@@ -11,8 +11,11 @@ Status: **design; tasks 5–6 (roster, rotation to pins) implemented** —
 (2026-12-12, server only: migration 0057, `PUT /api/account/keys/v2`,
 `GET /api/contacts/:id?key_hash=`, `isSealed` for both shapes); no client
 calls them yet. **Task 4 implemented** (2026-12-12): every unlock makes or
-checks the account's X-Wing pair. Tasks 7–10 are not started (see "Done so
-far" in §4). Reads from
+checks the account's X-Wing pair. **Tasks 7, 8 and 10 implemented** (2026-12-12, #1762–#1765: upgrade and
+phase-2 rotation, screens, phase 3 v1 off); task 9 (the other clients) has no entry
+of its own — the extension, CLI, MCP and desktop import `@cap/core`, the Android and
+iOS apps wrap the same web vault (see "Done so far" in §4). The whole post-quantum
+map is [PQ_MIGRATION.md](PQ_MIGRATION.md). Reads from
 `packages/core/src/keys.ts`, `packages/core/src/client.ts` (shared vault
 members, emergency access), `docs/DESIGN.md` §2 and `docs/THREAT_MODEL.md`
 (C11, C12, A5, Open items).
