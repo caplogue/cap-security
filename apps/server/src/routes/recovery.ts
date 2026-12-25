@@ -348,6 +348,9 @@ export function recoveryRoutes(app: Hono<App>) {
         // Audit T-11: passkeys and remote MCP tokens could still open the account (or read
         // aliases) for whoever took it over; the recovery is the owner taking it back.
         c.env.DB.prepare("DELETE FROM passkey WHERE account_id = ?").bind(r.row.id),
+        // #3506: the devices that opened without the PIN wrapped the old VK; the setting goes back to "required"
+        c.env.DB.prepare("DELETE FROM key_pin_wrap WHERE account_id = ?").bind(r.row.id),
+        c.env.DB.prepare("UPDATE account SET key_pin_optional = 0 WHERE id = ?").bind(r.row.id),
         c.env.DB.prepare("DELETE FROM mcp_token WHERE account_id = ?").bind(r.row.id),
         // ... and so do the authenticator app and its backup codes
         clearCodes(c, r.row.id),
@@ -386,6 +389,9 @@ export function recoveryRoutes(app: Hono<App>) {
           msg("Press the button to cancel the recovery that was asked for without your second step.", "ボタンを押すと、2 段階目なしで申し込まれた復旧を取り消します。") +
           `<form method="post" action="${CANCEL_RECOVERY_PATH}"><input type="hidden" name="t" value="${escHtml(t ?? "")}"><button type="submit">Cancel recovery / 復旧を取り消す</button></form>`,
       ),
+      200,
+      // #3365: the page with the POST form says same-origin, else the browser sends the form with "Origin: null"
+      { "Referrer-Policy": "same-origin" },
     );
   });
 

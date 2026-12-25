@@ -15,6 +15,9 @@ export const LABEL = {
   auth: "cap/v1/auth",
   kek: "cap/v1/kek",
   prf: "cap/v1/prf",
+  /** #3506: the server's half of a device's wrap for "security key PIN not required" */
+  pinWrap: "cap/v1/pin-wrap",
+  pinWrapAad: (accountId: string, wrapId: string) => `cap/v1/pin-wrap|${accountId}|${wrapId}`,
   recovery: "cap/v1/recovery",
   recoveryAuth: "cap/v1/recovery-auth",
   vkAad: (accountId: string) => `cap/v1/vk|${accountId}`,
@@ -134,6 +137,20 @@ export async function decryptItem<T = unknown>(
 export async function wrapVaultKeyForPasskey(prf: Uint8Array, vk: Uint8Array, accountId: string): Promise<string> {
   if (prf.length < 32) throw new Error("PRF output too short");
   return wrap(await derivePrfKey(prf), vk, LABEL.vkAad(accountId));
+}
+
+/**
+ * #3506: the inner layer of a device's wrap for "security key PIN not required": VK under HKDF(server's half),
+ * bound to the account and the wrap's id. The device seals this again under a key of its own (apps/web dkstore).
+ */
+export async function wrapVaultKeyForPinWrap(secret: Uint8Array, vk: Uint8Array, accountId: string, wrapId: string): Promise<string> {
+  if (secret.length !== KEY_BYTES) throw new Error("wrap secret must be 32 bytes");
+  return wrap(await hkdf(secret, LABEL.pinWrap), vk, LABEL.pinWrapAad(accountId, wrapId));
+}
+
+export async function unwrapVaultKeyWithPinWrap(secret: Uint8Array, wrapped: string, accountId: string, wrapId: string): Promise<Bytes> {
+  if (secret.length !== KEY_BYTES) throw new Error("wrap secret must be 32 bytes");
+  return unwrap(await hkdf(secret, LABEL.pinWrap), wrapped, LABEL.pinWrapAad(accountId, wrapId));
 }
 
 export async function unwrapVaultKeyWithPasskey(prf: Uint8Array, wrapped: string, accountId: string): Promise<Bytes> {

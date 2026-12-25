@@ -334,12 +334,52 @@ function saveBanner(page: PageInfo, rerender: () => void): HTMLElement | "" {
   );
 }
 
+/**
+ * #3367: one line while a newer version is in this browser's store. Where the browser can be asked to
+ * look now (Chrome, Edge) there is one button: it fetches the update and restarts the extension with it.
+ */
+function newerLine(version?: string, old?: string): HTMLElement | "" {
+  const v = version && /^[0-9.]{1,30}$/.test(version) ? version : "";
+  // #3395 old: the vault's code is newer than this extension and the store has a newer copy (no red "!")
+  if (!v && !old) return "";
+  const note = h("span", { class: "newer-note", role: "status" });
+  const line = h("p", { class: "newer", "data-testid": "newer" }, h("span", {}, old ?? "A new version is available."), v ? h("span", { translate: "no" }, ` ${v}`) : "", note);
+  const ask = ext.runtime.requestUpdateCheck;
+  if (typeof ask === "function") {
+    const btn = h("button", { type: "button", class: "ghost", "data-testid": "newer-update" }, old ? "Update now" : "Update");
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      note.textContent = "Updating…";
+      try {
+        // the new version starts as soon as the browser has it
+        ext.runtime.onUpdateAvailable?.addListener(() => ext.runtime.reload?.());
+        const r = await ask.call(ext.runtime);
+        if (r?.status === "update_available") return;
+      } catch {
+        /* the browser refused the request: answered like an update that has not arrived */
+      }
+      note.textContent = "Your browser has not received it yet. It updates by itself, usually within a day.";
+      btn.hidden = true;
+    });
+    line.insertBefore(btn, note);
+  }
+  return line;
+}
+
+/** #3395: red only when the code still differs after checking again; grey while checking */
+function codeLines(st: StateInfo): HTMLElement | "" {
+  if (st.code) return h("p", { class: "rollback", role: "alert", "data-testid": "code-danger" }, st.code);
+  if (st.codeChecking) return h("p", { class: "muted checking", role: "status", "data-testid": "code-checking" }, st.codeChecking);
+  return "";
+}
+
 async function renderUnlocked() {
   const page = await call<PageInfo>({ op: "page" });
   const st = await call<StateInfo>({ op: "state" });
   const rerender = () => void run(renderUnlocked);
   const lockBtn = h("button", { type: "button", class: "ghost" }, "Lock");
-  lockBtn.addEventListener("click", () => run(async () => (await call({ op: "lock" }), renderLocked())));
+  // #3396: with the state, so the locked screen is the same as when the popup opens locked (the account, the ways out, the passkey button)
+  lockBtn.addEventListener("click", () => run(async () => (await call({ op: "lock" }), renderLocked(await call<StateInfo>({ op: "state" }).catch(() => undefined)))));
   const head = h(
     "header",
     {},
@@ -396,9 +436,10 @@ async function renderUnlocked() {
   const forms = formItems.length
     ? h("details", { class: "new", "data-testid": "forms" }, h("summary", {}, `Cards and addresses (${formItems.length})`), h("ul", { class: "items" }, ...formItems.map((it) => formRow(it, page))))
     : "";
-  const codeWarn = st.code ? h("p", { class: "rollback", role: "alert" }, st.code) : "";
+  const codeWarn = codeLines(st);
+  const newer = newerLine(st.update, st.codeOld);
   const pk = await passkeyRow(page).catch(() => "" as const);
-  root.replaceChildren(head, codeWarn, saveBanner(page, rerender), list, pk, page.site && page.fillable ? newLoginForm(page, rerender) : "", forms, q, results, status);
+  root.replaceChildren(head, codeWarn, newer, saveBanner(page, rerender), list, pk, page.site && page.fillable ? newLoginForm(page, rerender) : "", forms, q, results, status);
   single?.focus();
 }
 
@@ -443,16 +484,27 @@ function renderLocked(state?: StateInfo) {
   const dk = h("input", { type: "text", name: "device-key", autocomplete: "off", spellcheck: "false", class: "mono", "aria-label": "Device key", placeholder: "Device key (CAPK-…)" });
   dk.hidden = true;
   const btn = h("button", { type: "submit" }, "Unlock");
-  const form = h("form", {}, h("p", { class: "muted" }, state?.email ?? ""), pw, dk, btn);
+  // #3371 (G-3): the reason and "unlocking…" right under the field, not at the foot of the popup
+  // #3396: the vault's own passkey, in a small window of the extension (the browser's passkey sheet would close this popup).
+  // Shown only where it can work (state.passkey: Chrome 122+); the master password stays
+  const pk = h("button", { type: "button", class: "ghost", "data-testid": "locked-passkey" }, "Unlock with a passkey");
+  pk.hidden = !state?.passkey;
+  pk.addEventListener("click", () =>
+    run(async () => {
+      await call({ op: "pkUnlockOpen" });
+      window.close();
+    }),
+  );
+  const form = h("form", {}, h("p", { class: "muted" }, state?.email ?? ""), pw, dk, status, h("div", { class: "actions" }, btn, pk));
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     btn.disabled = true;
-    say("unlocking…");
     // 監査 T-29: when the sign-in waits for approval in a tab, show the number to pick there
     const watch = setInterval(() => {
       void call<StateInfo>({ op: "state" }).then((st) => showMatch(st.approveMatch)).catch(() => {});
     }, 700);
     void run(async () => {
+      say("unlocking…"); // #3371 (G-3): after run() clears the line, or it never shows
       try {
         await call(dk.hidden || !dk.value.trim() ? { op: "unlock", password: pw.value } : { op: "unlock", password: pw.value, deviceKey: dk.value });
         pw.value = "";
@@ -471,8 +523,19 @@ function renderLocked(state?: StateInfo) {
     });
   });
   // 監査 T-10: why the vault was locked; 監査 T-13: the vault page's code matched no signed release
-  const warn = h("div", {}, state?.rollback ? h("p", { class: "rollback", role: "alert" }, state.rollback) : "", state?.code ? h("p", { class: "rollback", role: "alert" }, state.code) : "");
-  root.replaceChildren(h("header", {}, h("div", { class: "site" }, "CAP SECURITY")), warn, matchLine, form, status);
+  const warn = h("div", {}, state?.rollback ? h("p", { class: "rollback", role: "alert" }, state.rollback) : "", state ? codeLines(state) : "", newerLine(state?.update, state?.codeOld));
+  // #3371 (G-2): ways out of the locked screen — the settings, the vault in a tab, another account
+  const settingsBtn = h("button", { type: "button", class: "ghost", "data-testid": "locked-settings" }, "Settings");
+  settingsBtn.addEventListener("click", () => void ext.runtime.openOptionsPage());
+  const vaultBtn = h("button", { type: "button", class: "ghost", "data-testid": "locked-vault" }, "Open the vault in the browser");
+  vaultBtn.addEventListener("click", () => {
+    if (state?.server) void ext.tabs.create({ url: state.server });
+  });
+  vaultBtn.hidden = !state?.server;
+  const otherBtn = h("button", { type: "button", class: "ghost", "data-testid": "locked-other" }, "Use another account");
+  otherBtn.addEventListener("click", () => void ext.tabs.create({ url: ext.runtime.getURL("options.html#account") }));
+  const exits = h("div", { class: "actions locked-exits", "data-testid": "locked-exits" }, settingsBtn, vaultBtn, otherBtn);
+  root.replaceChildren(h("header", {}, h("div", { class: "site" }, "CAP SECURITY")), warn, matchLine, form, exits);
   showMatch(state?.approveMatch);
   pw.focus();
 }

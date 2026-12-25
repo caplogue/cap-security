@@ -8,9 +8,11 @@ import { type Hono } from "hono";
 import { fromB64url, toB64url, utf8 } from "@cap/core/encoding";
 import { POLICY, relyingParty } from "../config.ts";
 import { b64Bytes, hmacSha256, isBlob, normEmail, randomToken } from "../util.ts";
+import { withFirst } from "../first.ts";
 import { type App, audit, type C, claimAttempt, failAttempt, ipOf, isDisabled, json, kdfOf, loginKeys, newSession, overLimit, perIpKey, requireSession, sessionKeyOf, tooManyAttempts, unauthorized } from "../http.ts";
 import { needPassword } from "./seckeys.ts";
 import { KEY_ONLY_MIN_KEYS, wouldBreakKeyOnly } from "./keyonly.ts";
+import { isWrapId, keyPinSecret, keyPinUsed, newKeyPinWrap } from "./keypin.ts";
 
 const PRF_SALT_BYTES = 32;
 
@@ -34,7 +36,7 @@ export function passkeyKind(attachment: unknown, transports: string[]): PasskeyK
   return transports.some((t) => t === "usb" || t === "nfc" || t === "ble") ? "security_key" : "platform";
 }
 
-async function saveChallenge(c: C, kind: "register" | "login", challenge: string, accountId: string | null, email: string | null, prfSalts: Record<string, string>) {
+export async function saveChallenge(c: C, kind: "register" | "login" | "keypin", challenge: string, accountId: string | null, email: string | null, prfSalts: Record<string, string>) {
   const id = toB64url(randomToken());
   const now = Date.now();
   await c.env.DB.batch([
@@ -47,7 +49,7 @@ async function saveChallenge(c: C, kind: "register" | "login", challenge: string
 }
 
 /** One-time: the row is deleted as it is read. */
-async function takeChallenge(c: C, id: unknown, kind: "register" | "login") {
+export async function takeChallenge(c: C, id: unknown, kind: "register" | "login" | "keypin") {
   if (typeof id !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(id)) return null;
   const row = await c.env.DB.prepare("DELETE FROM webauthn_challenge WHERE id = ? AND kind = ? RETURNING account_id, email, challenge, prf_salts, expires_at")
     .bind(id, kind)
@@ -179,7 +181,8 @@ export function passkeyRoutes(app: Hono<App>) {
     const cfg = c.get("cfg");
     // with company sign-in required, every sign-in goes through the identity provider (password + ticket)
     if (cfg.sso?.required) return c.json({ error: "sso required" }, 403);
-    const email = normEmail((await json(c))?.email);
+    const ob = await json(c);
+    const email = normEmail(ob?.email);
     if (await overLimit(c, await perIpKey(c, "pre", email ?? ""), POLICY.preloginMaxPerIp)) return c.json({ error: "too many requests" }, 429);
     if (!email) return c.json({ error: "invalid email" }, 400);
     const rp = relyingParty(cfg, c.req.url);
@@ -198,7 +201,9 @@ export function passkeyRoutes(app: Hono<App>) {
     const options = await generateAuthenticationOptions({
       rpID: rp.rpID,
       allowCredentials: Object.keys(salts).map((id) => ({ id })),
-      userVerification: "required",
+      // #3506: a device holding a wrap for "PIN not required" asks for a touch without the PIN. Asking says nothing
+      // about the account: whether it is accepted is decided in /api/passkey/login (keypin.ts)
+      userVerification: ob?.pinless === true ? "discouraged" : "required",
     });
     const id = await saveChallenge(c, "login", options.challenge, null, email, salts);
     return c.json({ challenge_id: id, options, prf_salts: salts });
@@ -224,24 +229,30 @@ export function passkeyRoutes(app: Hono<App>) {
     const row =
       credId in ch.prfSalts
         ? await c.env.DB.prepare(
-            `SELECT p.account_id, p.public_key, p.sign_count, p.wrapped_vk, a.kdf_m, a.kdf_t, a.kdf_p
+            `SELECT p.account_id, p.public_key, p.sign_count, p.wrapped_vk, p.kind, a.kdf_m, a.kdf_t, a.kdf_p
              FROM passkey p JOIN account a ON a.id = p.account_id WHERE p.credential_id = ? AND a.email = ?
              AND (a.email_verified_at IS NOT NULL OR ?3 = 0)`,
           )
             // 監査 T-08 (#1547): an address not yet proven signs in nowhere (EMAIL_VERIFY=1)
             .bind(credId, ch.email, c.get("cfg").verifyEmail ? 1 : 0)
-            .first<{ account_id: string; public_key: string; sign_count: number; wrapped_vk: string; kdf_m: number; kdf_t: number; kdf_p: number }>()
+            .first<{ account_id: string; public_key: string; sign_count: number; wrapped_vk: string; kind: string; kdf_m: number; kdf_t: number; kdf_p: number }>()
         : null;
+    // #3506: without the PIN only for a security key of an account with "PIN not required" and this device's live
+    // wrap; this device's own authenticator (Windows Hello…) and every other case keep needing user verification
+    const pinWrap = isWrapId(b?.pin_wrap) ? b.pin_wrap : null;
+    const pinSecret = row && pinWrap && row.kind === "security_key" ? await keyPinSecret(c, row.account_id, pinWrap) : null;
     let v;
     if (row) {
       try {
         v = await verifyAuthenticationResponse({
           response: b!.credential as Parameters<typeof verifyAuthenticationResponse>[0]["response"],
           expectedChallenge: ch.challenge,
-          expectedOrigin: rp.origin,
+          // #3396: the vault's own origin, or the project's extension (cfg.extensionOrigins) asking from its own
+          // page. Only here: registration and the second step keep the vault's origin alone
+          expectedOrigin: [rp.origin, ...cfg.extensionOrigins],
           expectedRPID: rp.rpID,
           credential: { id: credId, publicKey: fromB64url(row.public_key), counter: row.sign_count },
-          requireUserVerification: true,
+          requireUserVerification: pinSecret === null,
         });
       } catch {
         v = null;
@@ -257,7 +268,25 @@ export function passkeyRoutes(app: Hono<App>) {
       c.env.DB.prepare("DELETE FROM login_limit WHERE key = ?").bind(keys[0]![0]),
     ]);
     if (await isDisabled(c, row.account_id)) return c.json({ error: "account disabled" }, 403);
-    await audit(c, row.account_id, "login_passkey");
-    return c.json({ ...(await newSession(c, row.account_id, now, sk)), account_id: row.account_id, wrapped_vk: row.wrapped_vk, kdf: kdfOf(row) });
+    const verified = v.authenticationInfo.userVerified;
+    await audit(c, row.account_id, verified ? "login_passkey" : "login_passkey_nopin");
+    // #3506: the server's half for this device's wrap (touch without the PIN), or a new wrap right after a touch
+    // with the PIN when the device asked for one ("new") and the account has the setting on
+    let pin: { pin_secret?: string; pin_wrap?: { id: string; secret: string } } = {};
+    if (pinSecret !== null && pinWrap) {
+      await keyPinUsed(c, pinWrap, now);
+      pin = { pin_secret: pinSecret };
+    } else if (b?.pin_wrap === "new" && verified && row.kind === "security_key") {
+      const made = await newKeyPinWrap(c, row.account_id, now);
+      if (made) pin = { pin_wrap: made };
+    }
+    // #3352: with `include`, what the app reads next comes in the same answer (src/first.ts)
+    return c.json(
+      await withFirst(c, { ...(await newSession(c, row.account_id, now, sk)), account_id: row.account_id, wrapped_vk: row.wrapped_vk, kdf: kdfOf(row), ...pin }, b?.include, {
+        accountId: row.account_id,
+        enrollOnly: false,
+        service: false,
+      }),
+    );
   });
 }

@@ -32,7 +32,7 @@ async function open(browser, pageInfo) {
     const answer = (req) => {
       switch (req.op) {
         case "state":
-          return { configured: true, server: "https://vault.example.test", email: "a@example.test", unlocked: true };
+          return { configured: true, server: "https://vault.example.test", email: "a@example.test", unlocked: true, ...(info.state ?? {}) };
         case "page":
           return info;
         case "fill":
@@ -56,6 +56,14 @@ async function open(browser, pageInfo) {
         id: "test",
         getURL: (p) => p,
         openOptionsPage: () => {},
+        // #3367: Chrome and Edge can be asked to look for an update now (info.updateCheck: the answer; undefined: no such API, as in Firefox)
+        ...(info.updateCheck
+          ? {
+              requestUpdateCheck: async () => ((window.__asked = (window.__asked ?? 0) + 1), { status: info.updateCheck }),
+              onUpdateAvailable: { addListener: (l) => info.updateCheck === "update_available" && setTimeout(() => l({ version: "9.9.9" }), 50) },
+              reload: () => (window.__reloaded = true),
+            }
+          : {}),
         connect: () => ({
           name: "cap-ui",
           postMessage: (m) => {
@@ -236,6 +244,201 @@ try {
   {
     const { page } = await open(browser, { url: "http://example.com/", site: "example.com", fillable: false, items: [], forms: [] });
     ok(!(await page.$("[data-testid=pk-site-add]")), "no passkey button on a page that is not https");
+    await page.close();
+  }
+  // #3367: a newer version in the store: one line, and (where the browser can be asked) one button
+  const base = { url: "https://www.example.com", site: "example.com", fillable: true, items: [login()], forms: [] };
+  {
+    const { page, errors } = await open(browser, base);
+    ok(!(await page.$("[data-testid=newer]")), "up to date: no line about a newer version");
+    ok(errors.length === 0, `no page errors (${errors.join("; ")})`);
+    await page.close();
+  }
+  {
+    const { page, errors } = await open(browser, { ...base, state: { update: "0.11.0" }, updateCheck: "update_available" });
+    const line = (await page.textContent("[data-testid=newer]")) ?? "";
+    ok(line.includes("A new version is available.") && line.includes("0.11.0"), `older than the store: one line with the version (${line.trim()})`);
+    ok((await page.$$("[data-testid=newer]")).length === 1 && !!(await page.$("header .site")) && !!(await page.$("ul.items li")), "the rest of the popup is as before");
+    await page.click("[data-testid=newer-update]");
+    await page.waitForFunction(() => window.__reloaded === true, null, { timeout: 5000 }).catch(() => {});
+    ok(await page.evaluate(() => window.__asked === 1 && window.__reloaded === true), "Update asks the browser once and starts the new version when it has arrived");
+    ok(errors.length === 0, `no page errors (${errors.join("; ")})`);
+    await page.close();
+  }
+  {
+    const { page } = await open(browser, { ...base, state: { update: "0.11.0" }, updateCheck: "no_update" });
+    await page.click("[data-testid=newer-update]");
+    await page.waitForFunction(() => /not received it yet/.test(document.querySelector("[data-testid=newer]")?.textContent ?? ""), null, { timeout: 5000 }).catch(() => {});
+    ok(/not received it yet/.test((await page.textContent("[data-testid=newer]")) ?? "") && !(await page.evaluate(() => window.__reloaded)), "the browser has no update yet: it says so and restarts nothing");
+    await page.close();
+  }
+  {
+    const { page } = await open(browser, { ...base, state: { update: "0.11.0" } });
+    ok(!!(await page.$("[data-testid=newer]")) && !(await page.$("[data-testid=newer-update]")), "a browser that cannot be asked (Firefox, Safari): the line without a button");
+    await page.close();
+  }
+  {
+    const { page } = await open(browser, { ...base, state: { update: "<img src=x onerror=1>" } });
+    ok(!(await page.$("[data-testid=newer]")) && !(await page.$("img")), "something that is not a version: no line");
+    await page.close();
+  }
+  {
+    // Japanese, locked: the line is above the unlock form
+    const page = await browser.newPage();
+    await page.addInitScript(() => {
+      localStorage.setItem("cap.lang", "ja");
+      const listeners = [];
+      window.chrome = { runtime: { id: "test", getURL: (p) => p, openOptionsPage: () => {}, connect: () => ({ name: "cap-ui", postMessage: (m) => setTimeout(() => listeners.forEach((l) => l({ seq: m.seq, ok: true, result: m.req.op === "state" ? { configured: true, server: "https://vault.example.test", email: "a@example.test", unlocked: false, update: "0.11.0" } : null })), 0), disconnect: () => {}, onMessage: { addListener: (l) => listeners.push(l) }, onDisconnect: { addListener: () => {} } }) }, storage: { local: { get: async () => ({}), set: async () => {} } }, permissions: { contains: async () => false, request: async () => false, onAdded: { addListener: () => {} } }, scripting: { getRegisteredContentScripts: async () => [] } };
+    });
+    const lockedErrors = [];
+    page.on("pageerror", (e) => lockedErrors.push(String(e)));
+    await page.goto(popup);
+    await page.waitForSelector("[data-testid=newer]", { timeout: 8000 }).catch(() => {});
+    const ja = (await page.textContent("[data-testid=newer]")) ?? "";
+    ok(ja.includes("新しい版があります") && ja.includes("0.11.0") && !!(await page.$('input[type="password"]')), `locked, Japanese: the line above the unlock form (${ja.trim()})`);
+    ok(lockedErrors.length === 0, `locked: no page errors (${lockedErrors.join("; ")})`);
+    if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, "popup-newer-ja.png") });
+    await page.close();
+  }
+  // #3395: three states of the vault's code — checking (grey), only this extension is old (update now), still differs (red)
+  {
+    const WARN = "The vault's code still differs from every signed release after checking again for 30 minutes. Do not enter your master password on that page. Tell the server's operator, and update this extension if a newer one is offered.";
+    const CHECK = "Checking the vault's code against the signed releases. The extension looks again by itself.";
+    const OLD = "This extension is older than the vault's code. Update the extension: it then knows the newer release.";
+    {
+      const { page, errors } = await open(browser, { ...base, state: { codeChecking: CHECK } });
+      ok(!!(await page.$("[data-testid=code-checking]")) && !(await page.$("[data-testid=code-danger]")) && !(await page.$("[role=alert].rollback")), "checking: a grey line, no red warning");
+      ok(errors.length === 0, `checking: no page errors (${errors.join("; ")})`);
+      await page.close();
+    }
+    {
+      const { page, errors } = await open(browser, { ...base, state: { codeOld: OLD }, updateCheck: "update_available" });
+      const line = (await page.textContent("[data-testid=newer]")) ?? "";
+      ok(line.includes(OLD) && (await page.textContent("[data-testid=newer-update]")) === "Update now" && !(await page.$("[data-testid=code-danger]")), `only old: the update line and "Update now", no red (${line.trim().slice(0, 60)})`);
+      await page.click("[data-testid=newer-update]");
+      await page.waitForFunction(() => window.__reloaded === true, null, { timeout: 5000 }).catch(() => {});
+      ok(await page.evaluate(() => window.__asked === 1 && window.__reloaded === true), "Update now asks the browser and starts the new version (no file to download)");
+      ok(errors.length === 0, `old: no page errors (${errors.join("; ")})`);
+      await page.close();
+    }
+    {
+      const { page, errors } = await open(browser, { ...base, state: { code: WARN, update: "0.12.0" } });
+      ok(!!(await page.$("[data-testid=code-danger]")) && !!(await page.$("[data-testid=newer]")), "still differs: the red warning stays even when the server says a newer extension exists");
+      ok(errors.length === 0, `danger: no page errors (${errors.join("; ")})`);
+      await page.close();
+    }
+    for (const [st, id, want] of [[{ code: WARN }, "code-danger", "マスターパスワードを入れないでください"], [{ codeChecking: CHECK }, "code-checking", "自動で確かめ直します"]]) {
+      const page = await browser.newPage({ viewport: { width: 360, height: 600 } });
+      await page.addInitScript((st) => {
+        localStorage.setItem("cap.lang", "ja");
+        const listeners = [];
+        window.chrome = { runtime: { id: "test", getURL: (p) => p, openOptionsPage: () => {}, connect: () => ({ name: "cap-ui", postMessage: (m) => setTimeout(() => listeners.forEach((l) => l({ seq: m.seq, ok: true, result: m.req.op === "state" ? { configured: true, server: "https://vault.example.test", email: "a@example.test", unlocked: false, ...st } : null })), 0), disconnect: () => {}, onMessage: { addListener: (l) => listeners.push(l) }, onDisconnect: { addListener: () => {} } }) }, storage: { local: { get: async () => ({}), set: async () => {} } }, permissions: { contains: async () => false, request: async () => false, onAdded: { addListener: () => {} } }, scripting: { getRegisteredContentScripts: async () => [] } };
+      }, st);
+      await page.goto(popup);
+      await page.waitForSelector(`[data-testid=${id}]`, { timeout: 8000 }).catch(() => {});
+      const t = (await page.textContent(`[data-testid=${id}]`).catch(() => "")) ?? "";
+      ok(t.includes(want), `locked, Japanese: ${id} in Japanese (${t.slice(0, 40)})`);
+      if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, `popup-${id}-ja.png`) });
+      await page.close();
+    }
+  }
+  // #3371 (G-2, G-3): the locked popup has ways out, and the reason of a failed unlock is right under the field
+  for (const lang of ["en", "ja"]) {
+    const page = await browser.newPage({ viewport: { width: 360, height: 600 } });
+    await page.addInitScript((lang) => {
+      if (lang === "ja") localStorage.setItem("cap.lang", "ja");
+      window.__tabs = [];
+      window.__options = 0;
+      const listeners = [];
+      const reply = (m) => {
+        if (m.req.op === "state") return { seq: m.seq, ok: true, result: { configured: true, server: "https://vault.example.test", email: "a@example.test", unlocked: false } };
+        // what background.ts explain() makes of a 403 read-only member (the unit test pins it)
+        if (m.req.op === "unlock") return { seq: m.seq, ok: false, error: "You can only read this vault. Ask its owner for permission to edit." };
+        return { seq: m.seq, ok: true, result: null };
+      };
+      window.chrome = {
+        runtime: { id: "test", getURL: (p) => p, openOptionsPage: () => window.__options++, connect: () => ({ name: "cap-ui", postMessage: (m) => setTimeout(() => listeners.forEach((l) => l(reply(m))), m.req.op === "unlock" ? 400 : 0), disconnect: () => {}, onMessage: { addListener: (l) => listeners.push(l) }, onDisconnect: { addListener: () => {} } }) },
+        tabs: { create: async (p) => void window.__tabs.push(p.url) },
+        storage: { local: { get: async () => ({}), set: async () => {} } },
+        permissions: { contains: async () => false, request: async () => false, onAdded: { addListener: () => {} } },
+        scripting: { getRegisteredContentScripts: async () => [] },
+      };
+    }, lang);
+    const errs = [];
+    page.on("pageerror", (e) => errs.push(String(e)));
+    await page.goto(popup);
+    await page.waitForSelector("[data-testid=locked-exits]", { timeout: 8000 });
+    const exits = await page.$$eval("[data-testid=locked-exits] button:not([hidden])", (bs) => bs.map((b) => b.textContent));
+    ok(exits.length === 3, `${lang} locked: three ways out (${exits.join(" / ")})`);
+    await page.click("[data-testid=locked-settings]");
+    await page.click("[data-testid=locked-vault]");
+    await page.click("[data-testid=locked-other]");
+    const opened = await page.evaluate(() => ({ tabs: window.__tabs, options: window.__options }));
+    ok(opened.options === 1 && opened.tabs[0] === "https://vault.example.test" && opened.tabs[1] === "options.html#account", `${lang} locked: settings, the vault in a tab, another account (${JSON.stringify(opened)})`);
+    await page.fill('input[type="password"]', "not it");
+    await page.press('input[type="password"]', "Enter");
+    const at = await page.evaluate(() => {
+      const st = document.querySelector("p.status");
+      const pw = document.querySelector('input[type="password"]');
+      const r = st.getBoundingClientRect(), p = pw.getBoundingClientRect();
+      return { text: st.textContent, gap: r.top - p.bottom, inForm: !!st.closest("form"), visible: r.bottom <= innerHeight };
+    });
+    ok(lang === "ja" ? /開いています/.test(at.text) : /unlocking/.test(at.text), `${lang} locked: something shows at once while unlocking (${at.text})`);
+    await page.waitForFunction(() => document.querySelector("p.status")?.classList.contains("bad"), null, { timeout: 5000 });
+    const after = await page.evaluate(() => {
+      const st = document.querySelector("p.status");
+      const pw = document.querySelector('input[type="password"]');
+      return { text: st.textContent, gap: st.getBoundingClientRect().top - pw.getBoundingClientRect().bottom, visible: st.getBoundingClientRect().bottom <= innerHeight };
+    });
+    const want = lang === "ja" ? /読むことしかできません/ : /You can only read this vault/;
+    ok(want.test(after.text) && !/instance answered/.test(after.text), `${lang} locked: the reason is in words (${after.text})`);
+    ok(at.inForm && after.gap >= 0 && after.gap < 80 && after.visible, `${lang} locked: the reason is right under the field (${Math.round(after.gap)} px below, visible)`);
+    ok(errs.length === 0, `${lang} locked: no page errors (${errs.join("; ")})`);
+    if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, `popup-locked-${lang}.png`) });
+    await page.close();
+  }
+  // #3396: "Unlock with a passkey" on the locked screen, only where the background says it can work (state.passkey:
+  // Chrome 122+; absent on Chrome 121 and before, Firefox, Safari); the master password stays either way
+  for (const [lang, passkey] of [["en", false], ["en", true], ["ja", false], ["ja", true]]) {
+    const page = await browser.newPage({ viewport: { width: 360, height: 600 } });
+    await page.addInitScript(([lang, passkey]) => {
+      if (lang === "ja") localStorage.setItem("cap.lang", "ja");
+      window.__ops = [];
+      const listeners = [];
+      const reply = (m) => {
+        window.__ops.push(m.req.op);
+        if (m.req.op === "state") return { seq: m.seq, ok: true, result: { configured: true, server: "https://vault.example.test", email: "a@example.test", unlocked: false, ...(passkey ? { passkey: true } : {}) } };
+        return { seq: m.seq, ok: true, result: true };
+      };
+      window.close = () => void (window.__closed = true);
+      window.chrome = {
+        runtime: { id: "test", getURL: (p) => p, openOptionsPage: () => {}, connect: () => ({ name: "cap-ui", postMessage: (m) => setTimeout(() => listeners.forEach((l) => l(reply(m))), 0), disconnect: () => {}, onMessage: { addListener: (l) => listeners.push(l) }, onDisconnect: { addListener: () => {} } }) },
+        tabs: { create: async () => {} },
+        storage: { local: { get: async () => ({}), set: async () => {} } },
+        permissions: { contains: async () => false, request: async () => false, onAdded: { addListener: () => {} } },
+        scripting: { getRegisteredContentScripts: async () => [] },
+      };
+    }, [lang, passkey]);
+    const errs = [];
+    page.on("pageerror", (e) => errs.push(String(e)));
+    await page.goto(popup);
+    await page.waitForSelector("[data-testid=locked-exits]", { timeout: 8000 });
+    const seen = await page.evaluate(() => {
+      const pk = document.querySelector("[data-testid=locked-passkey]");
+      const r = pk.getBoundingClientRect();
+      return { shown: !pk.hidden && r.width > 0, text: pk.textContent, pw: !!document.querySelector("input[type=password][name=password]"), wide: document.documentElement.scrollWidth > innerWidth };
+    });
+    ok(seen.shown === passkey && seen.pw, `${lang} locked, passkey ${passkey ? "possible" : "not possible"}: the button is ${passkey ? "shown" : "not shown"}, the master password field is there`);
+    if (passkey) {
+      ok(lang === "ja" ? /パスキー/.test(seen.text) : seen.text === "Unlock with a passkey", `${lang}: the button's label (“${seen.text}”)`);
+      ok(!seen.wide, `${lang}: nothing runs past the popup's width`);
+      if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, `popup-locked-passkey-${lang}.png`) });
+      await page.click("[data-testid=locked-passkey]");
+      await page.waitForFunction(() => window.__closed === true, null, { timeout: 5000 }).catch(() => {});
+      const after = await page.evaluate(() => ({ ops: window.__ops, closed: window.__closed === true }));
+      ok(after.ops.includes("pkUnlockOpen") && !after.ops.includes("unlock") && after.closed, `${lang}: a click asks the background for the unlock window and closes the popup (${after.ops.join(",")})`);
+    }
+    ok(errs.length === 0, `${lang} locked, passkey ${passkey}: no page errors (${errs.join("; ")})`);
     await page.close();
   }
 } finally {

@@ -265,8 +265,6 @@
     "Show": "Показать",
     "Sign in online": "Войти онлайн",
     "Sign in with a passkey": "Войти с ключом доступа",
-    "Sign in with Windows Hello": "Войти с Windows Hello",
-    "Sign in with Touch ID": "Войти с Touch ID",
     "Sign in with your new master password.": "Войдите с новым мастер-паролем.",
     "Previous versions": "Предыдущие версии",
     "Restore this version": "Восстановить эту версию",
@@ -338,8 +336,6 @@
     "Unknown device": "Неизвестное устройство",
     "Unknown": "Неизвестно",
     "Unlock with a passkey": "Разблокировать ключом доступа",
-    "Unlock with Windows Hello": "Разблокировать с Windows Hello",
-    "Unlock with Touch ID": "Разблокировать с Touch ID",
     "Unlock your vault": "Разблокируйте хранилище",
     "Unlock": "Разблокировать",
     "Unlocking…": "Разблокировка…",
@@ -496,6 +492,7 @@
     "This device does not keep the device key.": "Это устройство не хранит ключ устройства.",
     "The device key store is in use by another tab. Close the other tabs and try again.": "Хранилище ключа устройства занято другой вкладкой. Закройте другие вкладки и повторите попытку.",
     "This browser could not keep the device key safely.": "Этот браузер не смог надёжно сохранить ключ устройства.",
+    "Confirm with your fingerprint or PIN to continue.": "Чтобы продолжить, подтвердите отпечатком пальца или PIN-кодом.",
     "Confirm with your fingerprint or PIN to use the device key.": "Подтвердите отпечатком пальца или PIN-кодом, чтобы использовать ключ устройства.",
     "This phone could not use its key store.": "Этот телефон не смог использовать своё хранилище ключей.",
     "the app did not answer": "приложение не ответило",
@@ -603,6 +600,18 @@
     "Write a subject and a message.": "Укажите тему и сообщение.",
     "Ask the people who run this server. The answer appears here, and we email you when there is one.": "Задайте вопрос тем, кто обслуживает этот сервер. Ответ появится здесь, и мы сообщим вам о нём по почте.",
     "Your requests": "Ваши обращения",
+    "Saved in Downloads:": "Сохранено в «Загрузки»:",
+    "This file could not be saved on this phone. Try again, or copy the text instead.": "Не удалось сохранить файл на этом телефоне. Попробуйте ещё раз или скопируйте текст.",
+    "Could not copy": "Не удалось скопировать",
+    "Diagnostics": "Диагностика",
+    "Unlock times": "Время разблокировки",
+    "When": "Когда",
+    "Way in": "Способ входа",
+    "Steps": "Шаги",
+    "No unlock has been timed on this device yet.": "На этом устройстве время разблокировки ещё не записывалось.",
+    "Lines to copy": "Строки для копирования",
+    "Clear": "Очистить",
+    "How long the last 20 unlocks on this device took, step by step. They are kept on this device only and never sent. Your own time in the second step is not counted.": "Сколько заняли последние 20 разблокировок на этом устройстве, по шагам. Данные хранятся только на этом устройстве и никуда не отправляются. Ваше собственное время на втором шаге не учитывается.",
     "No requests yet.": "Обращений пока нет.",
     "Close this request": "Закрыть обращение",
     "Reply": "Ответить",
@@ -827,6 +836,20 @@
     "Read and create aliases": "Чтение и создание псевдонимов",
     "Read only": "Только чтение",
     "Enter your master password to create a token.": "Введите мастер-пароль, чтобы создать токен.",
+    "This URL is for AI apps that let you write a key (Bearer token) in their settings. It does not work in a browser's \"Add connector\" box.": "Этот URL предназначен для ИИ-приложений, в настройках которых можно указать ключ (Bearer-токен). В поле «Добавить коннектор» в браузере он не работает.",
+    "Browser": "Браузер",
+    "Desktop app": "Приложение для компьютера",
+    "Android app": "Приложение для Android",
+    "iPhone app": "Приложение для iPhone",
+    "Mac app": "Приложение для Mac",
+    "Version": "Версия",
+    "A new version is available.": "Доступна новая версия.",
+    "Loading the security check…": "Загрузка проверки безопасности…",
+    "Not confirmed yet. Open the link in the mail we sent, then press this again.": "Пока не подтверждено. Откройте ссылку из нашего письма и нажмите ещё раз.",
+    "Could not check just now. Check your connection and try again.": "Сейчас не удалось проверить. Проверьте соединение и попробуйте снова.",
+    "Press New item to save your first login, card or note.": "Нажмите «Новая запись», чтобы сохранить первый логин, карту или заметку.",
+    "Coming from another password manager or a browser? Bring everything at once:": "Переходите с другого менеджера паролей или из браузера? Перенесите всё сразу:",
+    "A newer version of this app is available.": "Доступна более новая версия этого приложения.",
     "A token stops working when its time is up. A read-only token cannot create aliases.": "Токен перестаёт работать по истечении срока. Токен только для чтения не может создавать псевдонимы.",
     "Changing the master password or using the recovery code removes every token: make them again afterwards.": "Смена мастер-пароля или использование кода восстановления удаляет все токены: затем создайте их заново.",
     "Turning it on or off changes the master password wrapping: your MCP tokens are removed, make them again afterwards.": "Включение или отключение меняет шифрование ключа мастер-паролем: ваши токены MCP будут удалены, затем создайте их заново.",
@@ -1111,7 +1134,8 @@
     "You own no shared vault yet. The AI is never given your personal vault: make a shared vault for what it may write.": "У вас ещё нет своего общего хранилища. Личное хранилище никогда не передаётся ИИ: создайте общее хранилище для того, что ему можно записывать.",
     "Vaults the AI may write without asking": "Хранилища, в которые ИИ может писать без вопросов",
     "Set up: approve each write": "Настройка: подтверждать каждую запись",
-    "1. Install the cap command line and cap-mcp, then sign in once on that computer:": "1. Установите командную строку cap и cap-mcp, затем один раз войдите на этом компьютере:",
+    "1. Install the cap command line and cap-mcp, then run this on that computer:": "1. Установите командную строку cap и cap-mcp, затем выполните на том компьютере:",
+    "This sign-in ends after 12 hours without use, or after 7 days. When it has ended, run the command again.": "Этот вход завершается через 12 часов без использования или через 7 дней. После этого выполните команду снова.",
     "2. Paste these settings into the AI app's MCP settings (Claude Desktop: claude_desktop_config.json; Claude Code: claude mcp add-json). They hold no secret.": "2. Вставьте эти настройки в настройки MCP приложения ИИ (Claude Desktop: claude_desktop_config.json; Claude Code: claude mcp add-json). Секретов в них нет.",
     "When the AI adds or changes an item, a page opens on 127.0.0.1 and asks for your master password. The same on the command line: cap mcp setup --write approve": "Когда ИИ добавляет или меняет элемент, открывается страница на 127.0.0.1 и запрашивает мастер-пароль. То же в командной строке: cap mcp setup --write approve",
     "Switching deletes the AI's service account: its token stops working at once and its vaults get new keys.": "При переключении сервисный аккаунт ИИ удаляется: его токен сразу перестаёт работать, а хранилища получают новые ключи.",
@@ -1175,7 +1199,119 @@
     "Month": "Месяц",
     "AI guard for your company": "Защита для ИИ в вашей компании",
     "When someone in your company pastes text into ChatGPT, Gemini, Claude or Copilot, the CAP SECURITY extension checks it on their device. Choose what it does for each kind it finds. Only the number of findings per site and day comes here, never the text.": "Когда кто-то в вашей компании вставляет текст в ChatGPT, Gemini, Claude или Copilot, расширение CAP SECURITY проверяет его на устройстве этого человека. Выберите, что делать с каждым видом находок. Сюда приходит только число находок по сайтам и дням, но не сам текст.",
-    "Findings this month": "Находки за месяц"
+    "Findings this month": "Находки за месяц",
+    "Pasted with placeholders": "Вставлено с заменой",
+    "Pasted as it was": "Вставлено как есть",
+    "Gave up": "Отменено",
+    "Stopped by the rules": "Остановлено правилами",
+    "What was done with the pastes": "Что сделали со вставками",
+    "Waiting for approval": "Ждёт одобрения",
+    "Lent": "Выдано",
+    "Returned": "Возвращено",
+    "Time is up": "Время вышло",
+    "Refused": "Отклонено",
+    "Withdrawn": "Отозвано",
+    "This request changed meanwhile. The list was read again.": "Запрос тем временем изменился. Список загружен заново.",
+    "Too many requests. Wait a moment and try again.": "Слишком много запросов. Подождите немного и попробуйте снова.",
+    "e.g. Production server root": "например: root рабочего сервера",
+    "Longest loan in minutes": "Самый долгий срок в минутах",
+    "Allow lending": "Разрешить выдачу",
+    "Stop lending": "Прекратить выдачу",
+    "Give the vault a name people in your company will recognise.": "Дайте хранилищу название, понятное коллегам.",
+    "The longest loan is 1 to 1440 minutes.": "Самый долгий срок — от 1 до 1440 минут.",
+    "Stop lending this vault? Open requests are refused. Loans already running keep going until they end.": "Прекратить выдачу этого хранилища? Открытые запросы будут отклонены. Уже выданные доступы действуют до своего окончания.",
+    "People in your company can ask to borrow this vault (read only, for a limited time).": "Коллеги могут запросить это хранилище (только чтение, на ограниченное время).",
+    "Let people in your company ask to borrow this vault: read only, for a limited time, after you approve.": "Разрешите коллегам запрашивать это хранилище: только чтение, на ограниченное время, после вашего одобрения.",
+    "Name the operator can see": "Название, видимое оператору",
+    "The vault's contents stay hidden from the operator, but this name is visible to the operator.": "Содержимое хранилища скрыто от оператора, но это название оператор видит.",
+    "Longest loan (minutes)": "Самый долгий срок (минуты)",
+    "Refuse": "Отклонить",
+    "Refusing…": "Отклоняем…",
+    "End now": "Завершить сейчас",
+    "Ending…": "Завершаем…",
+    "I changed the password": "Я сменил пароль",
+    "They may have copied what they saw. Change the lent password, then mark it here.": "Человек мог скопировать увиденное. Смените выданный пароль и отметьте это здесь.",
+    "✔ Password changed": "✔ Пароль сменён",
+    "Paste the contact code of the person who asked (Sharing → Your contact code on their side).": "Вставьте код контакта того, кто запросил (у него: Общий доступ → Ваш код контакта).",
+    "Lending…": "Выдаём…",
+    "This contact code belongs to someone else than the person who asked.": "Этот код контакта принадлежит не тому, кто запросил.",
+    "Ask them to read the fingerprint on their own Sharing screen — in person, by phone or by video. Approve only if every digit matches.": "Попросите прочитать отпечаток на своём экране «Общий доступ» — лично, по телефону или по видео. Одобряйте, только если совпадают все цифры.",
+    "Lending": "Выдача",
+    "Requests and loans": "Запросы и выдачи",
+    "Your company lends no vault to you right now.": "Сейчас компания не выдаёт вам ни одного хранилища.",
+    "You have not asked for a vault yet.": "Вы ещё не запрашивали хранилище.",
+    "e.g. Ticket 123: restart the database": "например: заявка 123 — перезапуск базы данных",
+    "Minutes": "Минуты",
+    "Ask to borrow": "Запросить",
+    "Reason": "Причина",
+    "Asked": "Запрошено",
+    "Ask": "Запросить",
+    "Say why you need it: the owner reads this.": "Укажите, зачем это нужно: владелец это прочитает.",
+    "Asking…": "Запрашиваем…",
+    "You already asked for this vault.": "Вы уже запросили это хранилище.",
+    "Withdraw": "Отозвать",
+    "Return now": "Вернуть сейчас",
+    "Borrow a vault": "Взять хранилище",
+    "Vaults your company lends for a limited time, read only, after their owner approves. Give your contact code to the owner and read them your fingerprint.": "Хранилища, которые компания выдаёт на время, только для чтения, после одобрения владельца. Передайте владельцу свой код контакта и прочитайте ему отпечаток.",
+    "Reason: ": "Причина: ",
+    "Your loan requests": "Мои запросы на выдачу",
+    "Your sign-in has expired. Sign in again.": "Срок действия входа истёк. Войдите снова.",
+    "You can only read this vault. Ask its owner for permission to edit.": "Это хранилище доступно вам только для чтения. Попросите владельца разрешить изменения.",
+    "Enter the code from your authenticator app or a backup code.": "Введите код из приложения-аутентификатора или резервный код.",
+    "Enter your master password again to continue.": "Чтобы продолжить, снова введите мастер-пароль.",
+    "A service account cannot do this.": "Сервисная учётная запись не может выполнить это действие.",
+    "You cannot approve your own request. Another admin has to approve it.": "Нельзя одобрить собственный запрос. Его должен одобрить другой администратор.",
+    "Only the owner or the admin can do this.": "Это может сделать только владелец или администратор.",
+    "The approval has expired or does not match. Ask for a new approval.": "Срок одобрения истёк или оно не подходит. Запросите новое одобрение.",
+    "This action is not allowed.": "Это действие не разрешено.",
+    "This was changed somewhere else first. Open it again and try again.": "Это уже изменили в другом месте. Откройте заново и повторите.",
+    "This cannot be done in the current state. Open it again and check.": "В текущем состоянии это сделать нельзя. Откройте заново и проверьте.",
+    "Cannot reach the server. Check your connection and try again.": "Не удаётся связаться с сервером. Проверьте подключение и повторите.",
+    "Open the latest version": "Открыть последнюю версию",
+    "This item was changed on another device. Your edit is still here and was not saved. Press Save again to keep your version, or open the latest version instead.": "Эта запись изменена на другом устройстве. Ваши изменения остались здесь и не сохранены. Нажмите «Сохранить» ещё раз, чтобы оставить вашу версию, или откройте последнюю версию.",
+    "Item (read only)": "Запись (только чтение)",
+    "You can read and copy this item, but not change it: your role in this shared vault is read only.": "Эту запись можно смотреть и копировать, но не менять: ваша роль в этом общем хранилище — только чтение.",
+    "The vault locks in 1 minute without activity. Scrolling, typing or a tap keeps it open.": "Хранилище заблокируется через 1 минуту без действий. Прокрутка, ввод или касание оставят его открытым.",
+    "That is not the master password. Enter it again.": "Это не мастер-пароль. Введите его ещё раз.",
+    "Could not check just now. Check the connection and try again.": "Сейчас проверить не удалось. Проверьте соединение и попробуйте снова.",
+    "Confirmed. Continuing with what you asked.": "Подтверждено. Продолжаем то, что вы просили.",
+    "Do not lock yet": "Пока не блокировать",
+    "the TOTP secret is not valid base32": "Секрет TOTP не является корректной строкой base32",
+    "the TOTP secret is too short": "Секрет TOTP слишком короткий",
+    "empty TOTP secret": "Секрет TOTP пуст",
+    "the otpauth:// link is malformed": "Ссылка otpauth:// повреждена",
+    "counter-based codes (HOTP) are not supported; only time-based (TOTP)": "Коды на основе счётчика (HOTP) не поддерживаются, только коды по времени (TOTP)",
+    "the link is not an otpauth://totp/ link": "Это не ссылка otpauth://totp/",
+    "TOTP codes must have 6, 7 or 8 digits": "Коды TOTP должны состоять из 6, 7 или 8 цифр",
+    "the TOTP period must be 1 to 600 seconds": "Период TOTP должен быть от 1 до 600 секунд",
+    "Steam Guard codes are not supported": "Коды Steam Guard не поддерживаются",
+    "Making new codes…": "Создаём новые коды…",
+    "Try again": "Повторить",
+    "Changing the role…": "Меняем роль…",
+    "Notifications are blocked for this site in the browser's settings.": "Уведомления для этого сайта запрещены в настройках браузера.",
+    "This browser did not give a push subscription.": "Браузер не выдал подписку на уведомления.",
+    "Notify me on this device": "Уведомлять на этом устройстве",
+    "Notifications on this device": "Уведомления на этом устройстве",
+    "When a computer's AI assistant asks you to confirm an unlock or a copy, this device shows a notification even while the vault is closed. It names only the computer; no item or secret is sent.": "Когда ИИ-ассистент на компьютере просит подтвердить открытие хранилища или копирование, это устройство покажет уведомление, даже если хранилище закрыто. В нём только имя компьютера; ни записи, ни секреты не передаются.",
+    "On for this device.": "Включено на этом устройстве.",
+    "Off for this device.": "Выключено на этом устройстве.",
+    "Turn off notifications": "Выключить уведомления",
+    "This security key asks for its PIN on every touch (it was added with the PIN made compulsory), so the PIN stays required. Remove the key and add it again, then try once more.": "Этот ключ безопасности запрашивает PIN при каждом касании (он был добавлен с обязательным PIN), поэтому PIN остаётся обязательным. Удалите ключ, добавьте его заново и попробуйте ещё раз.",
+    "Not required: a device that was opened with the key and its PIN once opens with a touch alone.": "Не требуется: устройство, один раз открытое ключом с PIN, открывается одним касанием.",
+    "Required (the default): the PIN is asked at every touch.": "Требуется (по умолчанию): PIN запрашивается при каждом касании.",
+    "Ask for the PIN again": "Снова запрашивать PIN",
+    "Stop asking for the PIN": "Не запрашивать PIN",
+    "Enter your master password to remove a device.": "Введите мастер-пароль, чтобы удалить устройство.",
+    "No device opens without the PIN yet. Open the vault with the key and its PIN once on a device.": "Пока ни одно устройство не открывается без PIN. Один раз откройте хранилище на устройстве ключом и его PIN.",
+    "Enter your master password to change this setting.": "Введите мастер-пароль, чтобы изменить этот параметр.",
+    "This browser cannot keep the device's half safely, so the PIN stays required here.": "Этот браузер не может надёжно хранить половину ключа устройства, поэтому здесь PIN остаётся обязательным.",
+    "Stop asking for the PIN? Whoever has both your security key and a device opened with it can open the vault without the PIN.": "Больше не запрашивать PIN? Тот, у кого окажутся и ваш ключ безопасности, и устройство, открытое им, сможет открыть хранилище без PIN.",
+    "Touch your security key and enter its PIN…": "Коснитесь ключа безопасности и введите его PIN…",
+    "Touch your security key again, without the PIN…": "Коснитесь ключа безопасности ещё раз, теперь без PIN…",
+    "The key's PIN was not confirmed. Try again and enter the PIN when asked.": "PIN ключа не подтверждён. Попробуйте ещё раз и введите PIN, когда его запросят.",
+    "Security key PIN": "PIN ключа безопасности",
+    "If the PIN is not required, whoever has both the key and one of these devices can open the vault without the PIN. A device you have not opened with the PIN yet still asks for it once. Devices that are passkeys of their own (Windows Hello and the like) always ask.": "Если PIN не требуется, тот, у кого окажутся и ключ, и одно из этих устройств, сможет открыть хранилище без PIN. Устройство, ещё не открытое с PIN, один раз запросит его. Устройства со своей собственной passkey (Windows Hello и подобные) запрашивают всегда.",
+    "A touch without the PIN is not offered in this app.": "В этом приложении касание без PIN пока недоступно."
   },
   "patterns": [
     [
@@ -2135,8 +2271,92 @@
       "Совпал с $1 из $2 сайтов других клиентов на тех же версиях, поэтому автоматически стал новым образцом."
     ],
     [
+      "^The sign-in address changed \\((.+)\\), so the reference was taken again from the new page\\. We emailed you\\.$",
+      "Адрес входа изменился ($1), поэтому эталон снят заново с новой страницы. Мы отправили вам письмо."
+    ],
+    [
       "^(.+) found by (.+) people in (.+)\\.$",
       "$3: найдено $1 у $2 человек."
+    ],
+    [
+      "^(\\d+) s left$",
+      "осталось $1 с"
+    ],
+    [
+      "^(\\d+) min left$",
+      "осталось $1 мин"
+    ],
+    [
+      "^(\\d+) h (\\d+) min left$",
+      "осталось $1 ч $2 мин"
+    ],
+    [
+      "^Lend for (\\d+) min$",
+      "Выдать на $1 мин"
+    ],
+    [
+      "^Ask for 1 to (\\d+) minutes\\.$",
+      "Запросите от 1 до $1 минут."
+    ],
+    [
+      "^Read only · up to (\\d+) min$",
+      "Только чтение · до $1 мин"
+    ],
+    [
+      "^Minutes \\(up to (\\d+)\\)$",
+      "Минуты (до $1)"
+    ],
+    [
+      "^(\\d+) min · asked (.+)$",
+      "$1 мин · запрошено $2"
+    ],
+    [
+      "^unsupported TOTP algorithm (.+)$",
+      "Неподдерживаемый алгоритм TOTP: $1"
+    ],
+    [
+      "^unsupported curve (.+)$",
+      "Неподдерживаемая кривая: $1"
+    ],
+    [
+      "^\"(.+)\" is not a variable name$",
+      "«$1» — недопустимое имя переменной"
+    ],
+    [
+      "^expected NAME=value, got \"(.*)\"$",
+      "Ожидалось ИМЯ=значение, получено «$1»"
+    ],
+    [
+      "^(\\d+) items are titled \"(.+)\": use the id \\(cap ls\\) in the reference$",
+      "Записей с названием «$2»: $1. Используйте в ссылке id (cap ls)"
+    ],
+    [
+      "^(.+): the item has no two-step secret$",
+      "$1: у записи нет секрета двухэтапной проверки"
+    ],
+    [
+      "^(.+): the item has no field \"(.+)\"$",
+      "$1: у записи нет поля «$2»"
+    ],
+    [
+      "^Variables \\(\\.env\\): (.+)$",
+      "Переменные (.env): $t1"
+    ],
+    [
+      "^Expiry: (.+)$",
+      "Срок действия: $t1"
+    ],
+    [
+      "^Change the role of (.+) to \"(.+)\"\\?$",
+      "Изменить роль $1 на «$t2»?"
+    ],
+    [
+      "^Change your own role to \"(.+)\"\\? You may no longer be able to manage the members of this vault\\.$",
+      "Изменить свою роль на «$t1»? Возможно, вы больше не сможете управлять участниками этого хранилища."
+    ],
+    [
+      "^last opened (.+)$",
+      "последнее открытие: $1"
     ]
   ]
 }

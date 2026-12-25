@@ -59,6 +59,11 @@
       </form>
       <ul id="pk-sites" class="pk-sites"></ul>
       <p id="pk-msg" class="status" role="status"></p>
+      <h2>Unlock times</h2>
+      <p class="muted">How long the last 20 unlocks on this device took, step by step. They are kept on this device only and never sent. Your own time in the second step is not counted.</p>
+      <pre id="timings" class="timings" translate="no"></pre>
+      <p id="timings-none" class="muted" hidden>No unlock has been timed on this device yet.</p>
+      <p><button type="button" id="timings-clear" class="ghost" hidden>Clear</button></p>
     </section>
     <p class="muted">The master password is never stored. The extension keeps the vault in memory only and locks after 15 minutes without use, when the computer is idle or locked, and whenever the browser stops its background.</p>
     <script src="options.js"></script>

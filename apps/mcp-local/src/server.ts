@@ -7,8 +7,10 @@
 //   exact item and field on the local page, and both are audited (audit T-30).
 // - Items marked ai:never are invisible to every tool.
 // - Auto-lock after 15 minutes without vault use, and on `lock`.
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { type ItemBody, generatePassword, newId, totpCode, withPasswordHistory } from "@cap/core";
@@ -24,11 +26,39 @@ import {
   type Session,
   UserError,
   Vault,
+  SESSION_EXPIRED,
   isAiNever,
   metaOf,
 } from "./vault.ts";
 
-export const VERSION = "0.1.0";
+const SRC_DIR = dirname(fileURLToPath(import.meta.url));
+/** the version in package.json (#3362: status says which cap-mcp is running) */
+export const VERSION: string = (() => {
+  try {
+    return (JSON.parse(readFileSync(join(SRC_DIR, "..", "package.json"), "utf8")) as { version?: string }).version ?? "0.1.0";
+  } catch {
+    return "0.1.0";
+  }
+})();
+/** #3362: when this process started; the source changed after it = an old cap-mcp still running (restart the AI app) */
+const STARTED_AT = Date.now();
+function sourceMtime(): number | null {
+  try {
+    return Math.max(...readdirSync(SRC_DIR).filter((f) => f.endsWith(".ts")).map((f) => statSync(join(SRC_DIR, f)).mtimeMs));
+  } catch {
+    return null;
+  }
+}
+function runningInfo() {
+  const m = sourceMtime();
+  return {
+    version: VERSION,
+    started_at: new Date(STARTED_AT).toISOString(),
+    ...(m !== null ? { source_mtime: new Date(m).toISOString() } : {}),
+    stale: m !== null && m > STARTED_AT,
+    ...(m !== null && m > STARTED_AT ? { stale_hint: "the cap-mcp files changed after it started: restart the AI app to run the new version" } : {}),
+  };
+}
 const APP = "CAP SECURITY";
 
 export interface CapMcpOptions {
@@ -100,13 +130,15 @@ export function createCapMcp(opts: CapMcpOptions): CapMcp {
   /** Asks the phone too (unlock, fill) and gives what the result tells the assistant. */
   async function askPhone(v: Vault, key: string, p: Pending, req: ConfirmRequest): Promise<Record<string, string>> {
     if (!phone || v.isService || p.state !== "pending") return {};
-    const code = await phone.ask(v, key, req);
-    return code
-      ? {
-          phone_code: code,
-          phone: `Or approve it on your phone: open CAP SECURITY (the app, or ${v.server} in the browser), unlock it there, and approve the request from "${phone.device}". The phone shows the code ${code} — approve only if it is the same.`,
-        }
-      : {};
+    const r = await phone.ask(v, key, req);
+    if (!r) return {};
+    // #3362: say why the phone was not asked, so the user is not left waiting for it
+    if ("why" in r) return { phone_note: `The phone was not asked: ${r.why} The local page still works.` };
+    const code = r.code;
+    return {
+      phone_code: code,
+      phone: `Or approve it on your phone: open CAP SECURITY (the app, or ${v.server} in the browser), unlock it there, and approve the request from "${phone.device}". The phone shows the code ${code} — approve only if it is the same.`,
+    };
   }
 
   let vault: Vault | null = null;
@@ -119,7 +151,8 @@ export function createCapMcp(opts: CapMcpOptions): CapMcp {
       vault = null;
       throw new UserError("not logged in: run `cap login <email>` in a terminal first");
     }
-    if (!vault || vault.server !== s.server || vault.email !== s.email) {
+    // The same account signed in again (`cap login`): the old token is dead, so start over with the new one.
+    if (!vault || vault.server !== s.server || vault.email !== s.email || !vault.sameToken(s.token)) {
       vault?.lock();
       broker.clear();
       vault = new Vault(s, now, idleMs);
@@ -256,11 +289,12 @@ export function createCapMcp(opts: CapMcpOptions): CapMcp {
     },
     run(async () => {
       const s = opts.loadSession();
-      if (!s) return json({ logged_in: false, unlocked: false, hint: "run `cap login <email>` in a terminal" });
+      if (!s) return json({ ...runningInfo(), logged_in: false, unlocked: false, hint: "run `cap login <email>` in a terminal" });
       const v = getVault();
       if (v.isService) {
         await v.ensure();
         return json({
+          ...runningInfo(),
           logged_in: true,
           service_account: true,
           server: s.server,
@@ -271,7 +305,11 @@ export function createCapMcp(opts: CapMcpOptions): CapMcp {
         });
       }
       const left = v.locksIn();
+      const session = await v.sessionState();
       return json({
+        ...runningInfo(),
+        session,
+        ...(session === "expired" ? { hint: SESSION_EXPIRED } : {}),
         logged_in: true,
         server: s.server,
         email: s.email,
@@ -311,6 +349,8 @@ export function createCapMcp(opts: CapMcpOptions): CapMcp {
       }
       if (!p || p.state === "expired" || p.state === "approved") {
         broker.consume(key);
+        // #3362: a page that could only answer "session expired" is not shown: say what to do first
+        if ((await v.sessionState()) === "expired") return text(SESSION_EXPIRED, true);
         p = await broker.open(key, { kind: "unlock", email: v.email }, (pw) => v.tryUnlock(pw));
       }
       const viaPhone = await askPhone(v, key, p, { kind: "unlock", email: v.email });

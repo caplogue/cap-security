@@ -206,3 +206,66 @@ export function addPending(p: Pending, day: string, site: string, counts: unknow
 }
 
 export const utcDay = (ms = Date.now()) => new Date(ms).toISOString().slice(0, 10);
+
+// ---------- #3103: what the person did (placeholders, as it was, gave up, or the rule stopped it) ----------
+// Counted per kind found in the paste, next to the counts above, and sent with them as `outcomes`.
+// Numbers only: no text, no found value, no URL.
+
+export const OUTCOMES = ["redacted", "pasted", "cancelled", "blocked"] as const;
+export type Outcome = (typeof OUTCOMES)[number];
+export type Outcomes = Partial<Record<Outcome, Partial<Record<string, number>>>>;
+/** storage.local key: outcomes waiting to be sent ({ "<day>|<site>": { outcome: { kind: n } } }). */
+export const AIGUARD_OUTCOME_KEY = "aiGuardOutcomes";
+
+/**
+ * Pure: one paste's outcome per kind. `choice` is the button (null when the page did not ask).
+ * - not asked (every kind "notify"): all pasted as they were
+ * - "Paste with placeholders": the hidden kinds redacted, the "notify" kinds pasted as they were
+ * - "Paste as is": all pasted
+ * - closed / cancelled: all "blocked" when the company's rule took "Paste as is" away, else "cancelled"
+ */
+export function outcomesOf(counts: Partial<Record<string, number>>, d: PasteDecision, choice: "masked" | "asis" | "cancel" | null): Outcomes {
+  const out: Outcomes = {};
+  const put = (o: Outcome, k: string, n: number) => ((out[o] ??= {})[k] = n);
+  for (const [k, n] of Object.entries(counts)) {
+    if (!(KINDS as readonly string[]).includes(k) || typeof n !== "number" || !Number.isInteger(n) || n <= 0) continue;
+    if (d.mode === "pass") put("pasted", k, n);
+    else if (choice === "masked") put(d.hide.includes(k) ? "redacted" : "pasted", k, n);
+    else if (choice === "asis" && d.asIs) put("pasted", k, n);
+    else put(d.asIs ? "cancelled" : "blocked", k, n);
+  }
+  return out;
+}
+
+export type PendingOutcomes = Record<string, Outcomes>;
+
+/** Pure: adds one paste's outcomes to the waiting ones (only known outcomes and kinds, whole numbers, capped like addPending). */
+export function addOutcomes(p: PendingOutcomes, day: string, site: string, outcomes: unknown): PendingOutcomes {
+  const out: PendingOutcomes = { ...p };
+  if (!outcomes || typeof outcomes !== "object") return out;
+  const key = `${day}|${site}`;
+  const cur: Outcomes = { ...(out[key] ?? {}) };
+  for (const [o, kinds] of Object.entries(outcomes)) {
+    if (!(OUTCOMES as readonly string[]).includes(o) || !kinds || typeof kinds !== "object") continue;
+    const row = { ...(cur[o as Outcome] ?? {}) };
+    for (const [k, n] of Object.entries(kinds)) {
+      if (!(KINDS as readonly string[]).includes(k) || typeof n !== "number" || !Number.isInteger(n) || n <= 0) continue;
+      row[k] = Math.min(10_000, (row[k] ?? 0) + Math.min(n, 1000));
+    }
+    if (Object.keys(row).length) cur[o as Outcome] = row;
+  }
+  if (Object.keys(cur).length) out[key] = cur;
+  return out;
+}
+
+export type CountBody = { site: string; day: string; counts: Partial<Record<string, number>>; outcomes?: Outcomes };
+
+/** Pure: the bodies POST /api/aiguard/counts gets, one per day and site (exactly site, day, counts and, when there are any, outcomes). */
+export function countBodies(pending: Pending, outcomes: PendingOutcomes): { key: string; body: CountBody }[] {
+  const keys = [...new Set([...Object.keys(pending), ...Object.keys(outcomes)])].sort();
+  return keys.map((key) => {
+    const [day, site] = key.split("|") as [string, string];
+    const o = outcomes[key];
+    return { key, body: { site, day, counts: { ...(pending[key] ?? {}) }, ...(o && Object.keys(o).length ? { outcomes: o } : {}) } };
+  });
+}

@@ -265,8 +265,6 @@
     "Show": "表示",
     "Sign in online": "オンラインでサインイン",
     "Sign in with a passkey": "パスキーでサインイン",
-    "Sign in with Windows Hello": "Windows Hello でサインイン",
-    "Sign in with Touch ID": "Touch ID でサインイン",
     "Sign in with your new master password.": "新しいマスターパスワードでサインインしてください。",
     "Previous versions": "以前の版",
     "Restore this version": "この版に戻す",
@@ -338,8 +336,6 @@
     "Unknown device": "不明な端末",
     "Unknown": "不明",
     "Unlock with a passkey": "パスキーで開く",
-    "Unlock with Windows Hello": "Windows Hello で開く",
-    "Unlock with Touch ID": "Touch ID で開く",
     "Unlock your vault": "保管庫を開く",
     "Unlock": "開く",
     "Unlocking…": "開いています…",
@@ -496,6 +492,7 @@
     "This device does not keep the device key.": "この端末にはデバイスキーが保存されていません。",
     "The device key store is in use by another tab. Close the other tabs and try again.": "デバイスキーの保管場所をほかのタブが使っています。ほかのタブを閉じてからやり直してください。",
     "This browser could not keep the device key safely.": "このブラウザではデバイスキーを安全に保存できませんでした。",
+    "Confirm with your fingerprint or PIN to continue.": "続けるには、指紋か端末の PIN で確かめてください。",
     "Confirm with your fingerprint or PIN to use the device key.": "デバイスキーを使うには、指紋か端末の PIN で確かめてください。",
     "This phone could not use its key store.": "この端末の鍵の保管庫を使えませんでした。",
     "the app did not answer": "アプリが応答しませんでした",
@@ -603,6 +600,18 @@
     "Write a subject and a message.": "件名と内容を書いてください。",
     "Ask the people who run this server. The answer appears here, and we email you when there is one.": "このサーバーの運営者にたずねられます。回答はここに出て、届いたらメールでお知らせします。",
     "Your requests": "これまでのお問い合わせ",
+    "Saved in Downloads:": "ダウンロードに保存しました：",
+    "This file could not be saved on this phone. Try again, or copy the text instead.": "このスマホにファイルを保存できませんでした。もう一度試すか、代わりに文字をコピーしてください。",
+    "Could not copy": "コピーできませんでした",
+    "Diagnostics": "診断",
+    "Unlock times": "解錠にかかった時間",
+    "When": "日時",
+    "Way in": "開き方",
+    "Steps": "段ごとの時間",
+    "No unlock has been timed on this device yet.": "この端末ではまだ解錠の時間を記録していません。",
+    "Lines to copy": "写すための行",
+    "Clear": "消す",
+    "How long the last 20 unlocks on this device took, step by step. They are kept on this device only and never sent. Your own time in the second step is not counted.": "この端末での直近 20 回の解錠に、段ごとにかかった時間です。この端末の中にだけ残り、どこにも送りません。2 段階目でご自身が操作している時間は含みません。",
     "No requests yet.": "まだお問い合わせはありません。",
     "Close this request": "このお問い合わせを終える",
     "Reply": "返信",
@@ -827,6 +836,20 @@
     "Read and create aliases": "読む・別名を作る",
     "Read only": "読むだけ",
     "Enter your master password to create a token.": "トークンを作るには、マスターパスワードを入れてください。",
+    "This URL is for AI apps that let you write a key (Bearer token) in their settings. It does not work in a browser's \"Add connector\" box.": "この URL は、鍵（Bearer トークン）を設定に書ける AI のアプリ用です。ブラウザの「コネクタを追加」の欄には使えません。",
+    "Browser": "ブラウザ",
+    "Desktop app": "デスクトップアプリ",
+    "Android app": "Android アプリ",
+    "iPhone app": "iPhone アプリ",
+    "Mac app": "Mac アプリ",
+    "Version": "版",
+    "A new version is available.": "新しい版があります。",
+    "Loading the security check…": "セキュリティチェックを読み込んでいます…",
+    "Not confirmed yet. Open the link in the mail we sent, then press this again.": "まだ確認できていません。届いたメールのリンクを開いてから、もう一度押してください。",
+    "Could not check just now. Check your connection and try again.": "いまは確かめられませんでした。通信を確かめて、もう一度お試しください。",
+    "Press New item to save your first login, card or note.": "「新しいアイテム」を押して、最初のログイン・カード・メモを保存しましょう。",
+    "Coming from another password manager or a browser? Bring everything at once:": "ほかのパスワード管理アプリやブラウザからの引っ越しは、まとめて取り込めます：",
+    "A newer version of this app is available.": "このアプリの新しい版があります。",
     "A token stops working when its time is up. A read-only token cannot create aliases.": "トークンは期間が過ぎると使えなくなります。「読むだけ」のトークンは別名を作れません。",
     "Changing the master password or using the recovery code removes every token: make them again afterwards.": "マスターパスワードを変える・回復コードを使うと、トークンはすべて消えます。そのあと作り直してください。",
     "Turning it on or off changes the master password wrapping: your MCP tokens are removed, make them again afterwards.": "オン・オフを切り替えると、マスターパスワードによる鍵の包み方が変わるため、MCP トークンはすべて消えます。そのあと作り直してください。",
@@ -1111,7 +1134,8 @@
     "You own no shared vault yet. The AI is never given your personal vault: make a shared vault for what it may write.": "自分の共有の保管庫がまだありません。個人の保管庫は AI に渡せません。AI が書いてよい分の共有の保管庫を作ってください。",
     "Vaults the AI may write without asking": "AI が確認なしで書いてよい保管庫",
     "Set up: approve each write": "設定：毎回承認",
-    "1. Install the cap command line and cap-mcp, then sign in once on that computer:": "1. cap コマンドと cap-mcp を入れ、そのコンピューターで一度サインインします：",
+    "1. Install the cap command line and cap-mcp, then run this on that computer:": "1. cap コマンドと cap-mcp を入れ、そのコンピューターで次を実行します：",
+    "This sign-in ends after 12 hours without use, or after 7 days. When it has ended, run the command again.": "このサインインは 12 時間使わないか、7 日たつと切れます。切れたら、もう一度実行します。",
     "2. Paste these settings into the AI app's MCP settings (Claude Desktop: claude_desktop_config.json; Claude Code: claude mcp add-json). They hold no secret.": "2. この設定を AI アプリの MCP の設定に貼り付けます（Claude Desktop：claude_desktop_config.json、Claude Code：claude mcp add-json）。秘密は入っていません。",
     "When the AI adds or changes an item, a page opens on 127.0.0.1 and asks for your master password. The same on the command line: cap mcp setup --write approve": "AI が項目を足す・変えるときは 127.0.0.1 のページが開き、マスターパスワードを求めます。コマンドでは cap mcp setup --write approve",
     "Switching deletes the AI's service account: its token stops working at once and its vaults get new keys.": "切り替えると AI のサービスアカウントを消します。そのトークンはすぐ使えなくなり、保管庫の鍵は新しくなります。",
@@ -1175,7 +1199,119 @@
     "Month": "月",
     "AI guard for your company": "会社の AI ガード",
     "When someone in your company pastes text into ChatGPT, Gemini, Claude or Copilot, the CAP SECURITY extension checks it on their device. Choose what it does for each kind it finds. Only the number of findings per site and day comes here, never the text.": "会社の人が ChatGPT・Gemini・Claude・Copilot に文を貼ると、CAP SECURITY の拡張がその人の端末の中で調べます。見つかった種類ごとに、どうするかを決めてください。ここに届くのはサイトと日ごとの件数だけで、文そのものは届きません。",
-    "Findings this month": "今月見つかったもの"
+    "Findings this month": "今月見つかったもの",
+    "Pasted with placeholders": "伏せ字で貼った",
+    "Pasted as it was": "そのまま貼った",
+    "Gave up": "やめた",
+    "Stopped by the rules": "決まりで止めた",
+    "What was done with the pastes": "貼ったときにしたこと",
+    "Waiting for approval": "承認待ち",
+    "Lent": "貸し出し中",
+    "Returned": "返却済み",
+    "Time is up": "期限切れ",
+    "Refused": "断った",
+    "Withdrawn": "取り下げ",
+    "This request changed meanwhile. The list was read again.": "この申請はその間に変わりました。一覧を読み直しました。",
+    "Too many requests. Wait a moment and try again.": "申請が多すぎます。少し待ってからもう一度お試しください。",
+    "e.g. Production server root": "例：本番サーバーの root",
+    "Longest loan in minutes": "最長の貸し出し（分）",
+    "Allow lending": "貸し出せるようにする",
+    "Stop lending": "貸し出しをやめる",
+    "Give the vault a name people in your company will recognise.": "会社の人が分かる名前を付けてください。",
+    "The longest loan is 1 to 1440 minutes.": "最長の貸し出しは 1〜1440 分です。",
+    "Stop lending this vault? Open requests are refused. Loans already running keep going until they end.": "この金庫の貸し出しをやめますか？ 開いている申請は断ります。貸し出し中のものは終わるまで続きます。",
+    "People in your company can ask to borrow this vault (read only, for a limited time).": "会社の人がこの金庫の貸し出しを申請できます（読むだけ・時間を区切って）。",
+    "Let people in your company ask to borrow this vault: read only, for a limited time, after you approve.": "会社の人がこの金庫の貸し出しを申請できるようにします：読むだけ・時間を区切って・あなたが承認したあと。",
+    "Name the operator can see": "運営に見える名前",
+    "The vault's contents stay hidden from the operator, but this name is visible to the operator.": "金庫の中身は運営に見えませんが、この名前は運営に見えます。",
+    "Longest loan (minutes)": "最長の貸し出し（分）",
+    "Refuse": "断る",
+    "Refusing…": "断っています…",
+    "End now": "いま終える",
+    "Ending…": "終えています…",
+    "I changed the password": "パスワードを変えた",
+    "They may have copied what they saw. Change the lent password, then mark it here.": "見た内容を写しているかもしれません。貸したパスワードを変えてから、ここで印を付けてください。",
+    "✔ Password changed": "✔ パスワードを変えた",
+    "Paste the contact code of the person who asked (Sharing → Your contact code on their side).": "申請した人の連絡コードを貼ってください（相手の画面の 共有 → あなたの連絡コード）。",
+    "Lending…": "貸し出しています…",
+    "This contact code belongs to someone else than the person who asked.": "この連絡コードは、申請した人とは別の人のものです。",
+    "Ask them to read the fingerprint on their own Sharing screen — in person, by phone or by video. Approve only if every digit matches.": "相手に自分の共有の画面の指紋を読み上げてもらってください（会って・電話・ビデオで）。数字が全部合うときだけ承認してください。",
+    "Lending": "貸し出し",
+    "Requests and loans": "申請と貸し出し",
+    "Your company lends no vault to you right now.": "いま会社から借りられる金庫はありません。",
+    "You have not asked for a vault yet.": "まだ金庫を申請していません。",
+    "e.g. Ticket 123: restart the database": "例：チケット 123：データベースの再起動",
+    "Minutes": "分",
+    "Ask to borrow": "貸し出しを申請する",
+    "Reason": "理由",
+    "Asked": "申請済み",
+    "Ask": "申請",
+    "Say why you need it: the owner reads this.": "何に使うかを書いてください（持ち主が読みます）。",
+    "Asking…": "申請しています…",
+    "You already asked for this vault.": "この金庫はもう申請しています。",
+    "Withdraw": "取り下げる",
+    "Return now": "いま返す",
+    "Borrow a vault": "金庫を借りる",
+    "Vaults your company lends for a limited time, read only, after their owner approves. Give your contact code to the owner and read them your fingerprint.": "会社が時間を区切って貸す金庫です（読むだけ・持ち主が承認したあと）。持ち主に連絡コードを渡し、指紋を読み上げてください。",
+    "Reason: ": "理由：",
+    "Your loan requests": "自分の申請",
+    "Your sign-in has expired. Sign in again.": "サインインの有効期限が切れました。もう一度サインインしてください。",
+    "You can only read this vault. Ask its owner for permission to edit.": "この金庫は読むことしかできません。編集するには持ち主に許可をもらってください。",
+    "Enter the code from your authenticator app or a backup code.": "認証アプリのコードかバックアップコードを入れてください。",
+    "Enter your master password again to continue.": "続けるには、もう一度マスターパスワードを入れてください。",
+    "A service account cannot do this.": "サービスアカウントではこの操作はできません。",
+    "You cannot approve your own request. Another admin has to approve it.": "自分の依頼は自分で承認できません。ほかの管理者に承認してもらってください。",
+    "Only the owner or the admin can do this.": "この操作は持ち主か管理者だけができます。",
+    "The approval has expired or does not match. Ask for a new approval.": "承認の期限が切れたか、この操作の承認ではありません。承認をもう一度もらってください。",
+    "This action is not allowed.": "この操作は許可されていません。",
+    "This was changed somewhere else first. Open it again and try again.": "ほかの場所で先に変更されました。開き直してからもう一度お試しください。",
+    "This cannot be done in the current state. Open it again and check.": "いまの状態ではこの操作はできません。開き直して確かめてください。",
+    "Cannot reach the server. Check your connection and try again.": "サーバーにつながりません。通信を確かめて、もう一度お試しください。",
+    "Open the latest version": "最新の内容を開く",
+    "This item was changed on another device. Your edit is still here and was not saved. Press Save again to keep your version, or open the latest version instead.": "このアイテムはほかの端末で変更されました。入力した内容はこのまま残っていて、まだ保存されていません。もう一度「保存」を押すとこちらの内容で保存します。最新の内容を見るときは「最新の内容を開く」を押してください。",
+    "Item (read only)": "アイテム（読み取り専用）",
+    "You can read and copy this item, but not change it: your role in this shared vault is read only.": "このアイテムは見る・コピーするだけで、変更はできません（この共有の金庫でのあなたの役割は「読み取り専用」です）。",
+    "The vault locks in 1 minute without activity. Scrolling, typing or a tap keeps it open.": "操作が無いと 1 分後に金庫をロックします。スクロール・入力・タップで開いたままになります。",
+    "That is not the master password. Enter it again.": "マスターパスワードが違います。もう一度入れてください。",
+    "Could not check just now. Check the connection and try again.": "いまは確かめられませんでした。通信を確かめて、もう一度お試しください。",
+    "Confirmed. Continuing with what you asked.": "本人の確認ができました。続けています。",
+    "Do not lock yet": "まだロックしない",
+    "the TOTP secret is not valid base32": "2 段階認証の秘密の文字が base32 の形になっていません",
+    "the TOTP secret is too short": "2 段階認証の秘密の文字が短すぎます",
+    "empty TOTP secret": "2 段階認証の秘密の文字が空です",
+    "the otpauth:// link is malformed": "otpauth:// のリンクの形が崩れています",
+    "counter-based codes (HOTP) are not supported; only time-based (TOTP)": "回数で変わるコード（HOTP）には対応していません。時刻で変わるコード（TOTP）だけ使えます",
+    "the link is not an otpauth://totp/ link": "otpauth://totp/ のリンクではありません",
+    "TOTP codes must have 6, 7 or 8 digits": "コードの桁数は 6・7・8 のどれかです",
+    "the TOTP period must be 1 to 600 seconds": "コードの切り替わる間隔は 1〜600 秒です",
+    "Steam Guard codes are not supported": "Steam Guard のコードには対応していません",
+    "Making new codes…": "回復用コードを作り直しています…",
+    "Try again": "もう一度試す",
+    "Changing the role…": "役割を変えています…",
+    "Notifications are blocked for this site in the browser's settings.": "このサイトの通知がブラウザの設定で止められています。",
+    "This browser did not give a push subscription.": "このブラウザは通知の登録を返しませんでした。",
+    "Notify me on this device": "この端末に通知する",
+    "Notifications on this device": "この端末への通知",
+    "When a computer's AI assistant asks you to confirm an unlock or a copy, this device shows a notification even while the vault is closed. It names only the computer; no item or secret is sent.": "パソコンの AI アシスタントが金庫を開く・項目をコピーする確認を求めたとき、金庫を閉じていてもこの端末に通知を出します。通知に出るのはパソコンの名前だけで、項目や秘密は送りません。",
+    "On for this device.": "この端末では入っています。",
+    "Off for this device.": "この端末では切れています。",
+    "Turn off notifications": "通知を止める",
+    "This security key asks for its PIN on every touch (it was added with the PIN made compulsory), so the PIN stays required. Remove the key and add it again, then try once more.": "このセキュリティキーは、触れるたびに PIN を求める形で登録されています（PIN を必須にして追加されたキー）。そのため PIN は必要のままです。キーを外して追加し直してから、もう一度お試しください。",
+    "Not required: a device that was opened with the key and its PIN once opens with a touch alone.": "不要：キーと PIN で一度開いた端末では、キーに触れるだけで開きます。",
+    "Required (the default): the PIN is asked at every touch.": "必要（既定）：キーに触れるたびに PIN を聞きます。",
+    "Ask for the PIN again": "PIN をまた聞くようにする",
+    "Stop asking for the PIN": "PIN を聞かないようにする",
+    "Enter your master password to remove a device.": "端末を外すには、マスターパスワードを入力してください。",
+    "No device opens without the PIN yet. Open the vault with the key and its PIN once on a device.": "PIN なしで開ける端末はまだありません。端末で一度、キーと PIN で保管庫を開いてください。",
+    "Enter your master password to change this setting.": "この設定を変えるには、マスターパスワードを入力してください。",
+    "This browser cannot keep the device's half safely, so the PIN stays required here.": "このブラウザーでは端末側の鍵を安全に保てないため、ここでは PIN が必要のままです。",
+    "Stop asking for the PIN? Whoever has both your security key and a device opened with it can open the vault without the PIN.": "PIN を聞かないようにしますか？セキュリティキーと、そのキーで開いた端末の両方を手にした人は、PIN なしで保管庫を開けられます。",
+    "Touch your security key and enter its PIN…": "セキュリティキーに触れて、PIN を入力してください…",
+    "Touch your security key again, without the PIN…": "もう一度セキュリティキーに触れてください（今度は PIN なし）…",
+    "The key's PIN was not confirmed. Try again and enter the PIN when asked.": "キーの PIN を確かめられませんでした。もう一度、求められたら PIN を入力してください。",
+    "Security key PIN": "セキュリティキーの PIN",
+    "If the PIN is not required, whoever has both the key and one of these devices can open the vault without the PIN. A device you have not opened with the PIN yet still asks for it once. Devices that are passkeys of their own (Windows Hello and the like) always ask.": "PIN を不要にすると、キーとここに並ぶ端末のどれかの両方を手にした人は、PIN なしで保管庫を開けられます。まだ PIN で開いていない端末では、最初の 1 回は PIN を聞きます。端末そのもののパスキー（Windows Hello など）は常に PIN などを聞きます。",
+    "A touch without the PIN is not offered in this app.": "このアプリでは、PIN なしのタッチはまだ使えません。"
   },
   "patterns": [
     [
@@ -2135,6 +2271,10 @@
       "同じ版のほかのお客様のサイト $2 件中 $1 件と一致したため、自動で新しい手本にしました。"
     ],
     [
+      "^The sign-in address changed \\((.+)\\), so the reference was taken again from the new page\\. We emailed you\\.$",
+      "ログインの URL が変わったため（$1）、新しい URL の画面から手本を取り直しました。メールでお知らせしました。"
+    ],
+    [
       "^You: (.+) · (\\d+) items?$",
       "あなた：$t1・$2 件"
     ],
@@ -2145,6 +2285,86 @@
     [
       "^(.+) found by (.+) people in (.+)\\.$",
       "$3 に $2 人で $1 件見つかりました。"
+    ],
+    [
+      "^(\\d+) s left$",
+      "残り $1 秒"
+    ],
+    [
+      "^(\\d+) min left$",
+      "残り $1 分"
+    ],
+    [
+      "^(\\d+) h (\\d+) min left$",
+      "残り $1 時間 $2 分"
+    ],
+    [
+      "^Lend for (\\d+) min$",
+      "$1 分貸す"
+    ],
+    [
+      "^Ask for 1 to (\\d+) minutes\\.$",
+      "1〜$1 分で申請してください。"
+    ],
+    [
+      "^Read only · up to (\\d+) min$",
+      "読むだけ・最長 $1 分"
+    ],
+    [
+      "^Minutes \\(up to (\\d+)\\)$",
+      "分（最長 $1）"
+    ],
+    [
+      "^(\\d+) min · asked (.+)$",
+      "$1 分・申請 $2"
+    ],
+    [
+      "^unsupported TOTP algorithm (.+)$",
+      "対応していない計算の方式です：$1"
+    ],
+    [
+      "^unsupported curve (.+)$",
+      "対応していない曲線です：$1"
+    ],
+    [
+      "^\"(.+)\" is not a variable name$",
+      "「$1」は変数の名前に使えません"
+    ],
+    [
+      "^expected NAME=value, got \"(.*)\"$",
+      "名前=値 の形で書いてください（書かれていたのは「$1」）"
+    ],
+    [
+      "^(\\d+) items are titled \"(.+)\": use the id \\(cap ls\\) in the reference$",
+      "「$2」という題の項目が $1 件あります。参照には id（cap ls）を使ってください"
+    ],
+    [
+      "^(.+): the item has no two-step secret$",
+      "$1：この項目には 2 段階認証の秘密がありません"
+    ],
+    [
+      "^(.+): the item has no field \"(.+)\"$",
+      "$1：この項目に「$2」の欄はありません"
+    ],
+    [
+      "^Variables \\(\\.env\\): (.+)$",
+      "変数（.env）：$t1"
+    ],
+    [
+      "^Expiry: (.+)$",
+      "有効期限：$t1"
+    ],
+    [
+      "^Change the role of (.+) to \"(.+)\"\\?$",
+      "$1 の役割を「$t2」に変えますか？"
+    ],
+    [
+      "^Change your own role to \"(.+)\"\\? You may no longer be able to manage the members of this vault\\.$",
+      "自分の役割を「$t1」に変えますか？この保管庫のメンバーを管理できなくなることがあります。"
+    ],
+    [
+      "^last opened (.+)$",
+      "最後に開いた日時 $1"
     ]
   ]
 }

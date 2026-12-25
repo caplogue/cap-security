@@ -1,12 +1,18 @@
 // The operator's legal pages on the vault's own host (src/routes/web.ts legalPage, #1549).
 import { describe, expect, it } from "vitest";
-import { legalPage } from "../src/routes/web.ts";
+import { IOS_APP, legalPage } from "../src/routes/web.ts";
 
 const SITE = "https://site.example";
 const PAGE =
   '<link rel="canonical" href="https://site.example/legal/"><link rel="icon" href="/favicon.svg">' +
   '<link rel="stylesheet" href="/style.css?v=7"><a href="/compare/">Compare</a><a href="https://other.example/">x</a>';
+// the shape of the public site's pages (caplogue-site: header.pbh with the menu, main, footer.pbf)
+const FULL =
+  '<link rel="stylesheet" href="/style.css?v=9"><header class="pbh"><a href="/">CAPLOGUE</a><nav class="pb-nav"><a href="/pricing/">料金</a><a href="/compare/">他社と比べる</a></nav></header>' +
+  '<main><h1>利用規約</h1><p>販売価格は<a href="/pricing/">料金のページ</a>と<a href="/legal/">特定商取引法に基づく表記</a>のとおり。<a href="/privacy/#cookie">プライバシー</a>・<a href="/contact/">お問い合わせ</a>・<a href="https://site.example/pricing/?p=1">料金</a></p></main>' +
+  '<footer class="pbf"><a href="/pricing/">料金</a><a href="/apps/">アプリ</a></footer>';
 const asked: string[] = [];
+const fakeFull = (async (u: RequestInfo | URL) => (String(u) === `${SITE}/terms/` ? new Response(FULL) : new Response("", { status: 404 }))) as typeof fetch;
 const fake = (async (u: RequestInfo | URL) => {
   const url = String(u);
   asked.push(url);
@@ -47,5 +53,34 @@ describe("legal pages", () => {
     expect(down.status).toBe(302);
     // the security-header middleware adds headers to it: the redirect must take them (was a 500 in production)
     expect(() => down.headers.set("x-test", "1")).not.toThrow();
+  });
+
+  it("#3560 inside the iOS app: no site header or footer, no link to the pricing page, the legal pages stay here", async () => {
+    const r = await legalPage(SITE, "/terms/", "", fakeFull, { ios: true });
+    expect(r.status).toBe(200);
+    const t = await r.text();
+    expect(t).not.toContain('class="pbh"');
+    expect(t).not.toContain('class="pbf"');
+    expect(t).not.toContain("pricing");
+    expect(t).not.toContain("compare");
+    expect(t).not.toContain("/apps/");
+    // the text stays, as text
+    expect(t).toContain("販売価格は料金のページと");
+    expect(t).toContain("・料金</p>");
+    expect(t).toContain('<a href="/" data-testid="legal-back">← 保管庫に戻る</a>');
+    expect(t).toContain('href="/legal/"');
+    expect(t).toContain('href="/privacy/#cookie"');
+    expect(t).toContain(`href="${SITE}/contact/"`);
+    expect(t).toContain('href="/legal-assets/style.css?v=9"');
+  });
+
+  it("#3560 a browser and the Android app get the page as before", async () => {
+    const t = await (await legalPage(SITE, "/terms/", "", fakeFull)).text();
+    expect(t).toContain('<header class="pbh">');
+    expect(t).toContain(`href="${SITE}/pricing/"`);
+    expect(t).toContain(`href="${SITE}/legal/"`);
+    expect(t).toContain(`<a href="${SITE}/">CAPLOGUE</a>`);
+    expect(IOS_APP.test("Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile/15E148 CAPSecurityiOS/0.40.0")).toBe(true);
+    for (const ua of ["Mozilla/5.0 (iPhone) Version/18.2 Mobile/15E148 Safari/604.1", "Mozilla/5.0 (Linux; Android 15) Chrome/131 CAPSecurityAndroid/0.40.0"]) expect(IOS_APP.test(ua)).toBe(false);
   });
 });

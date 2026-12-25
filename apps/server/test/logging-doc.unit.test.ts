@@ -10,9 +10,10 @@ const files = (d: string): string[] => readdirSync(d).flatMap((n) => (statSync(j
 const all = files(SRC).map((f) => ({ f: f.slice(SRC.length + 1).replaceAll("\\", "/"), text: readFileSync(f, "utf8") }));
 
 describe("docs/LOGGING.md is the logging inventory", () => {
-  it("audit rows are written only by the code the inventory names (audit() in http.ts and two system rows)", () => {
+  it("audit rows are written only by the code the inventory names (audit() in http.ts and three system rows)", () => {
     const writers = all.filter((x) => /INSERT INTO audit\b/.test(x.text)).map((x) => x.f).sort();
-    expect(writers).toEqual(["emailcheck.ts", "http.ts", "routes/account.ts"]);
+    // #3101: cloud/routes/loans.ts expireLoans writes loan_expire for the borrower (it runs from the cron too)
+    expect(writers).toEqual(["cloud/routes/loans.ts", "emailcheck.ts", "http.ts", "routes/account.ts"]);
     expect(doc).toContain("D1 table `audit`");
   });
 

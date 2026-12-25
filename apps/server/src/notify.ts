@@ -26,7 +26,9 @@ export type NoticeKind =
   | "recovery_reset"
   | "key_only_on"
   | "key_only_off"
-  | "key_only_reset";
+  | "key_only_reset"
+  | "key_pin_off"
+  | "key_pin_on";
 
 /** What happened, in English and Japanese. */
 const WORDS: Record<NoticeKind, [string, string]> = {
@@ -44,6 +46,11 @@ const WORDS: Record<NoticeKind, [string, string]> = {
     "Key-only mode was turned on: the vault now opens only with a security key or the recovery code.",
     "キー必須モードが有効になりました。保管庫はセキュリティキーか回復コードでしか開きません。",
   ],
+  key_pin_off: [
+    "Your security key's PIN is no longer asked on devices that were opened with it once. Whoever holds both the key and such a device can open the vault without the PIN.",
+    "一度 PIN で開いた端末では、セキュリティキーの PIN を聞かないようになりました。キーとその端末の両方を手にした人は、PIN なしで保管庫を開けられます。",
+  ],
+  key_pin_on: ["Your security key's PIN is asked again on every device.", "どの端末でも、セキュリティキーの PIN を再び聞くようになりました。"],
   key_only_off: ["Key-only mode was turned off: the master password opens the vault again.", "キー必須モードが解除されました。マスターパスワードで保管庫を開けるようになりました。"],
   key_only_reset: [
     "Your account was reset with the recovery code, which ended key-only mode. Register your security keys again.",
@@ -159,28 +166,44 @@ export async function notifyAccount(c: C, accountId: string, kind: NoticeKind): 
  */
 export async function noteSignIn(c: C, accountId: string, now: number): Promise<void> {
   try {
+    const d = await signInDevice(c, accountId, now);
     // a service account signs in from wherever it runs (CI, servers): no device list, no mail
-    if (await c.env.DB.prepare("SELECT 1 FROM account WHERE id = ? AND service_owner IS NOT NULL").bind(accountId).first()) return;
-    const ip = ipOf(c);
-    const ua = uaOf(c);
-    const fp = await sha256Hex(utf8(`${ip}\n${ua}`));
-    const since = now - DEVICE_KNOWN_MS;
-    const r = await c.env.DB.prepare(
+    if (await d.service.first()) return;
+    const r = await d.known.first<Known>();
+    await c.env.DB.batch(d.record);
+    if (isNewDevice(r)) await notifyAccount(c, accountId, "new_device");
+  } catch (e) {
+    console.error("sign-in notice", String((e as Error)?.message ?? e).slice(0, 200));
+  }
+}
+
+export type Known = { in_session: number; seen: number; any_known: number };
+/** New: no session of the account and no sign-in in the last 90 days from this address and User-Agent, and not the account's first device. */
+export const isNewDevice = (r: Known | null | undefined): boolean => !!r && !r.in_session && !r.seen && !!r.any_known;
+
+/**
+ * The statements of noteSignIn (it runs them one by one; #3351: the sign-in sends the two reads in one batch
+ * and the two writes with its other last statements, src/signin.ts): `service` = is it a service account,
+ * `known` = what is known of this device, `record` = write the device down.
+ */
+export async function signInDevice(c: C, accountId: string, now: number) {
+  const ip = ipOf(c);
+  const ua = uaOf(c);
+  const fp = await sha256Hex(utf8(`${ip}\n${ua}`));
+  const since = now - DEVICE_KNOWN_MS;
+  return {
+    service: c.env.DB.prepare("SELECT 1 FROM account WHERE id = ? AND service_owner IS NOT NULL").bind(accountId),
+    known: c.env.DB.prepare(
       `SELECT
          EXISTS (SELECT 1 FROM session WHERE account_id = ?1 AND ip = ?2 AND ua = ?3) AS in_session,
          EXISTS (SELECT 1 FROM device_seen WHERE account_id = ?1 AND fp = ?4 AND last_at >= ?5) AS seen,
          EXISTS (SELECT 1 FROM device_seen WHERE account_id = ?1) OR EXISTS (SELECT 1 FROM session WHERE account_id = ?1) AS any_known`,
-    )
-      .bind(accountId, ip, ua, fp, since)
-      .first<{ in_session: number; seen: number; any_known: number }>();
-    await c.env.DB.batch([
+    ).bind(accountId, ip, ua, fp, since),
+    record: [
       c.env.DB.prepare(
         "INSERT INTO device_seen (account_id, fp, first_at, last_at) VALUES (?, ?, ?, ?) ON CONFLICT (account_id, fp) DO UPDATE SET last_at = excluded.last_at",
       ).bind(accountId, fp, now, now),
       c.env.DB.prepare("DELETE FROM device_seen WHERE account_id = ? AND last_at < ?").bind(accountId, since),
-    ]);
-    if (r && !r.in_session && !r.seen && r.any_known) await notifyAccount(c, accountId, "new_device");
-  } catch (e) {
-    console.error("sign-in notice", String((e as Error)?.message ?? e).slice(0, 200));
-  }
+    ],
+  };
 }

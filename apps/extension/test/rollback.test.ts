@@ -23,6 +23,7 @@ vi.mock("@cap/core", async (orig) => {
       this.token = "t";
     }
     async unlock() {}
+    async rotateDue() {}
     async sync() {
       if (mode === "rollback") throw new real.RollbackDetected("pv", "seq");
       return {

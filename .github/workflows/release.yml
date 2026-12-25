@@ -37,6 +37,18 @@
 # Anyone can check a release with cosign verify-blob and compare an instance with
 # apps/web/scripts/verify-release.mjs (README → "Check a running instance against
 # a signed release"). workflow_dispatch makes a draft release for a trial run.
+#
+# After each deploy of the hosted instance (監査 T-13, #3394): the hosted instance is redeployed far more
+# often than versions are released, and the extension warns about a vault whose code is in none of the
+# signed lists of the latest releases (apps/extension/src/integrity.ts). The operator's deploy checks that
+# the instance serves its own build and starts this workflow with `expect`, the SHA-256 of that build.json.
+# The job "hosted" then signs the instance's build.json as build-hosted.json only when it is byte for
+# byte that build and every file it lists hashes to its entry when downloaded
+# (apps/web/scripts/hosted-list.mjs); otherwise the run fails and nothing is signed. "publish-hosted"
+# puts it on a prerelease <latest version>-hosted.<UTC time> made on this commit: the version numbers
+# are not touched, earlier lists stay on their own prereleases, and the extension reads the last ten
+# releases. It only vouches for code that is already live, so it runs without the second person's
+# approval (environment "hosted-list"); the releases of versions keep it (environment "release").
 name: release
 on:
   push:
@@ -44,10 +56,15 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release name for a trial run (a draft release is made; e.g. v0.0.0-trial.1)"
-        required: true
+        description: "Release name for a trial run (a draft release is made; e.g. v0.0.0-trial.1). Empty with expect"
+        required: false
+        default: ""
       hosted:
         description: "Instance whose build.json is signed as build-hosted.json (empty: the HOSTED_INSTANCE variable, or none)"
+        required: false
+        default: ""
+      expect:
+        description: "After a hosted deploy: the SHA-256 of the build.json the operator built (signs only the hosted list)"
         required: false
         default: ""
 permissions:
@@ -57,6 +74,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
+    if: github.event_name != 'workflow_dispatch' || inputs.expect == ''
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -81,6 +99,30 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build -w @cap/web
+      # #3502: the extension carries the signed hash lists of the previous release (src/release-hashes.json),
+      # or scripts/release-check.mjs stops the build below. Take that release's lists and Sigstore's
+      # trusted root, check the signatures (scripts/release-hashes.mjs: certificate chain, this workflow of
+      # this repository, the tag, the signature, the transparency log) and only then add them. A list that
+      # does not verify is not added and the run fails here.
+      - name: Add the previous release's signed lists to the extension
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          prev=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          [[ "$prev" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "the latest release is not a version: $prev"; exit 1; }
+          if [ "$prev" = "$TAG" ]; then
+            # a run again on a tag already released: take the one before it
+            prev=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=20" --jq '[.[] | select(.draft == false and .prerelease == false) | .tag_name][1]')
+            [[ "$prev" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "no release before $TAG"; exit 1; }
+          fi
+          d="$RUNNER_TEMP/prev-release"
+          mkdir -p "$d"
+          gh release download "$prev" --repo "$GITHUB_REPOSITORY" --dir "$d" \
+            -p build.json -p build.json.sigstore.json -p build-hosted.json -p build-hosted.json.sigstore.json
+          # Sigstore's public-good trusted root (gh reads it from the Sigstore TUF repository); the GitHub line is not it
+          gh attestation trusted-root | grep -m1 '"https://rekor.sigstore.dev"' > "$d/trusted_root.json"
+          node apps/extension/scripts/release-hashes.mjs "$d" "$prev" "$GITHUB_REPOSITORY"
       - run: npm run build -w @cap/extension
         env:
           # The store build: the operator's vault and "About" link are not in the source but come from the
@@ -88,6 +130,8 @@ jobs:
           # the one uploaded to the stores (cws-publish.mjs checks it). Unset: the open build (vault.example.com).
           CAP_DEFAULT_SERVER: ${{ vars.HOSTED_INSTANCE }}
           CAP_ABOUT_URL: ${{ vars.EXTENSION_ABOUT_URL }}
+          # #3395: stop when src/release-hashes.json carries no signed release (scripts/release-check.mjs)
+          CAP_RELEASE: "1"
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: v3.1.6
@@ -147,6 +191,7 @@ jobs:
   # Waits for the required reviewer of the environment "release" (not the person who started the run).
   publish:
     needs: build
+    if: github.event_name != 'workflow_dispatch' || inputs.expect == ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: release
@@ -171,3 +216,97 @@ jobs:
           # a tag push publishes the release of that tag; a trial run makes a draft on this commit
           if [ -n "$DRAFT" ]; then extra=(--draft --target "$GITHUB_SHA"); else extra=(--verify-tag); fi
           gh release create "$TAG" "$RUNNER_TEMP"/release/* --repo "$GITHUB_REPOSITORY" --title "$TAG" --notes "$notes" "${extra[@]}"
+
+  # After a hosted deploy: sign what the instance serves, only when it is the operator's build.
+  hosted:
+    if: github.event_name == 'workflow_dispatch' && inputs.expect != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # Sigstore's keyless signing
+      attestations: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    env:
+      HOSTED: ${{ inputs.hosted || vars.HOSTED_INSTANCE }}
+      EXPECT: ${{ inputs.expect }}
+    steps:
+      - name: Check the inputs
+        run: |
+          [[ "$EXPECT" =~ ^[0-9a-f]{64}$ ]] || { echo "expect must be a SHA-256: $EXPECT"; exit 1; }
+          [[ "$HOSTED" =~ ^https://[a-z0-9.-]+$ ]] || { echo "hosted must be https://host: $HOSTED"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Name the prerelease
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          v=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          [[ "$v" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "the latest release is not a version: $v"; exit 1; }
+          echo "tag=$v-hosted.$(date -u +%Y%m%d%H%M%S)" >> "$GITHUB_OUTPUT"
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6
+      - name: Take the hosted list (only the operator's build) and sign it (keyless)
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/release"
+          mkdir -p "$out"
+          f="$out/build-hosted.json"
+          # exit 1 (differs) or 2 (cannot check) fails the run: nothing below runs, nothing is signed
+          node apps/web/scripts/hosted-list.mjs --site "$HOSTED" --expect "$EXPECT" --out "$f"
+          for try in 1 2 3 4; do
+            cosign sign-blob --yes --bundle "$f.sigstore.json" "$f" && break
+            [ "$try" -lt 4 ] || exit 1
+            echo "signing failed (try $try), retrying in $((try * 15))s"
+            sleep $((try * 15))
+          done
+          jq -r '.messageSignature.signature' "$f.sigstore.json" > "$f.sig"
+          jq -r '.verificationMaterial.certificate.rawBytes // .verificationMaterial.x509CertificateChain.certificates[0].rawBytes' "$f.sigstore.json" \
+            | base64 -d | openssl x509 -inform DER -outform PEM > "$f.pem"
+          cosign verify-blob "$f" --bundle "$f.sigstore.json" \
+            --certificate-identity-regexp "^https://github\.com/${GITHUB_REPOSITORY}/\.github/workflows/release\.yml@" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+          (cd "$out" && sha256sum * | tee SHA256SUMS)
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/release/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hosted
+          path: ${{ runner.temp }}/release/
+          retention-days: 7
+          if-no-files-found: error
+
+  publish-hosted:
+    needs: hosted
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: hosted-list
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.hosted.outputs.tag }}
+      HOSTED: ${{ inputs.hosted || vars.HOSTED_INSTANCE }}
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: hosted
+          path: ${{ runner.temp }}/release
+      - name: Check the files against SHA256SUMS
+        run: cd "$RUNNER_TEMP/release" && sha256sum -c SHA256SUMS
+      - name: Publish the hosted list
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-hosted\.[0-9]{14}$ ]] || { echo "not a hosted list tag: $TAG"; exit 1; }
+          notes="What $HOSTED served after a deploy, signed only because it was byte for byte the operator's build of that commit and every file matched (apps/web/scripts/hosted-list.mjs). Check it with node apps/web/scripts/verify-release.mjs --release $TAG --hosted --site $HOSTED."
+          gh release create "$TAG" "$RUNNER_TEMP"/release/* --repo "$GITHUB_REPOSITORY" --title "$TAG (hosted)" --notes "$notes" --prerelease --latest=false --target "$GITHUB_SHA"

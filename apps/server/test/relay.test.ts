@@ -102,6 +102,7 @@ describe("relay", () => {
 
     // GET only shows a button (a mail scanner opening the link confirms nothing)
     const page = await fetch(`${relayUrl}/verify-destination?t=${token}`);
+    expect(page.headers.get("referrer-policy")).toBe("same-origin"); // #3365
     expect(page.status).toBe(200);
     expect(page.headers.get("content-security-policy")).toContain("form-action 'self'");
     expect(page.headers.get("content-security-policy")).not.toContain("script-src");

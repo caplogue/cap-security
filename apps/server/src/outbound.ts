@@ -34,7 +34,8 @@ export type CoreService =
   | "legal" // the legal pages fetched from the company site
   | "pro" // PRO: the customer's site (watch + verify)
   | "passkeys" // 2factorauth/passkeys: the sites that accept passkeys (#1671, daily)
-  | "worldid"; // World ID 4.0 proof verification (developer.world.org/api/v4/verify, #568)
+  | "worldid" // World ID 4.0 proof verification (developer.world.org/api/v4/verify, #568)
+  | "push"; // Web Push: the browser's push service, at the endpoint the browser gave (#2704)
 import { HOSTED_OUTBOUND } from "./outbound-hosted.ts";
 
 export type OutboundService = CoreService | keyof typeof HOSTED_OUTBOUND;
@@ -67,6 +68,7 @@ export const OUTBOUND: Record<OutboundService, OutboundRule> = {
   pro: { timeoutMs: 10_000, retries: 0, backoffMs: 0, maxBytes: 2 * MB, hosts: [] },
   passkeys: { timeoutMs: 10_000, retries: 1, backoffMs: 500, maxBytes: 4 * MB, hosts: ["passkeys-api.2fa.directory"] },
   worldid: { timeoutMs: 10_000, retries: 0, backoffMs: 0, maxBytes: 1 * MB, hosts: ["developer.world.org"] },
+  push: { timeoutMs: 5_000, retries: 0, backoffMs: 0, maxBytes: 1 * MB, hosts: ["fcm.googleapis.com", "updates.push.services.mozilla.com", "*.push.services.mozilla.com", "*.notify.windows.com", "web.push.apple.com"] },
   ...HOSTED_OUTBOUND,
 };
 

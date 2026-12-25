@@ -343,6 +343,26 @@ html.has-rollback body { padding-top: var(--rbh, 0px); }
 html.has-rollback .top, html.has-rollback .site, html.has-rollback.desktop .bar { top: var(--rbh, 0px); }
 html.has-rollback .side, html.has-rollback .backdrop { top: calc(var(--hh) + var(--rbh, 0px)); }
 html.has-rollback .asbar { top: calc(var(--hh) + var(--rbh, 0px)); }
+/* #3372: the rules of a new master password under its field; what to do in an empty vault */
+.pwrules { margin: -6px 0 14px; font-size: .85rem; color: var(--muted); }
+.empty-help { margin: 4px 0 12px; padding: 12px 14px; border: 1px dashed var(--line); border-radius: 10px; }
+.empty-help p { margin: 0 0 6px; }
+.empty-help p:last-child { margin-bottom: 0; }
+/* #3366: this page's build (ui/version.ts): a quiet line under the settings pages and in the account menu */
+button.version-line { display: block; width: 100%; margin: 18px 0 0; padding: 6px 4px; border: 0; background: transparent; color: var(--muted); font-size: .8rem; text-align: start; font-weight: 400; }
+button.version-line:hover, button.version-line:focus-visible { color: var(--text); }
+details.um .dd button.version-line { margin: 4px 0 0; padding: 6px 12px; }
+/* #3366: the server serves a newer build. Fixed at the bottom; the page ends higher by its height (--vbh). */
+.version-band {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 55;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 14px;
+  padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px)); line-height: 1.4;
+  background: var(--card); color: var(--text); border-top: 2px solid var(--accent);
+}
+.version-band a.button { padding: 6px 16px; }
+.version-band button { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; padding: 6px 16px; }
+html.has-version-band body { padding-bottom: var(--vbh, 0px); }
+@media print { .version-band { display: none !important; } }
 /* Security → Service accounts: one block per account, one line per vault it may open */
 .sa { padding: 14px 4px; }
 .sa-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
@@ -411,3 +431,15 @@ html.has-rollback .asbar { top: calc(var(--hh) + var(--rbh, 0px)); }
 .approval-card .approval-warn { background: var(--notice); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
 .approval-card .row { display: flex; gap: 8px; margin-top: 8px; }
 .approval-card .row button { flex: 1; min-height: 44px; }
+.orgaudit-who { overflow-wrap: anywhere; min-width: 0; }
+.orgaudit-filter .field { flex: 1 1 160px; min-width: 0; }
+/* #3355: Support → Diagnostics (the last unlocks' times) */
+.timings { width: 100%; border-collapse: collapse; font-size: .9rem; margin: .5rem 0 1rem; }
+.timings th, .timings td { text-align: start; padding: .35rem .5rem; border-bottom: 1px solid var(--line, #ddd); vertical-align: top; }
+.timings td.num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.timings td.muted { overflow-wrap: anywhere; }
+@media (max-width: 600px) { .timings th:nth-child(4), .timings td:nth-child(4) { display: none; } }
+textarea.mono { width: 100%; font-family: ui-monospace, monospace; font-size: .8rem; }
+/* #3374: a short line above the page (re-check confirmed, the lock is near) */
+.toast { position: fixed; z-index: 50; left: 50%; top: 12px; transform: translateX(-50%); max-width: min(560px, calc(100vw - 24px)); box-shadow: 0 2px 10px rgba(0,0,0,.18); margin: 0; }
+.toast .row { margin-top: 6px; }

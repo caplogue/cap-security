@@ -1,0 +1,15 @@
+{
+  "index.html": "3bb10d7bf4b68094f169c9de17e71936ed82a67ce1ca7cad467d633901bc1d5f",
+  "app.js": "eea73077f5f7ea8beaa7bffe01bfd8fb983786c73fef25d38185489c12ff1260",
+  "app.css": "68a968799ca7f0de03898135bc50d2b4b6d8a4f6f12fabda0dcc787fb45b9166",
+  "compare.html": "5c15ab91b434049c2d8dbf05f3d5562daad2aedad41c583912f5bc69e5097095",
+  "favicon.ico": "8ed295a4cfaa5ea93bb7d92f184122ac7b2fbfaeab6cf193174fdca1c0dc4362",
+  "favicon.svg": "017a0743e7ed00e39e563b627ca0cb0a085e252a85a25dbfb5bc2a3f224f0dcf",
+  "manifest.webmanifest": "fa0b756093b4e8c53ac32b22ce6f6306354b1bc76a0199a9dc6efff2443a91e8",
+  "icon-192.png": "7bee2c06518764838a457e1e5ab1734684cafd481bdb3e756abdc1850574939f",
+  "icon-512.png": "af86e004f716f805052f2519ac45541e63ccf93f1aa59f0da04547ba4ad66d1c",
+  "apple-touch-icon.png": "b4788ff6c5eabede1b27663c5a87d524f0a6c983d5d62eba15d067932f0dc04f",
+  "sw.js": "bda39902fa2c14c5f15e4a9e515d12196b60ea0a1315b666f9cb6ffec3b98e5f",
+  "world.js": "6242d84e3c0ef57a346aae3068e1745f8e6925e748cc76f40138f2ece762e2d1",
+  "world.html": "f7ef8db77d3d1d3eedfa386d68e9166b0753dbe7a91e0285af89900b97fb31a4"
+}

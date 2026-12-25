@@ -1,7 +1,7 @@
 {
   "name": "@cap/desktop",
   "productName": "CAP SECURITY",
-  "version": "0.41.0",
+  "version": "0.41.1",
   "description": "CAP SECURITY password manager for Windows, macOS and Linux",
   "author": "CAPLOGUE",
   "homepage": "https://github.com/caplogue/cap-security",
@@ -13,7 +13,8 @@
     "web": "node scripts/copy-web.mjs",
     "start": "node scripts/copy-web.mjs && electron .",
     "test": "vitest run",
-    "e2e": "node scripts/copy-web.mjs --test && node test/desktop.mjs",
+    "e2e": "node scripts/copy-web.mjs --test && node test/desktop.mjs && node test/lock-mismatch.mjs",
+    "e2e:lock": "node scripts/copy-web.mjs --test && node test/lock-mismatch.mjs",
     "dist": "node scripts/copy-web.mjs && electron-builder",
     "linux": "bash scripts/linux.sh",
     "msix": "node scripts/copy-web.mjs && electron-builder --win appx",
@@ -47,6 +48,12 @@
         "portable"
       ],
       "icon": "web/icon-512.png",
+      "signtoolOptions": {
+        "sign": "./scripts/sign-win.mjs",
+        "signingHashAlgorithms": [
+          "sha256"
+        ]
+      },
       "extraResources": [
         {
           "from": "native/passkey-plugin/out",

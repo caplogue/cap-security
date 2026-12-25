@@ -9,6 +9,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { killTrees } from "../../server/test/procs.mjs";
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
 
@@ -31,7 +32,7 @@ await new Promise((r) => relay.listen(0, "127.0.0.1", r));
 const relayBase = `http://127.0.0.1:${relay.address().port}`;
 
 const persist = mkdtempSync(join(tmpdir(), "cap-gate-"));
-execFileSync(process.execPath, [wrangler, "d1", "migrations", "apply", "DB", "--local", "--persist-to", persist], { cwd: serverDir, env, stdio: "pipe" });
+execFileSync(process.execPath, [wrangler, "d1", "migrations", "apply", "DB", "--local", "--persist-to", persist], { cwd: serverDir, env, stdio: "pipe", maxBuffer: 64 << 20 });
 const port = 22000 + Math.floor(Math.random() * 2000);
 const base = `http://localhost:${port}`;
 const child = spawn(process.execPath, [wrangler, "dev", "--local", "--enable-containers=false", "--port", String(port), "--ip", "127.0.0.1", "--persist-to", persist,
@@ -103,10 +104,9 @@ try {
   }
 } finally {
   await browser.close();
-  child.kill();
-  if (process.platform === "win32") try { execFileSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" }); } catch {}
+  killTrees([child]); // not `taskkill /T`: it can take the user's terminal with it
   relay.close();
-  rmSync(persist, { recursive: true, force: true });
+  try { rmSync(persist, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); } catch (e) { console.warn(`temp folder left: ${e.code}`); }
 }
 console.log(failed ? `${failed} failed` : "signup shots: all passed");
 process.exit(failed ? 1 : 0);

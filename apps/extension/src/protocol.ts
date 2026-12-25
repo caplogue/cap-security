@@ -10,6 +10,7 @@
 // world, `isTrustedUiSender` rejects any sender that is in a tab or whose URL
 // is not one of the extension's own pages.
 import type { CreateExtensions, GetExtensions, PasskeySignal, PrfValues } from "@cap/core";
+import { type PasskeyAssertion, assertionOf, isPrf } from "./unlock-support.ts";
 
 export const UI_PORT = "cap-ui";
 
@@ -100,6 +101,9 @@ export function isTrustedPasskeyWindow(
   return true;
 }
 
+/** #3396: what the unlock window (unlock.html) may ask the background; anything else from it is refused. */
+export const UNLOCK_WINDOW_OPS: readonly string[] = ["state", "pkUnlockOptions", "pkUnlock"];
+
 export type Request =
   | { op: "state" }
   | { op: "unlock"; password: string; deviceKey?: string }
@@ -121,6 +125,10 @@ export type Request =
   /** #2175: the answer to "save this login?" for the active tab (no password travels: the background kept it) */
   | { op: "saveDecide"; decision: "save" | "later" | "never" }
   | { op: "pkPending"; id: string }
+  // #3396: the vault's own passkey, asked for in a small window of the extension (unlock.html)
+  | { op: "pkUnlockOpen" }
+  | { op: "pkUnlockOptions" }
+  | { op: "pkUnlock"; challengeId: string; credential: PasskeyAssertion; prf: string }
   | { op: "pkDecide"; id: string; decision: "approve" | "deny" | "browser"; item?: string; vault?: string };
 
 export interface Envelope {
@@ -176,6 +184,15 @@ export function parseEnvelope(msg: unknown): Envelope | null {
     case "setMatch":
       if (only("id", "match") && isItemRef(r.id) && (r.match === "host" || r.match === "domain")) req = { op: "setMatch", id: r.id, match: r.match };
       break;
+    case "pkUnlockOpen":
+    case "pkUnlockOptions":
+      if (only()) req = { op: r.op };
+      break;
+    case "pkUnlock": {
+      const credential = assertionOf(r.credential);
+      if (only("challengeId", "credential", "prf") && isStr(r.challengeId, 128) && r.challengeId.length > 0 && credential && isPrf(r.prf)) req = { op: "pkUnlock", challengeId: r.challengeId, credential, prf: r.prf };
+      break;
+    }
     case "pkPending":
       if (only("id") && isStr(r.id, 64) && ID_RE.test(r.id)) req = { op: "pkPending", id: r.id };
       break;
@@ -243,8 +260,24 @@ export interface StateInfo {
   rollback?: string;
   /** 監査 T-13: the instance's page or script matched no signed release (the text to show) */
   code?: string;
+  /** #3395: grey line while the code is being checked again (not yet a warning) */
+  codeChecking?: string;
+  /** #3395: the code differs and the browser's store has a newer copy of this extension: the update line instead of the red one */
+  codeOld?: string;
   /** 監査 T-29: a sign-in waits for approval in a tab; the number to pick on that page */
   approveMatch?: number;
+  /** #3367: a newer version of the extension is in this browser's store (the version) */
+  update?: string;
+  /** #3396: this browser can open the vault with its passkey from the extension (unlock-support.ts); absent = no */
+  passkey?: boolean;
+}
+
+/** #3396: what the unlock window needs for navigator.credentials.get (the server's options and a PRF salt per passkey). */
+export interface PasskeyUnlockOptions {
+  challenge_id: string;
+  options: Record<string, unknown>;
+  prf_salts: Record<string, string>;
+  email: string;
 }
 
 export interface PageInfo {

@@ -2,6 +2,7 @@
 
 import { ApiError, type EmergencyContact, type ItemBody, type McpScope, type McpTokenInfo } from "@cap/core";
 import { busy, type Child, errorBox, explain, field, h } from "./dom.ts";
+import { explainMcpToken } from "./explain.ts";
 import { client, items, state } from "./state.ts";
 import { emergencyVaults, load } from "./autolock.ts";
 import { guarded } from "./install.ts";
@@ -367,13 +368,8 @@ export function mcpSection(): { el: HTMLElement; load: () => Promise<void> } {
       await load();
     } catch (e) {
       done();
-      err.set(
-        e instanceof ApiError && e.status === 429
-          ? "Too many tokens. Revoke one first."
-          : e instanceof ApiError && e.status === 403
-            ? "Wrong master password."
-            : explain(e),
-      );
+      // #3363: by the server's word (a 403 is a wrong master password only for invalid credentials)
+      err.set(explainMcpToken(e) ?? explain(e));
     }
   });
   const el = h(
@@ -385,6 +381,7 @@ export function mcpSection(): { el: HTMLElement; load: () => Promise<void> } {
       { class: "muted" },
       `An agent with a token can call ${location.origin}/mcp to list and create email aliases and read leak reports and vault counts. It can never read passwords, notes, titles or URLs: the server cannot decrypt them either.`,
     ),
+    h("p", { class: "muted", "data-testid": "mcp-remote-who" }, "This URL is for AI apps that let you write a key (Bearer token) in their settings. It does not work in a browser's \"Add connector\" box."),
     h("p", { class: "muted" }, "A token stops working when its time is up. A read-only token cannot create aliases."),
     h("p", { class: "muted" }, "Changing the master password or using the recovery code removes every token: make them again afterwards."),
     list,

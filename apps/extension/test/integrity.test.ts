@@ -4,7 +4,7 @@
 // the same JS → nothing.
 import { createHash } from "node:crypto";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { CODE_WARNING, RELEASE_ORIGINS, checkVaultCode, knownFrom, parseList, releaseLists } from "../src/integrity.ts";
+import { CODE_CHECKING, CODE_WARNING, RELEASE_ORIGINS, checkVaultCode, knownFrom, parseList, releaseLists } from "../src/integrity.ts";
 
 const hex = (s: string) => createHash("sha256").update(s).digest("hex");
 const INSTANCE = "https://vault.example.test";
@@ -56,6 +56,28 @@ describe("integrity.ts", () => {
     served.html = RELEASED.html;
     expect((await checkVaultCode((u) => fakeFetch(u), INSTANCE, knownFrom([]))).state).toBe("unknown");
     expect((await checkVaultCode(async () => Promise.reject(new TypeError("offline")), INSTANCE, known)).state).toBe("unknown");
+  });
+
+  it("the lists signed after each hosted deploy (prereleases vX-hosted.N): the page of any of the last ones matches, one byte off does not", async () => {
+    // release.yml signs build-hosted.json after every deploy (apps/web/scripts/hosted-list.mjs) as a prerelease
+    const deploys = ["a", "b", "c"].map((n) => ({ html: `<!doctype html><title>vault ${n}</title>`, js: `console.log('deploy ${n}')` }));
+    const rel = deploys.map((d, i) => ({ tag_name: `v0.40.0-hosted.2026122500000${i}`, prerelease: true, assets: [{ name: "build-hosted.json", browser_download_url: `https://github.com/${REPO}/releases/download/v0.40.0-hosted.${i}/build-hosted.json` }] }));
+    let page = deploys[1]!;
+    const f = async (url: string): Promise<Response> => {
+      const json = (o: unknown) => new Response(JSON.stringify(o), { status: 200 });
+      if (url.startsWith(`https://api.github.com/repos/${REPO}/releases`)) return json(rel.reverse());
+      const i = rel.findIndex((r) => r.assets[0]!.browser_download_url === url);
+      if (i >= 0) return json(list(deploys[Number(rel[i]!.tag_name.slice(-1))]!.html, deploys[Number(rel[i]!.tag_name.slice(-1))]!.js));
+      if (url === `${INSTANCE}/`) return new Response(page.html);
+      if (url === `${INSTANCE}/app.js`) return new Response(page.js);
+      return new Response("not found", { status: 404 });
+    };
+    const known = knownFrom(await releaseLists(f, REPO));
+    expect(known.lists).toBe(3);
+    expect(await checkVaultCode(f, INSTANCE, known)).toEqual({ state: "match" });
+    page = { html: deploys[1]!.html, js: deploys[1]!.js.replace("d", "e") };
+    expect(page.js.length).toBe(deploys[1]!.js.length);
+    expect(await checkVaultCode(f, INSTANCE, known)).toEqual({ state: "differs", files: ["app.js"] });
   });
 
   it("parseList refuses what is not a release list", () => {
@@ -134,11 +156,19 @@ describe("background: opening the vault's tab checks its code (監査 T-13)", ()
     vi.restoreAllMocks();
   });
 
-  it("a server that serves a different app.js: red badge, title and popup warning", async () => {
+  it("a server that serves a different app.js: grey first, red when it still differs 30 minutes later (#3395)", async () => {
     served.js = RELEASED.js.replace("released", "patched!");
     const now = Date.now();
     vi.spyOn(Date, "now").mockReturnValue(now + 120_000); // past the once-a-minute limit
     await openVaultTab();
+    vi.restoreAllMocks();
+    expect(badge.text).toBe("…");
+    expect((await state()).code).toBeUndefined();
+    expect((await state() as { codeChecking?: string }).codeChecking).toBe(CODE_CHECKING);
+    // the re-check (the alarm) 31 minutes on: still different → red
+    vi.spyOn(Date, "now").mockReturnValue(now + 120_000 + 31 * 60_000);
+    for (const cb of listeners.get("alarm") ?? []) cb({ name: "codecheck" });
+    await tick();
     vi.restoreAllMocks();
     expect(badge.text).toBe("!");
     expect(badge.color).toBe("#b00012");
@@ -148,7 +178,7 @@ describe("background: opening the vault's tab checks its code (監査 T-13)", ()
 
   it("back to the released code: the warning goes away", async () => {
     served.js = RELEASED.js;
-    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 240_000);
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 40 * 60_000); // past the red test's re-check
     await openVaultTab();
     vi.restoreAllMocks();
     expect(badge.text).toBe("");

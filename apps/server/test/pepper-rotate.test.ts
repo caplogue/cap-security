@@ -139,7 +139,7 @@ describe("replacing PEPPER (監査 T-15)", () => {
   }
 
   it("1. PEPPER only: accounts and an authenticator app made the old way (version 1)", async () => {
-    execFileSync(process.execPath, [wrangler, "d1", "migrations", "apply", "DB", "-c", config, "--local", "--persist-to", persist], { cwd: serverDir, env, stdio: "pipe" });
+    execFileSync(process.execPath, [wrangler, "d1", "migrations", "apply", "DB", "-c", config, "--local", "--persist-to", persist], { cwd: serverDir, env, stdio: "pipe", maxBuffer: 64 * 1024 * 1024 });
     const url = await serve({ PEPPER });
     const a = new CapClient(url);
     await a.register(mover, pw);

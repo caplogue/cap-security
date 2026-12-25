@@ -27,7 +27,9 @@ export const RELEASE_ORIGINS = [
   "https://objects.githubusercontent.com/*",
   "https://release-assets.githubusercontent.com/*",
 ];
-export const CODE_WARNING = "The vault's code differs from every signed release. Do not enter your master password on that page; tell the server's operator.";
+/** #3395: what happened, what not to do, what to do next (checked again for CODE_GRACE_MS before it is shown) */
+export const CODE_WARNING =
+  "The vault's code still differs from every signed release after checking again for 30 minutes. Do not enter your master password on that page. Tell the server's operator, and update this extension if a newer one is offered.";
 
 export type HashList = Record<string, string>;
 /** file → hashes of that file in any known release */
@@ -101,4 +103,47 @@ export async function checkVaultCode(fetchFn: Fetch, instance: string, known: Kn
     if (!known.files.get(f)?.has(h)) differs.push(f);
   }
   return differs.length ? { state: "differs", files: differs } : { state: "match" };
+}
+
+// ---------- #3395: what the toolbar button and the popup say about the verdict ----------
+// Before, any page that matched no list turned the button red at once, also when only this
+// extension was old (its lists did not know the server's newer release) or the lists could not be
+// read. Now:
+//   - the lists say nothing (none shipped, GitHub not reachable): grey "checking", looked at again
+//   - the code differs: grey "checking" first, looked at again every CODE_RECHECK_MS, with the
+//     latest lists; red only when it still differs CODE_GRACE_MS after it was first seen
+//   - the code differs and the browser's own store has a newer copy of this extension: the
+//     "update" line, not red (the newer copy carries the newer lists)
+// What the server says about versions (/api/health) never lowers the warning: a server that
+// was taken over could say it. It only adds the update line next to the red one.
+
+/** From the first "differs" to the red warning (仮決め 30 分・1 か所). */
+export const CODE_GRACE_MS = 30 * 60 * 1000;
+/** How often a "checking" state is looked at again. */
+export const CODE_RECHECK_MS = 5 * 60 * 1000;
+
+export const CODE_CHECKING = "Checking the vault's code against the signed releases. The extension looks again by itself.";
+export const CODE_OLD = "This extension is older than the vault's code. Update the extension: it then knows the newer release.";
+
+export type CodeLevel = "ok" | "checking" | "old" | "danger";
+export interface CodeView {
+  level: CodeLevel;
+  /** the toolbar badge: "" none, "…" grey (checking), "!" red */
+  badge: "" | "…" | "!";
+  color?: string;
+  /** the popup's line (English; the popup translates it) */
+  line?: string;
+}
+
+/**
+ * v: the last verdict; since: when the code was first seen not matching (null after a match);
+ * store: the browser's store says a newer copy of this extension is there (runtime.requestUpdateCheck);
+ * serverNewer: /api/health names a newer extension (shown, never trusted to lower the warning).
+ */
+export function codeView(v: Verdict | null, since: number | null, now: number, o: { store?: boolean; serverNewer?: boolean } = {}): CodeView {
+  if (!v || v.state === "match") return { level: "ok", badge: "" };
+  if (v.state === "unknown") return { level: "checking", badge: "…", color: "#6b7280", line: CODE_CHECKING };
+  if (o.store) return { level: "old", badge: "", line: CODE_OLD };
+  if (since !== null && now - since < CODE_GRACE_MS) return { level: "checking", badge: "…", color: "#6b7280", line: CODE_CHECKING };
+  return { level: "danger", badge: "!", color: "#b00012", line: CODE_WARNING };
 }

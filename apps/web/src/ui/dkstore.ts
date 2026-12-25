@@ -12,11 +12,13 @@
 // from localStorage on the first read. Where IndexedDB or WebCrypto does not work
 // (some in-app web views, private modes), it falls back to localStorage as before.
 
-import type { DeviceKeyStore } from "@cap/core";
+import type { DeviceKeyStore, PinWrap } from "@cap/core";
 
 const DB = "cap-dk";
 const WRAP = "wrap";
 const KEYS = "keys";
+/** #3506: this device's wraps for "security key PIN not required", sealed like the device key */
+const PINS = "pins";
 const WRAP_ID = "k1";
 type Sealed = { v: 1; iv: Uint8Array<ArrayBuffer>; ct: ArrayBuffer };
 
@@ -26,10 +28,10 @@ const dec = new TextDecoder();
 
 function open(): Promise<IDBDatabase> {
   return new Promise((ok, fail) => {
-    const r = indexedDB.open(DB, 1);
+    // version 2 (#3506) adds PINS; a database from version 1 keeps its key and device keys
+    const r = indexedDB.open(DB, 2);
     r.onupgradeneeded = () => {
-      r.result.createObjectStore(WRAP);
-      r.result.createObjectStore(KEYS);
+      for (const s of [WRAP, KEYS, PINS]) if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s);
     };
     r.onsuccess = () => ok(r.result);
     r.onerror = () => fail(r.error);
@@ -73,13 +75,13 @@ function wrap(): Promise<CryptoKey> {
   return wrapKey;
 }
 
-async function seal(email: string, key: string): Promise<Sealed> {
+async function seal(email: string, key: string, slot = dkSlot(email)): Promise<Sealed> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: enc.encode(dkSlot(email)) }, await wrap(), enc.encode(key));
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: enc.encode(slot) }, await wrap(), enc.encode(key));
   return { v: 1, iv, ct };
 }
-async function unseal(email: string, s: Sealed): Promise<string> {
-  const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: s.iv, additionalData: enc.encode(dkSlot(email)) }, await wrap(), s.ct);
+async function unseal(email: string, s: Sealed, slot = dkSlot(email)): Promise<string> {
+  const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: s.iv, additionalData: enc.encode(slot) }, await wrap(), s.ct);
   return dec.decode(pt);
 }
 
@@ -140,5 +142,35 @@ export const sealedDeviceKeys: DeviceKeyStore = {
   async remove(email) {
     ls.remove(email);
     if (await sealedUsable()) await req(KEYS, "readwrite", (st) => st.delete(dkSlot(email))).catch(() => undefined);
+  },
+};
+
+// ---------- #3506: this device's wrap for "security key PIN not required" ----------
+//
+// The vault key under the server's half (packages/core wrapVaultKeyForPinWrap), sealed again here under the
+// same non-extractable key. Only sealed: where IndexedDB or WebCrypto does not work, nothing is kept (and the
+// PIN is asked each time), so the copy is never readable by a script on the origin or from a copied profile.
+
+export const pinSlot = (email: string) => `cap.pin:${email.trim().toLowerCase()}`;
+
+export const pinWraps = {
+  async get(email: string): Promise<PinWrap | null> {
+    if (!(await sealedUsable())) return null;
+    const s = await req<Sealed | undefined>(PINS, "readonly", (st) => st.get(pinSlot(email)));
+    if (!s) return null;
+    try {
+      const w = JSON.parse(await unseal(email, s, pinSlot(email))) as Partial<PinWrap>;
+      return typeof w.id === "string" && typeof w.wrapped === "string" ? { id: w.id, wrapped: w.wrapped } : null;
+    } catch {
+      return null;
+    }
+  },
+  async set(email: string, w: PinWrap): Promise<void> {
+    if (!(await sealedUsable())) return;
+    const s = await seal(email, JSON.stringify({ id: w.id, wrapped: w.wrapped }), pinSlot(email));
+    await req(PINS, "readwrite", (st) => st.put(s, pinSlot(email)));
+  },
+  async remove(email: string): Promise<void> {
+    if (await sealedUsable()) await req(PINS, "readwrite", (st) => st.delete(pinSlot(email))).catch(() => undefined);
   },
 };

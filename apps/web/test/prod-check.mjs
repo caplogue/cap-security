@@ -16,12 +16,18 @@
 // phone also keeps an offline copy, reads it with the network off and deletes it, fails
 // on any console error (CSP and SRI violations show up there), and then deletes
 // the throwaway account from the Security screen so nothing is left behind.
-import { mkdirSync } from "node:fs";
+// #3358: at the end it times sign-in, unlock and open (prod-login-timing.mjs --budget, under the conditions of
+// docs/speed-budget.json) and fails when a median is over the limit there. CAP_PRODCHECK_SKIP_TIMING=1 leaves it out.
+import { spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
+// #3369: this run's own refusals are not counted into the operator's alert (selftest.mjs)
+await import("./selftest.mjs");
 
 const base = (process.env.BASE ?? "").replace(/\/$/, "");
 const admin = process.env.ADMIN_TOKEN ?? "";
@@ -114,12 +120,17 @@ const watch = (page, tag) => {
   page.on("response", async (r) => {
     if (r.status() >= 500) problems.push(`${tag}: ${r.status()} ${r.request().method()} ${new URL(r.url()).pathname} ${(await r.text().catch(() => "")).slice(0, 200)}`);
   });
-  // 監査 T-10: keep the last full sync (since=0) so the vault manifest can be checked
+  // 監査 T-10: keep the last full sync (since=0) so the vault manifest can be checked.
+  // #3353: the first page of each vault may come inside the sign-in's answer (first.sync) instead.
   page.on("response", async (r) => {
     const u = new URL(r.url());
-    if (u.pathname !== "/api/sync" || u.searchParams.get("since") !== "0" || r.status() !== 200) return;
+    if (r.status() !== 200 || !u.pathname.startsWith("/api/")) return;
+    const full = u.pathname === "/api/sync" && u.searchParams.get("since") === "0";
+    if (!full && r.request().method() !== "POST") return;
     try {
-      lastSync = await r.json();
+      const body = await r.json();
+      if (full) lastSync = body;
+      else for (const page of Object.values(body?.first?.sync ?? {})) if (!page.has_more) lastSync = page;
     } catch {}
   });
 };
@@ -519,6 +530,20 @@ try {
 } finally {
   await browser.close();
   if (registered) console.log(`LEFT BEHIND  ${email} (delete it by hand)`);
+}
+// ---------- #3358: the speed limits (docs/speed-budget.json), by the median of a few runs ----------
+if (process.env.CAP_PRODCHECK_SKIP_TIMING === "1") console.log("timing: left out (CAP_PRODCHECK_SKIP_TIMING=1)");
+else {
+  const b = JSON.parse(readFileSync(process.env.CAP_SPEED_BUDGET ?? new URL("../../../docs/speed-budget.json", import.meta.url), "utf8"));
+  const c = b.conditions ?? {};
+  const r = spawnSync(
+    process.execPath,
+    [join(dirname(fileURLToPath(import.meta.url)), "prod-login-timing.mjs"), "--vaults", String(c.vaults ?? 3), "--items", String(c.items ?? 300), "--runs", String(c.runs ?? 3), "--path", "signin,unlock,open", "--budget"],
+    { env: process.env, encoding: "utf8", timeout: 15 * 60_000 },
+  );
+  const lines = `${r.stdout ?? ""}${r.stderr ?? ""}`.split("\n");
+  for (const l of lines) if (/^BUDGET |over docs\/speed-budget|LEFT BEHIND|throwaway account deleted/.test(l)) console.log(`  ${l}`);
+  ok(r.status === 0, `sign-in, unlock and open are within docs/speed-budget.json (${b.phase}, median of ${c.runs ?? 3}, ${c.vaults ?? 3} vaults, ${c.items ?? 300} items)${r.status === 0 ? "" : `: ${lines.filter((l) => l.trim()).slice(-3).join(" / ").slice(0, 400)}`}`);
 }
 console.log(failures ? `${failures} FAILED` : "ALL PASSED");
 process.exit(failures ? 1 : 0);

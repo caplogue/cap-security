@@ -12,9 +12,11 @@ import {
   unwrap,
   unwrapVaultKey,
   unwrapVaultKeyWithPasskey,
+  unwrapVaultKeyWithPinWrap,
   wrap,
   wrapVaultKey,
   wrapVaultKeyForPasskey,
+  wrapVaultKeyForPinWrap,
 } from "./crypto.ts";
 import { type Bytes, fromB64url, newId, toB64url, trimTrailing } from "./encoding.ts";
 import { newServiceAccount, parseServiceToken, serviceKeys } from "./service.ts";
@@ -246,6 +248,32 @@ export interface VaultInfo {
   role: VaultRole;
 }
 
+/** #3101: a vault the company lends (label: plain text the operator can read). */
+export interface Lendable {
+  vault_id: string;
+  label: string;
+  max_minutes: number;
+}
+
+/** #3101: one request and what became of it (the owner's view adds borrower_id, borrower_email, decided_by, rotated_at, pw_changed_at). */
+export interface Loan {
+  id: string;
+  vault_id: string;
+  label?: string | null;
+  reason: string;
+  minutes: number;
+  state: "requested" | "active" | "returned" | "expired" | "denied" | "cancelled";
+  requested_at: number;
+  decided_at: number | null;
+  expires_at: number | null;
+  ended_at: number | null;
+  borrower_id?: string;
+  borrower_email?: string;
+  decided_by?: string | null;
+  rotated_at?: number | null;
+  pw_changed_at?: number | null;
+}
+
 export type EmergencyAccessKind = "view" | "takeover";
 export type EmergencyState = "idle" | "requested" | "granted";
 
@@ -387,7 +415,7 @@ export const V1_OFF_MIN_PEOPLE = 2;
 /** A member that is a service account (the server lists its name). Since #1818 it may hold an X-Wing key like a person. */
 const isServiceMember = (m: VaultMember): boolean => !!(m as VaultMember & { service_name?: string | null }).service_name;
 
-type VaultEntry = VaultInfo & { key: Bytes; keyGen?: number; seal2?: boolean; v1Off?: boolean };
+type VaultEntry = VaultInfo & { key: Bytes; keyGen?: number; seal2?: boolean; v1Off?: boolean; rotateDue?: boolean };
 
 /** A vault's live rows (id → revision) as of seq `cursor`. */
 type Head = { cursor: number; revs: Map<string, number> };
@@ -631,6 +659,19 @@ type ManifestBase = { cursor: number; seen: number };
 /** Byte-for-byte equality (both are this device's own keys; not compared against anything an attacker picks). */
 const sameBytes = (a: Bytes, b: Bytes): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
 
+/** #3354: the steps onStage is told about (設計 D8). render is the app's own (after sync). */
+export type StageName = "prelogin" | "kdf" | "login" | "second_wait" | "second" | "account" | "renew" | "vaults" | "rotate" | "sync" | "decrypt" | "render";
+/**
+ * #3354: what a step may carry besides its time: counts and the Worker's placement only (設計 D8: never an email, an id,
+ * a URL, an item's name or an IP). items is a power of ten (0, 1, 10, 100, 1000…), not the exact count.
+ */
+export type StageExtra = { rt?: number; vaults?: number; items?: number; kdf_m?: number; kdf_t?: number; kdf_p?: number; failed?: number; place?: string };
+const STAGE_EXTRA_KEYS = ["rt", "vaults", "items", "kdf_m", "kdf_t", "kdf_p", "failed", "place"] as const;
+/** 0 → 0, 1–9 → 1, 10–99 → 10, 100–999 → 100 … */
+function magnitude(n: number): number {
+  return n <= 0 ? 0 : 10 ** Math.floor(Math.log10(n));
+}
+
 export class CapClient {
   readonly baseUrl: string;
   token: string | null;
@@ -643,6 +684,8 @@ export class CapClient {
   private offline: OfflineSnapshot | null = null;
   /** The re-entered master password's auth key, per passkey registration challenge (until addPasskey). */
   private passkeyAk = new Map<string, Uint8Array>();
+  /** #3506: the wrap made for this device at the last unlock (for "PIN not required"), until takePinWrap. */
+  private madePinWrap: PinWrap | null = null;
   /** Changes made offline and not sent yet (v0.23): kept in the offline copy. */
   private pending: PendingChange[] = [];
   /** Where this app keeps device keys (v0.22). null: device keys cannot be used here. */
@@ -664,6 +707,19 @@ export class CapClient {
   manifestSeqs: ManifestSeqStore = memoryManifestSeqs();
   /** Live rows (id → revision) of each vault as of `cursor`, to check and sign its manifest (監査 T-10). */
   private heads = new Map<string, Head>();
+  /**
+   * #3353 (点検書 P5・設計 D5): what the last sign-in's answer carried (`first`), each part used once by the read
+   * right after it instead of its own round trip: the vault list by the unlock, the first page of each vault by
+   * the first sync from cursor 0, the account's status by accountStatus(). Kept FIRST_TTL_MS, dropped by lock().
+   * The parts go through the same checks as a fetched answer (public keys, manifest, rollback).
+   */
+  private first: { at: number; vaults?: VaultsResponse; status?: AccountAnswer; sync?: Map<string, SyncPage> } | null = null;
+  private static readonly FIRST_TTL_MS = 60_000;
+  /** What a sign-in asks to carry (`include`); a server before #3352 ignores the field. */
+  private static readonly FIRST_INCLUDE = ["vaults", "sync", "status"];
+  /** #3353 (P7): set by an unlock when shared vaults are due a rotation; rotateDue() runs it after the list is shown. */
+  private rotatePending = false;
+  private rotating: Promise<void> | null = null;
   /** The last manifest verified per vault, with the cursor it was checked at (kept in the offline copy). */
   private verified = new Map<string, { manifest: VaultManifest; cursor: number }>();
   /**
@@ -677,6 +733,8 @@ export class CapClient {
    * every read that moves one moves the other). Absent while the vault's heads are not known.
    */
   private rosters = new Map<string, { revision: number; body: VaultRoster }>();
+  /** #3235: the tail of this client's roster writes per vault (writeRoster runs them one after another). */
+  private rosterWrites = new Map<string, Promise<void>>();
 
   /**
    * How requests reach the server (v0.40). The global fetch by default; the
@@ -700,6 +758,59 @@ export class CapClient {
   sessionKey: CryptoKeyPair | null = null;
   /** Server clock minus this device's clock (ms), learnt at sign-in and from a "proof expired" answer. */
   private clockSkew = 0;
+
+  /**
+   * #3354 (点検書 P12・設計 D8): told how long each step of a sign-in or unlock took, so an app can keep the
+   * times on the device (passkey.log, the settings' diagnostics, CAP_TIMING). Steps: prelogin, kdf, login,
+   * second_wait (the person's time in the second step: not part of the total), second, account, renew,
+   * vaults, rotate, sync (all vaults together), decrypt. extra carries counts only (vaults, items as a
+   * power of ten, round trips, Cf-Placement): never an email, an id, a URL or an item's name.
+   * Unset: nothing is measured or called. A callback that throws is ignored.
+   */
+  onStage: ((name: StageName, ms: number, extra?: StageExtra) => void) | null = null;
+  /** Requests sent (each fetch), for the round trips of a step. */
+  private roundTrips = 0;
+  /** The Cf-Placement of the last answer (where the Worker ran: "local-NRT", "remote-…"). */
+  private lastPlacement: string | null = null;
+
+  /** The time now, in ms (performance.now where there is one). */
+  private static now(): number {
+    return typeof performance !== "undefined" ? performance.now() : Date.now();
+  }
+
+  /** Reports a step to onStage. Only the fields of StageExtra get through. */
+  private stage(name: StageName, ms: number, extra: StageExtra = {}): void {
+    const cb = this.onStage;
+    if (!cb) return;
+    const out: StageExtra = {};
+    for (const k of STAGE_EXTRA_KEYS) {
+      const v = extra[k];
+      if (typeof v === "number" && Number.isFinite(v)) out[k] = v as never;
+      else if (k === "place" && typeof v === "string" && /^[a-z]+(-[A-Z]{3})?$/.test(v)) out.place = v;
+    }
+    try {
+      cb(name, Math.max(0, Math.round(ms)), Object.keys(out).length ? out : undefined);
+    } catch {
+      /* the timing must never break a sign-in */
+    }
+  }
+
+  /** Runs fn as one step: its time, round trips and placement go to onStage (also when it fails). */
+  private async timed<T>(name: StageName, fn: () => Promise<T>, extra?: (r: T) => StageExtra): Promise<T> {
+    if (!this.onStage) return fn();
+    const t0 = CapClient.now();
+    const rt0 = this.roundTrips;
+    this.lastPlacement = null;
+    let r: T;
+    try {
+      r = await fn();
+    } catch (e) {
+      this.stage(name, CapClient.now() - t0, { rt: this.roundTrips - rt0, failed: 1, ...(this.lastPlacement ? { place: this.lastPlacement } : {}) });
+      throw e;
+    }
+    this.stage(name, CapClient.now() - t0, { rt: this.roundTrips - rt0, ...(this.lastPlacement ? { place: this.lastPlacement } : {}), ...(extra ? extra(r) : {}) });
+    return r;
+  }
 
   constructor(baseUrl: string, token: string | null = null) {
     this.baseUrl = checkServerUrl(baseUrl);
@@ -745,6 +856,8 @@ export class CapClient {
     this.offline = null;
     this.pending = [];
     this.dkInUse = null;
+    this.first = null;
+    this.rotatePending = false;
   }
 
   /**
@@ -1070,12 +1183,80 @@ export class CapClient {
    * The server only ever receives the public key and the private key wrapped
    * by the VK.
    */
+  /**
+   * Opens the vaults ("vaults", timed for onStage). #3353 (P7): the shared keys that are due a rotation are no
+   * longer rotated here, before the list can be shown: rotateDue() does it (the apps call it once the list is up).
+   */
   private async openVaults(accountId: string, ak: Bytes | null, vk: Bytes, kdf: KdfParams): Promise<void> {
+    await this.timed("vaults", () => this.openVaultKeys(accountId, ak, vk, kdf), () => ({ vaults: this.keys?.vaults.size ?? 0 }));
+    this.rotatePending = this.rotationsDue().length > 0;
+  }
+
+  /**
+   * #3101/#3353: rotates once the shared vaults this account owns that the server marked rotate_due (best effort,
+   * "rotate" for onStage). Call it after the unlock's list is shown; a second call while one runs waits for it.
+   * Nothing to do (no vault due, or already done since the unlock) resolves at once without a request.
+   */
+  rotateDue(): Promise<void> {
+    if (this.rotating) return this.rotating;
+    if (!this.rotatePending || !this.keys) return Promise.resolve();
+    this.rotatePending = false;
+    const run = this.timed("rotate", () => this.rotateDueVaults())
+      .catch(() => {})
+      .finally(() => {
+        if (this.rotating === run) this.rotating = null;
+      });
+    this.rotating = run;
+    return run;
+  }
+
+  /** #3353: keeps a sign-in answer's `first` (or drops the last one when it has none). */
+  private keepFirst(r: { first?: unknown } | null | undefined): void {
+    this.first = null;
+    const f = r?.first as FirstAnswer | undefined;
+    if (!f || typeof f !== "object") return;
+    const kept: NonNullable<CapClient["first"]> = { at: Date.now() };
+    if (f.vaults && typeof f.vaults === "object" && Array.isArray(f.vaults.vaults)) kept.vaults = f.vaults;
+    if (f.status && typeof f.status === "object" && typeof f.status.account_id === "string") kept.status = f.status;
+    if (f.sync && typeof f.sync === "object") {
+      const pages = new Map<string, SyncPage>();
+      for (const [id, pg] of Object.entries(f.sync)) {
+        // { vault_id, next } (did not fit) is not a page: that vault is read from the server
+        if (pg && typeof pg === "object" && Array.isArray((pg as SyncPage).items) && typeof (pg as SyncPage).cursor === "number" && typeof (pg as SyncPage).has_more === "boolean") pages.set(id, pg as SyncPage);
+      }
+      if (pages.size) kept.sync = pages;
+    }
+    if (kept.vaults || kept.status || kept.sync) this.first = kept;
+  }
+
+  /** #3353: the kept part, once (null when there is none or it is older than FIRST_TTL_MS). */
+  private takeFirst<K extends "vaults" | "status">(part: K): NonNullable<CapClient["first"]>[K] | null {
+    const f = this.first;
+    if (!f || Date.now() - f.at > CapClient.FIRST_TTL_MS) {
+      this.first = null;
+      return null;
+    }
+    const v = f[part] ?? null;
+    delete f[part];
+    return v;
+  }
+
+  /** #3353: the kept first page of a vault, once; only for a read that starts at cursor 0. */
+  private takeFirstPage(vaultId: string): SyncPage | null {
+    const f = this.first;
+    if (!f?.sync || Date.now() - f.at > CapClient.FIRST_TTL_MS) return null;
+    const pg = f.sync.get(vaultId) ?? null;
+    f.sync.delete(vaultId);
+    return pg;
+  }
+
+  private async openVaultKeys(accountId: string, ak: Bytes | null, vk: Bytes, kdf: KdfParams): Promise<void> {
     const personal: VaultEntry = { id: accountId, kind: "personal", role: "owner", key: vk };
     const vaults = new Map<string, VaultEntry>([[accountId, personal]]);
     let r: VaultsResponse;
     try {
-      r = await this.call<VaultsResponse>("GET", "/api/vaults");
+      // #3353: the list the sign-in's answer carried, checked below like a fetched one
+      r = this.takeFirst("vaults") ?? (await this.call<VaultsResponse>("GET", "/api/vaults"));
     } catch (e) {
       // A server from before v0.6 has no vaults: the personal vault is all there is.
       if (e instanceof ApiError && e.status === 404) {
@@ -1097,7 +1278,7 @@ export class CapClient {
         kp.privateKey.fill(0);
         // Another device set it first: use that one.
         if (!(e instanceof ApiError && e.status === 409)) throw e;
-        return this.openVaults(accountId, ak, vk, kdf);
+        return this.openVaultKeys(accountId, ak, vk, kdf);
       }
     } else {
       sk = await unwrapPrivateKey(vk, r.wrapped_private_key, accountId);
@@ -1177,7 +1358,7 @@ export class CapClient {
           key.fill(0);
           key = old.key;
         } else old?.key.fill(0);
-        vaults.set(v.id, { id: v.id, kind: "shared", role: v.role, key, keyGen: v.key_gen ?? 0, seal2: v.wrapped_vault_key.startsWith("x2."), v1Off: !!v.v1_off });
+        vaults.set(v.id, { id: v.id, kind: "shared", role: v.role, key, keyGen: v.key_gen ?? 0, seal2: v.wrapped_vault_key.startsWith("x2."), v1Off: !!v.v1_off, rotateDue: !!v.rotate_due });
       } catch {
         // A key that does not open is skipped; the rest of the vault still works.
       }
@@ -1370,13 +1551,32 @@ export class CapClient {
     return r ? { revision: r.revision, body: parseRoster(structuredClone(r.body)) } : { revision: 0, body: emptyRoster() };
   }
 
-  /** Changes the roster (read fresh, changed here, written back; a concurrent write starts over, up to 3 times). */
-  private async writeRoster(vaultId: string, change: (r: VaultRoster) => void): Promise<void> {
+  /**
+   * Changes the roster (read fresh, changed here, written back; another device's write in between starts
+   * over, up to 3 times). `change` returning false means the fresh roster needs nothing: no write.
+   *
+   * #3235: this client's own roster writes of one vault go one after another. Two at once (the unlock's
+   * upgradeMyRosterKeys and the Sharing page's, or a rotation's sealed2) raced: the first write's
+   * updateManifest moves the vault's sync cursor past the new roster row before this.rosters holds it, so
+   * the second's freshRoster saw nothing new, kept the old revision and got 409 three times in a row.
+   */
+  private writeRoster(vaultId: string, change: (r: VaultRoster) => void | false): Promise<void> {
+    const prev = this.rosterWrites.get(vaultId) ?? Promise.resolve();
+    const run = prev.then(() => this.writeRosterNow(vaultId, change));
+    const tail = run.catch(() => undefined);
+    this.rosterWrites.set(vaultId, tail);
+    void tail.then(() => {
+      if (this.rosterWrites.get(vaultId) === tail) this.rosterWrites.delete(vaultId);
+    });
+    return run;
+  }
+
+  private async writeRosterNow(vaultId: string, change: (r: VaultRoster) => void | false): Promise<void> {
     if (this.rollback) throw this.rollback;
     for (let attempt = 0; ; attempt++) {
       const v = this.sharedVault(vaultId);
       const cur = await this.freshRoster(v);
-      change(cur.body);
+      if (change(cur.body) === false) return;
       try {
         const revision = await this.putItem(ROSTER_ID, cur.revision, cur.body, vaultId);
         if (this.heads.has(vaultId)) this.rosters.set(vaultId, { revision, body: cur.body });
@@ -1564,10 +1764,14 @@ export class CapClient {
       const cur = (await this.freshRoster(v)).body.members;
       const mine = Object.hasOwn(cur, k.accountId) ? cur[k.accountId] : undefined;
       if (mine?.pk1 === pk1 && mine.pk2 === pk2) continue;
+      let wrote = false;
       await this.writeRoster(v.id, (r) => {
+        const now = Object.hasOwn(r.members, k.accountId) ? r.members[k.accountId] : undefined;
+        if (now?.pk1 === pk1 && now.pk2 === pk2) return false; // another call here wrote it meanwhile
         r.members[k.accountId] = { pk1, pk2, checked_by: k.accountId, checked_at: Math.floor(Date.now() / 1000), how: "upgrade" };
+        wrote = true;
       });
-      done.push(v.id);
+      if (wrote) done.push(v.id);
     }
     return done;
   }
@@ -1624,6 +1828,43 @@ export class CapClient {
   }
 
   async upgradeVault(vaultId: string, opts: { allowUnchecked?: boolean } = {}): Promise<boolean> {
+    return this.rotateShared(vaultId, opts, true);
+  }
+
+  /**
+   * #3101: rotates the vault key with nobody removed (the same work as upgradeVault, whether or not a
+   * member is waiting for a v2 seal). Run after a loan ends: the borrower held the old key.
+   */
+  async rotateVault(vaultId: string, opts: { allowUnchecked?: boolean } = {}): Promise<void> {
+    await this.rotateShared(vaultId, opts, false);
+  }
+
+  /**
+   * #3101: after an unlock, each shared vault this account owns and the server marked rotate_due (a loan of it
+   * ended) gets one rotation. Best effort: a vault whose members need a check first (UncheckedMembers,
+   * MemberKeyChanged) or a failed call stays in rotationsDue() for the screens; the unlock itself goes on.
+   */
+  private async rotateDueVaults(): Promise<void> {
+    const k = this.keys;
+    if (!k) return;
+    for (const v of [...k.vaults.values()]) {
+      if (v.kind !== "shared" || v.role !== "owner" || !v.rotateDue) continue;
+      try {
+        await this.rotateVault(v.id);
+        const now = k.vaults.get(v.id);
+        if (now) now.rotateDue = false;
+      } catch {
+        /* left for rotationsDue() */
+      }
+    }
+  }
+
+  /** #3101: shared vaults this account owns whose key still needs a rotation after a loan ended. */
+  rotationsDue(): string[] {
+    return [...this.need().vaults.values()].filter((v) => v.kind === "shared" && v.role === "owner" && v.rotateDue).map((v) => v.id);
+  }
+
+  private async rotateShared(vaultId: string, opts: { allowUnchecked?: boolean }, onlyIfV2Pending: boolean): Promise<boolean> {
     const k = this.need();
     const own = k.sk ? toB64url(await publicKeyOf(k.sk)) : null;
     for (let attempt = 0; ; attempt++) {
@@ -1632,7 +1873,7 @@ export class CapClient {
       const members = await this.vaultMembers(vaultId);
       const roster = this.rosters.get(vaultId)?.body ?? emptyRoster();
       const pins = roster.members;
-      if (!this.v2Pending(v, members, roster)) return false;
+      if (onlyIfV2Pending && !this.v2Pending(v, members, roster)) return false;
       const changed = members.filter((m) => m.check === "changed");
       if (changed.length) throw new MemberKeyChanged(changed.map((m) => ({ accountId: m.account_id, email: m.email })));
       const unchecked = members.filter((m) => m.check === "unchecked");
@@ -1654,7 +1895,7 @@ export class CapClient {
           items: rewrapped,
         });
         v.key.fill(0);
-        k.vaults.set(vaultId, { ...v, key: next, keyGen: r.key_gen, seal2: !!k.seed2 });
+        k.vaults.set(vaultId, { ...v, key: next, keyGen: r.key_gen, seal2: !!k.seed2, rotateDue: false });
         await this.updateManifest(vaultId);
         try {
           await this.writeRoster(vaultId, (ro) => void (ro.sealed2 = v2));
@@ -1695,6 +1936,89 @@ export class CapClient {
     const v = this.need().vaults.get(vaultId);
     if (!v || v.kind !== "shared") throw new Error("unknown shared vault");
     return v;
+  }
+
+  // ---------- lending a privileged account (#3101, cloud edition; server: apps/server/src/cloud/routes/loans.ts) ----------
+
+  /** Owner: marks a shared vault lendable with a label the operator can read (the vault's own name is encrypted), or with null takes the mark off. */
+  async setLendable(vaultId: string, label: string | null, maxMinutes?: number): Promise<void> {
+    const path = `/api/vaults/${encodeURIComponent(vaultId)}/lend`;
+    if (label === null) await this.call("DELETE", path);
+    else await this.call("PUT", path, { label, ...(maxMinutes === undefined ? {} : { max_minutes: maxMinutes }) });
+  }
+
+  /** Owner: the lendable mark of their own vault, or null when it is not lent (#3234). */
+  async lendMark(vaultId: string): Promise<Lendable | null> {
+    const r = await this.call<{ vault_id: string; lendable: boolean; label?: string; max_minutes?: number }>("GET", `/api/vaults/${encodeURIComponent(vaultId)}/lend`);
+    return r.lendable && r.label !== undefined && r.max_minutes !== undefined ? { vault_id: r.vault_id, label: r.label, max_minutes: r.max_minutes } : null;
+  }
+
+  /** The vaults this account's company lends that it is not in yet. */
+  async listLendable(): Promise<{ vaults: Lendable[]; defaultMinutes: number }> {
+    const r = await this.call<{ vaults: Lendable[]; default_minutes: number }>("GET", "/api/loans/lendable");
+    return { vaults: r.vaults, defaultMinutes: r.default_minutes };
+  }
+
+  /** Asks for a lendable vault with a reason, for `minutes` (the server's default when absent). */
+  async requestLoan(vaultId: string, reason: string, minutes?: number): Promise<{ id: string; minutes: number }> {
+    const r = await this.call<{ id: string; minutes: number }>("POST", `/api/vaults/${encodeURIComponent(vaultId)}/loans`, { reason, ...(minutes === undefined ? {} : { minutes }) });
+    return { id: r.id, minutes: r.minutes };
+  }
+
+  /** This account's own requests and loans, or (an owner) one vault's. */
+  async listLoans(of: { vault: string } | { mine: true } = { mine: true }): Promise<Loan[]> {
+    const q = "vault" in of ? `vault=${encodeURIComponent(of.vault)}` : "mine=1";
+    return (await this.call<{ loans: Loan[] }>("GET", `/api/loans?${q}`)).loans;
+  }
+
+  /**
+   * Owner: approves a request. The vault key is sealed here to the key in the borrower's contact code,
+   * as addVaultMember does (show previewContact(code)'s fingerprint first): the code must name the
+   * account that asked. The server adds a read member for the loan's length.
+   */
+  async approveLoan(vaultId: string, loanId: string, code: string): Promise<{ expiresAt: number }> {
+    const k = this.need();
+    const loan = (await this.listLoans({ vault: vaultId })).find((l) => l.id === loanId);
+    if (!loan) throw new Error("no such request for this vault");
+    const parsed = parseAnyContactCode(code);
+    if (parsed.accountId !== loan.borrower_id) throw new Error("the contact code is not the one of the person who asked");
+    if (parsed.accountId === k.accountId) throw new Error("you cannot approve your own request");
+    const c = parsed.version === 1 ? { accountId: parsed.accountId, pk1: parsed.publicKey, pk2: null } : await this.resolveContact(code);
+    if (!c.pk2 && (await this.vaultV1Off(vaultId))) throw new OldKeyMembers([{ accountId: c.accountId, email: "" }]);
+    for (let attempt = 0; ; attempt++) {
+      const v = this.sharedVault(vaultId);
+      try {
+        const r = await this.call<{ expires_at: number }>("POST", `/api/loans/${encodeURIComponent(loanId)}/approve`, {
+          key_gen: v.keyGen ?? 0,
+          wrapped_vault_key: c.pk2 ? await sealVaultKeyV2(c.pk2, v.key, vaultId, c.accountId) : await sealVaultKey(c.pk1, v.key, vaultId, c.accountId),
+        });
+        return { expiresAt: r.expires_at };
+      } catch (e) {
+        if (!isKeyChanged(e) || attempt >= 2) throw e;
+        await this.reloadVaults();
+      }
+    }
+  }
+
+  /** Owner: refuses a request. */
+  async denyLoan(loanId: string): Promise<void> {
+    await this.call("POST", `/api/loans/${encodeURIComponent(loanId)}/deny`);
+  }
+
+  /** Borrower: withdraws a request not yet decided. */
+  async cancelLoan(loanId: string): Promise<void> {
+    await this.call("POST", `/api/loans/${encodeURIComponent(loanId)}/cancel`);
+  }
+
+  /** Borrower or owner: ends an active loan now. The borrower's copy of the vault key is dropped here too. */
+  async returnLoan(loanId: string): Promise<void> {
+    await this.call("POST", `/api/loans/${encodeURIComponent(loanId)}/return`);
+    if (this.keys?.sk) await this.reloadVaults();
+  }
+
+  /** Owner: "I changed the lent password" after the loan ended. */
+  async markLoanChanged(loanId: string): Promise<void> {
+    await this.call("POST", `/api/loans/${encodeURIComponent(loanId)}/changed`);
   }
 
   // ---------- emergency access (v0.7) ----------
@@ -1907,23 +2231,54 @@ export class CapClient {
     return this.call<T>(method, path, body);
   }
 
-  private async call<T>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
+  /** #3126 For an edition's endpoint that answers with text (a CSV), signed in as this client. An error answer throws ApiError. */
+  async requestText(method: string, path: string): Promise<string> {
+    const res = await this.send(method, path, undefined, {});
+    const text = await res.text();
+    if (!res.ok) {
+      let data: { error?: string } = {};
+      try {
+        if (text) data = JSON.parse(text);
+      } catch {
+        /* not JSON: the status says it */
+      }
+      throw new ApiError(res.status, data.error ?? res.statusText, data as Record<string, unknown>);
+    }
+    return text;
+  }
+
+  /** Sends one request (proof, clock skew and reauth retries) and returns the raw answer. */
+  private async send(method: string, path: string, body: unknown, headers: Record<string, string>): Promise<Response> {
     if (this.offline) throw new Error(OFFLINE_READ_ONLY);
+    // #3353: what a sign-in's answer carried is a copy from before this request: once anything is written (an
+    // item, a manifest, keys…) it may be older than what this device knows, so it is not used any more
+    if (method !== "GET") this.first = null;
     const h: Record<string, string> = { ...headers };
     if (body !== undefined) h["content-type"] = "application/json";
     if (this.token) h["authorization"] = `Bearer ${this.token}`;
     const text0 = body === undefined ? undefined : JSON.stringify(body);
+    const go = async (): Promise<Response> => {
+      this.roundTrips++;
+      const r = await this.fetch(this.baseUrl + path, { method, headers: h, body: text0 });
+      if (this.onStage) this.lastPlacement = r.headers?.get?.("cf-placement") ?? this.lastPlacement;
+      return r;
+    };
     await this.prove(h, method, this.baseUrl + path, text0);
-    let res = await this.fetch(this.baseUrl + path, { method, headers: h, body: text0 });
+    let res = await go();
     if (await this.skewed(res)) {
       await this.prove(h, method, this.baseUrl + path, text0);
-      res = await this.fetch(this.baseUrl + path, { method, headers: h, body: text0 });
+      res = await go();
     }
     if (await this.reauthAsked(res, h)) {
       await this.prove(h, method, this.baseUrl + path, text0);
-      res = await this.fetch(this.baseUrl + path, { method, headers: h, body: text0 });
+      res = await go();
       delete h[REAUTH_HEADER];
     }
+    return res;
+  }
+
+  private async call<T>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
+    const res = await this.send(method, path, body, headers);
     const text = await res.text();
     // A proxy or an error page may answer with something that is not JSON: report the status, not a SyntaxError.
     let data: { error?: string } = {};
@@ -2003,8 +2358,9 @@ export class CapClient {
   }
 
   private async keyFromPassword(email: string, password: string): Promise<{ mk: Bytes; dk: string | null; kdf: KdfParams }> {
-    const { salt, kdf, deviceKey } = await this.prelogin(email);
-    return { ...(await this.passwordKey(email, password, salt, kdf, deviceKey)), kdf };
+    const { salt, kdf, deviceKey } = await this.timed("prelogin", () => this.prelogin(email));
+    const pk = await this.timed("kdf", () => this.passwordKey(email, password, salt, kdf, deviceKey), () => ({ kdf_m: kdf.m, kdf_t: kdf.t, kdf_p: kdf.p }));
+    return { ...pk, kdf };
   }
 
   /**
@@ -2073,13 +2429,35 @@ export class CapClient {
     const ak = await deriveAuthKey(mk);
     this.token = null;
     const sk = await this.newSessionKeyField();
-    let r = await this.call<LoginAnswer>("POST", "/api/login", { email, ak: toB64url(ak), ...(opts.ssoTicket ? { sso_ticket: opts.ssoTicket } : {}), ...sk.field });
+    let r = await this.timed("login", () =>
+      this.call<LoginAnswer>("POST", "/api/login", { email, ak: toB64url(ak), ...(opts.ssoTicket ? { sso_ticket: opts.ssoTicket } : {}), ...sk.field, include: CapClient.FIRST_INCLUDE }),
+    );
     if (r.second_factor) {
       const sf = r.second_factor;
       if (!opts.secondFactor) {
         mk.fill(0);
         throw new SecondFactorRequired(sf.approve_url, sf.match ?? null);
       }
+      // #3354: the server's part of the second step (its requests) is "second"; the rest of the handler's time is
+      // the person's (touching the key, typing the code, the phone): "second_wait", kept out of the total
+      let serverMs = 0;
+      let serverRt = 0;
+      const server = async <T>(fn: () => Promise<T>): Promise<T> => {
+        const t = CapClient.now();
+        const rt = this.roundTrips;
+        try {
+          return await fn();
+        } finally {
+          serverMs += CapClient.now() - t;
+          serverRt += this.roundTrips - rt;
+        }
+      };
+      const t2 = CapClient.now();
+      const report = (failed: boolean) => {
+        if (!this.onStage) return;
+        this.stage("second_wait", CapClient.now() - t2 - serverMs, failed ? { failed: 1 } : {});
+        this.stage("second", serverMs, { rt: serverRt, ...(failed ? { failed: 1 } : {}) });
+      };
       try {
         r = await opts.secondFactor({
           challengeId: sf.challenge_id,
@@ -2087,14 +2465,14 @@ export class CapClient {
           options: sf.options ?? {},
           approveUrl: sf.approve_url,
           match: sf.match ?? null,
-          finish: (credential) => this.call<LoginAnswer>("POST", "/api/login/2fa", { challenge_id: sf.challenge_id, credential }),
-          finishCode: (kind, code) => this.call<LoginAnswer>("POST", "/api/login/2fa", { challenge_id: sf.challenge_id, kind, code }),
-          worldIdRequest: () => this.loginWorldIdRequest(sf.challenge_id),
-          finishWorldId: (result) => this.call<LoginAnswer>("POST", "/api/login/2fa", { challenge_id: sf.challenge_id, kind: "world_id", result }),
+          finish: (credential) => server(() => this.call<LoginAnswer>("POST", "/api/login/2fa", { challenge_id: sf.challenge_id, credential, include: CapClient.FIRST_INCLUDE })),
+          finishCode: (kind, code) => server(() => this.call<LoginAnswer>("POST", "/api/login/2fa", { challenge_id: sf.challenge_id, kind, code, include: CapClient.FIRST_INCLUDE })),
+          worldIdRequest: () => server(() => this.loginWorldIdRequest(sf.challenge_id)),
+          finishWorldId: (result) => server(() => this.call<LoginAnswer>("POST", "/api/login/2fa", { challenge_id: sf.challenge_id, kind: "world_id", result, include: CapClient.FIRST_INCLUDE })),
           poll: async (signal) => {
             for (;;) {
               if (signal?.aborted) throw new Error("cancelled");
-              const res = await this.call<LoginAnswer & { pending?: boolean }>("POST", "/api/login/2fa", { challenge_id: sf.challenge_id });
+              const res = await server(() => this.call<LoginAnswer & { pending?: boolean }>("POST", "/api/login/2fa", { challenge_id: sf.challenge_id, include: CapClient.FIRST_INCLUDE }));
               if (!res.pending) return res;
               await new Promise((ok) => setTimeout(ok, 2000));
             }
@@ -2102,8 +2480,10 @@ export class CapClient {
         });
       } catch (e) {
         mk.fill(0);
+        report(true);
         throw e;
       }
+      report(false);
     }
     if (r.second_factor_setup && r.token) {
       mk.fill(0);
@@ -2118,6 +2498,8 @@ export class CapClient {
     this.learnClock(r.server_time);
     const vk = await unwrapVaultKey(await deriveKek(mk), r.wrapped_vk, r.account_id);
     mk.fill(0);
+    // #3353: the vault list, first pages and status this answer carried (none from a server before #3352)
+    this.keepFirst(r as { first?: unknown });
     await this.openVaults(r.account_id, ak, vk, kdf);
     this.dkInUse = dk;
   }
@@ -2240,23 +2622,36 @@ export class CapClient {
     const ak = await deriveAuthKey(mk);
     let vk: Bytes;
     let accountId: string;
-    try {
-      const r = await this.call<{ account_id: string; wrapped_vk: string; key_only?: boolean }>("GET", "/api/account");
-      // #1656: no password-wrapped VK to open
-      if (r.key_only || !r.wrapped_vk) throw new KeyOnlyRequired();
-      // a wrong password fails here ("decryption failed"), before anything is sent with it
-      vk = await unwrapVaultKey(await deriveKek(mk), r.wrapped_vk, r.account_id);
-      accountId = r.account_id;
-    } finally {
-      mk.fill(0);
-    }
     if (this.renewOnUnlock) {
+      // #3353 (設計 D5): the renewal comes first and carries the account (wrapped VK), the vault list and the
+      // first pages: prelogin + renew are the round trips. A wrong password is now refused by the server (403,
+      // counted like a sign-in) instead of failing here first: it reads as before ("decryption failed").
+      let acct: AccountAnswer | null;
       try {
-        await this.renewSession(ak);
+        await this.timed("renew", () => this.renewSession(ak));
+        acct = this.first?.status ?? null;
+        if (!acct) acct = await this.timed("account", () => this.call<AccountAnswer>("GET", "/api/account"));
+        if (acct.key_only || !acct.wrapped_vk) throw new KeyOnlyRequired();
+        vk = await unwrapVaultKey(await deriveKek(mk), acct.wrapped_vk, acct.account_id);
+        accountId = acct.account_id;
       } catch (e) {
-        vk.fill(0);
         ak.fill(0);
+        this.first = null;
+        if (e instanceof ApiError && e.status === 403 && e.body.error === "invalid credentials") throw new Error("decryption failed");
         throw e;
+      } finally {
+        mk.fill(0);
+      }
+    } else {
+      try {
+        const r = await this.timed("account", () => this.call<AccountAnswer>("GET", "/api/account"));
+        // #1656: no password-wrapped VK to open
+        if (r.key_only || !r.wrapped_vk) throw new KeyOnlyRequired();
+        // a wrong password fails here ("decryption failed"), before anything is sent with it
+        vk = await unwrapVaultKey(await deriveKek(mk), r.wrapped_vk, r.account_id);
+        accountId = r.account_id;
+      } finally {
+        mk.fill(0);
       }
     }
     await this.openVaults(accountId, ak, vk, kdf);
@@ -2305,6 +2700,20 @@ export class CapClient {
     await this.call("POST", `/api/approvals/${encodeURIComponent(a.id)}/answer`, { answer });
   }
 
+  /** #2704: the server's public VAPID key for Web Push (null: the server sends no notifications) */
+  async pushKey(): Promise<string | null> {
+    return (await this.call<{ key: string | null }>("GET", "/api/push/key")).key ?? null;
+  }
+
+  /** #2704: tell the server this browser's push subscription (PushSubscription.toJSON()) */
+  async pushSubscribe(sub: { endpoint: string; keys: { p256dh: string; auth: string } }): Promise<void> {
+    await this.call("POST", "/api/push/subscribe", { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } });
+  }
+
+  async pushUnsubscribe(endpoint: string): Promise<void> {
+    await this.call("POST", "/api/push/unsubscribe", { endpoint });
+  }
+
   /**
    * The computer: open the vaults with the keys a phone sealed to it (approve.ts openUnlockAnswer), without the
    * master password. The account must be this session's; a wrong vault key fails when the account keys open.
@@ -2329,9 +2738,11 @@ export class CapClient {
 
   /** A new token for this session with the AK (POST /api/session/renew); the old token stops working. */
   private async renewSession(ak: Bytes): Promise<void> {
-    let r: { token?: string; server_time?: number };
+    let r: { token?: string; server_time?: number; first?: unknown };
+    this.first = null;
     try {
-      r = await this.call("POST", "/api/session/renew", { ak: toB64url(ak) });
+      // #3353: asks the renewal to carry what the unlock reads next (a server before #3352 ignores it)
+      r = await this.call("POST", "/api/session/renew", { ak: toB64url(ak), include: CapClient.FIRST_INCLUDE });
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) return; // an older server
       throw e;
@@ -2339,6 +2750,7 @@ export class CapClient {
     if (typeof r.token !== "string") throw new Error("session renewal was not finished");
     this.token = r.token;
     this.learnClock(r.server_time);
+    this.keepFirst(r);
   }
 
   private need(): Keys {
@@ -2365,6 +2777,30 @@ export class CapClient {
   async sync<T = ItemBody>(
     since: number | SyncCursors = {},
   ): Promise<{ items: VaultItem<T>[]; cursor: number; cursors: SyncCursors; unreadable: { vault_id: string; id: string }[] }> {
+    if (!this.onStage) return this.syncNow<T>(since);
+    this.decryptMs = 0;
+    const r = await this.timed("sync", () => this.syncNow<T>(since), (r) => ({ vaults: this.keys?.vaults.size ?? 0, items: magnitude(r.items.length) }));
+    this.stage("decrypt", this.decryptMs, { items: magnitude(r.items.length) });
+    return r;
+  }
+
+  /** Time spent decrypting items in the running sync (for onStage's "decrypt"). */
+  private decryptMs = 0;
+
+  /** Decrypts one synced row, adding its time to decryptMs when onStage is set. */
+  private async decryptRow<T>(key: Bytes, id: string, revision: number, row: { wrapped_ik: string; body: string }): Promise<T> {
+    if (!this.onStage) return decryptItem<T>(key, id, revision, row);
+    const t = CapClient.now();
+    try {
+      return await decryptItem<T>(key, id, revision, row);
+    } finally {
+      this.decryptMs += CapClient.now() - t;
+    }
+  }
+
+  private async syncNow<T = ItemBody>(
+    since: number | SyncCursors = {},
+  ): Promise<{ items: VaultItem<T>[]; cursor: number; cursors: SyncCursors; unreadable: { vault_id: string; id: string }[] }> {
     const k = this.need();
     if (this.offline) return this.syncOffline<T>(k, this.offline);
     const start: SyncCursors = typeof since === "number" ? { [k.accountId]: since } : since;
@@ -2388,22 +2824,11 @@ export class CapClient {
       let rosterSeen = roster;
       // what this device knew before asking: the reply is judged against this, not against a read that finished meanwhile (#2030)
       const base = await this.manifestBase(v.id);
+      // #3353: a read from cursor 0 starts with the page the sign-in's answer carried (the same checks follow)
+      let given = cursor === 0 ? this.takeFirstPage(v.id) : null;
       for (;;) {
-        const r = await this.call<{
-          cursor: number;
-          has_more: boolean;
-          manifest?: unknown;
-          items: {
-            id: string;
-            revision: number;
-            wrapped_ik: string | null;
-            body: string | null;
-            updated_at: number;
-            deleted: boolean;
-            trashed?: boolean;
-            trashed_at?: number;
-          }[];
-        }>("GET", `/api/sync?since=${cursor}&vault=${encodeURIComponent(v.id)}&trash=1`);
+        const r = given ?? (await this.call<SyncPage>("GET", `/api/sync?since=${cursor}&vault=${encodeURIComponent(v.id)}&trash=1`));
+        given = null;
         manifest = r.manifest ?? null;
         for (const it of r.items) {
           if (it.deleted) revs?.delete(it.id);
@@ -2420,7 +2845,7 @@ export class CapClient {
             // in the trash: decrypted for the trash list, never kept in the offline copy
             keep?.delete(it.id);
             try {
-              body = await decryptItem<T>(v.key, it.id, it.revision, { wrapped_ik: it.wrapped_ik, body: it.body });
+              body = await this.decryptRow<T>(v.key, it.id, it.revision, { wrapped_ik: it.wrapped_ik, body: it.body });
             } catch {
               body = null;
             }
@@ -2429,7 +2854,7 @@ export class CapClient {
           }
           if (!it.deleted && it.wrapped_ik && it.body) {
             try {
-              body = await decryptItem<T>(v.key, it.id, it.revision, { wrapped_ik: it.wrapped_ik, body: it.body });
+              body = await this.decryptRow<T>(v.key, it.id, it.revision, { wrapped_ik: it.wrapped_ik, body: it.body });
             } catch {
               unreadable.push({ vault_id: v.id, id: it.id });
               keep?.delete(it.id);
@@ -3217,9 +3642,12 @@ export class CapClient {
     await this.call("DELETE", `/api/passkeys/${encodeURIComponent(id)}`, { ak: toB64url(ak) });
   }
 
-  /** Options for navigator.credentials.get, plus a PRF salt per allowed credential. */
-  passkeyLoginOptions(email: string): Promise<PasskeyChallenge> {
-    return this.call("POST", "/api/passkey/login/options", { email });
+  /**
+   * Options for navigator.credentials.get, plus a PRF salt per allowed credential. #3506: `pinless` asks for a
+   * touch without the PIN (userVerification "discouraged"), for a device that holds a wrap (loginWithPinWrap).
+   */
+  passkeyLoginOptions(email: string, opts: { pinless?: boolean } = {}): Promise<PasskeyChallenge> {
+    return this.call("POST", "/api/passkey/login/options", { email, ...(opts.pinless ? { pinless: true } : {}) });
   }
 
   /**
@@ -3227,22 +3655,140 @@ export class CapClient {
    * true is returned. Without one (authenticator lacks PRF) the session is
    * still created but the vault stays locked: unlock with the master password.
    */
-  async loginWithPasskey(challengeId: string, credential: unknown, prf: Uint8Array | null): Promise<boolean> {
+  async loginWithPasskey(challengeId: string, credential: unknown, prf: Uint8Array | null, opts: { offerPinWrap?: boolean } = {}): Promise<boolean> {
+    this.madePinWrap = null;
+    const r = await this.passkeyLogin(challengeId, credential, opts.offerPinWrap ? { pin_wrap: "new" } : {});
+    if (!prf) return false;
+    this.keepFirst(r as { first?: unknown });
+    const vk = await unwrapVaultKeyWithPasskey(prf, r.wrapped_vk, r.account_id);
+    await this.openVaults(r.account_id, null, vk, r.kdf);
+    // #3506: opened with a security key and its PIN, on an account with "PIN not required": this device's wrap
+    const made = r.pin_wrap;
+    if (made && typeof made.id === "string" && typeof made.secret === "string") this.madePinWrap = await this.pinWrapFor(made.id, made.secret);
+    return true;
+  }
+
+  private async passkeyLogin(challengeId: string, credential: unknown, extra: Record<string, unknown>) {
     this.lock();
     this.token = null;
     const sk = await this.newSessionKeyField();
-    const r = await this.call<{ token: string; account_id: string; wrapped_vk: string; kdf: KdfParams; bound?: boolean; server_time?: number }>("POST", "/api/passkey/login", {
-      challenge_id: challengeId,
-      credential,
-      ...sk.field,
-    });
+    const r = await this.timed("login", () =>
+      this.call<{
+        token: string;
+        account_id: string;
+        wrapped_vk: string;
+        kdf: KdfParams;
+        bound?: boolean;
+        server_time?: number;
+        pin_secret?: string;
+        pin_wrap?: { id?: unknown; secret?: unknown };
+      }>("POST", "/api/passkey/login", { challenge_id: challengeId, credential, ...extra, ...sk.field, include: CapClient.FIRST_INCLUDE }),
+    );
     this.token = r.token;
     this.sessionKey = r.bound ? sk.pair : null;
     this.learnClock(r.server_time);
-    if (!prf) return false;
-    const vk = await unwrapVaultKeyWithPasskey(prf, r.wrapped_vk, r.account_id);
+    return r;
+  }
+
+  private async pinWrapFor(id: string, secretB64: string): Promise<PinWrap> {
+    const k = this.need();
+    const secret = fromB64url(secretB64);
+    try {
+      return { id, wrapped: await wrapVaultKeyForPinWrap(secret, k.vk, k.accountId, id) };
+    } finally {
+      secret.fill(0);
+    }
+  }
+
+  /**
+   * #3506: the wrap made for this device at the last unlock (or when the PIN was made optional), to be sealed by the
+   * device under a key of its own; null when none was made. Given once.
+   */
+  takePinWrap(): PinWrap | null {
+    const w = this.madePinWrap;
+    this.madePinWrap = null;
+    return w;
+  }
+
+  /**
+   * #3506: opens the vault with a security key touched WITHOUT its PIN (options from passkeyLoginOptions(email,
+   * { pinless: true })) and this device's wrap. The server gives its half only for a live wrap of an account with
+   * "PIN not required"; otherwise the sign-in is refused (401) or opens nothing, and this throws: the device drops
+   * its wrap and asks for the PIN.
+   */
+  async loginWithPinWrap(challengeId: string, credential: unknown, w: PinWrap): Promise<void> {
+    this.madePinWrap = null;
+    const r = await this.passkeyLogin(challengeId, credential, { pin_wrap: w.id });
+    if (typeof r.pin_secret !== "string") {
+      this.token = null;
+      throw new PinWrapRefused();
+    }
+    const secret = fromB64url(r.pin_secret);
+    let vk: Bytes;
+    try {
+      vk = await unwrapVaultKeyWithPinWrap(secret, w.wrapped, r.account_id, w.id);
+    } catch {
+      this.token = null;
+      throw new PinWrapRefused();
+    } finally {
+      secret.fill(0);
+    }
+    this.keepFirst(r as { first?: unknown });
     await this.openVaults(r.account_id, null, vk, r.kdf);
-    return true;
+  }
+
+  // ---------- the security key's PIN, required or not (#3506) ----------
+
+  /** Whether the account's security keys open without the PIN on devices opened with it once, and those devices. */
+  async keyPinStatus(): Promise<KeyPinStatus> {
+    const r = await this.call<{ optional?: boolean; devices?: KeyPinDevice[] }>("GET", "/api/account/key-pin");
+    return { optional: r.optional === true, devices: Array.isArray(r.devices) ? r.devices : [] };
+  }
+
+  /**
+   * The two touches that turn "PIN not required" on: `pin` (with the PIN) and `trial` (without it). Asks for the
+   * master password again (kept only until allowKeyWithoutPin).
+   */
+  async keyPinOptions(email: string, password: string): Promise<KeyPinChallenges> {
+    this.need();
+    const ak = await this.authKeyOf(email, password);
+    const ch = await this.call<KeyPinChallenges>("POST", "/api/account/key-pin/options", { ak: toB64url(ak) });
+    this.passkeyAk.set(ch.pin.challenge_id, ak);
+    return ch;
+  }
+
+  /**
+   * Turns "PIN not required" on with the two touches; returns this device's wrap to seal (takePinWrap is not
+   * needed). A key that refused the touch without the PIN gives ApiError 409 { reregister: true }.
+   */
+  async allowKeyWithoutPin(ch: KeyPinChallenges, pinCredential: unknown, trialCredential: unknown): Promise<PinWrap | null> {
+    this.need();
+    const ak = this.passkeyAk.get(ch.pin.challenge_id);
+    this.passkeyAk.delete(ch.pin.challenge_id);
+    if (!ak) throw new Error("ask for the options first");
+    try {
+      const r = await this.call<{ wrap?: { id: string; secret: string } | null }>("POST", "/api/account/key-pin", {
+        optional: true,
+        ak: toB64url(ak),
+        pin: { challenge_id: ch.pin.challenge_id, credential: pinCredential },
+        trial: { challenge_id: ch.trial.challenge_id, credential: trialCredential },
+      });
+      return r.wrap ? await this.pinWrapFor(r.wrap.id, r.wrap.secret) : null;
+    } finally {
+      ak.fill(0);
+    }
+  }
+
+  /** Back to the default: the PIN is asked on every device, and every device's wrap stops opening anything. */
+  async requireKeyPin(email: string, password: string): Promise<void> {
+    const ak = await this.authKeyOf(email, password);
+    await this.call("POST", "/api/account/key-pin", { optional: false, ak: toB64url(ak) });
+  }
+
+  /** One device no longer opens without the PIN. Asks for the master password again. */
+  async removeKeyPinDevice(id: string, email: string, password: string): Promise<void> {
+    const ak = await this.authKeyOf(email, password);
+    await this.call("DELETE", `/api/account/key-pin/devices/${encodeURIComponent(id)}`, { ak: toB64url(ak) });
   }
   // ---------- email aliases (v0.3) ----------
   // The server sees alias addresses and sender domains, never which site an
@@ -3268,7 +3814,9 @@ export class CapClient {
    * each make their own call: two more round trips before the vault is usable).
    */
   async accountStatus(): Promise<{ verified: boolean; verifyBy: number | null; keyOnly: boolean }> {
-    const r = await this.call<{ email_verified?: boolean; email_verify_by?: number; key_only?: boolean }>("GET", "/api/account");
+    // #3353: the status the sign-in's answer carried, when it is this session's account
+    const kept = this.takeFirst("status");
+    const r = kept && kept.account_id === this.keys?.accountId ? kept : await this.call<{ email_verified?: boolean; email_verify_by?: number; key_only?: boolean }>("GET", "/api/account");
     return { verified: r.email_verified !== false, verifyBy: r.email_verify_by ?? null, keyOnly: r.key_only === true };
   }
 
@@ -3405,12 +3953,17 @@ export class CapClient {
     this.token = null;
     try {
       const sk = await this.newSessionKeyField();
-      const r = await this.call<LoginAnswer>("POST", "/api/service-accounts/login", { account_id: t.accountId, ak: toB64url(keys.ak), ...sk.field });
+      // #3408: `include` asks for the vault list in this answer (first.vaults = the body of GET /api/vaults, #3352): one round trip less
+      const r = await this.timed("login", () => this.call<LoginAnswer>("POST", "/api/service-accounts/login", { account_id: t.accountId, ak: toB64url(keys.ak), ...sk.field, include: ["vaults"] }));
       if (!r.token || r.account_id !== t.accountId) throw new Error("sign-in was not finished");
       this.token = r.token;
       this.sessionKey = r.bound ? sk.pair : null;
       this.learnClock(r.server_time);
-      const vr = await this.call<VaultsResponse>("GET", "/api/vaults");
+      const tv = CapClient.now();
+      const rtv = this.roundTrips;
+      // a server before #3352 ignores `include` (no `first`): the list is asked for as before. Either way it goes through the same checks below
+      this.keepFirst(r as { first?: unknown });
+      const vr = this.takeFirst("vaults") ?? (await this.call<VaultsResponse>("GET", "/api/vaults"));
       // vault keys are sealed to this public key: the server must not have another one on file
       if (vr.public_key !== toB64url(keys.publicKey)) throw new Error("the server's public key for this service account does not match its token");
       // #1818: one made since has an X-Wing key on file (its vault keys are sealed "x2." to it); it must be the token's.
@@ -3422,6 +3975,7 @@ export class CapClient {
       await this.openShared(keys.privateKey, t.accountId, vr, vaults, has2 ? keys.seed2 : null);
       this.keys = { accountId: t.accountId, ak: null, vk: new Uint8Array(32) as Bytes, kdf: { ...DEFAULT_KDF }, sk: keys.privateKey, seed2: has2 ? keys.seed2 : null, vaults };
       this.service = true;
+      this.stage("vaults", CapClient.now() - tv, { vaults: vaults.size, rt: this.roundTrips - rtv });
     } catch (e) {
       keys.privateKey.fill(0);
       keys.seed2.fill(0);
@@ -3616,13 +4170,50 @@ export interface ServiceAccountInfo {
   vaults: { vault_id: string; role: "read" | "write" }[];
 }
 
+/** One page of GET /api/sync (also a sign-in's first.sync[<vault>]). */
+interface SyncPage {
+  cursor: number;
+  has_more: boolean;
+  manifest?: unknown;
+  items: {
+    id: string;
+    revision: number;
+    wrapped_ik: string | null;
+    body: string | null;
+    updated_at: number;
+    deleted: boolean;
+    trashed?: boolean;
+    trashed_at?: number;
+  }[];
+}
+
+/** The body of GET /api/account as this client reads it (also a sign-in's first.status). */
+interface AccountAnswer {
+  account_id: string;
+  wrapped_vk: string;
+  key_only?: boolean;
+  email_verified?: boolean;
+  email_verify_by?: number;
+}
+
+/**
+ * #3352/#3353: what a sign-in's answer carries when asked with `include` (server src/first.ts). first.sync of a
+ * vault that did not fit is { vault_id, next: 0 }: that vault is read the usual way.
+ */
+interface FirstAnswer {
+  vaults?: VaultsResponse;
+  status?: AccountAnswer;
+  sync?: Record<string, SyncPage | { vault_id: string; next: number }>;
+}
+
 interface VaultsResponse {
   public_key: string | null;
   wrapped_private_key: string | null;
   /** #1761: absent from a server before #1759; null until the account has an X-Wing pair */
   public_key_v2?: string | null;
   wrapped_private_key_v2?: string | null;
-  vaults: { id: string; kind: "personal" | "shared"; key_gen?: number; role: VaultRole; wrapped_vault_key: string | null; v1_off?: number | boolean }[];
+  /** rotate_due (#3101): a loan of the vault ended; its owner's device rotates the key */
+  vaults: { id: string; kind: "personal" | "shared"; key_gen?: number; role: VaultRole; wrapped_vault_key: string | null; v1_off?: number | boolean; rotate_due?: number | boolean }[];
 }
 
 export interface PlanLimits {
@@ -3691,6 +4282,36 @@ export interface McpTokenInfo {
 
 /** #1655: what unlocks the vault — this device's own authenticator, or a removable security key (YubiKey). */
 export type PasskeyKind = "platform" | "security_key";
+
+/** #3506: a device's wrap for "security key PIN not required": its id and the vault key under the server's half. */
+export interface PinWrap {
+  id: string;
+  wrapped: string;
+}
+
+export interface KeyPinDevice {
+  id: string;
+  label: string;
+  created_at: number;
+  last_used_at: number | null;
+}
+
+export interface KeyPinStatus {
+  optional: boolean;
+  devices: KeyPinDevice[];
+}
+
+export interface KeyPinChallenges {
+  pin: { challenge_id: string; options: Record<string, unknown> };
+  trial: { challenge_id: string; options: Record<string, unknown> };
+}
+
+/** #3506: the server did not give its half for this device's wrap (setting off, device removed): ask for the PIN. */
+export class PinWrapRefused extends Error {
+  constructor() {
+    super("this device can no longer open without the PIN");
+  }
+}
 
 export interface PasskeyChallenge {
   challenge_id: string;

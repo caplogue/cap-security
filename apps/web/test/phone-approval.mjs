@@ -31,7 +31,7 @@ const ok = (cond, msg) => {
 };
 
 const persist = mkdtempSync(join(tmpdir(), "cap-phone-approval-"));
-execFileSync(process.execPath, [wrangler, "d1", "migrations", "apply", "DB", "--local", "--persist-to", persist], { cwd: serverDir, env, stdio: "pipe" });
+execFileSync(process.execPath, [wrangler, "d1", "migrations", "apply", "DB", "--local", "--persist-to", persist], { cwd: serverDir, env, stdio: "pipe", maxBuffer: 64 << 20 });
 const port = 22000 + Math.floor(Math.random() * 2000);
 const child = spawn(
   process.execPath,
@@ -162,7 +162,8 @@ try {
 } finally {
   await browser.close();
   child.kill();
-  rmSync(persist, { recursive: true, force: true });
+  // Windows keeps the files locked for a moment after wrangler is killed
+  try { rmSync(persist, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); } catch (e) { console.warn(`temp folder left: ${e.code}`); }
 }
 console.log(failures ? `${failures} FAILED` : "ALL PASSED");
 process.exit(failures ? 1 : 0);

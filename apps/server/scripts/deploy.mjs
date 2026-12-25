@@ -66,3 +66,35 @@ if (!extra.includes("--dry-run") && !extra.includes("--config") && !extra.includ
     process.exit(1);
   }
 }
+
+// #3394 (監査 T-13): the extension compares the vault's index.html and app.js with the signed lists of the
+// latest releases, so every deploy of the default config gets its own list. hosted-sign.py checks that the
+// instance serves this build byte for byte (apps/web/scripts/hosted-list.mjs) and only then starts the
+// release workflow (job "hosted"), which checks the same again before it signs build-hosted.json. Only on
+// the operator's checkout (next to the keeper); CAP_DEPLOY_SKIP_SIGN=1 skips it.
+const signer = join(project, "..", "caplogue-site", "scripts", "hosted-sign.py");
+if (!extra.includes("--dry-run") && !extra.includes("--config") && !extra.includes("--env") && existsSync(signer) && process.env.CAP_DEPLOY_SKIP_SIGN !== "1") {
+  const py = process.platform === "win32" ? "python" : "python3";
+  const p = spawnSync(py, [signer, join(project, "apps", "web", "dist", "build.json")], { stdio: "inherit" });
+  if (p.status !== 0) {
+    console.error(`deploy: the version ${sha} is out, but its hash list was not signed (a task was added); run: ${py} ${signer}`);
+    process.exit(1);
+  }
+}
+
+// #3368 (点検 E-1): after a deploy of the default config, run the production run-throughs
+// (apps/web/test/prod-suite.mjs: prod-check, lock → unlock, /mcp) and fail the deploy with 1 when one fails;
+// --report puts a task for the worker on the progress board. Only on the operator's checkout (the keeper
+// above sits next to it) or with CAP_DEPLOY_PRODCHECK=1; CAP_DEPLOY_SKIP_PRODCHECK=1 skips it. The suite is the
+// operator's own tool: a checkout without the file skips this.
+const defaultConfig = !extra.includes("--dry-run") && !extra.includes("--config") && !extra.includes("--env");
+const suite = join(project, "apps", "web", "test", "prod-suite.mjs");
+if (defaultConfig && existsSync(suite) && process.env.CAP_DEPLOY_SKIP_PRODCHECK !== "1" && (existsSync(keeper) || process.env.CAP_DEPLOY_PRODCHECK === "1")) {
+  console.log("deploy: running the production run-throughs (prod-suite.mjs)");
+  const s = spawnSync(process.execPath, [suite, "--report"], { stdio: "inherit" });
+  if (s.status !== 0) {
+    console.error(`deploy: the version ${sha} is out, but the production run-throughs failed (a task was added); see the lines above`);
+    process.exit(1);
+  }
+  console.log("deploy: the production run-throughs passed");
+}

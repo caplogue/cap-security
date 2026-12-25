@@ -117,15 +117,17 @@ export function securityKeysSection(): { el: HTMLElement; load(): Promise<void> 
         {
           type: "button",
           class: "danger",
-          onclick: async () => {
+          onclick: async (ev: Event) => {
             err.set("");
             if (!master.value) return err.set("Enter your master password to remove a key.");
             if (!confirm("Remove this security key? It will no longer be asked for when signing in.")) return;
+            const done = busy(ev.currentTarget as HTMLButtonElement, "Removing…"); // #3375 (H-9)
             try {
               await guarded(() => client.removeSecurityKey(k.id, state.email, master.value));
               master.value = "";
               await load();
             } catch (e) {
+              done();
               err.set(keyError(e));
             }
           },
@@ -187,12 +189,21 @@ export async function renderApprove(id: string) {
   // its own client: approving does not touch a session of this browser
   const api = new CapClient(location.origin);
   let info: Awaited<ReturnType<CapClient["pendingSignIn"]>> | undefined;
+  const back = h("button", { type: "button", class: "full", onclick: () => location.assign("/") }, "Open the vault");
+  // #3375 (H-9): say it is loading at once, and tell "no connection" apart from "expired"
+  show(header(), h("section", { class: "card", "data-testid": "approve-loading" }, h("h1", {}, "Approve sign-in"), h("p", { class: "muted", role: "status" }, "Loading…")));
   try {
     info = await api.pendingSignIn(id);
-  } catch {
+  } catch (e) {
+    if (!(e instanceof ApiError)) {
+      const again = h("button", { type: "button", class: "primary full", "data-testid": "approve-retry", onclick: () => void renderApprove(id) }, "Try again");
+      return show(
+        header(),
+        h("section", { class: "card" }, h("h1", {}, "Approve sign-in"), h("p", { class: "notice", "data-testid": "approve-offline" }, "Cannot reach the server. Check your connection and try again."), again, back),
+      );
+    }
     info = undefined;
   }
-  const back = h("button", { type: "button", class: "full", onclick: () => location.assign("/") }, "Open the vault");
   if (!info) {
     return show(
       header(),

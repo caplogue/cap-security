@@ -326,6 +326,9 @@ export function emailRoutes(app: Hono<App>) {
           msg("Press the button to confirm your email address.", "ボタンを押すと、メールアドレスの確認が済みます。") +
           `<form method="post" action="${EMAIL_PATH}"><input type="hidden" name="t" value="${escHtml(t ?? "")}"><button type="submit">Confirm / 確認する</button></form>`,
       ),
+      200,
+      // #3365: the page with the POST form says same-origin, else the browser sends the form with "Origin: null"
+      { "Referrer-Policy": "same-origin" },
     );
   });
 

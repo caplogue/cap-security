@@ -431,6 +431,12 @@ signing key anyone could steal. The release carries `build.json`,
 what the hosted instance (vault.caplogue.com) served when the release was made.
 The hosted instance adds its billing pages, so its hashes differ from the open
 build; `build-hosted.json` lets you hold it to what it served then.
+The hosted instance is redeployed between releases: after each deploy, a
+prerelease `v<version>-hosted.<UTC time>` carries only `build-hosted.json` (and
+its signature), signed by the same workflow from `main` and only when the
+instance served byte for byte the operator's build of the deployed commit
+(`apps/web/scripts/hosted-list.mjs`). The browser extension reads the lists of
+the last ten releases.
 
 1. Download the files of a release and check the signature
    ([cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 2.4 or later):
@@ -581,6 +587,19 @@ machine that holds it, never by the server, and it never opens your personal
 vault. Taking a vault away from it, or deleting it, gives that vault a new key.
 The owner manages them from the CLI too (`cap service ls|create|grant|revoke|rm`).
 
+### A program that never holds the secret (`cap relay`)
+
+`cap run` gives the program the real values. For an AI agent, or anything that may print or send what
+it holds, `cap relay` gives it stand-ins instead; a relay on `127.0.0.1` puts the real value into the
+request headers, only toward the hosts you allow, and ends with the program:
+
+```sh
+node src/cap.ts relay --env "Agent keys" --allow api.example.com -- my-agent                 # plain: call $CAPRELAY_URL/api.example.com/…
+node src/cap.ts relay --env "Agent keys" --allow api.example.com --mode tls -- my-agent      # tls: the agent's own https:// URLs
+```
+
+The two modes, what each gives the program and what the relay does not do: [docs/RELAY.md](docs/RELAY.md).
+
 ### Machine keys (`cap machine`, `CAP_MACHINE_TOKEN`)
 
 A machine key lets one computer (or one cloud job) read one shared vault without
@@ -725,6 +744,7 @@ cd apps/desktop
 CAP_VAULT_ORIGIN=https://vault.example.com npm run dist -- --win   # or --mac / --linux
 # release/  installer and portable build
 npm run e2e                                                         # real app against wrangler dev
+npm run e2e:lock                                                    # only the lock reload against a server with another build
 ```
 
 `CAP_VAULT_ORIGIN` names your instance once, at build time; it is written into
@@ -747,8 +767,9 @@ the app as `web/origin.txt`. The source names no server.
   computer's own authenticator (Windows Hello, or Touch ID on a Mac), with PRF,
   so it opens the vault without the master password. The page remembers the
   last email used on the device (not a secret; deleting the account forgets
-  it), and in the app the button reads "Sign in with Windows Hello" (or Touch
-  ID): after a lock, one click and a fingerprint, face or PIN open the vault.
+  it), and the button reads "Unlock with a passkey" as in the browser: the
+  system window behind it offers this computer, a phone and a security key, so
+  after a lock one click and a fingerprint, face, PIN or key open the vault.
   The test uses a virtual authenticator, never the computer's real one.
 
 - **The vault's code is inside the app.** `index.html`, `app.js` and the rest are

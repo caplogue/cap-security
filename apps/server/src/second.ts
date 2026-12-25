@@ -180,8 +180,10 @@ const headOf = (v: string) => (v.split(".").length === 2 ? "v1-1" : v.split(".")
 
 // ----- what the sign-in uses -----
 type Row = { email: string; totp_enc: string | null; totp_at: number | null; totp_step: number | null; totp_pending: string | null; totp_pending_at: number | null; backup_codes: string | null };
-const rowOf = (c: C, accountId: string) =>
-  c.env.DB.prepare("SELECT email, totp_enc, totp_at, totp_step, totp_pending, totp_pending_at, backup_codes FROM account WHERE id = ?").bind(accountId).first<Row>();
+/** The account's code settings, as a statement (rowOf runs it; #3351: src/signin.ts sends it with the sign-in's other reads). */
+export const codeRowStatement = (c: C, accountId: string): D1PreparedStatement =>
+  c.env.DB.prepare("SELECT email, totp_enc, totp_at, totp_step, totp_pending, totp_pending_at, backup_codes FROM account WHERE id = ?").bind(accountId);
+const rowOf = (c: C, accountId: string) => codeRowStatement(c, accountId).first<Row>();
 const codesOf = (r: Row | null): string[] => {
   try {
     const v = JSON.parse(r?.backup_codes || "[]");
@@ -193,9 +195,10 @@ const codesOf = (r: Row | null): string[] => {
 
 /** Which of the code-based second steps the account has: an authenticator app, unused backup codes. */
 export async function codeKinds(c: C, accountId: string): Promise<{ totp: boolean; backup: number }> {
-  const r = await rowOf(c, accountId);
-  return { totp: !!r?.totp_enc, backup: codesOf(r).length };
+  return codeKindsOfRow(await rowOf(c, accountId));
 }
+/** codeKinds from a row already read with codeRowStatement. */
+export const codeKindsOfRow = (r: unknown): { totp: boolean; backup: number } => ({ totp: !!(r as Row | null)?.totp_enc, backup: codesOf((r as Row | null) ?? null).length });
 
 /** A 6-digit code from the app. Accepted once: the step is moved on only if no one else did first. */
 export async function checkTotp(c: C, accountId: string, input: unknown): Promise<boolean> {

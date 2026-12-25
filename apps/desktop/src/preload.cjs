@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld("capDesktop", {
   passkeySync: (list) => ipcRenderer.invoke("cap:passkey-sync", Array.isArray(list) ? list : []),
   // #2536: the start-up steps of the page (a short fixed word each), so a start that hangs shows where in passkey.log
   mark: (step) => ipcRenderer.send("cap:mark", String(step).slice(0, 40)),
+  // #3355: one unlock's times (`unlock signin total=… kdf=… …`), written into passkey.log
+  timing: (line) => ipcRenderer.send("cap:timing", String(line).slice(0, 400)),
 });
 
 // #1672: the Windows passkey provider, with the same messages as the Android app's bridge

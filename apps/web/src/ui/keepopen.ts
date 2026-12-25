@@ -96,6 +96,9 @@ export function touchKept(): void {
   } catch {}
 }
 
+/** #3349: whether this tab may hold a kept session (no storage is opened): then the first screen waits for the server. */
+export const mayHaveKept = (): boolean => keepAllowed() && !!readSealed();
+
 /** Opens the kept session if it is still within its deadline. true: the client is unlocked. */
 export async function restoreKept(): Promise<boolean> {
   if (!keepAllowed()) return false;

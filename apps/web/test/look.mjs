@@ -25,7 +25,7 @@ if (!dir) throw new Error("usage: look.mjs DIR [menu entry …]");
 mkdirSync(dir, { recursive: true });
 
 const persist = mkdtempSync(join(tmpdir(), "cap-look-"));
-execFileSync(process.execPath, [wrangler, "d1", "migrations", "apply", "DB", "--local", "--persist-to", persist], { cwd: serverDir, env, stdio: "pipe" });
+execFileSync(process.execPath, [wrangler, "d1", "migrations", "apply", "DB", "--local", "--persist-to", persist], { cwd: serverDir, env, stdio: "pipe", maxBuffer: 64 << 20 });
 const port = 22000 + Math.floor(Math.random() * 2000);
 const child = spawn(
   process.execPath,

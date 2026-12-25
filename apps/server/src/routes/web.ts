@@ -88,15 +88,52 @@ export function webRoutes(app: Hono<App>) {
     // the allowlist is filled from the env by loadConfig, which this route does not run: a fresh isolate whose first
     // request is a legal page would refuse LEGAL_PAGES_ORIGIN and send the visitor away (half the requests in production)
     allowConfigured(c.env);
-    return legalPage(new URL(site).origin, c.req.path, new URL(c.req.url).search);
+    return legalPage(new URL(site).origin, c.req.path, new URL(c.req.url).search, fetch, { ios: IOS_APP.test(c.req.header("user-agent") ?? "") });
   });
   app.on(["GET", "HEAD"], "*", async (c) => {
     if (isApiPath(c.req.path) || !c.env.ASSETS || !servable(c.req.path)) return c.json({ error: "not found" }, 404);
     // The app's own screens (/items/<id>, /security/passkeys…) are one page: serve "/" for them.
     const spa = APP_PATH.test(c.req.path);
     const r = await c.env.ASSETS.fetch(spa ? new Request(new URL("/", c.req.url), c.req.raw) : c.req.raw);
+    if (REVALIDATED.has(c.req.path)) return bundle(c.req.raw, r);
     return withCharset(new Response(r.body, r)); // copy so the header middleware can modify it
   });
+}
+
+/**
+ * #3350 (speed audit 2026-12-25 P3/D3): the two big files index.html pins by SRI. They are kept by the browser and
+ * checked again on every load (Cache-Control: no-cache in src/index.ts; a 304 when the ETag still matches), and sent
+ * gzip-compressed (1.72 MB → about 0.53 MB). Everything else stays no-store, no-transform.
+ */
+export const REVALIDATED = new Set(["/app.js", "/app.css"]);
+
+const tagOf = (t: string) => t.trim().replace(/^W\//, "");
+/** If-None-Match names this ETag (or "*"): RFC 9110 13.1.2, the weak comparison. */
+export function notModified(ifNoneMatch: string | null, etag: string | null): boolean {
+  if (!ifNoneMatch || !etag) return false;
+  const want = tagOf(etag);
+  return ifNoneMatch.split(",").some((t) => t.trim() === "*" || tagOf(t) === want);
+}
+
+/** /app.js and /app.css: a 304 when the browser's copy is current, else the file, gzip when the browser takes it. */
+export function bundle(req: Request, r: Response): Response {
+  const h = new Headers(r.headers);
+  h.append("vary", "Accept-Encoding");
+  const etag = h.get("etag");
+  if ((r.status === 200 || r.status === 304) && notModified(req.headers.get("if-none-match"), etag)) {
+    const keep = new Headers();
+    for (const k of ["etag", "vary", "last-modified"]) if (h.has(k)) keep.set(k, h.get(k)!);
+    return new Response(null, { status: 304, headers: keep });
+  }
+  if (r.status !== 200 || !r.body || h.has("content-encoding") || req.method === "HEAD" || !/\bgzip\b/i.test(req.headers.get("accept-encoding") ?? "")) {
+    return withCharset(new Response(r.body, { status: r.status, statusText: r.statusText, headers: h }));
+  }
+  h.set("content-encoding", "gzip");
+  h.delete("content-length");
+  // the stored form differs from the plain file: the same tag marked weak (RFC 9110 8.8.3), still equal on revalidation
+  if (etag && !etag.startsWith("W/")) h.set("etag", "W/" + etag);
+  // encodeBody "manual": the bytes are already gzip; the Workers runtime must not encode them again
+  return withCharset(new Response(r.body.pipeThrough(new CompressionStream("gzip")), { status: 200, headers: h, encodeBody: "manual" } as ResponseInit));
 }
 
 /** Text assets name their encoding (ASVS V4.1.1, #1463): text/* and JavaScript without a charset get "; charset=utf-8". */
@@ -125,8 +162,26 @@ export function servable(path: string): boolean {
 /** Paths of the web app's screens (apps/web/src/ui/router.ts); each loads the app's page. */
 const APP_PATH = /^\/(items|aliases|sharing|security|account|support)(\/[A-Za-z0-9_-]+){0,2}\/?$|^\/(check|trash)\/?$/;
 
+/** apps/ios names itself in the user agent (VaultViewController applicationNameForUserAgent; the AutoFill extension too). */
+export const IOS_APP = /CAPSecurityiOS\//;
+
+/**
+ * #3560 (App Store guideline 3.1.1): opened inside the iOS app, the public site's header and footer (their menus reach the
+ * pricing page) are taken away, a link to the pricing or sign-up page becomes plain text and a link back to the vault
+ * takes the header's place. The text of the page itself is not changed. (The links to the legal pages then stay on this host.)
+ */
+export function forIosApp(html: string): string {
+  return html
+    .replace(/<header class="pbh"[\s\S]*?<\/header>/g, '<p class="app-back"><a href="/" data-testid="legal-back">← 保管庫に戻る</a></p>')
+    .replace(/<footer class="pbf"[\s\S]*?<\/footer>/g, "")
+    .replace(/<a\b[^>]*\bhref="[^"]*\/(?:pricing|signup|checkout)\b[^"]*"[^>]*>([\s\S]*?)<\/a>/g, "$1");
+}
+/** Same-site paths left on this host: the stylesheet, and in the iOS app the vault's top and the legal pages. */
+const STAY = /^legal-assets\//;
+const STAY_IOS = /^(?:legal-assets\/|(?:legal|terms|privacy)\/?(?:#.*)?$|$)/;
+
 /** One of the operator's legal pages (or their stylesheet), fetched from the public site and made to load from here. */
-export async function legalPage(site: string, path: string, search: string, get: typeof fetch = fetch): Promise<Response> {
+export async function legalPage(site: string, path: string, search: string, get: typeof fetch = fetch, o: { ios?: boolean } = {}): Promise<Response> {
   const css = path === "/legal-assets/style.css";
   const page = css ? "/style.css" : path.replace(/\/?$/, "/");
   let r: Response;
@@ -138,9 +193,10 @@ export async function legalPage(site: string, path: string, search: string, get:
   // a fresh redirect (Response.redirect's headers are immutable and the security-header middleware sets more: 500)
   if (!r.ok) return css ? new Response("", { status: 404 }) : new Response(null, { status: 302, headers: { location: site + page } });
   if (css) return new Response(await r.text(), { status: 200, headers: { "content-type": "text/css; charset=utf-8" } });
-  const html = (await r.text())
+  const stay = o.ios ? STAY_IOS : STAY;
+  const html = (o.ios ? forIosApp(await r.text()) : await r.text())
     // the stylesheet from here; every other same-site link (pages, icons) back to the public site
     .replace(/href="\/style\.css(\?[^"]*)?"/g, (_m, q: string | undefined) => `href="/legal-assets/style.css${q ?? ""}"`)
-    .replace(/(href|src)="\/(?!legal-assets\/)/g, `$1="${site}/`);
+    .replace(/(href|src)="\/([^"]*)"/g, (m, a: string, rest: string) => (stay.test(rest) ? m : `${a}="${site}/${rest}"`));
   return new Response(html, { status: 200, headers: { "content-type": "text/html; charset=utf-8" } });
 }

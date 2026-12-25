@@ -18,6 +18,9 @@ try {
   // which saved login may fill which form (the autofill service, audit T-37)
   execFileSync(bin("javac"), ["-encoding", "UTF-8", "-d", out, join(root, "app/src/main/java/com/caplogue/capsecurity/Match.java"), join(root, "test/MatchTest.java")], { stdio: "inherit" });
   execFileSync(bin("java"), ["-cp", out, "MatchTest"], { stdio: "inherit" });
+  // #3370: the names and types the page may save into Downloads (SaveBridge), and the file picker's types
+  execFileSync(bin("javac"), ["-encoding", "UTF-8", "-d", out, join(root, "app/src/main/java/com/caplogue/capsecurity/SaveName.java"), join(root, "test/SaveNameAccess.java"), join(root, "test/SaveNameTest.java")], { stdio: "inherit" });
+  execFileSync(bin("java"), ["-cp", out, "SaveNameTest"], { stdio: "inherit" });
   // signs of root, a debugger, a hooking tool or another signature (MASVS-RESILIENCE, #1519)
   execFileSync(bin("javac"), ["-encoding", "UTF-8", "-d", out, join(root, "app/src/main/java/com/caplogue/capsecurity/Integrity.java"), join(root, "test/IntegrityTest.java")], { stdio: "inherit" });
   execFileSync(bin("java"), ["-cp", out, "IntegrityTest"], { stdio: "inherit" });
@@ -96,7 +99,7 @@ try {
     // #2187: the save screen holds the one sign-in it was started for (from its Intent), nothing else, and drops it on close
     const f = "AutofillSaveActivity.java";
     const code = readFileSync(join(src, f), "utf8");
-    const fields = code.split("\n").filter((l) => /^ {4}(private|protected|public|static|final)\b[^(]*[;=]/.test(l) && !/\bstatic final String [A-Z_]+ = "/.test(l));
+    const fields = code.split(/\r?\n/).filter((l) => /^ {4}(private|protected|public|static|final)\b[^(]*[;=]/.test(l) && !/\bstatic final String [A-Z_]+ = "/.test(l));
     const bad = fields.filter((l) => !/^ {4}private (String (web|scheme|app|label|username|password)|boolean done);$/.test(l));
     if (bad.length) throw new Error(`${f} keeps more than the sent sign-in in a field:\n${bad.join("\n")}`);
     if (!/username = null;\s*password = null;/.test(code)) throw new Error(`${f} does not drop the sent sign-in when it closes`);

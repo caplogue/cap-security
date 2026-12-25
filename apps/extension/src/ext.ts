@@ -48,6 +48,12 @@ export interface Ext {
     openOptionsPage(): Promise<void>;
     /** #2205: "install" opens the recommended-setting card */
     onInstalled?: Event<(d: { reason: string }) => void>;
+    /** #3367: this copy's version and (set by the store) where it updates from */
+    getManifest?(): { version: string; update_url?: string };
+    /** #3367: asks the browser to look for an update now (Chrome, Edge; not Firefox or Safari) */
+    requestUpdateCheck?(): Promise<{ status: "throttled" | "no_update" | "update_available"; version?: string }>;
+    onUpdateAvailable?: Event<(d: { version: string }) => void>;
+    reload?(): void;
   };
   tabs: {
     /** 監査 T-13: a tab of the instance finished loading (its URL is visible: the instance is a granted host) */

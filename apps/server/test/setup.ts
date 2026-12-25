@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { TestProject } from "vitest/node";
+import { killTrees, oneRunAtATime } from "./procs.mjs";
 
 const serverDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 const wrangler = join(serverDir, "..", "..", "node_modules", "wrangler", "bin", "wrangler.js");
@@ -96,19 +97,15 @@ interface Server {
 
 const servers: Server[] = [];
 
-function stop(s: Server) {
-  const child = s.child;
-  if (child?.pid) {
-    if (process.platform === "win32") {
-      try {
-        execFileSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
-      } catch {}
-    } else {
-      child.kill("SIGTERM");
-    }
-  }
+function stopAll() {
+  // not `taskkill /T`: it can take the user's terminal with it (see procs.mjs)
+  killTrees(servers.flatMap((s) => (s.child ? [s.child] : [])));
+  servers.forEach(cleanUp);
+}
+
+function cleanUp(s: Server) {
   s.child = undefined;
-  // On Windows workerd still holds the SQLite files for a moment after taskkill: retry, or
+  // On Windows workerd still holds the SQLite files for a moment after it is ended: retry, or
   // every run leaves a ~14 MB local D1 behind in the temp folder.
   const again = { maxRetries: 10, retryDelay: 300 };
   try {
@@ -129,6 +126,8 @@ function migratedD1(): string {
       cwd: serverDir,
       env,
       stdio: "pipe",
+      // wrangler prints the whole migration table again after each one: 71 migrations passed the 1 MB default (#3369)
+      maxBuffer: 64 * 1024 * 1024,
     });
   }
   return migrated.persist;
@@ -353,6 +352,10 @@ interface CloudTests {
 }
 
 export default async function setup(project: TestProject) {
+  // npx vitest typed on the laptop: one run takes about 6.5 GB there, so it goes through npm test (scripts/test.mjs)
+  if (process.platform === "win32" && !process.env.CAP_TEST_HERE && existsSync(join(serverDir, "../../../_claude/pc-scripts/fleet/captest.py")))
+    throw new Error("この PC では直接流さない（1 回で約 6.5GB 使う）。`npm test -w @cap/server -- <試験のファイル>` を使うと別班の号機で流れる");
+  const release = await oneRunAtATime();
   const port = 18000 + Math.floor(Math.random() * 2000);
   const adminToken = randomBytes(32).toString("base64url");
   const scimToken = randomBytes(32).toString("base64url");
@@ -469,12 +472,14 @@ export default async function setup(project: TestProject) {
     project.provide("accessKey", accessKey.privateKey.export({ format: "pem", type: "pkcs8" }) as string);
     project.provide("invitePersist", invite.persist);
   } catch (e) {
-    servers.forEach(stop);
+    stopAll();
     fakeCf.close();
+    release();
     throw e;
   }
   return () => {
-    servers.forEach(stop);
+    stopAll();
     fakeCf.close();
+    release();
   };
 }

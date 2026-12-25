@@ -52,7 +52,7 @@ export async function v1SealRefused(c: C, vaultId: string, seals: [string, strin
  * The same rule inside a rotation's batch (the vault could turn v1-off between the check and the write):
  * fails (malformed JSON aborts the batch) when the vault is v1-off and a member in ?2 gets a v1 seal.
  */
-const V1_OFF_GUARD = `SELECT CASE WHEN (SELECT v1_off FROM vault WHERE id = ?1) = 0 OR NOT EXISTS (
+export const V1_OFF_GUARD = `SELECT CASE WHEN (SELECT v1_off FROM vault WHERE id = ?1) = 0 OR NOT EXISTS (
     SELECT 1 FROM json_each(?2) j WHERE substr(json_extract(j.value, '$.w'), 1, 3) <> 'x2.'
   ) THEN 1 ELSE json('v1 off') END AS ok`;
 
@@ -221,11 +221,15 @@ export function memberRoutes(app: Hono<App>) {
     if (!member || !role) return c.json({ error: "invalid request" }, 400);
     // #1628: a machine key stays read only
     if (role !== "read" && (await serviceKindOf(c, member)) === "machine") return c.json({ error: "a machine key opens one vault, read only" }, 409);
+    // #3101: a loan is read only for its whole length (cloud/routes/loans.ts): no role change while it is open
+    const onLoan = await c.env.DB.prepare("SELECT 1 AS x FROM vault_loan WHERE vault_id = ? AND borrower_id = ? AND state = 'active'").bind(v.vaultId, member).first();
+    if (onLoan) return c.json({ error: "the member is on a loan (read only until it ends)", code: "on_loan" }, 409);
     // The last owner cannot step down: someone must be able to manage the vault.
     const res = await c.env.DB.prepare(
       `UPDATE vault_member SET role = ?3 WHERE vault_id = ?1 AND account_id = ?2
          AND (?3 = 'owner' OR role <> 'owner' OR (SELECT COUNT(*) FROM vault_member WHERE vault_id = ?1 AND role = 'owner') > 1)
-         AND (?3 <> 'owner' OR (SELECT service_owner FROM account WHERE id = ?2) IS NULL)`,
+         AND (?3 <> 'owner' OR (SELECT service_owner FROM account WHERE id = ?2) IS NULL)
+         AND NOT EXISTS (SELECT 1 FROM vault_loan WHERE vault_id = ?1 AND borrower_id = ?2 AND state = 'active')`,
     )
       .bind(v.vaultId, member, role)
       .run();
@@ -288,6 +292,9 @@ export function memberRoutes(app: Hono<App>) {
            WHERE vault_id = ?1 AND deleted_at IS NULL`,
         ).bind(v.vaultId, items),
         c.env.DB.prepare("UPDATE vault SET key_gen = key_gen + 1 WHERE id = ?").bind(v.vaultId),
+        // #3101: a rotation is what an ended loan asked for — clear the mark and stamp the loans it covers
+        c.env.DB.prepare("UPDATE vault_loan SET rotated_at = ?2 WHERE vault_id = ?1 AND state IN ('returned', 'expired') AND rotated_at IS NULL").bind(v.vaultId, Date.now()),
+        c.env.DB.prepare("UPDATE vault SET rotate_due = 0 WHERE id = ?").bind(v.vaultId),
         // 監査 T-09: earlier versions are wrapped under the old key, which the removed member holds: drop them
         c.env.DB.prepare("DELETE FROM item_history WHERE vault_id = ?").bind(v.vaultId),
         c.env.DB.prepare(V1_OFF_SQL).bind(v.vaultId),
@@ -346,6 +353,9 @@ export function memberRoutes(app: Hono<App>) {
            WHERE vault_id = ?1 AND deleted_at IS NULL`,
         ).bind(v.vaultId, items),
         c.env.DB.prepare("UPDATE vault SET key_gen = key_gen + 1 WHERE id = ?").bind(v.vaultId),
+        // #3101: a rotation is what an ended loan asked for — clear the mark and stamp the loans it covers
+        c.env.DB.prepare("UPDATE vault_loan SET rotated_at = ?2 WHERE vault_id = ?1 AND state IN ('returned', 'expired') AND rotated_at IS NULL").bind(v.vaultId, Date.now()),
+        c.env.DB.prepare("UPDATE vault SET rotate_due = 0 WHERE id = ?").bind(v.vaultId),
         // earlier versions stay wrapped under the old key, which no device holds after this: drop them (T-09)
         c.env.DB.prepare("DELETE FROM item_history WHERE vault_id = ?").bind(v.vaultId),
         // #1765: once every person holds a v2 seal, the vault is v1-off for good

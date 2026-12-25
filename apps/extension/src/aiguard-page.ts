@@ -10,7 +10,7 @@
 // while the vault is open. The box lives in a closed shadow root and takes only trusted
 // clicks and keys, so the page can neither read what was found nor press a button.
 import { REDACT_KINDS, type RedactKind, redact } from "@cap/core/redact";
-import { AIGUARD_PORT, type AiGuardRules, aiSiteOf, decide, parseRules } from "./aiguard.ts";
+import { AIGUARD_PORT, type AiGuardRules, type Outcomes, aiSiteOf, decide, outcomesOf, parseRules } from "./aiguard.ts";
 import { ext } from "./ext.ts";
 
 const TEXT = {
@@ -97,9 +97,16 @@ function refreshWords() {
 
 /** #2906: tells the background how many of each kind one paste had (numbers only, never the text). */
 function count(counts: Partial<Record<RedactKind, number>>) {
+  tell({ op: "count", counts });
+}
+/** #3103: tells the background what the person did with the paste, per kind (numbers only). */
+function outcome(outcomes: Outcomes) {
+  if (Object.keys(outcomes).length) tell({ op: "outcome", outcomes });
+}
+function tell(msg: { op: "count"; counts: Partial<Record<RedactKind, number>> } | { op: "outcome"; outcomes: Outcomes }) {
   try {
     const port = ext.runtime.connect({ name: AIGUARD_PORT });
-    port.postMessage({ op: "count", counts });
+    port.postMessage(msg);
     setTimeout(() => {
       try {
         port.disconnect();
@@ -276,7 +283,7 @@ async function guard(e: ClipboardEvent | DragEvent, data: DataTransfer | null) {
   if (!all.findings.length) return;
   count(all.counts);
   const d = decide(Object.keys(all.counts), rules);
-  if (d.mode === "pass") return; // only kinds the company counts without asking
+  if (d.mode === "pass") return outcome(outcomesOf(all.counts, d, null)); // only kinds the company counts without asking
   const r = d.hide.length === Object.keys(all.counts).length ? all : redact(text, { words, kinds: d.hide as RedactKind[] });
   e.preventDefault();
   e.stopImmediatePropagation();
@@ -290,6 +297,7 @@ async function guard(e: ClipboardEvent | DragEvent, data: DataTransfer | null) {
   }
   const caret = saveCaret(b);
   const choice = await ask(b, all.counts, r.text, d.asIs);
+  outcome(outcomesOf(all.counts, d, choice));
   if (choice === "cancel" || (choice === "asis" && !d.asIs)) return restoreCaret(b, caret);
   insert(b, caret, choice === "masked" ? r.text : text);
 }

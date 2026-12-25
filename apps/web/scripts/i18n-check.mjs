@@ -26,6 +26,10 @@ const files = [
   join(repo, "packages/core/src/importers.ts"),
   join(repo, "packages/core/src/cxf.ts"),
   join(repo, "packages/core/src/audit.ts"),
+  // #3375: the reasons these throw are shown after "Two-step code:", "Private key:", "Variables (.env):" (B-6)
+  join(repo, "packages/core/src/totp.ts"),
+  join(repo, "packages/core/src/ssh.ts"),
+  join(repo, "packages/core/src/envvars.ts"),
 ];
 
 const plain = new Map();
@@ -37,7 +41,12 @@ for (const f of files) {
     .join("\n");
   const name = f.split(/[\\/]/).pop();
   for (const m of src.matchAll(/"((?:[^"\\\n]|\\.)*)"/g)) {
-    const v = JSON.parse(`"${m[1]}"`);
+    let v;
+    try {
+      v = JSON.parse(`"${m[1]}"`);
+    } catch {
+      continue; // a JS-only escape (\0, \x…): not screen text
+    }
     if (/[a-z]{2,}/i.test(v) && (/ /.test(v) || /^[A-Z][a-z]/.test(v)) && !/^[a-z-]+\/|^\/|^#|^\w+:\/\/|^\[|^\.|[{}=<>]|;\S|^[^ ]*;/.test(v)) plain.set(v.trim(), name);
   }
   for (const m of src.matchAll(/`((?:[^`\\]|\\.)*)`/g)) {

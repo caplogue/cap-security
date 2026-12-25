@@ -14,6 +14,12 @@ export interface Env {
   ASSETS?: Fetcher;
   APP_NAME?: string;
   PUBLIC_ORIGIN?: string;
+  /**
+   * #3396: the origins of the browser extension that may finish a passkey sign-in from its own page, comma-separated,
+   * each "chrome-extension://<32 letters a-p>". Unset: the project's extension in the Chrome Web Store
+   * (OWN_EXTENSION_ORIGINS). Empty: none.
+   */
+  EXTENSION_ORIGINS?: string;
   /** The operator's public site (e.g. "https://example.com"): its /legal/, /terms/ and /privacy/ are also served
    * on this instance's own host (a payment provider asks for the commercial-transactions notice on the shop's domain). Empty: off. */
   LEGAL_PAGES_ORIGIN?: string;
@@ -57,6 +63,8 @@ export interface Env {
   /** The address (ip) of audit rows older than this many days is erased by the daily cron. Unset = kept. */
   AUDIT_IP_DAYS?: string;
   /** Secret. Bearer token for /api/admin/* (every scope, no expiry). Unset (and no ADMIN_TOKENS) = admin API off. */
+  /** #2704: P-256 private JWK for Web Push (VAPID). Unset: no notifications (the phone still finds requests when opened) */
+  VAPID_KEY?: string;
   ADMIN_TOKEN?: string;
   /**
    * Secret (監査 T-14). Scoped admin tokens as JSON: [{"name","scope":["invites"|"support"|"accounts"|"pro"],"hash","expires"}].
@@ -209,6 +217,8 @@ export type SignupMode = "open" | "invite" | "closed" | "sso";
 export interface Config {
   appName: string;
   publicOrigin: string;
+  /** #3396: extension origins a passkey sign-in (and nothing else) may come from, next to the vault's own origin */
+  extensionOrigins: string[];
   /** The first (default) alias domain; "" = aliases off. */
   aliasDomain: string;
   /** Every alias domain, the first being aliasDomain. Empty when aliases are off. */
@@ -400,6 +410,7 @@ export function loadConfig(env: Env): Config {
   return {
     appName: env.APP_NAME || "CAP SECURITY",
     publicOrigin: env.PUBLIC_ORIGIN ?? "",
+    extensionOrigins: extensionOriginsOf(env.EXTENSION_ORIGINS),
     aliasDomain: aliasDomains[0] ?? "",
     aliasDomains,
     aliasRouting:
@@ -493,6 +504,22 @@ function parseSso(env: Env): SsoConfig | null {
 
 
 /**
+ * #3396: the project's own extension (its fixed id in the Chrome Web Store). A page of the extension may ask the
+ * browser for the vault's passkey (Chrome 122+, with the vault's host permission); the browser then writes the
+ * extension's origin into clientDataJSON. Only POST /api/passkey/login accepts it, and only these ids: any other
+ * extension's origin is refused like any other site's. Firefox gives each install its own random origin, so it
+ * cannot be listed and is not accepted.
+ */
+export const OWN_EXTENSION_ORIGINS: readonly string[] = ["chrome-extension://mgipikagniedamdegmgdjlkiiffoikae"];
+const EXTENSION_ORIGIN_RE = /^chrome-extension:\/\/[a-p]{32}$/;
+export function extensionOriginsOf(v: string | undefined): string[] {
+  if (v === undefined) return [...OWN_EXTENSION_ORIGINS];
+  const list = v.split(/[\s,]+/).filter(Boolean);
+  if (list.length > 8 || list.some((o) => !EXTENSION_ORIGIN_RE.test(o))) throw new ConfigError("EXTENSION_ORIGINS: at most 8, each like chrome-extension://<32 letters a-p> (no path, no trailing slash)");
+  return [...new Set(list)];
+}
+
+/**
  * WebAuthn relying party: PUBLIC_ORIGIN when set, otherwise the origin the
  * request came in on (fine behind Cloudflare, which sets the real host).
  */
@@ -512,6 +539,13 @@ export const POLICY = {
    * recently (docs/THREAT_MODEL.md "Session lifetime and concurrent sessions").
    */
   maxSessions: 20,
+  /**
+   * #3352: a sign-in that asks for it (`include`) gets its first sync in the same answer: at most this many item
+   * rows over all vaults, and at most this many vaults. A vault past either gets only `next` (the client reads
+   * it the usual way, GET /api/sync).
+   */
+  firstSyncRows: 2000,
+  firstSyncVaults: 20,
   loginWindowMs: 15 * 60 * 1000,
   /** failed logins allowed per (email, ip) per window */
   loginMaxPerEmailIp: 10,

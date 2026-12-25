@@ -141,7 +141,17 @@ describe("vault manifest (監査 T-10)", () => {
     // while the vault list is read again (the page reloads the list when the vault screen opens)
     const b = new CapClient(baseUrl);
     b.manifestSeqs = memoryManifestSeqs();
+    // #3353: the read held here is the one on the network, so this sign-in does not carry the first pages
+    const direct = b.fetch;
+    b.fetch = async (input, init) => {
+      if (String(input).endsWith("/api/login") && typeof init?.body === "string") {
+        const { include: _skip, ...rest } = JSON.parse(init.body) as Record<string, unknown>;
+        return direct(input, { ...init, body: JSON.stringify(rest) });
+      }
+      return direct(input, init);
+    };
     await b.login(email, pw);
+    b.fetch = direct;
     let held!: () => void;
     let arrived!: () => void;
     const gate = new Promise<void>((r) => (held = r));

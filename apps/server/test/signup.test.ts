@@ -161,6 +161,8 @@ describe("open sign-up, guarded", () => {
     // opening the link only shows a button
     const page = await fetch(`${gateUrl}/verify-email?t=${token}`);
     expect(page.status).toBe(200);
+    // #3365: the form page says same-origin (no-referrer would make a browser post it with "Origin: null")
+    expect(page.headers.get("referrer-policy")).toBe("same-origin");
     expect(await page.text()).toContain('method="post"');
     expect(await statusOf(new CapClient(gateUrl).login(email, PW))).toBe(401);
     const post = () => fetch(`${gateUrl}/verify-email`, { method: "POST", body: new URLSearchParams({ t: token }) });

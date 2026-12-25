@@ -266,8 +266,6 @@
     "Show": "نمایش",
     "Sign in online": "ورود آنلاین",
     "Sign in with a passkey": "ورود با کلید عبور",
-    "Sign in with Windows Hello": "ورود با Windows Hello",
-    "Sign in with Touch ID": "ورود با Touch ID",
     "Sign in with your new master password.": "با گذرواژهٔ اصلی جدید خود وارد شوید.",
     "Previous versions": "نسخه‌های قبلی",
     "Restore this version": "بازگرداندن این نسخه",
@@ -339,8 +337,6 @@
     "Unknown device": "دستگاه ناشناخته",
     "Unknown": "ناشناخته",
     "Unlock with a passkey": "باز کردن با کلید عبور",
-    "Unlock with Windows Hello": "باز کردن با Windows Hello",
-    "Unlock with Touch ID": "باز کردن با Touch ID",
     "Unlock your vault": "گاوصندوق خود را باز کنید",
     "Unlock": "باز کردن",
     "Unlocking…": "در حال باز کردن…",
@@ -497,6 +493,7 @@
     "This device does not keep the device key.": "این دستگاه کلید دستگاه را نگه نمی‌دارد.",
     "The device key store is in use by another tab. Close the other tabs and try again.": "محل نگهداری کلید دستگاه در دست زبانهٔ دیگری است. زبانه‌های دیگر را ببندید و دوباره تلاش کنید.",
     "This browser could not keep the device key safely.": "این مرورگر نتوانست کلید دستگاه را به‌طور امن نگه دارد.",
+    "Confirm with your fingerprint or PIN to continue.": "برای ادامه، با اثر انگشت یا PIN تأیید کنید.",
     "Confirm with your fingerprint or PIN to use the device key.": "برای استفاده از کلید دستگاه، با اثر انگشت یا PIN تأیید کنید.",
     "This phone could not use its key store.": "این تلفن نتوانست از انبار کلیدهای خود استفاده کند.",
     "the app did not answer": "برنامه پاسخ نداد",
@@ -604,6 +601,18 @@
     "Write a subject and a message.": "موضوع و پیام را بنویسید.",
     "Ask the people who run this server. The answer appears here, and we email you when there is one.": "از گردانندگان این سرور بپرسید. پاسخ اینجا نمایش داده می‌شود و وقتی پاسخی برسد به شما ایمیل می‌زنیم.",
     "Your requests": "درخواست‌های شما",
+    "Saved in Downloads:": "در «دانلودها» ذخیره شد:",
+    "This file could not be saved on this phone. Try again, or copy the text instead.": "این فایل در این گوشی ذخیره نشد. دوباره امتحان کنید یا به‌جای آن متن را کپی کنید.",
+    "Could not copy": "کپی نشد",
+    "Diagnostics": "عیب‌یابی",
+    "Unlock times": "زمان باز کردن قفل",
+    "When": "زمان",
+    "Way in": "روش ورود",
+    "Steps": "مراحل",
+    "No unlock has been timed on this device yet.": "هنوز زمان باز کردن قفل در این دستگاه ثبت نشده است.",
+    "Lines to copy": "خط‌ها برای کپی",
+    "Clear": "پاک کردن",
+    "How long the last 20 unlocks on this device took, step by step. They are kept on this device only and never sent. Your own time in the second step is not counted.": "مدت زمان ۲۰ بار آخر باز کردن قفل در این دستگاه، مرحله به مرحله. این‌ها فقط در همین دستگاه نگه داشته می‌شوند و به هیچ جا فرستاده نمی‌شوند. زمانی که خودتان در مرحلهٔ دوم صرف می‌کنید حساب نمی‌شود.",
     "No requests yet.": "هنوز درخواستی ندارید.",
     "Close this request": "بستن این درخواست",
     "Reply": "پاسخ",
@@ -828,6 +837,20 @@
     "Read and create aliases": "خواندن و ساختن نام مستعار",
     "Read only": "فقط خواندن",
     "Enter your master password to create a token.": "برای ساختن توکن، گذرواژهٔ اصلی را وارد کنید.",
+    "This URL is for AI apps that let you write a key (Bearer token) in their settings. It does not work in a browser's \"Add connector\" box.": "این نشانی برای برنامه‌های هوش مصنوعی است که می‌توان کلید (توکن Bearer) را در تنظیماتشان نوشت. در کادر «افزودن اتصال‌دهنده» مرورگر کار نمی‌کند.",
+    "Browser": "مرورگر",
+    "Desktop app": "برنامهٔ دسکتاپ",
+    "Android app": "برنامهٔ Android",
+    "iPhone app": "برنامهٔ iPhone",
+    "Mac app": "برنامهٔ Mac",
+    "Version": "نسخه",
+    "A new version is available.": "نسخهٔ جدیدی در دسترس است.",
+    "Loading the security check…": "در حال بارگذاری بررسی امنیتی…",
+    "Not confirmed yet. Open the link in the mail we sent, then press this again.": "هنوز تأیید نشده است. پیوند داخل ایمیلی را که فرستادیم باز کنید، سپس دوباره این را بزنید.",
+    "Could not check just now. Check your connection and try again.": "اکنون بررسی ممکن نشد. اتصال خود را بررسی کنید و دوباره تلاش کنید.",
+    "Press New item to save your first login, card or note.": "برای ذخیرهٔ نخستین ورود، کارت یا یادداشت، «مورد جدید» را بزنید.",
+    "Coming from another password manager or a browser? Bring everything at once:": "از مدیر گذرواژهٔ دیگری یا مرورگر می‌آیید؟ همه را یک‌جا بیاورید:",
+    "A newer version of this app is available.": "نسخهٔ جدیدتری از این برنامه در دسترس است.",
     "A token stops working when its time is up. A read-only token cannot create aliases.": "توکن با پایان مدتش از کار می‌افتد. توکن فقط‌خواندنی نمی‌تواند نام مستعار بسازد.",
     "Changing the master password or using the recovery code removes every token: make them again afterwards.": "تغییر گذرواژهٔ اصلی یا استفاده از کد بازیابی همهٔ توکن‌ها را حذف می‌کند: پس از آن دوباره بسازیدشان.",
     "Turning it on or off changes the master password wrapping: your MCP tokens are removed, make them again afterwards.": "روشن یا خاموش کردن آن، شیوهٔ پوشاندن کلید با گذرواژهٔ اصلی را تغییر می‌دهد: توکن‌های MCP شما حذف می‌شوند، پس از آن دوباره بسازیدشان.",
@@ -1112,7 +1135,8 @@
     "You own no shared vault yet. The AI is never given your personal vault: make a shared vault for what it may write.": "هنوز گاوصندوق مشترکی ندارید. گاوصندوق شخصی هرگز به هوش مصنوعی داده نمی‌شود: برای آنچه می‌تواند بنویسد یک گاوصندوق مشترک بسازید.",
     "Vaults the AI may write without asking": "گاوصندوق‌هایی که هوش مصنوعی بدون پرسیدن می‌تواند در آن‌ها بنویسد",
     "Set up: approve each write": "راه‌اندازی: تأیید هر نوشتن",
-    "1. Install the cap command line and cap-mcp, then sign in once on that computer:": "۱. خط فرمان cap و cap-mcp را نصب کنید و یک بار روی آن رایانه وارد شوید:",
+    "1. Install the cap command line and cap-mcp, then run this on that computer:": "۱. خط فرمان cap و cap-mcp را نصب کنید، سپس این را روی همان رایانه اجرا کنید:",
+    "This sign-in ends after 12 hours without use, or after 7 days. When it has ended, run the command again.": "این ورود پس از ۱۲ ساعت بدون استفاده یا پس از ۷ روز پایان می‌یابد. پس از پایان، فرمان را دوباره اجرا کنید.",
     "2. Paste these settings into the AI app's MCP settings (Claude Desktop: claude_desktop_config.json; Claude Code: claude mcp add-json). They hold no secret.": "۲. این تنظیمات را در تنظیمات MCP برنامهٔ هوش مصنوعی بچسبانید (Claude Desktop: claude_desktop_config.json؛ Claude Code: claude mcp add-json). رازی در آن نیست.",
     "When the AI adds or changes an item, a page opens on 127.0.0.1 and asks for your master password. The same on the command line: cap mcp setup --write approve": "وقتی هوش مصنوعی موردی را اضافه یا تغییر می‌دهد، صفحه‌ای روی 127.0.0.1 باز می‌شود و گذرواژهٔ اصلی را می‌خواهد. همین در خط فرمان: cap mcp setup --write approve",
     "Switching deletes the AI's service account: its token stops working at once and its vaults get new keys.": "با تغییر حالت، حساب سرویس هوش مصنوعی حذف می‌شود: توکن آن بی‌درنگ از کار می‌افتد و گاوصندوق‌هایش کلید تازه می‌گیرند.",
@@ -1176,7 +1200,119 @@
     "Month": "ماه",
     "AI guard for your company": "نگهبان هوش مصنوعی شرکت شما",
     "When someone in your company pastes text into ChatGPT, Gemini, Claude or Copilot, the CAP SECURITY extension checks it on their device. Choose what it does for each kind it finds. Only the number of findings per site and day comes here, never the text.": "وقتی کسی در شرکت شما متنی را در ChatGPT، Gemini، Claude یا Copilot می‌چسباند، افزونهٔ CAP SECURITY آن را روی دستگاه خودش بررسی می‌کند. برای هر نوعی که پیدا می‌شود انتخاب کنید چه کند. فقط تعداد یافته‌ها برای هر سایت و روز به اینجا می‌رسد، نه خود متن.",
-    "Findings this month": "یافته‌های این ماه"
+    "Findings this month": "یافته‌های این ماه",
+    "Pasted with placeholders": "با جایگزین چسبانده شد",
+    "Pasted as it was": "همان‌طور چسبانده شد",
+    "Gave up": "لغو شد",
+    "Stopped by the rules": "با قاعده متوقف شد",
+    "What was done with the pastes": "با چسباندن‌ها چه شد",
+    "Waiting for approval": "در انتظار تأیید",
+    "Lent": "امانت داده شده",
+    "Returned": "بازگردانده شد",
+    "Time is up": "زمان تمام شد",
+    "Refused": "رد شد",
+    "Withdrawn": "پس گرفته شد",
+    "This request changed meanwhile. The list was read again.": "این درخواست در این فاصله تغییر کرد. فهرست دوباره خوانده شد.",
+    "Too many requests. Wait a moment and try again.": "درخواست‌ها بیش از حد است. کمی صبر کنید و دوباره امتحان کنید.",
+    "e.g. Production server root": "مثلاً: root سرور اصلی",
+    "Longest loan in minutes": "طولانی‌ترین امانت به دقیقه",
+    "Allow lending": "اجازهٔ امانت دادن",
+    "Stop lending": "توقف امانت دادن",
+    "Give the vault a name people in your company will recognise.": "برای گاوصندوق نامی بگذارید که همکارانتان بشناسند.",
+    "The longest loan is 1 to 1440 minutes.": "طولانی‌ترین امانت ۱ تا ۱۴۴۰ دقیقه است.",
+    "Stop lending this vault? Open requests are refused. Loans already running keep going until they end.": "امانت دادن این گاوصندوق متوقف شود؟ درخواست‌های باز رد می‌شوند. امانت‌های جاری تا پایانشان ادامه دارند.",
+    "People in your company can ask to borrow this vault (read only, for a limited time).": "همکاران شما می‌توانند این گاوصندوق را درخواست کنند (فقط خواندنی، برای زمان محدود).",
+    "Let people in your company ask to borrow this vault: read only, for a limited time, after you approve.": "اجازه دهید همکارانتان این گاوصندوق را درخواست کنند: فقط خواندنی، برای زمان محدود، پس از تأیید شما.",
+    "Name the operator can see": "نامی که گرداننده می‌بیند",
+    "The vault's contents stay hidden from the operator, but this name is visible to the operator.": "محتوای گاوصندوق از گرداننده پنهان می‌ماند، اما این نام برای گرداننده دیده می‌شود.",
+    "Longest loan (minutes)": "طولانی‌ترین امانت (دقیقه)",
+    "Refuse": "رد کردن",
+    "Refusing…": "در حال رد…",
+    "End now": "همین حالا پایان بده",
+    "Ending…": "در حال پایان…",
+    "I changed the password": "گذرواژه را عوض کردم",
+    "They may have copied what they saw. Change the lent password, then mark it here.": "ممکن است آنچه دیده‌اند را کپی کرده باشند. گذرواژهٔ امانتی را عوض کنید و اینجا علامت بزنید.",
+    "✔ Password changed": "✔ گذرواژه عوض شد",
+    "Paste the contact code of the person who asked (Sharing → Your contact code on their side).": "کد تماس کسی را که درخواست داده بچسبانید (در صفحهٔ او: اشتراک‌گذاری ← کد تماس شما).",
+    "Lending…": "در حال امانت دادن…",
+    "This contact code belongs to someone else than the person who asked.": "این کد تماس متعلق به کسی غیر از درخواست‌دهنده است.",
+    "Ask them to read the fingerprint on their own Sharing screen — in person, by phone or by video. Approve only if every digit matches.": "از او بخواهید اثر انگشت را از صفحهٔ اشتراک‌گذاری خودش بخواند — حضوری، تلفنی یا تصویری. فقط اگر همهٔ رقم‌ها یکی بود تأیید کنید.",
+    "Lending": "امانت",
+    "Requests and loans": "درخواست‌ها و امانت‌ها",
+    "Your company lends no vault to you right now.": "اکنون شرکت گاوصندوقی به شما امانت نمی‌دهد.",
+    "You have not asked for a vault yet.": "هنوز گاوصندوقی درخواست نکرده‌اید.",
+    "e.g. Ticket 123: restart the database": "مثلاً: تیکت ۱۲۳: راه‌اندازی دوبارهٔ پایگاه داده",
+    "Minutes": "دقیقه",
+    "Ask to borrow": "درخواست امانت",
+    "Reason": "دلیل",
+    "Asked": "درخواست شد",
+    "Ask": "درخواست",
+    "Say why you need it: the owner reads this.": "بنویسید چرا لازم دارید: مالک این را می‌خواند.",
+    "Asking…": "در حال درخواست…",
+    "You already asked for this vault.": "این گاوصندوق را قبلاً درخواست کرده‌اید.",
+    "Withdraw": "پس گرفتن",
+    "Return now": "همین حالا بازگردان",
+    "Borrow a vault": "امانت گرفتن گاوصندوق",
+    "Vaults your company lends for a limited time, read only, after their owner approves. Give your contact code to the owner and read them your fingerprint.": "گاوصندوق‌هایی که شرکت برای زمان محدود و فقط خواندنی، پس از تأیید مالک امانت می‌دهد. کد تماس خود را به مالک بدهید و اثر انگشتتان را برایش بخوانید.",
+    "Reason: ": "دلیل: ",
+    "Your loan requests": "درخواست‌های امانت من",
+    "Your sign-in has expired. Sign in again.": "مهلت ورود شما تمام شده است. دوباره وارد شوید.",
+    "You can only read this vault. Ask its owner for permission to edit.": "این گاوصندوق برای شما فقط خواندنی است. برای ویرایش از مالک آن اجازه بگیرید.",
+    "Enter the code from your authenticator app or a backup code.": "کد برنامهٔ احراز هویت یا یک کد پشتیبان را وارد کنید.",
+    "Enter your master password again to continue.": "برای ادامه، گذرواژهٔ اصلی را دوباره وارد کنید.",
+    "A service account cannot do this.": "حساب سرویس نمی‌تواند این کار را انجام دهد.",
+    "You cannot approve your own request. Another admin has to approve it.": "نمی‌توانید درخواست خودتان را تأیید کنید. مدیر دیگری باید آن را تأیید کند.",
+    "Only the owner or the admin can do this.": "فقط مالک یا مدیر می‌تواند این کار را انجام دهد.",
+    "The approval has expired or does not match. Ask for a new approval.": "تأیید منقضی شده یا با این کار مطابقت ندارد. تأیید تازه‌ای بگیرید.",
+    "This action is not allowed.": "این کار مجاز نیست.",
+    "This was changed somewhere else first. Open it again and try again.": "این مورد پیش‌تر در جای دیگری تغییر کرده است. آن را دوباره باز کنید و دوباره تلاش کنید.",
+    "This cannot be done in the current state. Open it again and check.": "در وضعیت کنونی این کار ممکن نیست. دوباره باز کنید و بررسی کنید.",
+    "Cannot reach the server. Check your connection and try again.": "به سرور دسترسی نیست. اتصال را بررسی کنید و دوباره تلاش کنید.",
+    "Open the latest version": "باز کردن آخرین نسخه",
+    "This item was changed on another device. Your edit is still here and was not saved. Press Save again to keep your version, or open the latest version instead.": "این مورد در دستگاه دیگری تغییر کرده است. ویرایش شما هنوز اینجاست و ذخیره نشده است. برای نگه‌داشتن نسخهٔ خود دوباره «ذخیره» را بزنید، یا آخرین نسخه را باز کنید.",
+    "Item (read only)": "مورد (فقط خواندنی)",
+    "You can read and copy this item, but not change it: your role in this shared vault is read only.": "می‌توانید این مورد را ببینید و کپی کنید، اما نمی‌توانید تغییرش دهید: نقش شما در این گاوصندوق مشترک فقط خواندنی است.",
+    "The vault locks in 1 minute without activity. Scrolling, typing or a tap keeps it open.": "گاوصندوق پس از ۱ دقیقه بدون فعالیت قفل می‌شود. پیمایش، تایپ یا یک لمس آن را باز نگه می‌دارد.",
+    "That is not the master password. Enter it again.": "این گذرواژهٔ اصلی نیست. دوباره وارد کنید.",
+    "Could not check just now. Check the connection and try again.": "اکنون بررسی ممکن نشد. اتصال را بررسی کنید و دوباره تلاش کنید.",
+    "Confirmed. Continuing with what you asked.": "تأیید شد. کاری که خواستید ادامه می‌یابد.",
+    "Do not lock yet": "فعلاً قفل نکن",
+    "the TOTP secret is not valid base32": "رمز TOTP یک base32 معتبر نیست",
+    "the TOTP secret is too short": "رمز TOTP خیلی کوتاه است",
+    "empty TOTP secret": "رمز TOTP خالی است",
+    "the otpauth:// link is malformed": "پیوند otpauth:// خراب است",
+    "counter-based codes (HOTP) are not supported; only time-based (TOTP)": "کدهای مبتنی بر شمارنده (HOTP) پشتیبانی نمی‌شوند؛ فقط کدهای زمانی (TOTP)",
+    "the link is not an otpauth://totp/ link": "این پیوند otpauth://totp/ نیست",
+    "TOTP codes must have 6, 7 or 8 digits": "کدهای TOTP باید ۶، ۷ یا ۸ رقم داشته باشند",
+    "the TOTP period must be 1 to 600 seconds": "دوره TOTP باید بین ۱ تا ۶۰۰ ثانیه باشد",
+    "Steam Guard codes are not supported": "کدهای Steam Guard پشتیبانی نمی‌شوند",
+    "Making new codes…": "در حال ساخت کدهای تازه…",
+    "Try again": "دوباره تلاش کنید",
+    "Changing the role…": "در حال تغییر نقش…",
+    "Notifications are blocked for this site in the browser's settings.": "اعلان‌های این سایت در تنظیمات مرورگر مسدود شده‌اند.",
+    "This browser did not give a push subscription.": "این مرورگر اشتراک اعلان را ارائه نکرد.",
+    "Notify me on this device": "در این دستگاه به من اطلاع بده",
+    "Notifications on this device": "اعلان‌ها در این دستگاه",
+    "When a computer's AI assistant asks you to confirm an unlock or a copy, this device shows a notification even while the vault is closed. It names only the computer; no item or secret is sent.": "وقتی دستیار هوش مصنوعی یک رایانه درخواست تأیید باز کردن گاوصندوق یا کپی را می‌دهد، این دستگاه حتی وقتی گاوصندوق بسته است اعلان نشان می‌دهد. فقط نام رایانه نمایش داده می‌شود؛ هیچ مورد یا رازی فرستاده نمی‌شود.",
+    "On for this device.": "برای این دستگاه روشن است.",
+    "Off for this device.": "برای این دستگاه خاموش است.",
+    "Turn off notifications": "خاموش کردن اعلان‌ها",
+    "This security key asks for its PIN on every touch (it was added with the PIN made compulsory), so the PIN stays required. Remove the key and add it again, then try once more.": "این کلید امنیتی در هر لمس PIN را می‌خواهد (با PIN اجباری افزوده شده است)، پس PIN همچنان لازم می‌ماند. کلید را حذف و دوباره اضافه کنید، سپس دوباره امتحان کنید.",
+    "Not required: a device that was opened with the key and its PIN once opens with a touch alone.": "لازم نیست: دستگاهی که یک بار با کلید و PIN آن باز شده، تنها با یک لمس باز می‌شود.",
+    "Required (the default): the PIN is asked at every touch.": "لازم است (پیش‌فرض): در هر لمس PIN پرسیده می‌شود.",
+    "Ask for the PIN again": "دوباره PIN را بپرس",
+    "Stop asking for the PIN": "دیگر PIN را نپرس",
+    "Enter your master password to remove a device.": "برای حذف دستگاه، گذرواژهٔ اصلی را وارد کنید.",
+    "No device opens without the PIN yet. Open the vault with the key and its PIN once on a device.": "هنوز هیچ دستگاهی بدون PIN باز نمی‌شود. یک بار گاوصندوق را روی دستگاه با کلید و PIN آن باز کنید.",
+    "Enter your master password to change this setting.": "برای تغییر این تنظیم، گذرواژهٔ اصلی را وارد کنید.",
+    "This browser cannot keep the device's half safely, so the PIN stays required here.": "این مرورگر نمی‌تواند نیمهٔ دستگاه را امن نگه دارد، پس اینجا PIN لازم می‌ماند.",
+    "Stop asking for the PIN? Whoever has both your security key and a device opened with it can open the vault without the PIN.": "دیگر PIN پرسیده نشود؟ هر کس هم کلید امنیتی شما و هم دستگاهی را که با آن باز شده داشته باشد، می‌تواند گاوصندوق را بدون PIN باز کند.",
+    "Touch your security key and enter its PIN…": "کلید امنیتی را لمس کنید و PIN آن را وارد کنید…",
+    "Touch your security key again, without the PIN…": "دوباره کلید امنیتی را لمس کنید، این بار بدون PIN…",
+    "The key's PIN was not confirmed. Try again and enter the PIN when asked.": "PIN کلید تأیید نشد. دوباره امتحان کنید و هنگام درخواست، PIN را وارد کنید.",
+    "Security key PIN": "PIN کلید امنیتی",
+    "If the PIN is not required, whoever has both the key and one of these devices can open the vault without the PIN. A device you have not opened with the PIN yet still asks for it once. Devices that are passkeys of their own (Windows Hello and the like) always ask.": "اگر PIN لازم نباشد، هر کس هم کلید و هم یکی از این دستگاه‌ها را داشته باشد، می‌تواند گاوصندوق را بدون PIN باز کند. دستگاهی که هنوز با PIN باز نشده، یک بار آن را می‌پرسد. دستگاه‌هایی که خودشان passkey دارند (مانند Windows Hello) همیشه می‌پرسند.",
+    "A touch without the PIN is not offered in this app.": "در این برنامه لمس بدون PIN هنوز در دسترس نیست."
   },
   "patterns": [
     [
@@ -2136,8 +2272,92 @@
       "با $1 از $2 سایت دیگر مشتریان با همان نسخه‌ها یکسان بود، پس به‌طور خودکار مرجع تازه شد."
     ],
     [
+      "^The sign-in address changed \\((.+)\\), so the reference was taken again from the new page\\. We emailed you\\.$",
+      "نشانی ورود تغییر کرد ($1)، بنابراین مرجع از صفحهٔ تازه دوباره گرفته شد. به شما ایمیل زدیم."
+    ],
+    [
       "^(.+) found by (.+) people in (.+)\\.$",
       "$3: $1 مورد توسط $2 نفر پیدا شد."
+    ],
+    [
+      "^(\\d+) s left$",
+      "$1 ثانیه مانده"
+    ],
+    [
+      "^(\\d+) min left$",
+      "$1 دقیقه مانده"
+    ],
+    [
+      "^(\\d+) h (\\d+) min left$",
+      "$1 ساعت و $2 دقیقه مانده"
+    ],
+    [
+      "^Lend for (\\d+) min$",
+      "امانت برای $1 دقیقه"
+    ],
+    [
+      "^Ask for 1 to (\\d+) minutes\\.$",
+      "۱ تا $1 دقیقه درخواست کنید."
+    ],
+    [
+      "^Read only · up to (\\d+) min$",
+      "فقط خواندنی · تا $1 دقیقه"
+    ],
+    [
+      "^Minutes \\(up to (\\d+)\\)$",
+      "دقیقه (تا $1)"
+    ],
+    [
+      "^(\\d+) min · asked (.+)$",
+      "$1 دقیقه · درخواست $2"
+    ],
+    [
+      "^unsupported TOTP algorithm (.+)$",
+      "الگوریتم TOTP پشتیبانی نمی‌شود: $1"
+    ],
+    [
+      "^unsupported curve (.+)$",
+      "منحنی پشتیبانی نمی‌شود: $1"
+    ],
+    [
+      "^\"(.+)\" is not a variable name$",
+      "«$1» نام متغیر معتبری نیست"
+    ],
+    [
+      "^expected NAME=value, got \"(.*)\"$",
+      "قالب NAME=value انتظار می‌رفت، اما «$1» آمد"
+    ],
+    [
+      "^(\\d+) items are titled \"(.+)\": use the id \\(cap ls\\) in the reference$",
+      "$1 مورد با عنوان «$2» وجود دارد: در ارجاع از شناسه (cap ls) استفاده کنید"
+    ],
+    [
+      "^(.+): the item has no two-step secret$",
+      "$1: این مورد رمز ورود دومرحله‌ای ندارد"
+    ],
+    [
+      "^(.+): the item has no field \"(.+)\"$",
+      "$1: این مورد فیلد «$2» ندارد"
+    ],
+    [
+      "^Variables \\(\\.env\\): (.+)$",
+      "متغیرها (.env): $t1"
+    ],
+    [
+      "^Expiry: (.+)$",
+      "تاریخ انقضا: $t1"
+    ],
+    [
+      "^Change the role of (.+) to \"(.+)\"\\?$",
+      "نقش $1 به «$t2» تغییر کند؟"
+    ],
+    [
+      "^Change your own role to \"(.+)\"\\? You may no longer be able to manage the members of this vault\\.$",
+      "نقش خودتان به «$t1» تغییر کند؟ ممکن است دیگر نتوانید اعضای این گاوصندوق را مدیریت کنید."
+    ],
+    [
+      "^last opened (.+)$",
+      "آخرین بازکردن: $1"
     ]
   ]
 }

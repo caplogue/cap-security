@@ -21,7 +21,10 @@
   "Gemini",
   "Claude",
   "Copilot",
-  "textarea#userInput, textarea"
+  "textarea#userInput, textarea",
+  "revision mismatch",
+  "actions locked-exits",
+  "muted checking"
  ],
  "prefix": [
   "CAP SECURITY — "

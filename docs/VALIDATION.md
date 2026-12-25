@@ -73,6 +73,8 @@ limits hold for everyone at once (the whole application). Windows are `POLICY.lo
 | `sessionAbsoluteMs` | 7 days | a session ends this long after sign-in, used or not |
 | `sessionTouchMs` | 1 minute | last use is written at most this often |
 | `maxSessions` | 20 | sessions one account may have at once; a new sign-in past it ends the least recently used (ASVS V7.1.2) |
+| `firstSyncRows` | 2,000 | item rows a sign-in's answer may carry (`include: ["sync"]`, `first.sync`), over all vaults; a vault that does not fit gets only `next` |
+| `firstSyncVaults` | 20 | vaults a sign-in's answer reads for `first.sync`; the ones after get only `next` |
 | `loginMaxPerEmailIp` | 10 | failed sign-ins per (email, IP) per window |
 | `loginMaxPerEmail` | 30 | failed sign-ins per email from every address; with `loginEmailSteps` |
 | `loginEmailSteps` | 10th → 1 min, 20th → 5 min, 30th → 15 min | wait before the next try (no hard lock) |

@@ -1,14 +1,16 @@
 // ---------- installable app (v0.17): a service worker keeps the page for offline use ----------
 
-import { ApiError } from "@cap/core";
+import { ApiError, PinWrapRefused } from "@cap/core";
+import { pinWraps } from "./dkstore.ts";
 import { sendWaiting } from "./offline.ts";
 import { loadEmailStatus } from "./emailcheck.ts";
-import { getPasskey } from "../webauthn.ts";
+import { getPasskey, pinlessOffered } from "../webauthn.ts";
 import { client, rememberedEmail, state } from "./state.ts";
 import { armAutoLock, disarmAutoLock, load, lockVault } from "./autolock.ts";
 import { renderList, resume, renderLocked } from "./screens.ts";
 import { keyPullOff, unlockedWith } from "./keypull.ts";
 import { startApprovals } from "./approvals.ts";
+import { dropTiming, finishTiming, timedOpen } from "./timing.ts";
 
 export function registerServiceWorker() {
   if (!("serviceWorker" in navigator)) return;
@@ -44,7 +46,10 @@ export async function afterUnlock() {
     // #1657: the lock screen of a key-only account offers only the key
     const st = await status;
     if (st) state.keyOnly = st.keyOnly;
+    // #3355: the list is ready: this unlock's steps are kept on this device (and in the Windows app's passkey.log)
+    finishTiming();
   } catch (e) {
+    dropTiming();
     disarmAutoLock();
     client.lock();
     throw e;
@@ -52,7 +57,9 @@ export async function afterUnlock() {
   // #1811 (PQ_SHARING.md §3.4): this account's post-quantum key goes into the roster of its shared vaults
   // and is offered to the accounts that named it a trusted contact. In the background: a failure only
   // means it is tried again at the next unlock.
-  if (!client.isOffline) void upgradeKeysQuietly();
+  // #3353 (P7): a shared vault due a rotation (a loan of it ended) is rotated now that the list is up, then the
+  // keys are upgraded; in the background, as before a failure only means it is tried at the next unlock
+  if (!client.isOffline) void client.rotateDue().then(upgradeKeysQuietly);
   // #2697: a computer's cap-mcp may ask this device to approve an unlock or a copy
   if (!client.isOffline) startApprovals();
 }
@@ -90,14 +97,49 @@ export async function guarded<T>(f: () => Promise<T>): Promise<T | undefined> {
 const NO_PRF =
   "This passkey signed you in, but it cannot unlock the vault on this device (the authenticator does not support PRF). Enter your master password.";
 
+/**
+ * #3506: a device holding a wrap for "security key PIN not required" first asks for a touch without the PIN.
+ * false when it cannot (no wrap, the iOS app, the key or the server refused): the caller asks with the PIN.
+ * A wrap the server no longer honours (setting back to required, device removed) is dropped here.
+ */
+async function pinlessSignIn(em: string): Promise<{ authenticatorAttachment?: unknown } | null> {
+  if (!pinlessOffered()) return null;
+  const w = await pinWraps.get(em).catch(() => null);
+  if (!w) return null;
+  try {
+    const ch = await client.passkeyLoginOptions(em, { pinless: true });
+    const { credential } = await getPasskey(ch, { pinless: true });
+    await timedOpen("passkey", () => client.loginWithPinWrap(ch.challenge_id, credential, w));
+    return credential;
+  } catch (e) {
+    dropTiming();
+    if (e instanceof PinWrapRefused || (e instanceof ApiError && e.status === 401)) await pinWraps.remove(em).catch(() => undefined);
+    return null;
+  }
+}
+
 /** Passkey sign-in. Unlocks the vault when the authenticator gives a PRF output; otherwise falls back to the password. */
 export async function passkeySignIn(em: string) {
+  const quick = await pinlessSignIn(em);
+  if (quick) {
+    state.email = em;
+    await afterUnlock();
+    unlockedWith(quick.authenticatorAttachment);
+    return resume();
+  }
   const ch = await client.passkeyLoginOptions(em);
   const { credential, prf } = await getPasskey(ch);
-  const unlocked = await client.loginWithPasskey(ch.challenge_id, credential, prf);
+  // #3355: timed from the passkey's answer (the person's touch is not part of it)
+  // #3506: asks the server for this device's wrap, made only when the account has "PIN not required" on
+  const unlocked = await timedOpen("passkey", () => client.loginWithPasskey(ch.challenge_id, credential, prf, { offerPinWrap: pinlessOffered() }));
   prf?.fill(0);
   state.email = em;
-  if (!unlocked) return renderLocked(NO_PRF);
+  if (!unlocked) {
+    dropTiming();
+    return renderLocked(NO_PRF);
+  }
+  const made = client.takePinWrap();
+  if (made) await pinWraps.set(em, made).catch(() => undefined);
   await afterUnlock();
   // #1658: opened with a removable key (YubiKey over USB): the desktop app locks when it is pulled out
   unlockedWith(credential.authenticatorAttachment);

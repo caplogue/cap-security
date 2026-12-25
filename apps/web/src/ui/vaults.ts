@@ -16,6 +16,7 @@ import { copy } from "./pwcheck.ts";
 import { qrSvg } from "./qr.ts";
 
 import { OLD_KEY_NOTICE, contactError } from "./contact.ts";
+import { borrowerLoans, ownerLoans } from "./loans.ts";
 
 /**
  * 監査 T-60: runs a key rotation (removing a member or a service account). When some remaining
@@ -132,12 +133,26 @@ export async function renderSharing(notice = "", page: "you" | "vaults" | string
     );
     roleSel.addEventListener("change", async () => {
       err.set("");
+      // #3375 (H-8): ask before the role changes, and show that it is being changed
+      const to = roleSel.value as VaultRole;
+      const ask = me
+        ? `Change your own role to "${ROLE_LABEL[to]}"? You may no longer be able to manage the members of this vault.`
+        : `Change the role of ${m.email} to "${ROLE_LABEL[to]}"?`;
+      if (!confirm(ask)) {
+        roleSel.value = m.role;
+        return;
+      }
+      roleSel.disabled = true;
+      const note = h("span", { class: "sub", role: "status", "data-testid": "role-saving" }, "Changing the role…");
+      roleSel.after(note);
       try {
-        await guarded(() => client.setVaultMemberRole(v.id, m.account_id, roleSel.value as VaultRole));
+        await guarded(() => client.setVaultMemberRole(v.id, m.account_id, to));
         await guarded(() => client.reloadVaults());
       } catch (e) {
         err.set(e instanceof ApiError && e.status === 409 ? "A shared vault needs at least one owner." : explain(e));
       }
+      roleSel.disabled = false;
+      note.remove();
       await reload();
     });
     const remove = h("button", { type: "button", class: "danger" }, "Remove");
@@ -187,9 +202,12 @@ export async function renderSharing(notice = "", page: "you" | "vaults" | string
       // the code that was checked is the code that gets added, even if the field is edited afterwards
       const checked = code.value.trim();
       if (!checked) return err.set("Paste the contact code they gave you (Sharing → Your contact code on their side).");
+      const done = busy(check, "Checking…"); // #3375 (H-9)
       try {
         preview = (await guarded(() => client.previewContact(checked))) ?? null;
+        done();
       } catch (e) {
+        done();
         return err.set(contactError(e, (x) => (x instanceof Error && /contact code/.test(x.message) ? "That is not a valid contact code." : explain(x))));
       }
       if (!preview) return;
@@ -300,6 +318,8 @@ export async function renderSharing(notice = "", page: "you" | "vaults" | string
       upgrade,
       list,
       v.role === "owner" ? addForm(v, reload) : "",
+      // #3113: lending this vault (cloud edition, Business; hidden otherwise)
+      v.role === "owner" ? ownerLoans(v.id) : "",
     );
     return box;
   };
@@ -336,6 +356,8 @@ export async function renderSharing(notice = "", page: "you" | "vaults" | string
       ),
     );
     if (!shared.length) vaultsBox.append(h("p", { class: "muted" }, "You are not in any shared vault yet."));
+    // #3113: vaults the company lends (cloud edition, Business; hidden otherwise)
+    vaultsBox.append(borrowerLoans());
   };
 
   create.addEventListener("click", async () => {

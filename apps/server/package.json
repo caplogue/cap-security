@@ -10,7 +10,7 @@
     "migrate:local": "wrangler d1 migrations apply DB --local",
     "deploy": "npm run build:web && node scripts/deploy.mjs",
     "secret": "node scripts/secret.mjs",
-    "test": "npm run build:web && vitest run",
+    "test": "node scripts/test.mjs",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {

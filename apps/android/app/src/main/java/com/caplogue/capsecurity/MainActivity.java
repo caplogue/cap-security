@@ -20,6 +20,7 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.PermissionRequest;
 import android.webkit.ConsoleMessage;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -30,6 +31,8 @@ import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.biometric.BiometricManager;
 import androidx.biometric.BiometricPrompt;
 import androidx.core.content.ContextCompat;
@@ -57,10 +60,12 @@ import java.util.function.Consumer;
  * which wipes the keys from memory) when the screen turns off or the app goes to the background
  * (except behind Google Play's purchase sheet).
  *
- * Audit T-37: the vault is shown only after the phone's owner proves themselves (fingerprint, or the
- * phone's PIN) when the app opens and every time it comes back after locking; until then the screen
- * shows only the gate. Device keys live in the Android Keystore (DeviceKeyBridge), not in the page.
- * A phone without a screen lock cannot do either, so the app asks for one first.
+ * Audit T-37 (#3259): the app opens, and comes back after locking, on the vault page's lock screen.
+ * The phone's owner proves themselves (fingerprint, or the phone's PIN) before the master password
+ * is used (the page asks through CAPGate); a security key or passkey opens the vault with its own
+ * check. Only a WebView without message listeners keeps the older gate in front of the whole page.
+ * Device keys live in the Android Keystore (DeviceKeyBridge), not in the page. A phone without a
+ * screen lock cannot do either, so the app asks for one first.
  */
 public class MainActivity extends FragmentActivity {
     private static final String TAG = "cap-android";
@@ -77,6 +82,25 @@ public class MainActivity extends FragmentActivity {
     private YubiKeyBridge yubi;
     /** Locked since the app was last in front: the screen turning off and going to the background lock once. */
     private boolean locked;
+    /** #3370 (点検書 F-3): the system's file picker is open for the page (importing, attaching): not a reason to lock. */
+    private boolean choosing;
+    private ValueCallback<Uri[]> chosen;
+    private final ActivityResultLauncher<Intent> picker = registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), r -> {
+        choosing = false;
+        ValueCallback<Uri[]> cb = chosen;
+        chosen = null;
+        if (cb == null) return;
+        Uri[] uris = null;
+        Intent d = r.getData();
+        if (r.getResultCode() == RESULT_OK && d != null) {
+            if (d.getClipData() != null) {
+                uris = new Uri[d.getClipData().getItemCount()];
+                for (int i = 0; i < uris.length; i++) uris[i] = d.getClipData().getItemAt(i).getUri();
+            } else if (d.getData() != null) uris = new Uri[] {d.getData()};
+        }
+        Log.i(TAG, "file picker: " + (uris == null ? "cancelled" : uris.length + " file(s)"));
+        cb.onReceiveValue(uris);
+    });
     /** The owner has to prove themselves before the vault is shown again (start, and after every lock). */
     private boolean gated = true;
     /** The fingerprint / PIN prompt is up (the PIN screen stops this activity: that is not leaving the app). */
@@ -84,6 +108,11 @@ public class MainActivity extends FragmentActivity {
     /** One more ask after the system cancelled the prompt; cleared when the vault opens or the app leaves the screen. */
     private boolean gateRetried;
     private View gate;
+    /** #3259: the page asks for the fingerprint itself (CAPGate), so no gate in front of the lock screen. */
+    private boolean askPerUse;
+    /** A lock reload is under way: the old page is not shown again before the new one has loaded. */
+    private boolean reloading;
+    private boolean reloadStarted;
     private TextView gateText;
     private Button gateButton;
     /** MASVS-RESILIENCE (#1519): root, a debugger, a hooking tool or another signature; shown on the gate, the vault still opens. */
@@ -162,6 +191,20 @@ public class MainActivity extends FragmentActivity {
 
         web.setWebViewClient(new WebViewClient() {
             @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                if (reloading) reloadStarted = true;
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                if (!reloading || !reloadStarted) return;
+                reloading = false;
+                // the new page is the locked one: a later lock reloads it again
+                if (inFront()) locked = false;
+                if (!gated) reveal();
+            }
+
+            @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
                 String url = req.getUrl().toString();
                 // no service worker in the app: the vault's code is inside the app already
@@ -206,6 +249,27 @@ public class MainActivity extends FragmentActivity {
                 request.deny();
             }
 
+            /** #3370 (点検書 F-3): <input type=file> (importing, attaching) opens the system's document picker. */
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                if (chosen != null) chosen.onReceiveValue(null);
+                chosen = callback;
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+                String[] types = SaveName.mimeTypes(params.getAcceptTypes());
+                if (types.length > 0) i.putExtra(Intent.EXTRA_MIME_TYPES, types);
+                if (params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                try {
+                    choosing = true;
+                    picker.launch(i);
+                    return true;
+                } catch (Exception e) {
+                    choosing = false;
+                    chosen = null;
+                    Log.w(TAG, "no file picker on this phone");
+                    return false;
+                }
+            }
+
             @Override
             public boolean onConsoleMessage(ConsoleMessage message) {
                 // The WebView copies the page's console to logcat (tag chromium) with the page's address, and the
@@ -230,6 +294,8 @@ public class MainActivity extends FragmentActivity {
         frame.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         gate = makeGate(dark);
         frame.addView(gate, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        // above the page as well as the gate: the lock screen is the page's own (#3259)
+        frame.addView(makeWarning(dark), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.BOTTOM));
         web.setVisibility(View.INVISIBLE);
         setContentView(frame);
         padForSystemBars(frame);
@@ -245,9 +311,16 @@ public class MainActivity extends FragmentActivity {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             WebViewCompat.addWebMessageListener(web, "CAPKeys", Collections.singleton(origin), new DeviceKeyBridge(this, origin, this::prove));
         }
+        // #3259: the page asks for the owner before it uses the master password
+        askPerUse = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER);
+        if (askPerUse) WebViewCompat.addWebMessageListener(web, "CAPGate", Collections.singleton(origin), this::onGateMessage);
         // copies of secrets: marked sensitive and cleared after 30 s even across the lock (MASVS-STORAGE-2, #1512)
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             WebViewCompat.addWebMessageListener(web, "CAPClip", Collections.singleton(origin), new ClipBridge(this, origin));
+        }
+        // #3370 (点検書 F-2): files the page makes (recovery code, export, attachment) are saved into Downloads
+        if (savesFiles() && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebViewCompat.addWebMessageListener(web, "CAPSave", Collections.singleton(origin), new SaveBridge(this, origin));
         }
         // #1659: a YubiKey opens the vault through the app (the WebView cannot get its PRF output reliably)
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
@@ -275,6 +348,11 @@ public class MainActivity extends FragmentActivity {
         return "/";
     }
 
+    /** False on a screen that uses the name window.CAPSave for itself (AutofillSaveActivity): a WebView takes it once. */
+    protected boolean savesFiles() {
+        return true;
+    }
+
     /** More bridges for the vault page (the autofill picker adds its own, AutofillPickActivity). */
     protected void addBridges(WebView web, String origin) {}
 
@@ -289,14 +367,25 @@ public class MainActivity extends FragmentActivity {
         locked = true;
         Log.i(TAG, "lock " + why);
         closeGate();
+        reloading = true;
+        reloadStarted = false;
         web.reload();
+        // locked while on screen (a security key's time limit): the lock screen follows once it has loaded
+        if (askPerUse && inFront()) enter();
+    }
+
+    private boolean inFront() {
+        return getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         locked = false;
-        if (web != null && gated && !proving) openGate();
+        if (web != null && gated && !proving) {
+            if (askPerUse) enter();
+            else openGate();
+        }
     }
 
     // ---------- the gate: fingerprint or the phone's PIN before the vault is shown ----------
@@ -325,23 +414,26 @@ public class MainActivity extends FragmentActivity {
         gateButton.setText(R.string.gate_open);
         gateButton.setOnClickListener(v -> openGate());
         g.addView(gateText);
-        gateWarn = new TextView(this);
-        gateWarn.setTextSize(15);
-        gateWarn.setTextColor(dark ? 0xFFFF8A80 : 0xFFB3261E);
-        gateWarn.setGravity(android.view.Gravity.CENTER);
-        gateWarn.setContentDescription("cap-integrity");
-        gateWarn.setVisibility(View.GONE);
-        LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        wp.topMargin = 32;
-        g.addView(gateWarn, wp);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = 48;
         g.addView(gateButton, lp);
         return g;
     }
 
+    private View makeWarning(boolean dark) {
+        gateWarn = new TextView(this);
+        gateWarn.setTextSize(15);
+        gateWarn.setTextColor(dark ? 0xFFFF8A80 : 0xFFB3261E);
+        gateWarn.setBackgroundColor(dark ? 0xFF0F1115 : 0xFFF4F5F7);
+        gateWarn.setGravity(android.view.Gravity.CENTER);
+        gateWarn.setPadding(32, 16, 32, 16);
+        gateWarn.setContentDescription("cap-integrity");
+        gateWarn.setVisibility(View.GONE);
+        return gateWarn;
+    }
+
     /**
-     * MASVS-RESILIENCE-1/2/4 (#1519): look again each time the gate opens (a debugger or a hook can be
+     * MASVS-RESILIENCE-1/2/4 (#1519): look again each time the lock screen comes up (a debugger or a hook can be
      * attached later) and say what was seen. The vault still opens (仮決め): the owner decides.
      */
     private void showIntegrity() {
@@ -432,9 +524,31 @@ public class MainActivity extends FragmentActivity {
         if (gate != null) gate.setVisibility(View.VISIBLE);
     }
 
-    /** Ask for the fingerprint (or PIN); the vault is shown only when it passes. */
-    private void openGate() {
+    /** #3259: show the page (it is on its lock screen) without asking; a phone without a screen lock gets the gate. */
+    private void enter() {
         closeGate();
+        if (!secureOrExplain(this::enter)) return;
+        showIntegrity();
+        gated = false;
+        Log.i(TAG, "shows the lock screen");
+        if (!reloading) reveal();
+    }
+
+    /** Draw the page under the gate first, so the frame it had before the lock is never seen. */
+    private void reveal() {
+        web.setVisibility(View.VISIBLE);
+        web.postVisualStateCallback(0, new WebView.VisualStateCallback() {
+            @Override
+            public void onComplete(long requestId) {
+                if (gated) return;
+                gate.setVisibility(View.GONE);
+                web.requestFocus();
+            }
+        });
+    }
+
+    /** False (and the gate says so) on a phone without a screen lock. */
+    private boolean secureOrExplain(Runnable again) {
         KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
         if (km == null || !km.isDeviceSecure() || BiometricManager.from(this).canAuthenticate(authenticators()) != BiometricManager.BIOMETRIC_SUCCESS) {
             // without a screen lock nothing can prove the owner, and the Keystore cannot guard the device key
@@ -448,11 +562,51 @@ public class MainActivity extends FragmentActivity {
                     Log.w(TAG, "no security settings");
                 }
             });
-            return;
+            return false;
         }
         gateText.setText(R.string.gate_locked);
         gateButton.setText(R.string.gate_open);
-        gateButton.setOnClickListener(v -> openGate());
+        gateButton.setOnClickListener(v -> again.run());
+        return true;
+    }
+
+    /** {id, op: "prove"} from the vault page: ask for the fingerprint (or PIN) every time and answer {id, ok}. */
+    private void onGateMessage(WebView view, androidx.webkit.WebMessageCompat message, Uri source, boolean isMainFrame, androidx.webkit.JavaScriptReplyProxy reply) {
+        if (!isMainFrame || source == null || !origin.equals(com.caplogue.capsecurity.Bundle.originOf(source.toString()))) {
+            Log.i(TAG, "gate: dropped a message from " + source + (isMainFrame ? "" : " (not the top frame)"));
+            return;
+        }
+        String id;
+        try {
+            org.json.JSONObject m = new org.json.JSONObject(String.valueOf(message.getData()));
+            id = m.getString("id");
+            if (!"prove".equals(m.optString("op"))) return;
+        } catch (org.json.JSONException e) {
+            Log.w(TAG, "gate: bad request");
+            return;
+        }
+        final String asked = id;
+        Consumer<Boolean> answer = ok -> {
+            try {
+                reply.postMessage(new org.json.JSONObject().put("id", asked).put("ok", ok.booleanValue()).toString());
+            } catch (org.json.JSONException e) {
+                Log.w(TAG, "gate: no answer");
+            }
+        };
+        Log.i(TAG, "gate: asking");
+        prove(() -> {
+            Log.i(TAG, "gate: open");
+            answer.accept(true);
+        }, why -> {
+            Log.i(TAG, "gate: closed (" + why + ")");
+            answer.accept(false);
+        });
+    }
+
+    /** The gate in front of the whole page, for a WebView without message listeners: the vault is shown only when it passes. */
+    private void openGate() {
+        closeGate();
+        if (!secureOrExplain(this::openGate)) return;
         showIntegrity();
         Log.i(TAG, "gate: asking");
         prove(() -> {
@@ -511,12 +665,17 @@ public class MainActivity extends FragmentActivity {
     protected void onStop() {
         super.onStop();
         gateRetried = false;
+        if (yubi != null) yubi.background();
         if (store != null && store.isBuying()) {
             Log.i(TAG, "stop behind the purchase sheet: not locking");
             return;
         }
         if (proving) {
             Log.i(TAG, "stop behind the PIN screen: not locking");
+            return;
+        }
+        if (choosing) {
+            Log.i(TAG, "stop behind the file picker: not locking");
             return;
         }
         lockNow("background");

@@ -36,7 +36,7 @@ const ok = (cond, msg) => {
 };
 
 const persist = mkdtempSync(join(tmpdir(), "cap-i18n-"));
-execFileSync(process.execPath, [wrangler, "d1", "migrations", "apply", "DB", "--local", "--persist-to", persist], { cwd: serverDir, env, stdio: "pipe" });
+execFileSync(process.execPath, [wrangler, "d1", "migrations", "apply", "DB", "--local", "--persist-to", persist], { cwd: serverDir, env, stdio: "pipe", maxBuffer: 64 << 20 });
 const port = 24000 + Math.floor(Math.random() * 2000);
 const child = spawn(
   process.execPath,

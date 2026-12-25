@@ -1,0 +1,54 @@
+// #3366: which build the page is, and when a /build.json counts as newer (apps/web/src/ui/buildcmp.ts, used by version.ts).
+import { describe, expect, it } from "vitest";
+import { entryOf, isNewer, newerFrom } from "../src/ui/buildcmp.ts";
+
+const A = "a".repeat(64);
+const B = "b".repeat(64);
+const C = "c".repeat(64);
+
+describe("isNewer", () => {
+  it("is no when the manifest lists this page's files", () => {
+    expect(isNewer({ js: A, css: B }, { "app.js": A, "app.css": B, "index.html": C })).toBe(false);
+  });
+  it("is yes when app.js or app.css differs", () => {
+    expect(isNewer({ js: A, css: B }, { "app.js": C, "app.css": B })).toBe(true);
+    expect(isNewer({ js: A, css: B }, { "app.js": A, "app.css": C })).toBe(true);
+  });
+  it("is no while this page's own hash is not known", () => {
+    expect(isNewer({ js: null, css: null }, { "app.js": C, "app.css": C })).toBe(false);
+    expect(isNewer({ js: A, css: null }, { "app.js": A, "app.css": C })).toBe(false);
+  });
+  it("is no for anything that is not a build.json", () => {
+    for (const m of [null, undefined, "", "<html>", 7, [], [A], {}, { "app.js": 1 }, { "app.js": "newer" }, { "app.js": null, "app.css": {} }]) {
+      expect(isNewer({ js: A, css: B }, m), JSON.stringify(m)).toBe(false);
+    }
+  });
+});
+
+describe("entryOf", () => {
+  it("names the entry and its version from the user agent", () => {
+    expect(entryOf("Mozilla/5.0 Chrome/140 Safari/537.36")).toEqual({ name: "Browser", version: "" });
+    expect(entryOf("Mozilla/5.0 Electron/38 CAPSecurityDesktop/0.41.2")).toEqual({ name: "Desktop app", version: "0.41.2" });
+    expect(entryOf("Mozilla/5.0 (Linux; Android 15) CAPSecurityAndroid/0.38.0")).toEqual({ name: "Android app", version: "0.38.0" });
+    expect(entryOf("CAPSecurityiOS/1.2")).toEqual({ name: "iPhone app", version: "1.2" });
+  });
+});
+
+// #3367: /api/health's "newer" (an app older than the newest one people can get)
+describe("newerFrom", () => {
+  const play = "https://play.google.com/store/apps/details?id=com.caplogue.capsecurity";
+  it("takes a well formed answer", () => {
+    expect(newerFrom({ platform: "android", version: "0.38.0", latest: "0.39.3", get: play })).toEqual({ platform: "android", version: "0.38.0", latest: "0.39.3", get: play });
+    expect(newerFrom({ platform: "desktop", version: "0.41.0", latest: "0.41.1", get: "" })?.get).toBe("");
+  });
+  it("drops an address that is not a store's or ours", () => {
+    for (const get of ["javascript:alert(1)", "http://play.google.com/x", "https://play.google.com.evil.example/x", "https://evil.example/", 7, null]) {
+      expect(newerFrom({ platform: "android", version: "0.38.0", latest: "0.39.3", get })?.get, String(get)).toBe("");
+    }
+  });
+  it("is null for anything else", () => {
+    for (const v of [null, undefined, "", 1, [], {}, { platform: "web", version: "1.0.0", latest: "2.0.0" }, { platform: "android", version: "<b>", latest: "2.0.0" }, { platform: "android", version: "1.0.0" }]) {
+      expect(newerFrom(v), JSON.stringify(v)).toBeNull();
+    }
+  });
+});

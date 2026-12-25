@@ -35,7 +35,7 @@ const ok = (cond, msg) => {
 };
 
 const persist = mkdtempSync(join(tmpdir(), "cap-desk-e2e-"));
-execFileSync(process.execPath, [wrangler, "d1", "migrations", "apply", "DB", "--local", "--persist-to", persist], { cwd: serverDir, env, stdio: "pipe" });
+execFileSync(process.execPath, [wrangler, "d1", "migrations", "apply", "DB", "--local", "--persist-to", persist], { cwd: serverDir, env, stdio: "pipe", maxBuffer: 64 << 20 });
 const port = 22000 + Math.floor(Math.random() * 2000);
 const child = spawn(
   process.execPath,
@@ -65,7 +65,9 @@ const cdpPort = 24100 + Math.floor(Math.random() * 1000);
 // Playwright's _electron cannot drive an ESM main on this Electron, so the test talks to the
 // window over the DevTools protocol and to the main process through a control file and stdout.
 let out = "";
-const proc = spawn(electronPath, [appDir, `--remote-debugging-port=${cdpPort}`, "--lang=en-US"], { env: appEnv, stdio: ["ignore", "pipe", "pipe"] });
+// its own data folder: the test neither touches the installed app's files nor is turned away by its single-instance lock
+const userData = `--user-data-dir=${join(persist, "ud")}`;
+const proc = spawn(electronPath, [appDir, userData, `--remote-debugging-port=${cdpPort}`, "--lang=en-US"], { env: appEnv, stdio: ["ignore", "pipe", "pipe"] });
 proc.stdout.on("data", (d) => (out += d));
 proc.stderr.on("data", (d) => (out += d));
 const send = (line) => appendFileSync(ctl, line + "\n");
@@ -227,7 +229,7 @@ ${out}`);
   await page.locator("aside.side").getByRole("link", { name: "Items", exact: true }).click();
   await page.getByTestId("items").getByText("Desktop Bank").waitFor();
   send("lock");
-  const helloBtn = page.getByRole("button", { name: process.platform === "darwin" ? "Sign in with Touch ID" : process.platform === "win32" ? "Sign in with Windows Hello" : "Sign in with a passkey" });
+  const helloBtn = page.getByRole("button", { name: "Sign in with a passkey" });
   await helloBtn.waitFor({ timeout: 20_000 });
   if (shots) await page.screenshot({ path: join(shots, "desktop-hello-locked.png") });
   ok((await page.getByLabel("Email").inputValue()) === email.toLowerCase(), "after the lock the app remembers the email: one click opens the vault");
@@ -351,16 +353,15 @@ ${out}`);
   await page.getByTestId("items").getByText("Desktop Bank").waitFor({ timeout: 20_000 });
 
   // ---------- #2536: the lock reload that hangs (the PC going into standby) is loaded anew when the screen is unlocked ----------
-  send("stall on");
-  await pause(300);
-  const lockAt = out.length;
+  // Since #3349 the page draws without waiting for /api/health, so a stalled health answer no longer leaves it on
+  // "Loading…": the test puts the loaded page back into that state itself.
   send("lock");
-  for (let i = 0; i < 40 && !/health stalled/.test(out.slice(lockAt)); i++) await pause(100);
+  await helloBtn.waitFor({ timeout: 5_000 });
+  await page.evaluate(() => document.getElementById("app").replaceChildren(Object.assign(document.createElement("p"), { textContent: "Loading…" })));
   // (a page that started less than 3 s ago is still starting: the unlock leaves it alone)
   await pause(3500);
   const loading = await page.evaluate(() => document.getElementById("app")?.textContent?.trim());
-  ok(loading === "Loading…" && /start app\.js/.test(out) && /health stalled/.test(out.slice(lockAt)) && !/start health/.test(out.slice(lockAt)), `the lock reload hangs on the health answer: the page shows "${loading}" and its log has app.js but no health step`);
-  send("stall off");
+  ok(loading === "Loading…", `a lock reload left on "Loading…": the page shows "${loading}"`);
   const t1 = Date.now();
   send("unlock");
   await helloBtn.waitFor({ timeout: 5_000 });
@@ -376,6 +377,12 @@ ${out}`);
   ok(!/page stuck loading (reload|gave up)/.test(out.slice(out.lastIndexOf("unlock-screen reload") + 30)), "no stuck page after those locks");
   await helloBtn.click();
   await page.getByTestId("items").getByText("Desktop Bank").waitFor({ timeout: 20_000 });
+
+  // #3220: the watch's restart step never touches an open vault
+  const watchAt = out.length;
+  send("watch");
+  await pause(2000);
+  ok(!/app restart|page stuck loading/.test(out.slice(watchAt)) && (await page.getByTestId("items").getByText("Desktop Bank").isVisible()) && proc.exitCode === null, "with the vault open the stuck watch neither reloads nor restarts the app");
 
   // ---------- tray, start at sign-in, shortcut (v0.35) ----------
   let r = await report();
@@ -414,7 +421,7 @@ ${out}`);
     const ctl2 = join(persist, "ctl2.txt");
     writeFileSync(ctl2, "");
     let o2 = "";
-    const p2 = spawn(electronPath, [appDir, "--hidden"], { env: { ...appEnv, CAP_DESKTOP_CTL: ctl2 }, stdio: ["ignore", "pipe", "pipe"] });
+    const p2 = spawn(electronPath, [appDir, userData, "--hidden"], { env: { ...appEnv, CAP_DESKTOP_CTL: ctl2 }, stdio: ["ignore", "pipe", "pipe"] });
     p2.stdout.on("data", (d) => (o2 += d));
     p2.stderr.on("data", (d) => (o2 += d));
     for (let i = 0; i < 150 && !/ready/.test(o2); i++) await new Promise((r) => setTimeout(r, 200));
@@ -441,12 +448,49 @@ ${out}`);
     ok(c2 === 0, `and quits from the tray (exit ${c2})`);
   }
 
+  // ---------- #3220: app.js never comes back, 3 reloads do not help: the whole app is started again ----------
+  {
+    const ctl3 = join(persist, "ctl3.txt");
+    writeFileSync(ctl3, "");
+    const port3 = cdpPort + 1;
+    const log3 = () => readFileSync(join(persist, "ud", "passkey.log"), "utf8");
+    const from = log3().length;
+    let o3 = "";
+    const p3 = spawn(electronPath, [appDir, userData, `--remote-debugging-port=${port3}`, "--lang=en-US"], { env: { ...appEnv, CAP_DESKTOP_CTL: ctl3, CAP_STUCK_MS: "2000" }, stdio: ["ignore", "pipe", "pipe"] });
+    p3.stdout.on("data", (d) => (o3 += d));
+    p3.stderr.on("data", (d) => (o3 += d));
+    const until = async (cond, ms) => {
+      for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 250))) if (cond()) return true;
+      return false;
+    };
+    await until(() => /start auth/.test(log3().slice(from)), 30_000);
+    appendFileSync(ctl3, "stallappjs on\n");
+    await new Promise((r) => setTimeout(r, 300));
+    const at = log3().length;
+    appendFileSync(ctl3, "lockpasskey " + createReq("e2e-restart") + "\n");
+    const gone = await until(() => p3.exitCode !== null, 90_000);
+    const l = log3().slice(at);
+    ok(gone && /page stuck loading reload app\.js asked=yes answered=no ran=no/.test(l) && (l.match(/page stuck loading reload app\.js /g) || []).length === 3 && /app restart 1 within 1h .*app\.js asked=(yes|no) answered=no ran=no/.test(l), "app.js never comes back: after 3 reloads the app restarts itself, and the log says what became of app.js");
+    ok(/passkey answer create NotAllowedError app restarting/.test(l) && /passkey-answer \{[^\n]*"ok":false/.test(o3), "the passkey request waiting at that time is answered with a failure");
+    const back = await until(() => /app restart[\s\S]*start auth/.test(log3().slice(at)), 40_000);
+    let drawn = false;
+    if (back) {
+      const b3 = await chromium.connectOverCDP(`http://127.0.0.1:${port3}`);
+      const pg = b3.contexts()[0].pages().find((x) => x.url().startsWith(base));
+      drawn = !!pg && (await pg.getByLabel("Master password", { exact: true }).waitFor({ timeout: 20_000 }).then(() => true, () => false));
+      await b3.close().catch(() => {});
+    }
+    ok(back && drawn, "and the new process draws the sign-in screen");
+    appendFileSync(ctl3, "quit\n");
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+
   // ---------- a changed file inside the app stops it ----------
   const appJs = join(appDir, "web", "app.js");
   const orig = readFileSync(appJs);
   writeFileSync(appJs, Buffer.concat([orig, Buffer.from("\n// changed")]));
   try {
-    const p = spawn(electronPath, [appDir], { env: appEnv, stdio: ["ignore", "pipe", "pipe"] });
+    const p = spawn(electronPath, [appDir, userData], { env: appEnv, stdio: ["ignore", "pipe", "pipe"] });
     let err = "";
     p.stderr.on("data", (d) => (err += d));
     const code = await new Promise((r) => {

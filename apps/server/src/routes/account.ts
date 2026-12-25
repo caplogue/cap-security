@@ -13,7 +13,6 @@
 // has not expired or a domain purchase in progress.
 // Needs the master password (AK) and the account email typed again.
 
-import { UNVERIFIED_TTL_MS } from "../emailcheck.ts";
 import { type Hono } from "hono";
 import { toB64url } from "@cap/core/encoding";
 import { isKdfDowngrade, SALT_BYTES } from "@cap/core/params";
@@ -23,8 +22,10 @@ import { isServerAliasDomain } from "../aliaspool.ts";
 import { retireStatements } from "../aliasretired.ts";
 import { edition } from "../edition.ts";
 import { b64Bytes, currentAuthHash, isBlob, matchesAuth, normEmail } from "../util.ts";
-import { type App, audit, type C, claimAttempt, failAttempt, ipOf, isDisabled, json, kdfOf, loginKeys, newSession, parseKdf, renewSession, requireSession, sealSoon, sessionKeyOf, tooManyAttempts, unauthorized } from "../http.ts";
+import { type App, audit, type C, claimAttempt, claimAttemptWith, failAttempt, ipOf, json, kdfOf, loginKeys, newSession, parseKdf, renewSession, requireSession, sealSoon, sessionKeyOf, tooManyAttempts, unauthorized } from "../http.ts";
 import { startSecondStep } from "./seckeys.ts";
+import { finishSignIn, signInReads } from "../signin.ts";
+import { accountBody, withFirst } from "../first.ts";
 import { keyOnlyRefusal } from "./keyonly.ts";
 import { claimTicket, ssoTicketOf, ticketValid } from "./sso.ts";
 
@@ -40,17 +41,22 @@ export function accountRoutes(app: Hono<App>) {
     const ip = ipOf(c);
     const now = Date.now();
     const keys = await loginKeys(email, ip);
-    const wait = await claimAttempt(c, keys, now);
-    if (wait) return tooManyAttempts(c, wait);
+    // a service account (v1.1) signs in only through /api/service-accounts/login
+    // #3351: the account's row is read in the round trip that counts the try (and says in the same row whether
+    // the company's directory turned the account off, which was a read of its own)
+    const claim = await claimAttemptWith(c, keys, now, [
+      c.env.DB.prepare("SELECT id, auth_hash, pepper_ver, wrapped_vk, email_verified_at, key_only, disabled_at FROM account WHERE email = ? AND service_owner IS NULL").bind(email),
+    ]);
+    if (claim.wait) return tooManyAttempts(c, claim.wait);
     // Company sign-in required: the identity provider's ticket for this email comes first.
     // It is checked here and spent only once the password is right.
     const ticket = ssoTicketOf(b?.sso_ticket);
     if (cfg.sso?.required && !(ticket && (await ticketValid(c, ticket, email, now)))) return c.json({ error: "sso required" }, 403);
 
-    // a service account (v1.1) signs in only through /api/service-accounts/login
-    const row = await c.env.DB.prepare("SELECT id, auth_hash, pepper_ver, wrapped_vk, email_verified_at, key_only FROM account WHERE email = ? AND service_owner IS NULL")
-      .bind(email)
-      .first<{ id: string; auth_hash: string; pepper_ver: number; wrapped_vk: string; email_verified_at: number | null; key_only: number }>();
+    const row =
+      (claim.more[0]?.results?.[0] as
+        | { id: string; auth_hash: string; pepper_ver: number; wrapped_vk: string; email_verified_at: number | null; key_only: number; disabled_at: number | null }
+        | undefined) ?? null;
     // Compare even for unknown emails so timing does not reveal existence.
     const ok = (await matchesAuth(cfg, ak, row?.auth_hash, row?.pepper_ver)) && !!row;
     if (!ok || !row) {
@@ -66,7 +72,7 @@ export function accountRoutes(app: Hono<App>) {
       await audit(c, row.id, "login_unverified");
       return c.json({ error: "invalid credentials" }, 401);
     }
-    if (await isDisabled(c, row.id)) {
+    if (row.disabled_at != null) {
       await audit(c, row.id, "login_disabled");
       return c.json({ error: "account disabled" }, 403);
     }
@@ -87,19 +93,30 @@ export function accountRoutes(app: Hono<App>) {
       await audit(c, row.id, "login_key_only");
       return keyOnlyRefusal(c);
     }
+    // #3351: what the rest needs to read, in one round trip (src/signin.ts). If that fails: one by one, as before.
+    const reads = await signInReads(c, row.id, now).catch((e) => (console.error("sign-in reads", String((e as Error)?.message ?? e).slice(0, 200)), null));
     // a security key, if the account has one, is the second step: no session yet
-    const second = await startSecondStep(c, row.id, now, sk);
-    if (second) return c.json(second);
-    await c.env.DB.prepare("DELETE FROM login_limit WHERE key = ?").bind(keys[0]![0]).run();
+    if (!reads || reads.kinds.length) {
+      const second = await startSecondStep(c, row.id, now, sk);
+      if (second) return c.json(second);
+    }
     // ASVS V6.3.3: the server asks for a second step and the account has none: a session that can only set one
     // up (src/http.ts ENROLL_PATHS), then the owner signs in again through it. No wrapped_vk: nothing to open.
-    if (cfg.requireSecondFactor !== "off") {
-      await audit(c, row.id, "login_enroll_only");
-      const kinds = cfg.requireSecondFactor === "hardware" ? ["security_key"] : ["security_key", "totp"];
-      return c.json({ ...(await newSession(c, row.id, now, sk, true)), account_id: row.id, second_factor_setup: { kinds } });
+    const enrollOnly = cfg.requireSecondFactor !== "off";
+    const auditKind = enrollOnly ? "login_enroll_only" : "login";
+    // the failures are forgotten, the audit row and the session written: in one round trip
+    let session = reads && !reads.kinds.length ? await finishSignIn(c, { accountId: row.id, now, pubJwk: sk, enrollOnly, auditKind, limitKey: keys[0]![0], keys, reads }) : null;
+    if (!session) {
+      await c.env.DB.prepare("DELETE FROM login_limit WHERE key = ?").bind(keys[0]![0]).run();
+      await audit(c, row.id, auditKind);
+      session = await newSession(c, row.id, now, sk, enrollOnly);
     }
-    await audit(c, row.id, "login");
-    return c.json({ ...(await newSession(c, row.id, now, sk)), account_id: row.id, wrapped_vk: row.wrapped_vk });
+    if (enrollOnly) {
+      const kinds = cfg.requireSecondFactor === "hardware" ? ["security_key"] : ["security_key", "totp"];
+      return c.json({ ...session, account_id: row.id, second_factor_setup: { kinds } });
+    }
+    // #3352: with `include`, what the app reads next comes in the same answer (src/first.ts)
+    return c.json(await withFirst(c, { ...session, account_id: row.id, wrapped_vk: row.wrapped_vk }, b?.include, { accountId: row.id, enrollOnly: false, service: false }));
   });
 
   app.post("/api/logout", requireSession, async (c) => {
@@ -117,7 +134,8 @@ export function accountRoutes(app: Hono<App>) {
   // Failures count like a sign-in (same limit keys), so a stolen token cannot be used to guess the password faster.
   app.post("/api/session/renew", requireSession, async (c) => {
     const s = c.get("session");
-    const ak = b64Bytes((await json(c))?.ak, 32);
+    const b = await json(c);
+    const ak = b64Bytes(b?.ak, 32);
     if (!ak) return c.json({ error: "invalid request" }, 400);
     const now = Date.now();
     const row = await c.env.DB.prepare("SELECT email, auth_hash, pepper_ver, key_only FROM account WHERE id = ?")
@@ -138,30 +156,13 @@ export function accountRoutes(app: Hono<App>) {
     const renewed = await renewSession(c, s.tokenHash, now);
     if (!renewed) return unauthorized(c);
     await audit(c, s.accountId, "session_renew");
-    return c.json(renewed);
+    // #3352: with `include`, what the app reads after the unlock comes in the same answer (src/first.ts)
+    return c.json(await withFirst(c, renewed, b?.include, { accountId: s.accountId, enrollOnly: s.enrollOnly === true, service: s.service === true }));
   });
 
   app.get("/api/account", requireSession, async (c) => {
-    const row = await c.env.DB.prepare(
-      "SELECT id, email, kdf_m, kdf_t, kdf_p, wrapped_vk, public_key, wrapped_private_key, email_verified_at, created_at, key_only FROM account WHERE id = ?",
-    )
-      .bind(c.get("session").accountId)
-      .first<{ id: string; email: string; kdf_m: number; kdf_t: number; kdf_p: number; wrapped_vk: string; public_key: string | null; wrapped_private_key: string | null; email_verified_at: number | null; created_at: number; key_only: number }>();
-    if (!row) return unauthorized(c);
-    const proven = row.email_verified_at !== null;
-    return c.json({
-      account_id: row.id,
-      email: row.email,
-      kdf: kdfOf(row),
-      wrapped_vk: row.wrapped_vk,
-      public_key: row.public_key,
-      wrapped_private_key: row.wrapped_private_key,
-      email_verified: proven,
-      // #1656: wrapped_vk is "" while this is true (the master password alone opens nothing)
-      key_only: row.key_only === 1,
-      // unproven accounts are removed at this time (emailcheck.ts purgeUnverified)
-      ...(proven ? {} : { email_verify_by: row.created_at + UNVERIFIED_TTL_MS }),
-    });
+    const body = await accountBody(c, c.get("session").accountId);
+    return body ? c.json(body) : unauthorized(c);
   });
 
   app.post("/api/account/password", requireSession, async (c) => {
@@ -324,7 +325,7 @@ export async function removeAccount(c: C, accountId: string, kind: "account_dele
     db.prepare("DELETE FROM emergency_access WHERE grantor_id = ? OR grantee_id = ?").bind(accountId, accountId),
     // CAP SECURITY PRO for WordPress (#1849): the sites of the account's keys, then the keys
     by("DELETE FROM wp_site WHERE license_id IN (SELECT id FROM wp_license WHERE account_id = ?)"),
-    ...["session", "passkey", "mcp_token", "webauthn_challenge", "account_plan", "user_domain", "forward_domain", "domain_notice", "security_key", "login_pending", "support_msg", "support_ticket", "alias_lapse", "alias_lapsed_use", "promo_use", "wp_license", "wp_checkout"].map((tbl) =>
+    ...["session", "passkey", "key_pin_wrap", "mcp_token", "webauthn_challenge", "account_plan", "user_domain", "forward_domain", "domain_notice", "security_key", "login_pending", "support_msg", "support_ticket", "alias_lapse", "alias_lapsed_use", "promo_use", "wp_license", "wp_checkout"].map((tbl) =>
       by(`DELETE FROM ${tbl} WHERE account_id = ?`),
     ),
     // Family plan (#1449): the person's membership, the members of a family they own, and their open invites.

@@ -23,6 +23,7 @@ vi.mock("@cap/core", async (orig) => {
         cursors: { pv: 1 },
       };
     }
+    async rotateDue() {}
     lock() {}
   }
   return { ...real, CapClient: FakeClient };

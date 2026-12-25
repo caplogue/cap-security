@@ -12,6 +12,7 @@ vi.mock("@cap/core", async (orig) => {
       this.token = "t";
     }
     async unlock() {}
+    async rotateDue() {}
     async sync() {
       return { items: [{ vault_id: "pv", id: "a", revision: 1, updated_at: 1, deleted: false, body: { title: "Shop", url: "https://shop.example.com", password: "pw" } }], cursors: { pv: 1 } };
     }
@@ -28,7 +29,7 @@ const BASE = `safari-web-extension://${ID}`;
 const alarms: string[] = [];
 (globalThis as { browser?: unknown }).browser = {
   runtime: { id: ID, getURL: (p: string) => `${BASE}/${p}`, onConnect: event("connect"), getPlatformInfo: async () => ({ os: "mac" }) },
-  storage: { local: { get: async () => ({ server: "https://vault.example.test", email: "a@example.test" }) }, onChanged: event("storage") },
+  storage: { local: { get: async () => ({ server: "https://vault.example.test", email: "a@example.test" }), set: async () => {} }, onChanged: event("storage") },
   permissions: { contains: async () => true },
   tabs: { query: async () => [{ id: 1, url: "https://shop.example.com/login", windowId: 1 }] },
   windows: { onRemoved: event("windowRemoved") },
