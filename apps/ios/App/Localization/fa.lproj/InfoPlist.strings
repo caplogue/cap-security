@@ -1,2 +1,3 @@
 "NSFaceIDUsageDescription" = "Face ID گاوصندوق CAP SECURITY و کلید دستگاه شما را روی این iPhone باز می‌کند.";
 "NFCReaderUsageDescription" = "کلید امنیتی را به آیفون نزدیک کنید تا گاوصندوق CAP SECURITY باز شود.";
+"NSCameraUsageDescription" = "کتابخانهٔ کلید امنیتی در این برنامه می‌تواند کد QR کلید را با دوربین بخواند. خود CAP SECURITY دوربین را روشن نمی‌کند.";

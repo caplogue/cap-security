@@ -41,8 +41,9 @@ let asking: Promise<OwnBuild> | null = null;
 /** This page's own hashes; asked once (soon after the page opens, while the server still serves this build), a miss is asked again. */
 export function ownBuild(): Promise<OwnBuild> {
   asking ??= (async () => {
-    mine.js ??= await hashOf('script[src="/app.js"]', "src");
-    mine.css ??= await hashOf('link[rel="stylesheet"][href="/app.css"]', "href");
+    // #4344: the links carry ?v=<version> (scripts/build.mjs); without it in an older page or another edition's
+    mine.js ??= await hashOf('script[src="/app.js"], script[src^="/app.js?v="]', "src");
+    mine.css ??= await hashOf('link[rel="stylesheet"][href="/app.css"], link[rel="stylesheet"][href^="/app.css?v="]', "href");
     asking = null;
     return mine;
   })();

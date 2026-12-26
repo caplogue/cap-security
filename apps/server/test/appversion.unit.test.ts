@@ -49,11 +49,11 @@ describe("updateRequired", () => {
 
 // #3367: the line for an app older than the newest one people can get (tells only; the gate above is apart)
 describe("newerApp", () => {
-  const latest: LatestApp = { android: "0.39.3", ios: "", desktop: "0.41.1", extension: { chrome: "0.11.0", firefox: "", edge: "", safari: "" } };
+  const latest: LatestApp = { android: "0.39.3", ios: "", desktop: "0.41.2", extension: { chrome: "0.11.0", firefox: "", edge: "", safari: "" } };
   const get = { android: "https://play.google.com/store/apps/details?id=com.caplogue.capsecurity", ios: "", desktop: "" };
   it("an older app gets its platform, both versions and where to get it", () => {
     expect(newerApp("Mozilla/5.0 (Linux; Android 14; wv) CAPSecurityAndroid/0.38.0", latest, get)).toEqual({ platform: "android", version: "0.38.0", latest: "0.39.3", get: get.android });
-    expect(newerApp("Mozilla/5.0 Electron/38 CAPSecurityDesktop/0.41.0", latest, get)).toEqual({ platform: "desktop", version: "0.41.0", latest: "0.41.1", get: "" });
+    expect(newerApp("Mozilla/5.0 Electron/38 CAPSecurityDesktop/0.41.0", latest, get)).toEqual({ platform: "desktop", version: "0.41.0", latest: "0.41.2", get: "" });
   });
   it("the same or a newer app, a platform with nothing published, a browser: null", () => {
     expect(newerApp("x CAPSecurityAndroid/0.39.3", latest, get)).toBeNull();

@@ -8,6 +8,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { CapClient, type ItemBody, newId } from "@cap/core";
+import { DELETE_POLICY, SECRET_POLICY, secretModeFromArgs } from "../src/policy.ts";
 import { type CapMcp, createCapMcp } from "../src/server.ts";
 import type { Decision } from "../src/confirm.ts";
 import type { Session } from "../src/vault.ts";
@@ -51,7 +52,8 @@ afterAll(() => {
 
 type Out = { text: string; isError: boolean };
 
-async function start(o: { decide?: () => Decision; now?: () => number; clip?: string[]; clearMs?: number } = {}) {
+// reveal is off unless the person starts cap-mcp with --allow-reveal (#4298): the older tests here run with it on
+async function start(o: { decide?: () => Decision; now?: () => number; clip?: string[]; clearMs?: number; allowReveal?: boolean } = {}) {
   const clip = o.clip ?? [];
   const cap = createCapMcp({
     loadSession: () => session,
@@ -60,6 +62,7 @@ async function start(o: { decide?: () => Decision; now?: () => number; clip?: st
     clipboard: { write: async (t) => void clip.push(t) },
     clipboardClearMs: o.clearMs ?? 50,
     log: () => {},
+    allowReveal: o.allowReveal ?? true,
     ...(o.decide ? { testOnlyConfirm: () => o.decide!() } : {}),
   });
   const [a, b] = InMemoryTransport.createLinkedPair();
@@ -110,6 +113,21 @@ describe("local MCP", () => {
     );
     // unlock takes no password argument at all
     expect(Object.keys(tools.find((x) => x.name === "unlock")!.inputSchema.properties ?? {})).toEqual([]);
+  });
+
+  it("#4298: all 11 tools carry a title and the three hints; only status, search and get_meta are read-only", async () => {
+    const { tools } = await env.client.listTools();
+    expect(tools.length).toBe(11);
+    for (const t of tools) {
+      const a = t.annotations ?? {};
+      expect(typeof a.title, t.name).toBe("string");
+      expect((a.title ?? "").length, t.name).toBeGreaterThan(0);
+      for (const k of ["readOnlyHint", "destructiveHint", "openWorldHint"] as const) expect(typeof a[k], `${t.name}.${k}`).toBe("boolean");
+      expect(a.openWorldHint, t.name).toBe(false);
+    }
+    const names = (f: (a: NonNullable<(typeof tools)[number]["annotations"]>) => boolean) => tools.filter((t) => f(t.annotations!)).map((t) => t.name).sort();
+    expect(names((a) => a.readOnlyHint === true)).toEqual(["get_meta", "search", "status"]);
+    expect(names((a) => a.destructiveHint === true)).toEqual(["delete_item", "update_item"]);
   });
 
   it("starts locked; vault tools refuse", async () => {
@@ -550,13 +568,81 @@ describe("local MCP: update_item and delete_item ask the person (v1.1)", () => {
       expect((await env.call("delete_item", { id })).isError).toBe(true);
       expect((await env.call("get_meta", { id })).isError).toBe(false);
       decision = { approve: true, password: master };
-      expect(await env.call("delete_item", { id })).toEqual({ text: "deleted", isError: false });
+      expect(await env.call("delete_item", { id })).toEqual({ text: "moved to the trash", isError: false });
       expect(await env.call("get_meta", { id })).toEqual({ text: "item not found", isError: true });
+      // #4298: it is in the trash, not gone: the person can put it back in the app
+      const c = new CapClient(baseUrl);
+      await c.login(email, master);
+      const row = (await c.sync<ItemBody>()).items.find((i) => i.id === id);
+      c.lock();
+      expect(row?.trashed).toBe(true);
+      expect(row?.body?.title).toBe("To change");
       // ai:never items cannot be changed or deleted either
       expect(await env.call("update_item", { id: ids.bank, title: "x" })).toEqual({ text: "item not found", isError: true });
       expect(await env.call("delete_item", { id: ids.bank })).toEqual({ text: "item not found", isError: true });
     } finally {
       await env.cap.close();
+    }
+  });
+});
+
+describe("local MCP: reveal is off unless the person turns it on (#4298, policy.ts)", () => {
+  it("the policy is the provisional answer to ?984, in one place", () => {
+    expect(SECRET_POLICY).toMatchObject({ revealPerson: "opt-in", revealService: false, returnPasswordNeedsReveal: true, directoryListing: "remote" });
+    expect(DELETE_POLICY).toEqual({ toTrash: true, serviceNeedsConfirm: true });
+  });
+
+  it("#4522 (?984): three modes from --secrets — confirm lists reveal, clipboard only fill, off no value at all; typos never widen", async () => {
+    expect(secretModeFromArgs([], false)).toBe("clipboard");
+    expect(secretModeFromArgs(["--allow-reveal"], false)).toBe("confirm");
+    expect(secretModeFromArgs(["--secrets", "confirm"], false)).toBe("confirm");
+    expect(secretModeFromArgs(["--secrets", "confirm"], true)).toBe("clipboard");
+    expect(secretModeFromArgs(["--secrets", "off", "--allow-reveal"], false)).toBe("off");
+    expect(() => secretModeFromArgs(["--secrets", "on"], false)).toThrow();
+    expect(() => secretModeFromArgs(["--secrets"], false)).toThrow();
+    const names = async (secretMode: "confirm" | "clipboard" | "off") => {
+      const cap = createCapMcp({ loadSession: () => session, capDir, clipboard: { write: async () => {} }, log: () => {}, secretMode });
+      const [a, b] = InMemoryTransport.createLinkedPair();
+      const client = new Client({ name: "test", version: "0" });
+      await Promise.all([cap.server.connect(a), client.connect(b)]);
+      try { return (await client.listTools()).tools.map((x) => x.name); } finally { await cap.close(); }
+    };
+    const c = await names("confirm"), k = await names("clipboard"), o = await names("off");
+    expect(c).toContain("reveal"); expect(c).toContain("fill");
+    expect(k).not.toContain("reveal"); expect(k).toContain("fill"); expect(k).toContain("generate_password");
+    for (const x of ["reveal", "fill", "generate_password"]) expect(o).not.toContain(x);
+    expect(o).toContain("add_item");
+  });
+
+  it("by default reveal is not listed, cannot be called, and add_item does not return the password", async () => {
+    // exactly what index.ts passes without --allow-reveal: no allowReveal at all
+    const cap = createCapMcp({ loadSession: () => session, capDir, clipboard: { write: async () => {} }, log: () => {}, testOnlyConfirm: () => ({ approve: true, password: master }) });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "test", version: "0" });
+    await Promise.all([cap.server.connect(a), client.connect(b)]);
+    const call = async (name: string, args: Record<string, unknown> = {}): Promise<Out> => {
+      const r = (await client.callTool({ name, arguments: args })) as { content: { type: string; text: string }[]; isError?: boolean };
+      return { text: r.content.map((c) => c.text).join("\n"), isError: r.isError === true };
+    };
+    try {
+      const { tools } = await client.listTools();
+      expect(tools.map((t) => t.name)).not.toContain("reveal");
+      expect(tools.length).toBe(10);
+      for (const t of tools) expect(typeof t.annotations?.title, t.name).toBe("string");
+      expect((await call("unlock")).text).toBe("unlocked");
+      const before = auditLines().length;
+      const r = await call("reveal", { id: ids.gh });
+      expect(r.isError).toBe(true);
+      expectNoSecrets(r.text);
+      expect(auditLines().length).toBe(before);
+      // return_password is not honoured either: the value stays in the vault (fill still works)
+      const made = JSON.parse((await call("add_item", { title: "No echo", return_password: true })).text);
+      expect(made.password_generated).toBe(true);
+      expect(made.password).toBeUndefined();
+      expect(made.password_not_returned).toContain("--secrets confirm");
+      expect(await call("fill", { id: ids.gh })).toEqual({ text: "copied", isError: false });
+    } finally {
+      await cap.close();
     }
   });
 });

@@ -18,20 +18,24 @@ export const turnstileOriginOf = (v) => {
   return TURNSTILE_ORIGIN_RE.test(o) ? o : "";
 };
 
+/** World's bridge: where IDKit talks to from the vault's page (apps/server/src/cspweb.ts WORLDID_BRIDGE). */
+export const WORLDID_BRIDGE = "https://bridge.worldcoin.org";
+
 /**
- * The same policy the server sends with the web vault (apps/server/src/index.ts cspWeb).
+ * The same policy the server sends with the web vault (apps/server/src/cspweb.ts cspWeb).
  * frame-src: the server's Turnstile check on its own origin (written into the app at build time,
  * scripts/copy-web.mjs → web/turnstile.txt), or 'self' when the server has none.
+ * connect-src: World's bridge only when the server has World ID (web/worldid.txt, #2473).
  */
-export const cspWeb = (turnstileOrigin) =>
+export const cspWeb = (turnstileOrigin, worldId = false) =>
   "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; " +
-  `connect-src 'self' https://api.pwnedpasswords.com; manifest-src 'self'; frame-src ${turnstileOriginOf(turnstileOrigin) || "'self'"}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; ` +
+  `connect-src 'self' https://api.pwnedpasswords.com${worldId ? ` ${WORLDID_BRIDGE}` : ""}; manifest-src 'self'; frame-src ${turnstileOriginOf(turnstileOrigin) || "'self'"}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; ` +
   "require-trusted-types-for 'script'";
 export const CSP_WEB = cspWeb("");
 
-/** The headers sent with the bundle's files (the CSP names the Turnstile origin, if any). */
-export const headersFor = (turnstileOrigin) => ({
-  "content-security-policy": cspWeb(turnstileOrigin),
+/** The headers sent with the bundle's files (the CSP names the Turnstile origin and World's bridge, if any). */
+export const headersFor = (turnstileOrigin, worldId = false) => ({
+  "content-security-policy": cspWeb(turnstileOrigin, worldId === true),
   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
   "x-content-type-options": "nosniff",
   "x-frame-options": "DENY",
@@ -82,7 +86,9 @@ export function loadBundle(dir) {
   if (!files.has("index.html") || !files.has("app.js")) throw new Error("the web vault inside the app is incomplete");
   // the server's Turnstile origin, written at build time next to origin.txt (absent: frame-src 'self')
   const turnstileOrigin = existsSync(join(dir, "turnstile.txt")) ? turnstileOriginOf(readFileSync(join(dir, "turnstile.txt"), "utf8")) : "";
-  return { files, build: createHash("sha256").update(JSON.stringify(manifest)).digest("hex").slice(0, 16), signed, turnstileOrigin };
+  // the server has World ID (written at build time: "1"; anything else, or no file: the bridge stays closed)
+  const worldId = existsSync(join(dir, "worldid.txt")) && readFileSync(join(dir, "worldid.txt"), "utf8").trim() === "1";
+  return { files, build: createHash("sha256").update(JSON.stringify(manifest)).digest("hex").slice(0, 16), signed, turnstileOrigin, worldId };
 }
 
 /**
@@ -176,13 +182,13 @@ export function pageLine(origin, { url, method }, r) {
 
 /** 404 for a file name the bundle does not have, with the same headers as the bundle's files. */
 export function notFound(bundle) {
-  return new Response(null, { status: 404, headers: { ...headersFor(bundle.turnstileOrigin) } });
+  return new Response(null, { status: 404, headers: { ...headersFor(bundle.turnstileOrigin, bundle.worldId) } });
 }
 
 /** The Response for a file of the bundle. */
 export function respond(bundle, name, method) {
   const body = bundle.files.get(name);
-  const HEADERS = headersFor(bundle.turnstileOrigin);
+  const HEADERS = headersFor(bundle.turnstileOrigin, bundle.worldId);
   return new Response(method === "HEAD" ? null : body, {
     status: 200,
     headers: { ...HEADERS, "content-type": typeOf(name), "content-length": String(body.length) },

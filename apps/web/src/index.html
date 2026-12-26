@@ -12,8 +12,11 @@
 <meta name="theme-color" content="#000000">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="CAP">
-<link rel="stylesheet" href="/app.css" integrity="%APP_CSS_SRI%" crossorigin="anonymous">
-<script type="module" src="/app.js" integrity="%APP_JS_SRI%" crossorigin="anonymous"></script>
+<!-- #4344: /api/health is asked at once, next to app.js; main.ts's fetch takes this answer (same URL, mode and credentials) -->
+<link rel="preload" href="/api/health" as="fetch" crossorigin="anonymous">
+<!-- #4344: ?v= is the start of the file's sha256 (scripts/build.mjs): the server lets the browser keep that name for good (no 304 round trip) -->
+<link rel="stylesheet" href="/app.css?v=%APP_CSS_V%" integrity="%APP_CSS_SRI%" crossorigin="anonymous">
+<script type="module" src="/app.js?v=%APP_JS_V%" integrity="%APP_JS_SRI%" crossorigin="anonymous"></script>
 </head>
 <body>
 <main id="app"><p class="muted">Loading…</p></main>

@@ -14,6 +14,9 @@
 //     BASE=https://… OWNER_EMAIL=… OWNER_PASSWORD=… BORROWER_EMAIL=… BORROWER_PASSWORD=… node apps/web/test/prod-loan.mjs
 //     Two existing test accounts of one Business company (the borrower a member of the owner's company).
 //     Only the throwaway vault made here is lent; the owner takes the lending mark off at the end.
+// #3369 / #4126: this run's own refusals (the 401s and 403s it asks for on purpose) are not counted into the
+// operator's refusal_spike alert: selftest.mjs marks every request to BASE (the server checks the mark against a test- key)
+import "./selftest.mjs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { ApiError, CapClient, newId } from "@cap/core";

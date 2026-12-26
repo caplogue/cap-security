@@ -4,6 +4,9 @@
 //
 //   BASE=https://cap-security-dev.example ADMIN_TOKEN=... node apps/web/test/prod-wp-license.mjs
 // With ADMIN_TWO_PERSON=1 on the server (#1639), give a test- ADMIN_TOKENS key: only it deletes the test accounts (made in the last 24 hours) without a second approval.
+// #3369 / #4126: this run's own refusals (the 401s and 403s it asks for on purpose) are not counted into the
+// operator's refusal_spike alert: selftest.mjs marks every request to BASE (the server checks the mark against a test- key)
+import "./selftest.mjs";
 import { createRequire } from "node:module";
 createRequire(import.meta.url);
 const { CapClient } = await import("@cap/core");

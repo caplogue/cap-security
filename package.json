@@ -12,7 +12,8 @@
     "typecheck": "npm run typecheck --workspaces --if-present && npm run lint:regex && npm run lint:danger",
     "lint:regex": "node scripts/lint-regex.mjs",
     "lint:crypto": "node scripts/crypto-inventory.mjs",
-    "lint:danger": "node scripts/danger-inventory.mjs"
+    "lint:danger": "node scripts/danger-inventory.mjs",
+    "bundle:cli": "node scripts/bundle-cli.mjs dist-cli"
   },
   "devDependencies": {
     "@types/node": "26.6.11",

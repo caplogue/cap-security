@@ -10,6 +10,7 @@ import { hostOf, matches } from "./screens.ts";
 import { copy } from "./pwcheck.ts";
 import { qrSvg } from "./qr.ts";
 import { OLD_KEY_NOTICE, contactError } from "./contact.ts";
+import { edition } from "../edition.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const CLOCK_SKEW_MS = 10 * 60 * 1000;
@@ -301,7 +302,10 @@ export function mcpSection(): { el: HTMLElement; load: () => Promise<void> } {
   const master = h("input", { type: "password", name: "mcp-master", autocomplete: "current-password" });
   const create = h("button", { type: "button", class: "ghost" }, "Create token");
   const shown = h("div", { hidden: true });
+  // #4379: the hosted edition's apps connected by OAuth, below the tokens
+  const apps = edition.mcpApps?.() ?? null;
   const load = async () => {
+    if (apps) void apps.load();
     const r = await guarded(() => client.listMcpTokens());
     if (!r) return;
     list.replaceChildren(
@@ -381,7 +385,11 @@ export function mcpSection(): { el: HTMLElement; load: () => Promise<void> } {
       { class: "muted" },
       `An agent with a token can call ${location.origin}/mcp to list and create email aliases and read leak reports and vault counts. It can never read passwords, notes, titles or URLs: the server cannot decrypt them either.`,
     ),
-    h("p", { class: "muted", "data-testid": "mcp-remote-who" }, "This URL is for AI apps that let you write a key (Bearer token) in their settings. It does not work in a browser's \"Add connector\" box."),
+    h(
+      "p",
+      { class: "muted", "data-testid": "mcp-remote-who" },
+      edition.mcpConnectorNote?.() ?? "This URL is for AI apps that let you write a key (Bearer token) in their settings. It does not work in a browser's \"Add connector\" box.",
+    ),
     h("p", { class: "muted" }, "A token stops working when its time is up. A read-only token cannot create aliases."),
     h("p", { class: "muted" }, "Changing the master password or using the recovery code removes every token: make them again afterwards."),
     list,
@@ -391,6 +399,7 @@ export function mcpSection(): { el: HTMLElement; load: () => Promise<void> } {
     h("div", { class: "row end" }, create),
     shown,
     err,
+    apps?.el ?? null,
   );
   return { el, load };
 }

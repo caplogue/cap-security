@@ -5,7 +5,7 @@ import { utf8 } from "@cap/core/encoding";
 import { POLICY } from "../config.ts";
 import { handleRpc, MCP_PROTOCOL_VERSIONS, MCP_TOKEN_RE } from "../mcp.ts";
 import { sha256Hex } from "../util.ts";
-import type { McpScope } from "./mcp-tokens.ts";
+import type { McpGrant } from "../self.ts";
 import { pickAliasDomain } from "../aliaspool.ts";
 import { relayCount } from "../aliases.ts";
 import { edition } from "../edition.ts";
@@ -25,29 +25,38 @@ export function mcpRemoteRoutes(app: Hono<App>) {
     const failKeys = withIpKey(ip, [await perIpKey(c, "mcpfail", token), POLICY.mcpAuthFailMaxPerIp]);
     if ((await claimAttempt(c, failKeys, now)) > 0) return c.json({ error: "too many attempts" }, 429);
     const tokenHash = MCP_TOKEN_RE.test(token) ? await sha256Hex(utf8(token)) : null;
-    const row = tokenHash
-      ? await c.env.DB.prepare(
-          "SELECT t.id, t.account_id, t.last_used_at, t.expires_at, t.scope FROM mcp_token t JOIN account a ON a.id = t.account_id WHERE t.token_hash = ? AND a.disabled_at IS NULL",
-        )
+    const db = c.env.DB;
+    // #4379: the hosted edition also takes the access tokens of apps connected by OAuth (claude.ai, ChatGPT)
+    const row: McpGrant | null = tokenHash
+      ? await db
+          .prepare(
+            "SELECT t.id, t.account_id, t.last_used_at, t.expires_at, t.scope FROM mcp_token t JOIN account a ON a.id = t.account_id WHERE t.token_hash = ? AND a.disabled_at IS NULL",
+          )
           .bind(tokenHash)
-          .first<{ id: string; account_id: string; last_used_at: number | null; expires_at: number | null; scope: McpScope }>()
-      : null;
+          .first<Omit<McpGrant, "touch">>()
+          .then((r) => r && { ...r, touch: (at: number) => db.prepare("UPDATE mcp_token SET last_used_at = ? WHERE id = ?").bind(at, r.id) })
+      : token && edition.mcpBearer
+        ? await edition.mcpBearer(db, cfg, token)
+        : null;
+    // RFC 9728 §5.1: where an app finds how to sign in (the hosted edition), else the plain realm
+    const challenge = (err?: string, desc?: string) =>
+      edition.mcpChallenge?.(c, cfg, err) ?? `Bearer realm="mcp"${err ? `, error="${err}"` : ""}${desc ? `, error_description="${desc}"` : ""}`;
     if (!row) {
       await failAttempt(c, failKeys, now);
       // ASVS V16.3.1 (#1499): every failed token sign-in is a row (bounded by mcpAuthFailMaxPerIp, then 429)
       await audit(c, null, "mcp_auth_fail");
-      return unauthorized(c, { "WWW-Authenticate": 'Bearer realm="mcp"' });
+      return unauthorized(c, { "WWW-Authenticate": challenge(token ? "invalid_token" : undefined) });
     }
     // audit T-05: a token past its end is refused like an unknown one (RFC 6750 invalid_token)
     if (row.expires_at !== null && row.expires_at <= now) {
       await audit(c, row.account_id, "mcp_auth_expired");
-      return unauthorized(c, { "WWW-Authenticate": 'Bearer realm="mcp", error="invalid_token", error_description="token expired"' });
+      return unauthorized(c, { "WWW-Authenticate": challenge("invalid_token", "token expired") });
     }
     if (await overLimit(c, `mcp:${row.id}`, POLICY.mcpMaxPerToken)) return c.json({ error: "too many requests" }, 429);
     const pv = c.req.header("mcp-protocol-version");
     if (pv && !(MCP_PROTOCOL_VERSIONS as readonly string[]).includes(pv)) return c.json({ error: "unsupported MCP-Protocol-Version" }, 400);
     if (!row.last_used_at || now - row.last_used_at > POLICY.sessionTouchMs) {
-      await c.env.DB.prepare("UPDATE mcp_token SET last_used_at = ? WHERE id = ?").bind(now, row.id).run();
+      await row.touch(now).run();
     }
     // the successful token sign-ins, counted per token (1st, 10th, 100th, … in 15 minutes)
     await auditCounted(c, row.account_id, "mcp_auth", row.id);

@@ -52,6 +52,78 @@ async function status(p: Promise<unknown>): Promise<number> {
 const touch = (key: SoftKey): SecondFactorHandler => async (step) => step.finish(key.get(step.options));
 
 describe("security keys", () => {
+  it("the second step says how the key is reached, never smart-card (Android reads no request with it)", async () => {
+    const seen = async (transports?: string[]) => {
+      const { c, email } = await account();
+      const o = await c.securityKeyOptions(email, pw);
+      const key = new SoftKey();
+      const cred = key.create(o.options) as Json;
+      if (transports) cred.response.transports = transports;
+      else delete cred.response.transports;
+      await c.addSecurityKey(o.challengeId, cred as never, "k");
+      let got: unknown;
+      await new CapClient(baseUrl).login(email, pw, { secondFactor: async (step) => {
+        got = (step.options as Json).allowCredentials[0].transports;
+        return step.finish(key.get(step.options));
+      } });
+      return got;
+    };
+    expect(await seen(["usb", "smart-card", "nfc"])).toEqual(["nfc", "usb"]);
+    expect(await seen(["smart-card"])).toEqual(["hybrid", "internal", "nfc", "usb"]);
+    expect(await seen()).toEqual(["hybrid", "internal", "nfc", "usb"]);
+  });
+
+  it("a YubiKey registered for opening the vault answers the second step too; this device's passkey does not (#4514)", async () => {
+    const { c, email } = await account();
+    const passkey = async (kind: "security_key" | undefined, attachment: string, transports: string[]) => {
+      const ch = await c.passkeyRegistrationOptions(email, pw, kind);
+      const key = new SoftKey(true);
+      const cred = key.create(ch.options as Json);
+      cred.authenticatorAttachment = attachment;
+      cred.response.transports = transports;
+      await c.addPasskey(ch.challenge_id, cred, crypto.getRandomValues(new Uint8Array(32)));
+      return { key, id: cred.id as string };
+    };
+    const yubi = await passkey("security_key", "cross-platform", ["usb", "nfc", "smart-card"]);
+    const own = await passkey(undefined, "platform", ["internal"]);
+    // passkeys alone do not turn the second step on
+    await new CapClient(baseUrl).login(email, pw);
+
+    const second = new SoftKey();
+    await addKey(c, email, second);
+    let allow: Json[] = [];
+    const b = new CapClient(baseUrl);
+    const withYubi: SecondFactorHandler = async (step) => {
+      allow = (step.options as Json).allowCredentials;
+      return step.finish(yubi.key.get(step.options));
+    };
+    await b.login(email, pw, { secondFactor: withYubi });
+    expect(b.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(allow).toHaveLength(2);
+    expect(allow.find((a) => a.id === yubi.id)!.transports).toEqual(["nfc", "usb"]);
+    expect(allow.some((a) => a.id === own.id)).toBe(false);
+    // its counter moved on: a second sign-in works, and so does the key registered for this step
+    await new CapClient(baseUrl).login(email, pw, { secondFactor: withYubi });
+    await new CapClient(baseUrl).login(email, pw, { secondFactor: touch(second) });
+    // this device's passkey and another account's YubiKey are refused
+    expect(await status(new CapClient(baseUrl).login(email, pw, { secondFactor: touch(own.key) }))).toBe(401);
+    const other = await account();
+    await addKey(other.c, other.email, new SoftKey());
+    expect(await status(new CapClient(baseUrl).login(other.email, pw, { secondFactor: touch(yubi.key) }))).toBe(401);
+    // the approve page (another device) takes it as well
+    const cli = new CapClient(baseUrl);
+    await cli.login(email, pw, { secondFactor: async (step) => {
+      const page = new CapClient(baseUrl);
+      const info = await page.pendingSignIn(step.challengeId);
+      await page.approveSignIn(step.challengeId, yubi.key.get(info.options as Json), step.match!);
+      return step.poll();
+    } });
+    expect(cli.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    // removed from the vault's keys: it no longer answers
+    await c.deletePasskey(yubi.id, email, pw);
+    expect(await status(new CapClient(baseUrl).login(email, pw, { secondFactor: touch(yubi.key) }))).toBe(401);
+  });
+
   it("adding needs the master password; then the password alone is not enough", async () => {
     const { c, email } = await account();
     expect(await c.securityKeys()).toEqual([]);

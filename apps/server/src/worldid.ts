@@ -71,47 +71,171 @@ const sameNumber = (a: unknown, b: string) => {
 
 export type WorldIdProof = { nullifier: string; kind: string };
 
+// ---------- why a proof was refused: one line for Workers Logs (#2473) ----------
+// The page says only "could not be verified"; the line says which check said no and the shape of what came,
+// so one try is enough to find the cause. Never in it: the proof, a nullifier, the nonce, the signal, a
+// signal hash, the account, an address. Only names of fields, counts, yes/no, the credential's name, the
+// HTTP status and the verify API's own code / detail text (long numbers in it are cut out).
+
+/** Which check refused it ("ok" = passed). The names are what the log is searched by. */
+export type WorldIdWhy =
+  | "ok"
+  | "not_object" | "action" | "environment" | "session_id" | "nonce_type" | "nonce_mismatch" // the result itself
+  | "responses_count" | "response_shape" | "identifier" | "signal_hash" // its credentials
+  | "portal_fetch" | "portal_http" | "portal_not_json" | "portal_success" | "portal_environment" | "portal_action" // the verify API
+  | "results_none_passed" | "results_identifier" | "nullifier_form" // what the verify API says passed
+  | "no_nonce" | "nonce_taken" | "not_on" | "no_key" | "nullifier_mismatch"; // a sign-in only
+
+export type WorldIdShape = Record<string, unknown>;
+
+/** A short word from outside: letters, digits, _ . - only, cut at `max`; a run of 12+ hex digits (a number put where a name belongs) taken out. */
+const word = (v: unknown, max = 32): string | null =>
+  typeof v === "string" ? v.slice(0, max).replace(/[^A-Za-z0-9_.-]/g, "?").replace(/(0x)?[0-9a-fA-F]{12,}/g, "(n)") : v === undefined ? null : `(${v === null ? "null" : Array.isArray(v) ? "array" : typeof v})`;
+/** Free text from the verify API: cut at 200, and any run of 12+ hex digits / digits (a number that could be a proof or nullifier) taken out. */
+const text = (v: unknown): string | null =>
+  typeof v === "string" ? v.slice(0, 200).replace(/(0x)?[0-9a-fA-F]{12,}/g, "(n)").replace(/[^\x20-\x7e]/g, "?") : v === undefined ? null : `(${typeof v})`;
+/** The names of an object's fields (never the values), at most 24. */
+const names = (v: unknown): string[] | null =>
+  v && typeof v === "object" && !Array.isArray(v) ? Object.keys(v).slice(0, 24).map((k) => word(k, 40)!).sort() : null;
+/** How a number is written: 0x hex, decimal, or not a number we take. Never the number. */
+const form = (v: unknown): string =>
+  v === undefined ? "none" : typeof v !== "string" ? `(${typeof v})` : /^0x[0-9a-fA-F]+$/.test(v) ? (decimalOf(v) ? "hex" : "hex_too_long") : /^[0-9]+$/.test(v) ? (decimalOf(v) ? "dec" : "dec_too_long") : "other";
+
+/** The shape of an IDKit result, compared with what was asked (`nonce`, `signal`): no value of the proof in it. */
+export function worldIdResultShape(result: unknown, nonce: string, signal: string): WorldIdShape {
+  if (!result || typeof result !== "object" || Array.isArray(result)) return { result: result === null ? "null" : Array.isArray(result) ? "array" : typeof result };
+  const r = result as Record<string, unknown>;
+  const want = hashSignal(signal);
+  const none = hashSignal("");
+  const list = Array.isArray(r.responses) ? (r.responses as unknown[]) : null;
+  return {
+    pv: word(r.protocol_version, 8),
+    keys: names(r),
+    action: r.action === undefined ? "none" : r.action === WORLDID_ACTION ? "ours" : "other",
+    env: word(r.environment, 16),
+    session: r.session_id !== undefined,
+    nonce: typeof r.nonce !== "string" ? word(r.nonce) : sameNumber(r.nonce, nonce) ? "ours" : `other_${form(r.nonce)}`,
+    n: list ? list.length : word(r.responses),
+    responses: (list ?? []).slice(0, 4).map((x) => {
+      if (!x || typeof x !== "object" || Array.isArray(x)) return { item: typeof x };
+      const i = x as Record<string, unknown>;
+      return {
+        id: word(i.identifier),
+        keys: names(i),
+        // ours = the hash of what this proof is for; empty = the hash of no signal (a proof bound to nothing)
+        signal: i.signal_hash === undefined ? "none" : sameNumber(i.signal_hash, want) ? "ours" : sameNumber(i.signal_hash, none) ? "empty" : decimalOf(i.signal_hash) === "0" ? "zero" : `other_${form(i.signal_hash)}`,
+        nullifier: form(i.nullifier),
+        proof: Array.isArray(i.proof) ? `array${i.proof.length}` : typeof i.proof,
+        schema: typeof i.issuer_schema_id === "number" ? i.issuer_schema_id : word(i.issuer_schema_id),
+      };
+    }),
+  };
+}
+
+/** The shape of the verify API's answer: status, its code / detail text, which credentials it says passed. */
+function portalShape(status: number, body: unknown): WorldIdShape {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return { http: status, body: body === null ? "not_json" : Array.isArray(body) ? "array" : typeof body };
+  const a = body as Record<string, unknown>;
+  const list = Array.isArray(a.results) ? (a.results as unknown[]) : null;
+  return {
+    http: status,
+    keys: names(a),
+    success: typeof a.success === "boolean" ? a.success : word(a.success),
+    code: word(a.code, 64),
+    detail: text(a.detail),
+    message: text(a.message),
+    attribute: word(a.attribute, 40),
+    env: word(a.environment, 16),
+    action: a.action === undefined ? "none" : a.action === WORLDID_ACTION ? "ours" : "other",
+    nullifier: form(a.nullifier),
+    n: list ? list.length : word(a.results),
+    results: (list ?? []).slice(0, 4).map((x) => {
+      if (!x || typeof x !== "object" || Array.isArray(x)) return { item: typeof x };
+      const i = x as Record<string, unknown>;
+      return {
+        id: word(i.identifier),
+        keys: names(i),
+        success: typeof i.success === "boolean" ? i.success : word(i.success),
+        code: word(i.code, 64),
+        detail: text(i.detail),
+        attribute: word(i.attribute, 40),
+        nullifier: form(i.nullifier),
+      };
+    }),
+  };
+}
+
+/** The line: {"worldid": "<where>", "why": "<check>", "result": {…}, "portal": {…}}. Search Workers Logs for the field `worldid`. */
+export const worldIdLogLine = (where: "enable" | "signin", why: WorldIdWhy, shape: WorldIdShape = {}): string => JSON.stringify({ worldid: where, why, ...shape });
+
+type Judged = { proof: WorldIdProof | null; why: WorldIdWhy; shape: WorldIdShape };
+
 /**
- * Checks an IDKit result for `nonce` and `signal`, then asks the verify API. Null = refused (any doubt).
+ * Checks an IDKit result for `nonce` and `signal`, then asks the verify API. proof null = refused (any doubt);
+ * `why` names the check that refused it and `shape` is what the log line carries (no secret value).
  * The result goes to the verify API as it came (the API takes it without remapping).
  */
-export async function checkWorldId(cfg: WorldIdConfig, result: unknown, nonce: string, signal: string): Promise<WorldIdProof | null> {
-  if (!result || typeof result !== "object" || Array.isArray(result)) return null;
+export async function judgeWorldId(cfg: WorldIdConfig, result: unknown, nonce: string, signal: string): Promise<Judged> {
+  const shape: WorldIdShape = { result: worldIdResultShape(result, nonce, signal) };
+  const no = (why: WorldIdWhy): Judged => ({ proof: null, why, shape });
+  if (!result || typeof result !== "object" || Array.isArray(result)) return no("not_object");
   const r = result as Record<string, unknown>;
-  if (r.action !== WORLDID_ACTION || r.environment !== ENVIRONMENT || r.session_id !== undefined) return null;
-  if (typeof r.nonce !== "string" || !sameNumber(r.nonce, nonce)) return null;
+  if (r.action !== WORLDID_ACTION) return no("action");
+  if (r.environment !== ENVIRONMENT) return no("environment");
+  if (r.session_id !== undefined) return no("session_id");
+  if (typeof r.nonce !== "string") return no("nonce_type");
+  if (!sameNumber(r.nonce, nonce)) return no("nonce_mismatch");
   const responses = Array.isArray(r.responses) ? (r.responses as Record<string, unknown>[]) : [];
-  if (!responses.length || responses.length > 4) return null;
+  if (!responses.length || responses.length > 4) return no("responses_count");
   const want = hashSignal(signal);
   for (const x of responses) {
-    if (!x || typeof x !== "object") return null;
-    if (!(WORLDID_KINDS as readonly string[]).includes(String(x.identifier))) return null;
-    if (!sameNumber(x.signal_hash, want)) return null;
+    if (!x || typeof x !== "object") return no("response_shape");
+    if (!(WORLDID_KINDS as readonly string[]).includes(String(x.identifier))) return no("identifier");
+    if (!sameNumber(x.signal_hash, want)) return no("signal_hash");
   }
-  let answer: Record<string, unknown> | null = null;
+  let res: Response;
   try {
-    const res = await outFetch("worldid", `${cfg.verifyBase}/api/v4/verify/${encodeURIComponent(cfg.rpId)}`, {
+    res = await outFetch("worldid", `${cfg.verifyBase}/api/v4/verify/${encodeURIComponent(cfg.rpId)}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(result),
     });
-    const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-    answer = res.ok ? body : null;
-  } catch {
-    answer = null;
+  } catch (e) {
+    // our own outFetch messages (timeout, paused, not an allowed host) or the runtime's network error
+    shape.portal = { error: e instanceof Error ? `${word(e.name)}: ${text(e.message)}` : typeof e };
+    return no("portal_fetch");
   }
-  if (!answer || answer.success !== true || answer.environment !== ENVIRONMENT) return null;
-  if (answer.action !== undefined && answer.action !== WORLDID_ACTION) return null;
+  let body: Record<string, unknown> | null;
+  try {
+    body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+  } catch (e) {
+    shape.portal = { http: res.status, error: e instanceof Error ? `${word(e.name)}: ${text(e.message)}` : typeof e };
+    return no("portal_fetch");
+  }
+  shape.portal = portalShape(res.status, body);
+  if (!res.ok) return no("portal_http");
+  const answer = body;
+  if (!answer) return no("portal_not_json");
+  if (answer.success !== true) return no("portal_success");
+  if (answer.environment !== ENVIRONMENT) return no("portal_environment");
+  if (answer.action !== undefined && answer.action !== WORLDID_ACTION) return no("portal_action");
   // the credential the portal says passed: one of ours, with its nullifier
   const results = Array.isArray(answer.results) ? (answer.results as Record<string, unknown>[]) : [];
   const passed = results.filter((x) => x && x.success === true);
-  if (results.length && !passed.length) return null;
-  for (const x of passed) if (!(WORLDID_KINDS as readonly string[]).includes(String(x.identifier))) return null;
+  if (results.length && !passed.length) return no("results_none_passed");
+  for (const x of passed) if (!(WORLDID_KINDS as readonly string[]).includes(String(x.identifier))) return no("results_identifier");
   const first = passed[0];
   const nullifier = decimalOf(first?.nullifier ?? answer.nullifier);
-  if (!nullifier) return null;
+  if (!nullifier) return no("nullifier_form");
   const kind = String(first?.identifier ?? responses[0]!.identifier);
-  return { nullifier, kind: kind === "face" ? "selfie" : kind };
+  return { proof: { nullifier, kind: kind === "face" ? "selfie" : kind }, why: "ok", shape };
+}
+
+/** Turning World ID on: judgeWorldId with its line written (a sign-in's line is written by verifyWorldIdAnswer). */
+export async function checkWorldId(cfg: WorldIdConfig, result: unknown, nonce: string, signal: string): Promise<WorldIdProof | null> {
+  const j = await judgeWorldId(cfg, result, nonce, signal);
+  console.log(worldIdLogLine("enable", j.why, j.shape));
+  return j.proof;
 }
 
 type WorldIdRow = { worldid_nullifier: string | null; worldid_kind: string | null; worldid_at: number | null };
@@ -140,11 +264,18 @@ export async function verifyWorldIdAnswer(c: C, p: { id: string; account_id: str
   const taken = await c.env.DB.prepare("SELECT l.wid_nonce, a.worldid_nullifier AS kept FROM login_pending l JOIN account a ON a.id = l.account_id WHERE l.id = ?")
     .bind(p.id)
     .first<{ wid_nonce: string | null; kept: string | null }>();
-  if (!taken?.wid_nonce) return false;
+  const said = (why: WorldIdWhy, shape: WorldIdShape = {}) => {
+    console.log(worldIdLogLine("signin", why, shape));
+    return why === "ok";
+  };
+  if (!taken?.wid_nonce) return said("no_nonce");
   const used = await c.env.DB.prepare("UPDATE login_pending SET wid_nonce = NULL WHERE id = ? AND wid_nonce = ?").bind(p.id, taken.wid_nonce).run();
-  if (!used.meta.changes || !taken.kept || !(await keyCount(c, p.account_id))) return false;
-  const proof = await checkWorldId(cfg, result, taken.wid_nonce, p.id);
-  return !!proof && proof.nullifier === taken.kept;
+  if (!used.meta.changes) return said("nonce_taken");
+  if (!taken.kept) return said("not_on");
+  if (!(await keyCount(c, p.account_id))) return said("no_key");
+  const j = await judgeWorldId(cfg, result, taken.wid_nonce, p.id);
+  if (!j.proof) return said(j.why, j.shape);
+  return said(j.proof.nullifier === taken.kept ? "ok" : "nullifier_mismatch", { ...j.shape, kind: j.proof.kind });
 }
 
 export function worldIdRoutes(app: Hono<App>) {

@@ -2,6 +2,7 @@
 // The server verifies WebAuthn signatures and stores the PRF-wrapped VK. It
 // never sees the PRF output, so a passkey row alone cannot decrypt anything.
 
+import { askTransports, fakeTransports, reportedTransports, type Transport } from "../transports.ts";
 import { notifyAccount } from "../notify.ts";
 import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse } from "@simplewebauthn/server";
 import { type Hono } from "hono";
@@ -18,13 +19,7 @@ const PRF_SALT_BYTES = 32;
 
 /** What may unlock the vault: this device's own authenticator, or a removable security key (YubiKey). */
 export type PasskeyKind = "platform" | "security_key";
-const TRANSPORTS = ["usb", "nfc", "ble", "hybrid", "internal", "smart-card"] as const;
-
-/** The reported transports, keeping only known names (the browser's list is not trusted as is). */
-export function passkeyTransports(v: unknown): string[] {
-  if (!Array.isArray(v)) return [];
-  return [...new Set(v.filter((t): t is string => typeof t === "string" && (TRANSPORTS as readonly string[]).includes(t)))].sort();
-}
+export const passkeyTransports = reportedTransports;
 
 /**
  * #1655: a security key is a roaming authenticator that is reached over USB, NFC or Bluetooth.
@@ -187,20 +182,27 @@ export function passkeyRoutes(app: Hono<App>) {
     if (!email) return c.json({ error: "invalid email" }, 400);
     const rp = relyingParty(cfg, c.req.url);
     const { results } = await c.env.DB.prepare(
-      "SELECT p.credential_id, p.prf_salt FROM passkey p JOIN account a ON a.id = p.account_id WHERE a.email = ?",
+      "SELECT p.credential_id, p.prf_salt, p.transports FROM passkey p JOIN account a ON a.id = p.account_id WHERE a.email = ?",
     )
       .bind(email)
-      .all<{ credential_id: string; prf_salt: string }>();
+      .all<{ credential_id: string; prf_salt: string; transports: string }>();
     const salts: Record<string, string> = {};
-    for (const r of results) salts[r.credential_id] = r.prf_salt;
+    const reach: Record<string, Transport[]> = {};
+    for (const r of results) {
+      salts[r.credential_id] = r.prf_salt;
+      reach[r.credential_id] = askTransports(r.transports);
+    }
     if (!results.length) {
       // Unknown email or no passkey: a stable fake credential, so the answer has the same shape.
       const fake = await hmacSha256(cfg.pepper, utf8(`passkey|${email}`));
-      salts[toB64url(fake.subarray(0, 16))] = toB64url(fake.subarray(16));
+      const id = toB64url(fake.subarray(0, 16));
+      salts[id] = toB64url(fake.subarray(16));
+      // its own HMAC: a rule between the id and the transports would tell the made-up one from a real one
+      reach[id] = fakeTransports((await hmacSha256(cfg.pepper, utf8(`passkey-transports|${email}`)))[0]!);
     }
     const options = await generateAuthenticationOptions({
       rpID: rp.rpID,
-      allowCredentials: Object.keys(salts).map((id) => ({ id })),
+      allowCredentials: Object.keys(salts).map((id) => ({ id, transports: reach[id]! })),
       // #3506: a device holding a wrap for "PIN not required" asks for a touch without the PIN. Asking says nothing
       // about the account: whether it is accepted is decided in /api/passkey/login (keypin.ts)
       userVerification: ob?.pinless === true ? "discouraged" : "required",

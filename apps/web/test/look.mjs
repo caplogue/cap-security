@@ -54,8 +54,8 @@ try {
   await page.goto(base + "/");
   await page.getByRole("button", { name: "Create an account" }).click();
   await page.getByLabel("Email").fill(`look-${Date.now()}@example.test`);
-  await page.getByLabel("Master password", { exact: true }).fill("look look look look 1234");
-  await page.getByLabel("Repeat master password").fill("look look look look 1234");
+  await page.getByLabel("Master password", { exact: true }).fill("amber kettle orbit lantern 4721");
+  await page.getByLabel("Repeat master password").fill("amber kettle orbit lantern 4721");
   // audit T-12: a new vault gets a device key by default; this flow uses the password alone
   await page.locator('input[name="register-device-key"]').setChecked(false, { timeout: 3000 }).catch(() => {});
   await page.getByRole("button", { name: "Create account" }).click();

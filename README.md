@@ -594,11 +594,10 @@ it holds, `cap relay` gives it stand-ins instead; a relay on `127.0.0.1` puts th
 request headers, only toward the hosts you allow, and ends with the program:
 
 ```sh
-node src/cap.ts relay --env "Agent keys" --allow api.example.com -- my-agent                 # plain: call $CAPRELAY_URL/api.example.com/…
-node src/cap.ts relay --env "Agent keys" --allow api.example.com --mode tls -- my-agent      # tls: the agent's own https:// URLs
+node src/cap.ts relay --env "Agent keys" --allow api.example.com -- my-agent      # the agent calls $CAPRELAY_URL/api.example.com/…
 ```
 
-The two modes, what each gives the program and what the relay does not do: [docs/RELAY.md](docs/RELAY.md).
+What it gives the program and what the relay does not do: [docs/RELAY.md](docs/RELAY.md).
 
 ### Machine keys (`cap machine`, `CAP_MACHINE_TOKEN`)
 
@@ -940,22 +939,48 @@ number only, never its text.
 `apps/mcp-local` is a local MCP server over stdio. It is the only component that
 lets an AI touch decrypted data, and it runs on your machine, not on the server.
 
+Install `cap` and `cap-mcp` with one command (Node.js 22 or later; git is not needed).
+The web vault ("Connect an AI") shows the same line.
+
+```sh
+npm install -g https://github.com/caplogue/cap-security/releases/latest/download/cap-security-cli.tgz   # puts `cap` and `cap-mcp` on the PATH
+```
+
+The file is `cap-security-cli.tgz` of the latest release: `cap` and `cap-mcp` each bundled into
+one file with `@cap/core` inside (`scripts/bundle-cli.mjs`). npm fetches only `@napi-rs/keyring`
+(the OS credential store, a native module). Check it against `SHA256SUMS` or with
+`gh attestation verify cap-security-cli.tgz --repo caplogue/cap-security` before installing if you
+like. To install from this source instead: `npm ci && node scripts/bundle-cli.mjs dist-cli &&
+npm install -g dist-cli/cap-security-cli.tgz`.
+
 Log in once with the CLI (it saves only `{server, email, token}`), then register
 the server in Claude Code:
 
 ```sh
-node apps/cli/src/cap.ts login you@example.com
-claude mcp add --transport stdio cap -- node <path>/apps/mcp-local/src/index.ts
+cap login you@example.com
+claude mcp add --transport stdio cap-security -- cap-mcp
 ```
 
-Options after the script path: `--no-open` (do not open the confirmation page in
+Claude Desktop reads the same from `claude_desktop_config.json`:
+`{"mcpServers": {"cap-security": {"command": "cap-mcp"}}}`. Without the global
+install, `node <path>/apps/mcp-local/src/index.ts` is the same program.
+
+Options after `cap-mcp`: `--no-open` (do not open the confirmation page in
 the browser; the URL is still returned), `--wait SECONDS` (how long `unlock` /
-`reveal` wait for you before returning the URL, default 45), `--tor` (reach the
+`reveal` wait for you before returning the URL, default 45), `--secrets MODE`
+(how secret values may leave the vault — you choose one of three:
+`confirm` lists `reveal`, and every reveal needs your master password on the local page;
+`clipboard` (the default) offers only `fill`, which copies a value to paste — the assistant never sees it;
+`off` lets no value out at all: no `reveal`, no `fill`, no `generate_password`, and `add_item` never returns the password.
+`--allow-reveal` is the older spelling of `--secrets confirm`; a service account is held at `clipboard` or `off`), `--tor` (reach the
 server only through Tor, as `cap --tor`; also `CAP_TOR=1`, `CAP_TOR_SOCKS`, and
 automatic for a session saved by `cap login --tor` or a `.onion` server — `status`
 then shows `"via": "tor"`).
 
-Tools:
+Tools. Every tool carries a title and the `readOnlyHint` / `destructiveHint` /
+`openWorldHint` annotations; only `status`, `search` and `get_meta` are marked
+read-only (a tool that hands out or copies a secret is not, although it changes
+nothing in the vault).
 
 | tool | returns |
 |---|---|
@@ -965,20 +990,27 @@ Tools:
 | `search` | id, title, username, url, updated — metadata only, marked `untrusted_data` and cut at 200 characters |
 | `get_meta` | title, username, url, updated, has_password, tags (as `item`, marked `untrusted_data`) |
 | `generate_password` | a new random password (not stored) |
-| `add_item` | after you approve its title, username and URL, creates an item with a password generated in the MCP process (or the `password` you pass); the password is returned only with `return_password: true` |
+| `add_item` | after you approve its title, username and URL, creates an item with a password generated in the MCP process (or the `password` you pass); the password is returned only with `return_password: true` **and** `--allow-reveal`, never to a service account |
 | `update_item` | after you approve that item and the fields that change, changes its title, username, URL, tags, notes or password (the old password goes to the history) |
-| `delete_item` | after you approve, moves the item to the trash |
+| `delete_item` | after you approve, moves the item to the trash (you can put it back in the app for 30 days; the MCP never deletes for good) |
 | `fill` | after you approve that exact item and field, copies password (or username / notes / totp) to the OS clipboard, clears it after 30 s (and on `lock`); returns only `copied` |
-| `reveal` | a secret field (`{ value }` only), only after you approve that exact item |
+| `reveal` | **off by default** (not listed). With `cap-mcp --secrets confirm` (or `--allow-reveal`): a secret field (`{ value }` only), only after you approve that exact item with the master password, every time. Never with a service account |
 
 With a service account, put its token in the MCP server's environment instead of
-logging in: the assistant then opens only the vaults that token was given, with no
-confirmation page (your choice of vaults and role is the approval), and every
-reveal, fill, change and delete still goes to `~/.cap/audit.log`.
+logging in: the assistant then opens only the vaults that token was given. Adding,
+changing and `fill` show no confirmation page (your choice of vaults and role is
+the approval). Two things are different on purpose: `reveal` is not available to a
+service account, and `delete_item` still waits on the local page, where a person
+pastes the service account token. Every fill, change and delete goes to
+`~/.cap/audit.log`.
 
 ```sh
-claude mcp add --transport stdio cap --env CAP_SERVICE_TOKEN=capsa_... -- node <path>/apps/mcp-local/src/index.ts
+claude mcp add --transport stdio cap-security --env CAP_SERVICE_TOKEN=capsa_... -- cap-mcp
 ```
+
+These choices (reveal off by default, no reveal for service accounts, deletes to
+the trash and always confirmed) are constants in one file,
+`apps/mcp-local/src/policy.ts`.
 
 Security model:
 
@@ -993,7 +1025,7 @@ Security model:
   key this MCP made for that one request, and a fill answer is an HMAC only the vault
   key can make, so the server can neither read nor forge one. `--no-phone` turns it
   off. Design: [docs/PHONE_APPROVAL.md](docs/PHONE_APPROVAL.md).
-- **Reveal needs the master password again, for that one item.** The approval page
+- **Reveal is off unless you turn it on, and then needs the master password again, for that one item.** The approval page
   names the item and field. Knowing the URL is not enough to approve — an AI that
   fetches the page cannot answer it without your master password. Each approval
   is consumed by a single reveal. Every reveal (and every denial) is appended to

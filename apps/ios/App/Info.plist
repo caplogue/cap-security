@@ -31,17 +31,16 @@
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
-	<!-- #1663: a YubiKey over NFC opens the vault (the FIDO applet only), and over Lightning (MFi accessory) -->
+	<!-- #1663: a YubiKey over NFC opens the vault (the FIDO applet only). Lightning (YubiKey 5Ci) is off: it needs Yubico's MFi registration (PPID) first, then UISupportedExternalAccessoryProtocols = com.yubico.ylp here turns it on (YubiKeyBridge.swift reads it) -->
 	<key>NFCReaderUsageDescription</key>
 	<string>Hold your security key to the iPhone to open your CAP SECURITY vault.</string>
 	<key>com.apple.developer.nfc.readersession.iso7816.select-identifiers</key>
 	<array>
 		<string>A0000006472F0001</string>
 	</array>
-	<key>UISupportedExternalAccessoryProtocols</key>
-	<array>
-		<string>com.yubico.ylp</string>
-	</array>
+	<!-- YubiKit (the security-key library) references the camera API (its QR reader); App Store Connect asks for this string (ITMS-90683). The app has no screen that opens the camera. -->
+	<key>NSCameraUsageDescription</key>
+	<string>The security-key library in this app can read a key's QR code with the camera. CAP SECURITY itself does not turn the camera on.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Face ID opens your CAP SECURITY vault and its device key on this iPhone.</string>
 	<key>UIApplicationSceneManifest</key>

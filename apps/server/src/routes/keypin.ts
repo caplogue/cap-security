@@ -25,7 +25,8 @@ import { relyingParty } from "../config.ts";
 import { b64Bytes, randomToken } from "../util.ts";
 import { type App, audit, type C, json, requireSession, unauthorized, uaOf } from "../http.ts";
 import { needPassword } from "./seckeys.ts";
-import { passkeyTransports, saveChallenge, takeChallenge } from "./passkeys.ts";
+import { askTransports } from "../transports.ts";
+import { saveChallenge, takeChallenge } from "./passkeys.ts";
 
 /** Devices that may open without the PIN at once; the one used longest ago makes room for a new one. */
 export const KEY_PIN_MAX_DEVICES = 10;
@@ -120,7 +121,7 @@ export function keyPinRoutes(app: Hono<App>) {
       .all<{ credential_id: string; transports: string }>();
     if (!results.length) return c.json({ error: "add a security key first", security_keys: 0 }, 409);
     const rp = relyingParty(c.get("cfg"), c.req.url);
-    const allow = results.map((r) => ({ id: r.credential_id, transports: (r.transports ? passkeyTransports(JSON.parse(r.transports)) : []) as never[] }));
+    const allow = results.map((r) => ({ id: r.credential_id, transports: askTransports(r.transports) }));
     const one = async (userVerification: "required" | "discouraged") => {
       const options = await generateAuthenticationOptions({ rpID: rp.rpID, allowCredentials: allow, userVerification });
       return { challenge_id: await saveChallenge(c, "keypin", options.challenge, s.accountId, null, {}), options };

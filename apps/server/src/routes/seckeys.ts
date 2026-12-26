@@ -34,6 +34,7 @@ import { b64Bytes, matchesAuth, randomToken } from "../util.ts";
 import { withFirst } from "../first.ts";
 import { type App, audit, type C, claimAttempt, failAttempt, ipOf, isDisabled, json, loginKeys, newSession, overLimit, perIpKey, requireSession, tooManyAttempts, unauthorized } from "../http.ts";
 import { keyOnlyRefusal } from "./keyonly.ts";
+import { askTransports, reportedTransports } from "../transports.ts";
 import { checkTotp, codeKinds, dropBackupIfAlone, useBackup } from "../second.ts";
 import { verifyWorldIdAnswer, worldIdOn } from "../worldid.ts";
 
@@ -43,7 +44,7 @@ const MAX_FAILS = 5;
 const POLL_MAX_PER_IP = 400;
 const ID_RE = /^[A-Za-z0-9_-]{43}$/;
 
-type KeyRow = { credential_id: string; public_key: string; sign_count: number };
+type KeyRow = { credential_id: string; public_key: string; sign_count: number; transports: string };
 type Pending = {
   id: string; account_id: string; challenge: string; ip: string | null; ua: string | null; created_at: number; expires_at: number; approved_at: number | null; fails: number;
   match: number | null; choices: string | null; place: string | null; pub_jwk: string | null;
@@ -106,11 +107,33 @@ function placeOf(c: C): string | null {
 
 /** The account's security keys, as a statement (keysOf runs it; #3351: src/signin.ts sends it with the sign-in's other reads). */
 export const keysStatement = (c: C, accountId: string): D1PreparedStatement =>
-  c.env.DB.prepare("SELECT credential_id, public_key, sign_count FROM security_key WHERE account_id = ?").bind(accountId);
+  c.env.DB.prepare("SELECT credential_id, public_key, sign_count, transports FROM security_key WHERE account_id = ?").bind(accountId);
 async function keysOf(c: C, accountId: string): Promise<KeyRow[]> {
   const { results } = await keysStatement(c, accountId).all<KeyRow>();
   return results;
 }
+
+/**
+ * The keys that may answer the second step (#4514): the security keys registered for it, and the account's YubiKeys
+ * registered for opening the vault. Such a key signs in on its own (it is asked for more there: PIN + PRF), so taking
+ * its touch beside the master password lets nobody in who could not get in before. Without this the owner of two
+ * registered YubiKeys was told "cancelled or timed out" by the phone: neither was the key the request named.
+ * Whether there IS a second step is still decided by security_key alone (keysOf). This device's own passkeys
+ * (kind 'platform') do not count: they may be synced, and this step means a key in the hand.
+ */
+async function answerKeysOf(c: C, accountId: string): Promise<KeyRow[]> {
+  const { results } = await c.env.DB.prepare(
+    `SELECT credential_id, public_key, sign_count, transports FROM security_key WHERE account_id = ?1
+     UNION ALL
+     SELECT credential_id, public_key, sign_count, transports FROM passkey WHERE account_id = ?1 AND kind = 'security_key'
+       AND EXISTS (SELECT 1 FROM security_key WHERE account_id = ?1)
+       AND credential_id NOT IN (SELECT credential_id FROM security_key WHERE account_id = ?1)`,
+  )
+    .bind(accountId)
+    .all<KeyRow>();
+  return results;
+}
+const allowOf = (keys: KeyRow[]) => keys.map((k) => ({ id: k.credential_id, transports: askTransports(k.transports) }));
 
 /**
  * Called by POST /api/login after the master password was right. Null when the
@@ -125,7 +148,7 @@ export async function startSecondStep(c: C, accountId: string, now: number, pubJ
   const options = keys.length
     ? await generateAuthenticationOptions({
         rpID: rp.rpID,
-        allowCredentials: keys.map((k) => ({ id: k.credential_id })),
+        allowCredentials: allowOf(await answerKeysOf(c, accountId)),
         userVerification: "discouraged",
       })
     : null;
@@ -152,9 +175,7 @@ async function pendingOf(c: C, id: unknown): Promise<Pending | null> {
 async function verifyKey(c: C, p: Pending, credential: unknown): Promise<boolean> {
   const rp = relyingParty(c.get("cfg"), c.req.url);
   const credId = typeof (credential as { id?: unknown } | null)?.id === "string" ? (credential as { id: string }).id : "";
-  const key = credId
-    ? await c.env.DB.prepare("SELECT credential_id, public_key, sign_count FROM security_key WHERE credential_id = ? AND account_id = ?").bind(credId, p.account_id).first<KeyRow>()
-    : null;
+  const key = credId ? ((await answerKeysOf(c, p.account_id)).find((k) => k.credential_id === credId) ?? null) : null;
   let v = null;
   if (key) {
     try {
@@ -175,7 +196,11 @@ async function verifyKey(c: C, p: Pending, credential: unknown): Promise<boolean
     await audit(c, p.account_id, "login_key_fail");
     return false;
   }
-  await c.env.DB.prepare("UPDATE security_key SET sign_count = ?, last_used_at = ? WHERE credential_id = ?").bind(v.authenticationInfo.newCounter, Date.now(), key.credential_id).run();
+  // the row is in one of the two tables; the counter is kept in the one that has it
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE security_key SET sign_count = ?, last_used_at = ? WHERE credential_id = ? AND account_id = ?").bind(v.authenticationInfo.newCounter, Date.now(), key.credential_id, p.account_id),
+    c.env.DB.prepare("UPDATE passkey SET sign_count = ? WHERE credential_id = ? AND account_id = ?").bind(v.authenticationInfo.newCounter, key.credential_id, p.account_id),
+  ]);
   return true;
 }
 
@@ -311,7 +336,7 @@ export function securityKeyRoutes(app: Hono<App>) {
       ? await generateAuthenticationOptions({
           rpID: rp.rpID,
           challenge: fromB64url(p.challenge),
-          allowCredentials: keys.map((k) => ({ id: k.credential_id })),
+          allowCredentials: allowOf(await answerKeysOf(c, p.account_id)),
           userVerification: "discouraged",
         })
       : null;
@@ -413,10 +438,11 @@ export function securityKeyRoutes(app: Hono<App>) {
       return c.json({ error: "security key verification failed" }, 400);
     }
     const cred = v.registrationInfo.credential;
+    const reach = reportedTransports((b.credential as { response?: { transports?: unknown } }).response?.transports);
     const res = await c.env.DB.prepare(
-      "INSERT INTO security_key (credential_id, account_id, public_key, sign_count, name, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+      "INSERT INTO security_key (credential_id, account_id, public_key, sign_count, name, created_at, transports) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
     )
-      .bind(cred.id, s.accountId, toB64url(cred.publicKey), cred.counter, name, Date.now())
+      .bind(cred.id, s.accountId, toB64url(cred.publicKey), cred.counter, name, Date.now(), reach.length ? JSON.stringify(reach) : "")
       .run();
     if (!res.meta.changes) return c.json({ error: "security key already registered" }, 409);
     await audit(c, s.accountId, "security_key_add");

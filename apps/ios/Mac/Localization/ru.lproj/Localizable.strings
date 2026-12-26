@@ -1,3 +1,4 @@
+"Open your CAP SECURITY vault" = "Открыть хранилище CAP SECURITY";
 "CAP SECURITY for passkeys on this Mac" = "CAP SECURITY для ключей доступа на этом Mac";
 "Turn on CAP SECURITY in System Settings › General › AutoFill & Passwords. Safari and the Mac's apps then offer the passkeys of your vault, and save new ones in it. The vault opens in that window; nothing is kept on this Mac." = "Включите CAP SECURITY в Системных настройках › Основные › Автозаполнение и пароли. Тогда Safari и приложения Mac будут предлагать ключи доступа из вашего хранилища и сохранять в нём новые. Хранилище открывается в этом окне; на этом Mac ничего не сохраняется.";
 "Open System Settings" = "Открыть Системные настройки";

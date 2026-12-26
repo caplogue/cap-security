@@ -46,11 +46,21 @@ function toJSON(cred: PublicKeyCredential): Json {
   };
 }
 
+/**
+ * How a credential is reached, always said: Chrome fills a missing list with "smart-card" too, which Google Play
+ * services on Android cannot read, and the phone then never listens for the key (server: src/transports.ts).
+ */
+export function reach(v: unknown): AuthenticatorTransport[] {
+  const known = Array.isArray(v) ? v.filter((t) => ["usb", "nfc", "ble", "hybrid", "internal"].includes(t)) : [];
+  return (known.length ? known : ["hybrid", "internal", "nfc", "usb"]) as AuthenticatorTransport[];
+}
+
 function getOptions(ch: PasskeyChallenge, only?: string, pinless = false): CredentialRequestOptions {
   const o = ch.options as Json;
   const ids = only ? [only] : Object.keys(ch.prf_salts);
   const evalByCredential: Record<string, { first: Bytes }> = {};
   for (const id of ids) evalByCredential[id] = { first: buf(ch.prf_salts[id]!) };
+  const said = new Map<string, unknown>((o.allowCredentials ?? []).map((c: Json) => [String(c.id), c.transports]));
   return {
     publicKey: {
       challenge: buf(o.challenge),
@@ -58,7 +68,7 @@ function getOptions(ch: PasskeyChallenge, only?: string, pinless = false): Crede
       timeout: o.timeout,
       // #3506: a touch without the PIN asks for no PRF (PRF on a security key always costs the PIN)
       userVerification: pinless ? "discouraged" : (o.userVerification ?? "required"),
-      allowCredentials: ids.map((id) => ({ type: "public-key", id: buf(id) })),
+      allowCredentials: ids.map((id) => ({ type: "public-key", id: buf(id), transports: reach(said.get(id)) })),
       ...(pinless ? {} : { extensions: { prf: { evalByCredential } } as AuthenticationExtensionsClientInputs }),
     },
   };
@@ -119,7 +129,7 @@ export async function createPasskey(ch: PasskeyChallenge): Promise<CreatedPasske
       pubKeyCredParams: o.pubKeyCredParams,
       timeout: o.timeout,
       attestation: "none",
-      excludeCredentials: (o.excludeCredentials ?? []).map((c: Json) => ({ type: "public-key", id: buf(c.id) })),
+      excludeCredentials: (o.excludeCredentials ?? []).map((c: Json) => ({ type: "public-key", id: buf(c.id), transports: reach(c.transports) })),
       authenticatorSelection: o.authenticatorSelection,
       // #1655: "security-key" when a YubiKey is being added (the browser offers USB/NFC first)
       ...(Array.isArray(o.hints) && o.hints.length ? { hints: o.hints } : {}),
@@ -137,7 +147,7 @@ export async function createPasskey(ch: PasskeyChallenge): Promise<CreatedPasske
         challenge: crypto.getRandomValues(new Uint8Array(32)),
         rpId: o.rp.id,
         userVerification: "required",
-        allowCredentials: [{ type: "public-key", id: buf(cred.id) }],
+        allowCredentials: [{ type: "public-key", id: buf(cred.id), transports: reach((cred.response as AuthenticatorAttestationResponse).getTransports?.()) }],
         extensions: { prf: { evalByCredential: { [cred.id]: { first: salt } } } } as AuthenticationExtensionsClientInputs,
       },
     })) as PublicKeyCredential | null;
@@ -180,6 +190,14 @@ export async function getPasskey(ch: PasskeyChallenge, opts: { pinless?: boolean
 /** navigator.credentials.create for a security key from the server's registration options. */
 export async function createSecurityKey(options: Json): Promise<Json> {
   const o = options;
+  if (appKey()) {
+    // #4076: in the app the key is reached through the app, as for unlocking (the WebView's own WebAuthn is not there)
+    try {
+      return (await askKey({ op: "create", options: o })).credential as Json;
+    } catch (e) {
+      if (!(e instanceof UseWebAuthn)) throw e;
+    }
+  }
   const cred = (await navigator.credentials.create({
     publicKey: {
       rp: o.rp,
@@ -188,7 +206,7 @@ export async function createSecurityKey(options: Json): Promise<Json> {
       pubKeyCredParams: o.pubKeyCredParams,
       timeout: o.timeout,
       attestation: "none",
-      excludeCredentials: (o.excludeCredentials ?? []).map((c: Json) => ({ type: "public-key", id: buf(c.id) })),
+      excludeCredentials: (o.excludeCredentials ?? []).map((c: Json) => ({ type: "public-key", id: buf(c.id), transports: reach(c.transports) })),
       authenticatorSelection: o.authenticatorSelection,
     },
   })) as PublicKeyCredential | null;
@@ -199,13 +217,24 @@ export async function createSecurityKey(options: Json): Promise<Json> {
 /** navigator.credentials.get for the second step: touch one of the account's keys. */
 export async function touchSecurityKey(options: Json): Promise<Json> {
   const o = options;
+  if (appKey()) {
+    // #4076: the second step of a master-password sign-in in the Android app (0.39.3 on Android 17) went to the
+    // WebView's navigator.credentials and failed there ("error connecting web authentication service"). The key is
+    // reached through the app as for unlocking; no PRF salts (the second step needs none)
+    try {
+      const ids = (o.allowCredentials ?? []).map((c: Json) => String(c.id));
+      return (await appGet({ ...o, userVerification: o.userVerification ?? "discouraged" }, ids, {})).credential;
+    } catch (e) {
+      if (!(e instanceof UseWebAuthn)) throw e;
+    }
+  }
   const cred = (await navigator.credentials.get({
     publicKey: {
       challenge: buf(o.challenge),
       rpId: o.rpId,
       timeout: o.timeout,
       userVerification: o.userVerification ?? "discouraged",
-      allowCredentials: (o.allowCredentials ?? []).map((c: Json) => ({ type: "public-key", id: buf(c.id), transports: c.transports })),
+      allowCredentials: (o.allowCredentials ?? []).map((c: Json) => ({ type: "public-key", id: buf(c.id), transports: reach(c.transports) })),
     },
   })) as PublicKeyCredential | null;
   if (!cred) throw new Error("No security key was used.");

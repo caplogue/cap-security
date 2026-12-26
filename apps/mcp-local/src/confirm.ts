@@ -19,7 +19,10 @@ export type ConfirmRequest =
   /** change an item (v1.1): which fields change is shown, never the new secret values */
   | { kind: "update"; email: string; itemId: string; title: string; changes: string[] }
   /** delete an item for good (v1.1) */
-  | { kind: "delete"; email: string; itemId: string; title: string };
+  | { kind: "delete"; email: string; itemId: string; title: string; secret?: "service-token" };
+
+/** A service account has no master password: its delete is approved by pasting the token itself (#4298). */
+const viaToken = (r: ConfirmRequest): boolean => r.kind === "delete" && r.secret === "service-token";
 
 /** What the user decided. `password` is checked by the verifier, never stored. */
 export type Decision = { approve: false } | { approve: true; password: string };
@@ -240,7 +243,7 @@ export class ConfirmBroker {
       return send(res, 200, page(this.opts.appName, "断りました / Denied", "<p>断りました。何も渡していません。このタブは閉じてかまいません。</p><p class=\"muted\" lang=\"en\">Denied. Nothing was disclosed. You can close this tab.</p>"));
     }
     const pw = f.get("password") ?? "";
-    if (!pw) return send(res, 200, this.form(e, "マスターパスワードを入れてください。 / Enter your master password."));
+    if (!pw) return send(res, 200, this.form(e, viaToken(e.req) ? "サービスアカウントのトークンを入れてください。 / Enter the service account token." : "マスターパスワードを入れてください。 / Enter your master password."));
     // Counted before the check runs: parallel submissions cannot each get a free guess.
     if (++e.attempts > MAX_ATTEMPTS) {
       this.finish(e, "denied");
@@ -254,7 +257,7 @@ export class ConfirmBroker {
         unlock: ["金庫を開きました。", "The vault is unlocked."],
         add: ["承認しました。項目を作ります。", "Approved: the item will be created."],
         update: ["承認しました。項目を変えます。", "Approved: the item will be changed."],
-        delete: ["承認しました。項目を消します。", "Approved: the item will be deleted."],
+        delete: ["承認しました。項目をごみ箱へ移します。", "Approved: the item will be moved to the trash."],
         fill: ["この 1 件だけ承認しました。", "Approved for this one item."],
         reveal: ["この 1 件だけ承認しました。", "Approved for this one item."],
       }[e.req.kind];
@@ -292,20 +295,20 @@ export class ConfirmBroker {
             `<p class="muted">item ${esc(r.itemId)} · the old password stays in the item's history. Check a changed URL: a look-alike address would later fill your password into that site.</p>`
         : r.kind === "delete"
           ? `<p>Your AI assistant asks to <b>delete</b> this item from the vault of <b>${esc(r.email)}</b>:</p><p class="item">${esc(r.title)}</p>` +
-            `<p class="muted">item ${esc(r.itemId)} · it is deleted for good, not kept in the trash.</p>`
+            `<p class="muted">item ${esc(r.itemId)} · it goes to the trash: you can put it back in the app for 30 days.</p>`
         : r.kind === "fill"
           ? `<p>Your AI assistant asks to <b>copy the ${esc(r.field)}</b> of this item to the clipboard:</p><p class="item">${esc(r.title)}</p>` +
             `<p class="muted">item ${esc(r.itemId)} · the value goes to this computer's clipboard only (cleared after a short time), is not shown to the assistant, and the copy is recorded in the audit log.</p>`
           : `<p>Your AI assistant asks to <b>see the ${esc(r.field)}</b> of:</p><p class="item">${esc(r.title)}</p>` +
             `<p class="muted">item ${esc(r.itemId)} · the value will be shown to the assistant once and recorded in the audit log.</p>`;
     const err = error ? `<p class="err">${esc(error)}</p>` : "";
-    const approve = { unlock: "開く（Unlock）", add: "この項目を作る（Create）", update: "この項目を変える（Change）", delete: "この項目を消す（Delete）", fill: "クリップボードに写す（Copy）", reveal: "見せるのを承認する（Approve）" }[r.kind];
+    const approve = { unlock: "開く（Unlock）", add: "この項目を作る（Create）", update: "この項目を変える（Change）", delete: "ごみ箱へ移す（Move to trash）", fill: "クリップボードに写す（Copy）", reveal: "見せるのを承認する（Approve）" }[r.kind];
     return page(
       this.opts.appName,
       { unlock: "金庫を開く / Unlock", add: "新しい項目の承認 / Approve new item", update: "変更の承認 / Approve change", delete: "削除の承認 / Approve delete", fill: "クリップボードへの写しの承認 / Approve copy", reveal: "表示の承認 / Approve reveal" }[r.kind],
       `${what}${err}
 <form method="post" autocomplete="off">
-  <label>マスターパスワード（Master password）<input type="password" name="password" autofocus required></label>
+  <label>${viaToken(r) ? "サービスアカウントのトークン（Service account token, capsa_…）" : "マスターパスワード（Master password）"}<input type="password" name="password" autofocus required></label>
   <div class="row"><button name="action" value="approve">${approve}</button>
   <button name="action" value="deny" formnovalidate class="secondary">断る（Deny）</button></div>
 </form>

@@ -77,18 +77,7 @@ export async function envCommand(pos: string[], flags: Flags, deps: EnvDeps) {
   if (flags.names) {
     const { items, client } = await snapshot(deps);
     client.lock();
-    const q = (sub ?? "").toLowerCase();
-    for (const it of items) {
-      const b = it.body!;
-      if (b.kind !== "env" || (q && !String(b.title).toLowerCase().includes(q))) continue;
-      let vars: { key: string }[] = [];
-      try {
-        vars = parseEnvText(String(b.env_vars ?? ""));
-      } catch {
-        continue;
-      }
-      for (const v of vars) stdout.write(`${b.title}\t${v.key}\n`);
-    }
+    stdout.write(envNames(items, sub ?? ""));
     return;
   }
   if (sub === "set" || sub === "unset" || sub === "import") {
@@ -242,13 +231,71 @@ export function windowsLaunch(cmd: string, args: string[], env: Record<string, s
   return { file: comspec, args: ["/d", "/s", "/c", `"${line}"`], verbatim: true };
 }
 
+/** "<title>\t<NAME>\n" for every variable of every env item whose title contains q (never a value). */
+export function envNames(items: VaultItem<ItemBody>[], q = ""): string {
+  const want = q.toLowerCase();
+  let out = "";
+  for (const it of items) {
+    const b = it.body;
+    if (!b || it.deleted || b.kind !== "env" || (want && !String(b.title).toLowerCase().includes(want))) continue;
+    let vars: { key: string }[] = [];
+    try {
+      vars = parseEnvText(String(b.env_vars ?? ""));
+    } catch {
+      continue;
+    }
+    for (const v of vars) out += `${b.title}\t${v.key}\n`;
+  }
+  return out;
+}
+
+/** {{ cap-all://<title prefix>/<NAME> }}: every env item whose title starts with the prefix and has NAME (#3878). */
+export const CAP_ALL_TEMPLATE = /\{\{\s*cap-all:\/\/([^\s{}/]*)\/([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g;
+
+/** Fill the template in one pass: each {{ cap-all://prefix/NAME }} becomes a JSON object {title: value} ({} when none
+ *  match), each {{ cap://… }} its value. A value is never read again as a template (a secret may hold "{{"). */
+export async function fillTemplate(template: string, items: VaultItem<ItemBody>[], personal: string | null): Promise<string> {
+  let out = "";
+  let at = 0;
+  for (const m of template.matchAll(CAP_ALL_TEMPLATE)) {
+    out += await injectCapRefs(template.slice(at, m.index), (ref) => resolveCapRef(items, ref, personal));
+    out += await capAll(decodeURIComponent(m[1]!), m[2]!, items, personal);
+    at = m.index! + m[0].length;
+  }
+  return out + (await injectCapRefs(template.slice(at), (ref) => resolveCapRef(items, ref, personal)));
+}
+
+async function capAll(prefix: string, name: string, items: VaultItem<ItemBody>[], personal: string | null): Promise<string> {
+  {
+    const obj: Record<string, string> = {};
+    for (const it of items) {
+      const b = it.body;
+      if (!b || it.deleted || b.kind !== "env" || !String(b.title).startsWith(prefix)) continue;
+      let v;
+      try {
+        v = parseEnvText(String(b.env_vars ?? "")).find((x) => x.key === name);
+      } catch {
+        continue;
+      }
+      if (v) obj[String(b.title)] = await valueOf(items, personal, v.value);
+    }
+    return JSON.stringify(obj);
+  }
+}
+
+/** The line between the names (--names) and the filled template: no title or variable name holds a NUL. */
+export const NAMES_END = "\0\n";
+
 export async function injectCommand(pos: string[], flags: Flags, deps: EnvDeps) {
   const file = pos[0];
   if (!file) throw new Error(deps.usage);
   const template = readText(file);
   const { items, personal, client } = await snapshot(deps);
   client.lock();
-  const out = await injectCapRefs(template, (ref) => resolveCapRef(items, ref, personal));
+  // --names: the names list first (as cap env --names), so a script learns names and values in ONE unlock
+  // (one service_login in the audit log instead of two, #3878)
+  const head = flags.names ? envNames(items) + NAMES_END : "";
+  const out = head + (await fillTemplate(template, items, personal));
   if (typeof flags.out === "string") {
     writeFileSync(flags.out, out, { mode: 0o600, flag: flags.force ? "w" : "wx" });
     stderr.write(`Wrote ${flags.out} (it holds secrets in clear: keep it out of git and delete it when done)\n`);

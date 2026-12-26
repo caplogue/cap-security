@@ -19,6 +19,7 @@ public class IntegrityTest {
         String status = "Name:\tcapsecurity\nState:\tS (sleeping)\nTracerPid:\t0\n";
         String maps = "7f00 r-xp /system/lib64/libc.so\n7f10 r-xp /data/app/com.caplogue.capsecurity/base.apk\n";
         List<String> certs = List.of("aa11");
+        List<String> history = List.of();
 
         public boolean exists(String p) { return files.contains(p); }
         public String buildTags() { return tags; }
@@ -27,6 +28,7 @@ public class IntegrityTest {
         public String procStatus() { return status; }
         public String procMaps() { return maps; }
         public List<String> signingCerts() { return certs; }
+        public List<String> signingHistory() { return history; }
     }
 
     public static void main(String[] a) {
@@ -66,6 +68,26 @@ public class IntegrityTest {
         ok(Integrity.check(f, "aa11,BB:22").isEmpty(), "either listed key (upload or Play's) is accepted");
         f.certs = List.of();
         ok(Integrity.check(f, "aa11").equals(List.of(Integrity.RESIGNED)), "no certificate at all = resigned");
+
+        // #4074: Play's app signing key upgrade. The install is signed with the new key, the old one is in the lineage
+        String play = "11:53:A1:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:89:04";
+        String upload = "09:E1:E5:95:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:1B:ED";
+        String expected = play + "," + upload;
+        f = new Fake();
+        f.certs = List.of("11:53:a1:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:89:04".replace(":", ""));
+        ok(Integrity.check(f, expected).isEmpty(), "installed from Play, signed with Play's app signing key = no warning");
+        f.certs = List.of("e512ec00");
+        ok(Integrity.check(f, expected).equals(List.of(Integrity.RESIGNED)), "signed by the upgraded key without lineage = resigned (the old behaviour of 0.39.3)");
+        f.history = List.of(play.replace(":", "").toLowerCase(), "e512ec00");
+        ok(Integrity.check(f, expected).isEmpty(), "upgraded key whose lineage holds Play's key = no warning");
+        f.history = List.of("dead01", "e512ec00");
+        ok(Integrity.check(f, expected).equals(List.of(Integrity.RESIGNED)), "a lineage of unrelated keys = resigned");
+        f.certs = List.of("e512ec00", "beef");
+        f.history = List.of(play.replace(":", ""));
+        ok(Integrity.check(f, expected).equals(List.of(Integrity.RESIGNED)), "several signers: the lineage is not used, each must be listed");
+        f = new Fake();
+        f.certs = List.of("bb22");
+        ok(Integrity.check(f, "aa11,cc33").equals(List.of(Integrity.RESIGNED)), "an unrelated value in CAP_CERTS = resigned");
 
         f = new Fake();
         f.files = Set.of("/system/xbin/su");

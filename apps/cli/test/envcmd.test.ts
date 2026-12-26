@@ -171,3 +171,44 @@ describe("secrets never from the command line (監査 T-33)", () => {
     expect(put[1]![0]).toBe("e1");
   });
 });
+
+describe("cap inject --names and cap-all (#3878)", () => {
+  const more = [
+    ...items,
+    { vault_id: "pv", id: "s1", revision: 1, body: { title: "staff-secrets--a.json", kind: "env", env_vars: 'CONTENT="{{ cap://GitHub/password }}"' } },
+    { vault_id: "pv", id: "s2", revision: 1, body: { title: "staff-secrets--b", kind: "env", env_vars: "CONTENT=cap://GitHub/password" } },
+    { vault_id: "pv", id: "s3", revision: 1, body: { title: "staff-secrets--c", kind: "env", env_vars: "OTHER=x" } },
+  ] as unknown as VaultItem<ItemBody>[];
+  const d: EnvDeps = { ...deps, liveItems: async () => more };
+  const run = async (tpl: string, flags: Record<string, string | true>) => {
+    const dir = mkdtempSync(join(tmpdir(), "cap-all-"));
+    const f = join(dir, "t");
+    writeFileSync(f, tpl);
+    let out = "";
+    const spy = vi.spyOn(process.stdout, "write").mockImplementation((c) => ((out += String(c)), true));
+    try {
+      await injectCommand([f], flags, d);
+    } finally {
+      spy.mockRestore();
+    }
+    return out;
+  };
+
+  it("one unlock gives the names list, then the filled template", async () => {
+    const before = locked;
+    const out = await run("M{{ cap-all://staff-secrets--/CONTENT }}M{{ cap://GitHub/username }}", { names: true });
+    expect(locked).toBe(before + 1);
+    const [names, body] = [out.slice(0, out.indexOf("\0\n")), out.slice(out.indexOf("\0\n") + 2)];
+    expect(names.split("\n")).toContain("staff-secrets--c\tOTHER");
+    expect(names).toContain("Prod API\tTOKEN");
+    expect(names).not.toContain("t0k");
+    const [, all, tok] = body.split("M");
+    // a value holding "{{ cap://… }}" is not read again; a value that is a reference is followed once
+    expect(JSON.parse(all!)).toEqual({ "staff-secrets--a.json": "{{ cap://GitHub/password }}", "staff-secrets--b": "pw!" });
+    expect(tok).toBe("alice");
+  });
+
+  it("no match is {} and without --names nothing comes before the template", async () => {
+    expect(await run("{{ cap-all://nope-/CONTENT }}", {})).toBe("{}");
+  });
+});

@@ -52,27 +52,31 @@ const text = (v: unknown, isError = false) => ({
   ...(isError ? { isError: true } : {}),
 });
 
+// Every tool carries a title and the hints (#4298), both at the top and in annotations.title for older apps.
 const RO = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 
 export const TOOLS = [
   {
     name: "vault_health",
+    title: "Vault health (counts only)",
     description: "Counts for this vault: items, aliases, passkeys, signed-in sessions, MCP tokens, and whether a recovery code is set. No item contents.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
-    annotations: RO,
+    annotations: { title: "Vault health (counts only)", ...RO },
   },
   {
     name: "list_aliases",
+    title: "List email aliases",
     description: "Lists the account's email aliases with message counts and sender domains. The server does not know which site an alias belongs to.",
     inputSchema: {
       type: "object",
       properties: { include_disabled: { type: "boolean", description: "Also list disabled aliases (default true)" } },
       additionalProperties: false,
     },
-    annotations: RO,
+    annotations: { title: "List email aliases", ...RO },
   },
   {
     name: "create_alias",
+    title: "Create an email alias",
     description:
       "Creates a new random email alias that forwards to the account's destination address. It is not tied to a site until the user binds it in the vault app.",
     inputSchema: {
@@ -86,10 +90,11 @@ export const TOOLS = [
       },
       additionalProperties: false,
     },
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    annotations: { title: "Create an email alias", readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   },
   {
     name: "leak_report",
+    title: "Alias leak report",
     description:
       "For each alias, flags authenticated senders from a different registrable domain than the first authenticated sender (a sign the address was passed on). The server guesses the site; the vault app checks against the real one.",
     inputSchema: {
@@ -97,7 +102,7 @@ export const TOOLS = [
       properties: { address: { type: "string", description: "Only this alias address" } },
       additionalProperties: false,
     },
-    annotations: RO,
+    annotations: { title: "Alias leak report", ...RO },
   },
 ] as const;
 

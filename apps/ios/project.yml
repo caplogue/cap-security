@@ -26,8 +26,16 @@ settings:
   base:
     # the app's bundle id: the app, the AutoFill extension (+ .AutoFill) and their shared keychain group (#1770)
     CAP_APP_BUNDLE_ID: com.example.capsecurity
-    MARKETING_VERSION: "0.40.0"
-    CURRENT_PROJECT_VERSION: "40"
+    # Signing of the iOS app and its AutoFill extension. The defaults are Xcode's automatic signing.
+    # A store build signs by hand, on the xcodebuild command line: CAP_SIGN_STYLE=Manual
+    # CAP_SIGN_IDENTITY="Apple Distribution" CAP_APP_PROFILE=<profile> CAP_AUTOFILL_PROFILE=<profile>
+    # (one variable per target: PROVISIONING_PROFILE_SPECIFIER given to all targets fails the Swift packages).
+    CAP_SIGN_STYLE: Automatic
+    CAP_SIGN_IDENTITY: Apple Development
+    CAP_APP_PROFILE: ""
+    CAP_AUTOFILL_PROFILE: ""
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "41"
     SWIFT_VERSION: "5.0"
 targets:
   CAPSecurity:
@@ -51,10 +59,11 @@ targets:
       - sdk: CryptoTokenKit.framework
       # the Password AutoFill extension, embedded in the app's PlugIns (audit T-38)
       - target: CAPSecurityAutoFill
-    entitlements:
-      path: App/App.entitlements
     settings:
       base:
+        # The hand-written entitlements file as it is. (An `entitlements:` block makes XcodeGen write that
+        # file anew, empty: a signed build then carried no associated domains, AutoFill, NFC or keychain group.)
+        CODE_SIGN_ENTITLEMENTS: App/App.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: $(CAP_APP_BUNDLE_ID)
         PRODUCT_NAME: CAPSecurity
         # the hand-written App/Info.plist as it is. (An `info:` block makes XcodeGen write that file
@@ -67,7 +76,9 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
-        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_STYLE: $(CAP_SIGN_STYLE)
+        CODE_SIGN_IDENTITY: $(CAP_SIGN_IDENTITY)
+        PROVISIONING_PROFILE_SPECIFIER: $(CAP_APP_PROFILE)
         ENABLE_USER_SCRIPT_SANDBOXING: YES
       configs:
         # MASVS-NETWORK-1: only a Debug build may talk plain http to a server on this computer
@@ -94,17 +105,18 @@ targets:
     dependencies:
       - package: CapBundle
       - sdk: AuthenticationServices.framework
-    entitlements:
-      path: AutoFill/AutoFill.entitlements
     settings:
       base:
+        CODE_SIGN_ENTITLEMENTS: AutoFill/AutoFill.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: $(CAP_APP_BUNDLE_ID).AutoFill
         PRODUCT_NAME: CAPSecurityAutoFill
         # AutoFill/Info.plist plus NSPinnedDomains, written by scripts/copy-web.mjs (MASVS-NETWORK-2)
         INFOPLIST_FILE: Generated/AutoFill-Info.plist
         GENERATE_INFOPLIST_FILE: NO
         TARGETED_DEVICE_FAMILY: "1,2"
-        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_STYLE: $(CAP_SIGN_STYLE)
+        CODE_SIGN_IDENTITY: $(CAP_SIGN_IDENTITY)
+        PROVISIONING_PROFILE_SPECIFIER: $(CAP_AUTOFILL_PROFILE)
         ENABLE_USER_SCRIPT_SANDBOXING: YES
         APPLICATION_EXTENSION_API_ONLY: YES
   # #1673: the Mac's credential provider (macOS 14+): Safari's and the Mac apps' passkey sheet lists CAP SECURITY.
@@ -118,10 +130,9 @@ targets:
       - path: Mac/Localization
     dependencies:
       - target: CAPSecurityMacAutoFill
-    entitlements:
-      path: Mac/Mac.entitlements
     settings:
       base:
+        CODE_SIGN_ENTITLEMENTS: Mac/Mac.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: $(CAP_APP_BUNDLE_ID)
         PRODUCT_NAME: CAPSecurity
         INFOPLIST_FILE: Mac/Info.plist
@@ -144,10 +155,9 @@ targets:
     dependencies:
       - package: CapBundle
       - sdk: AuthenticationServices.framework
-    entitlements:
-      path: MacAutoFill/MacAutoFill.entitlements
     settings:
       base:
+        CODE_SIGN_ENTITLEMENTS: MacAutoFill/MacAutoFill.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: $(CAP_APP_BUNDLE_ID).AutoFill
         PRODUCT_NAME: CAPSecurityMacAutoFill
         # MacAutoFill/Info.plist plus NSPinnedDomains, written by scripts/copy-web.mjs (MASVS-NETWORK-2)

@@ -1,6 +1,6 @@
 {
   "_about": "#3358 (点検書「時間」D9): the one place for the speed limits. Round trips are counted by unit tests (packages/core/test/roundtrips.test.ts, apps/server/test/login-roundtrips.test.ts); seconds are the median of apps/web/test/prod-login-timing.mjs --budget, which prod-check.mjs runs. Seconds are wall time from the person's last action (typing and touching a key are not in them), on a line in Japan, under `conditions`. `phase` picks the column in force: after3 until the 2-round-trip unlock is in production (#3379 measures it and moves this to after4).",
-  "phase": "after3",
+  "phase": "after4",
   "conditions": { "vaults": 3, "items": 300, "runs": 3 },
   "roundtrips": {
     "signin": 2,

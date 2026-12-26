@@ -6,6 +6,9 @@
 // 2) PC: import 300 rows, close the tab after the 2nd batch's manifest, open again: the items that went in
 //    (a multiple of 100) are listed and no rollback band shows.
 // Throwaway accounts (@example.test, operator invite), deleted at the end with the test- admin key.
+// #3369 / #4126: this run's own refusals (the 401s and 403s it asks for on purpose) are not counted into the
+// operator's refusal_spike alert: selftest.mjs marks every request to BASE (the server checks the mark against a test- key)
+import "./selftest.mjs";
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";

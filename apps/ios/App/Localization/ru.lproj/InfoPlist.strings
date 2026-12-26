@@ -1,2 +1,3 @@
 "NSFaceIDUsageDescription" = "Face ID открывает ваше хранилище CAP SECURITY и ключ устройства на этом iPhone.";
 "NFCReaderUsageDescription" = "Приложите ключ безопасности к iPhone, чтобы открыть хранилище CAP SECURITY.";
+"NSCameraUsageDescription" = "Библиотека ключей безопасности в этом приложении может считывать QR-код ключа камерой. Само приложение CAP SECURITY камеру не включает.";

@@ -1,20 +1,17 @@
-// cap relay: the same checks for both ways of reaching the relay (--mode plain and --mode tls).
-import { mkdtempSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+// cap relay: the relay puts the real value into request headers toward an allowed host (plain: the destination is rewritten).
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { request as httpRequest, createServer as createHttpServer } from "node:http";
 import { type Server, createServer as createHttpsServer } from "node:https";
 import { type AddressInfo, connect } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
-import { connect as tlsConnect } from "node:tls";
-import { X509Certificate } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { CapClient, ItemBody, VaultItem } from "@cap/core";
-import { DEFAULT_RELAY_MODE, type Relay, type RelayDeps, type RelayMode, type RelaySecret, newFake, parseAllow, parseTarget, relayCommand, relayEnvironment, reportRelay, startRelay, swapHeader } from "../src/relay.ts";
-import { newAuthority } from "../src/relaycert.ts";
+import { type Relay, type RelayDeps, type RelaySecret, newFake, parseAllow, parseTarget, relayCommand, relayEnvironment, reportRelay, startRelay, swapHeader } from "../src/relay.ts";
+import { newAuthority } from "./testcert.ts";
 
 const REAL = "sk-real-0123456789abcdefXYZ";
 const REAL2 = "pw-real-zyxwvutsrq";
-const MODES: RelayMode[] = ["plain", "tls"];
 
 interface Seen {
   method: string;
@@ -64,7 +61,7 @@ interface Answer {
   body: string;
 }
 
-/** One request through the relay to https://<target><path>, the way a program would in that mode. */
+/** One request through the relay to https://<target><path>, the way a program would: http://127.0.0.1:<port>/<target><path>. */
 function call(relay: Relay, target: string, o: { method?: string; path?: string; headers?: Record<string, string>; body?: string; host?: string } = {}): Promise<Answer> {
   const path = o.path ?? "/";
   return new Promise((resolve, reject) => {
@@ -73,34 +70,9 @@ function call(relay: Relay, target: string, o: { method?: string; path?: string;
       res.on("data", (c) => (body += c));
       res.on("end", () => resolve({ status: res.statusCode!, headers: res.headers, body }));
     };
-    if (relay.mode === "plain") {
-      const req = httpRequest({ host: "127.0.0.1", port: relay.port, method: o.method ?? "GET", path: `/${target}${path}`, headers: { ...(o.host ? { host: o.host } : {}), ...o.headers } }, read);
-      req.on("error", reject);
-      req.end(o.body);
-      return;
-    }
-    const raw = connect(relay.port, "127.0.0.1");
-    raw.on("error", reject);
-    raw.once("connect", () => raw.write(`CONNECT ${target.includes(":") ? target : target + ":443"} HTTP/1.1\r\nHost: ${target}\r\n\r\n`));
-    let head = "";
-    const onData = (c: Buffer) => {
-      head += c.toString("latin1");
-      const end = head.indexOf("\r\n\r\n");
-      if (end < 0) return;
-      raw.off("data", onData);
-      const status = Number(head.split(" ")[1]);
-      if (status !== 200) {
-        raw.destroy();
-        return resolve({ status, headers: {}, body: head.slice(end + 4) });
-      }
-      const host = target.split(":")[0]!;
-      const tls = tlsConnect({ socket: raw, servername: host, ca: readFileSync(relay.caFile!) });
-      tls.on("error", reject);
-      const req = httpRequest({ createConnection: () => tls, host, method: o.method ?? "GET", path, headers: { host: target, ...o.headers } }, read);
-      req.on("error", reject);
-      req.end(o.body);
-    };
-    raw.on("data", onData);
+    const req = httpRequest({ host: "127.0.0.1", port: relay.port, method: o.method ?? "GET", path: `/${target}${path}`, headers: { ...(o.host ? { host: o.host } : {}), ...o.headers } }, read);
+    req.on("error", reject);
+    req.end(o.body);
   });
 }
 
@@ -108,7 +80,7 @@ const secretsOf = (): RelaySecret[] => [
   { name: "API_KEY", fake: newFake("API_KEY"), real: REAL },
   { name: "DB_PASS", fake: newFake("DB_PASS"), real: REAL2 },
 ];
-const start = (mode: RelayMode, secrets: RelaySecret[], allow = [`localhost:${portOf(api)}`]) => startRelay({ mode, allow: parseAllow(allow), secrets, testOnlyUpstreamCa: far.caPem });
+const start = (secrets: RelaySecret[], allow = [`localhost:${portOf(api)}`]) => startRelay({ allow: parseAllow(allow), secrets, testOnlyUpstreamCa: far.caPem });
 const canConnect = (port: number, host: string) =>
   new Promise<boolean>((resolve) => {
     const s = connect({ port, host, timeout: 1500 });
@@ -117,7 +89,7 @@ const canConnect = (port: number, host: string) =>
     s.once("timeout", () => (s.destroy(), resolve(false)));
   });
 
-describe.each(MODES)("cap relay --mode %s", (mode) => {
+describe("cap relay", () => {
   let relay: Relay;
   let secrets: RelaySecret[];
   afterEach(async () => {
@@ -126,7 +98,7 @@ describe.each(MODES)("cap relay --mode %s", (mode) => {
 
   it("puts the real value into request headers only, toward an allowed host", async () => {
     secrets = secretsOf();
-    relay = await start(mode, secrets);
+    relay = await start(secrets);
     const [key, pass] = secrets as [RelaySecret, RelaySecret];
     const basic = Buffer.from(`alice:${pass.fake}`).toString("base64");
     const r = await call(relay, `localhost:${portOf(api)}`, { path: "/v1/items", headers: { authorization: `Bearer ${key.fake}`, "x-api-key": key.fake, "proxy-authorization": `Basic ${basic}`, "x-basic": `Basic ${basic}`, "x-other": "untouched" } });
@@ -148,7 +120,7 @@ describe.each(MODES)("cap relay --mode %s", (mode) => {
 
   it("answers 403 for a host that is not in --allow and sends nothing there", async () => {
     secrets = secretsOf();
-    relay = await start(mode, secrets);
+    relay = await start(secrets);
     const r = await call(relay, `localhost:${portOf(other)}`, { headers: { authorization: `Bearer ${secrets[0]!.fake}` } });
     expect(r.status).toBe(403);
     expect(r.body).toContain("is not in --allow");
@@ -161,12 +133,16 @@ describe.each(MODES)("cap relay --mode %s", (mode) => {
     expect((await call(relay, `evil-localhost:${portOf(api)}`)).status).toBe(403);
     // a name written with escapes or as something else than a host is not looked up at all
     for (const odd of ["%6cocalhost:" + portOf(api), "%ZZ", "localhost%3A" + portOf(api), "user@localhost:" + portOf(api)]) expect((await call(relay, odd)).status).toBeGreaterThanOrEqual(400);
+    // the Host header is pinned: a web page that reached 127.0.0.1 under its own name (DNS rebinding) is refused
+    const rebound = await call(relay, `localhost:${portOf(api)}`, { host: `evil.example:${relay.port}`, headers: { authorization: `Bearer ${secrets[0]!.fake}` } });
+    expect(rebound.status).toBe(403);
+    expect(rebound.body).toContain("call the relay as 127.0.0.1");
     expect(seen).toHaveLength(0);
   });
 
   it("leaves the body and the URL as the program wrote them", async () => {
     secrets = secretsOf();
-    relay = await start(mode, secrets);
+    relay = await start(secrets);
     const fake = secrets[0]!.fake;
     const r = await call(relay, `localhost:${portOf(api)}`, { method: "POST", path: `/v1/echo/${fake}?key=${fake}`, headers: { "content-type": "application/json" }, body: JSON.stringify({ token: fake }) });
     expect(r.status).toBe(200);
@@ -179,7 +155,7 @@ describe.each(MODES)("cap relay --mode %s", (mode) => {
 
   it("listens on 127.0.0.1 only", async () => {
     secrets = secretsOf();
-    relay = await start(mode, secrets);
+    relay = await start(secrets);
     expect(relay.address).toBe("127.0.0.1");
     expect(relay.url).toBe(`http://127.0.0.1:${relay.port}`);
     expect(await canConnect(relay.port, "127.0.0.1")).toBe(true);
@@ -198,11 +174,11 @@ describe.each(MODES)("cap relay --mode %s", (mode) => {
       `import { writeFileSync } from "node:fs";
 const [target, otherTarget, out] = process.argv.slice(2);
 const e = process.env;
-const base = (t) => (e.CAPRELAY_MODE === "plain" ? e.CAPRELAY_URL + "/" + t : "https://" + t);
+const base = (t) => e.CAPRELAY_URL + "/" + t;
 const ask = async (t) => { try { const r = await fetch(base(t) + "/v1/me", { headers: { authorization: "Bearer " + e.API_KEY } }); await r.text(); return r.status; } catch (x) { return "failed: " + (x.cause?.message ?? x.message); } };
 console.log("my key is " + e.API_KEY + " / " + e.DB_PASS);
 console.error("my key is " + e.API_KEY);
-writeFileSync(out, JSON.stringify({ key: e.API_KEY, pass: e.DB_PASS, plainVar: e.PLAIN ?? null, own: Object.keys(e).filter((k) => k.startsWith("CAP_")), allowed: await ask(target), refused: await ask(otherTarget), mode: e.CAPRELAY_MODE }));
+writeFileSync(out, JSON.stringify({ key: e.API_KEY, pass: e.DB_PASS, plainVar: e.PLAIN ?? null, own: Object.keys(e).filter((k) => k.startsWith("CAP_")), allowed: await ask(target), refused: await ask(otherTarget) }));
 process.exit(7);
 `,
     );
@@ -237,7 +213,7 @@ process.exit(7);
     process.env.PLAIN = "cap://Db/password";
     let code: number;
     try {
-      code = await relayCommand(["--env", "Agent keys", "--allow", `localhost:${portOf(api)}`, "--mode", mode, "--", process.execPath, script, `localhost:${portOf(api)}`, `localhost:${portOf(other)}`, out], deps);
+      code = await relayCommand(["--env", "Agent keys", "--allow", `localhost:${portOf(api)}`, "--", process.execPath, script, `localhost:${portOf(api)}`, `localhost:${portOf(other)}`, out], deps);
     } finally {
       delete process.env.CAP_PASSWORD;
       delete process.env.PLAIN;
@@ -251,17 +227,14 @@ process.exit(7);
     expect(got.pass).toMatch(/^cap-relay-DB_PASS-[0-9a-f]{24}$/);
     expect(got.own).toEqual([]);
     expect(got.plainVar).toBe("cap://Db/password");
-    expect(got.mode).toBe(mode);
     expect(got.allowed).toBe(200);
-    if (mode === "plain") expect(got.refused).toBe(403);
-    else expect(String(got.refused)).toMatch(/^failed/);
+    expect(got.refused).toBe(403);
     expect(seen).toHaveLength(1);
     expect(seen[0]!.headers.authorization).toBe(`Bearer ${REAL}`);
     expect(seenOther).toHaveLength(0);
     // the relay ended with the program
     expect(live).toBeDefined();
     expect(await canConnect(live!.port, "127.0.0.1")).toBe(false);
-    if (mode === "tls") expect(existsSync(live!.caFile!)).toBe(false);
     // nothing we or the program printed holds a real value
     const everything = [lines.join("\n"), written.join(""), Buffer.concat(childOut).toString(), JSON.stringify(reports), readFileSync(out, "utf8")].join("\n");
     expect(everything).not.toContain(REAL);
@@ -277,17 +250,17 @@ process.exit(7);
       ["cap-relay", `localhost:${portOf(api)}`, "done"],
       ["cap-relay", `localhost:${portOf(other)}`, "deny"],
     ]);
-    expect(sent.items[0]!.summary).toBe(`cap relay (${mode}): API_KEY -> localhost:${portOf(api)} x1`);
+    expect(sent.items[0]!.summary).toBe(`cap relay: API_KEY -> localhost:${portOf(api)} x1`);
     expect(reports[0]!.body).not.toContain(got.key);
   }, 30_000);
 });
 
-describe("cap relay: one switch", () => {
+describe("cap relay: options and parts", () => {
   const deps: RelayDeps = { unlocked: async () => ({ client: { personalVaultId: "pv", lock: () => {} } as unknown as CapClient }), liveItems: async () => [], usage: "usage", log: () => {}, report: null };
 
-  it("has one default mode and takes only plain or tls", async () => {
-    expect(DEFAULT_RELAY_MODE).toBe("plain");
-    await expect(relayCommand(["--env", "x", "--allow", "a.example", "--mode", "socks", "--", "true"], deps)).rejects.toThrow(/--mode is plain or tls/);
+  it("takes --env, --allow and --port only", async () => {
+    // there is one way to reach the relay (?897): --mode is not an option any more
+    await expect(relayCommand(["--env", "x", "--allow", "a.example", "--mode", "tls", "--", "true"], deps)).rejects.toThrow(/unknown option "--mode"/);
     await expect(relayCommand(["--env", "x", "--", "true"], deps)).rejects.toThrow(/--allow needs at least one host/);
     await expect(relayCommand(["--allow", "a.example", "--", "true"], deps)).rejects.toThrow(/--env names the item/);
     await expect(relayCommand(["--env", "x", "--allow", "a.example", "--shell", "--", "true"], deps)).rejects.toThrow(/unknown option/);
@@ -295,12 +268,12 @@ describe("cap relay: one switch", () => {
     await expect(relayCommand(["--env", "x", "--allow", "*.example.com", "--", "true"], deps)).rejects.toThrow(/--allow takes host names/);
   });
 
-  it("uses the default mode when --mode is not given", async () => {
+  it("gives the program CAPRELAY_URL", async () => {
     const items = [{ vault_id: "pv", id: "e1", revision: 1, body: { title: "K", kind: "env", env_vars: "A=12345678" } }] as unknown as VaultItem<ItemBody>[];
     let live: Relay | undefined;
-    const code = await relayCommand(["--env", "K", "--allow", "a.example", "--", process.execPath, "-e", "process.exit(process.env.CAPRELAY_MODE === 'plain' && process.env.CAPRELAY_URL ? 0 : 3)"], { ...deps, liveItems: async () => items, testOnly: { onRelay: (r) => (live = r) } });
+    const code = await relayCommand(["--env", "K", "--allow", "a.example", "--", process.execPath, "-e", "process.exit(process.env.CAPRELAY_URL && !process.env.CAPRELAY_MODE ? 0 : 3)"], { ...deps, liveItems: async () => items, testOnly: { onRelay: (r) => (live = r) } });
     expect(code).toBe(0);
-    expect(live!.mode).toBe(DEFAULT_RELAY_MODE);
+    expect(live!.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
   });
 
   it("reads host names strictly", () => {
@@ -322,49 +295,20 @@ describe("cap relay: one switch", () => {
   });
 
   it("gives the program the way to the relay and nothing of ours", () => {
-    const relay = { mode: "plain", url: "http://127.0.0.1:5555", caFile: null } as Relay;
+    const relay = { url: "http://127.0.0.1:5555" } as Relay;
     const p = relayEnvironment(relay, { PATH: "p", no_proxy: "corp.example", HTTPS_PROXY: "http://corp:3128" });
-    expect(p).toMatchObject({ CAPRELAY_URL: "http://127.0.0.1:5555", CAPRELAY_MODE: "plain", NO_PROXY: "corp.example,127.0.0.1,localhost", no_proxy: "corp.example,127.0.0.1,localhost", HTTPS_PROXY: "http://corp:3128" });
-    const t = relayEnvironment({ mode: "tls", url: "http://127.0.0.1:5555", caFile: "/tmp/x/ca.pem" } as Relay, { PATH: "p", no_proxy: "localhost", https_proxy: "http://corp:3128" });
-    expect(t).toMatchObject({ HTTPS_PROXY: "http://127.0.0.1:5555", https_proxy: "http://127.0.0.1:5555", HTTP_PROXY: "http://127.0.0.1:5555", NODE_EXTRA_CA_CERTS: "/tmp/x/ca.pem", SSL_CERT_FILE: "/tmp/x/ca.pem", CAPRELAY_CA: "/tmp/x/ca.pem", NODE_USE_ENV_PROXY: "1" });
-    expect(t.no_proxy ?? t.NO_PROXY).toBeUndefined();
-    expect(Object.keys({ ...p, ...t }).filter((k) => k.startsWith("CAP_"))).toEqual([]);
+    expect(p).toMatchObject({ CAPRELAY_URL: "http://127.0.0.1:5555", NO_PROXY: "corp.example,127.0.0.1,localhost", no_proxy: "corp.example,127.0.0.1,localhost", HTTPS_PROXY: "http://corp:3128" });
+    expect(p.CAPRELAY_MODE).toBeUndefined();
+    expect(Object.keys(p).filter((k) => k.startsWith("CAP_"))).toEqual([]);
   });
 
   it("refuses to report over plain http to another computer", async () => {
-    const relay = { mode: "plain", counts: new Map([["A\tapi.example", 2]]), refused: new Map() } as unknown as Relay;
+    const relay = { counts: new Map([["A\tapi.example", 2]]), refused: new Map() } as unknown as Relay;
     await expect(reportRelay(relay, { url: "http://console.example", token: "agt_x" })).rejects.toThrow(/must be https/);
     const calls: { url: string; body: string }[] = [];
     const n = await reportRelay(relay, { url: "https://console.example", token: "agt_x" }, (async (u: URL, init: RequestInit) => (calls.push({ url: String(u), body: String(init.body) }), new Response("{}"))) as unknown as typeof fetch);
     expect(n).toBe(1);
     expect(calls[0]!.url).toBe("https://console.example/api/agents/events");
-    expect(JSON.parse(calls[0]!.body).items[0]).toMatchObject({ tool: "cap-relay", target: "api.example", summary: "cap relay (plain): A -> api.example x2", decision: "done" });
-  });
-});
-
-describe("cap relay --mode tls: the relay's own authority", () => {
-  it("signs one certificate per host, good for that host only, and keeps no key on disk", async () => {
-    const a = newAuthority();
-    const ca = new X509Certificate(a.caPem);
-    expect(ca.ca).toBe(true);
-    expect(ca.verify(ca.publicKey)).toBe(true);
-    const leaf = new X509Certificate(a.leaf("api.example.com").cert);
-    expect(leaf.ca).toBe(false);
-    expect(leaf.verify(ca.publicKey)).toBe(true);
-    expect(leaf.checkIssued(ca)).toBe(true);
-    expect(leaf.checkHost("api.example.com")).toBe("api.example.com");
-    expect(leaf.checkHost("other.example.com")).toBeUndefined();
-    expect(new X509Certificate(a.leaf("127.0.0.1").cert).checkIP("127.0.0.1")).toBe("127.0.0.1");
-    expect(a.leaf("api.example.com").cert).toBe(a.leaf("API.example.com").cert);
-    // another run's authority does not vouch for this one's certificates
-    expect(leaf.verify(new X509Certificate(newAuthority().caPem).publicKey)).toBe(false);
-    const relay = await startRelay({ mode: "tls", allow: parseAllow(["a.example"]), secrets: [] });
-    try {
-      const text = readFileSync(relay.caFile!, "utf8");
-      expect(text).toMatch(/^-----BEGIN CERTIFICATE-----/);
-      expect(text).not.toContain("PRIVATE KEY");
-    } finally {
-      await relay.close();
-    }
+    expect(JSON.parse(calls[0]!.body).items[0]).toMatchObject({ tool: "cap-relay", target: "api.example", summary: "cap relay: A -> api.example x2", decision: "done" });
   });
 });

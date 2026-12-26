@@ -664,6 +664,9 @@ const NO_FOLDER = " none"; // folder names are trimmed, so none starts with a sp
 
 export function renderList() {
   // Just unlocked after coming back from the card page: finish the subscription first.
+  // #4379: an AI app is waiting for its connection to be approved
+  const waiting = edition.pendingPage?.();
+  if (waiting) return void waiting();
   if (edition.pendingReturn()) return void renderSecurity("plan");
   navOn("items");
   at("/items");

@@ -261,7 +261,7 @@ function removeUnverifiedStatements(db: D1Database, id: string, now: number): D1
     by(`DELETE FROM vault WHERE id = ?1 AND ${still}`),
     by(`DELETE FROM vault_member WHERE account_id = ?1 AND ${still}`),
     by(`DELETE FROM emergency_access WHERE (grantor_id = ?1 OR grantee_id = ?1) AND ${still}`),
-    ...["session", "passkey", "mcp_token", "webauthn_challenge", "security_key", "login_pending"].map((t) =>
+    ...["session", "passkey", "mcp_token", "mcp_oauth_token", "mcp_code", "webauthn_challenge", "security_key", "login_pending"].map((t) =>
       by(`DELETE FROM ${t} WHERE account_id = ?1 AND ${still}`),
     ),
     // audit rows stay without the account id and the address (the chained log keeps its order)

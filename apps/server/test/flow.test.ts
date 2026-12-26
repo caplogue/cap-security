@@ -156,6 +156,9 @@ describe("passkey endpoints", () => {
     const two = await (await post("/api/passkey/login/options", { email: "nobody@example.test" })).json();
     expect(Object.keys(one.prf_salts)).toHaveLength(1);
     expect(one.prf_salts).toEqual(two.prf_salts);
+    // the made-up credential says how it is reached, as a real one does (never "smart-card")
+    expect(one.options.allowCredentials).toEqual(two.options.allowCredentials);
+    expect([["nfc", "usb"], ["hybrid", "internal"]]).toContainEqual(one.options.allowCredentials[0].transports);
     expect(one.challenge_id).not.toBe(two.challenge_id);
     // a challenge is single use and a bogus assertion fails
     const bogus = { id: Object.keys(one.prf_salts)[0], rawId: Object.keys(one.prf_salts)[0], type: "public-key", response: {}, clientExtensionResults: {} };

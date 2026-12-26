@@ -140,7 +140,28 @@ void (async () => {
     mark("auth");
     renderAuth(linkInvite && state.signup !== "closed" ? "register" : "signin");
   }
+  // #3652: a reload while signed in (a session kept in this tab) used to wait for the answer above, then open the
+  // kept session, then ask for the vault list: two round trips in a row before the sync. Now the kept session is
+  // opened and the vault list asked for while the answer is on its way. Nothing is drawn and nothing is sent
+  // (afterUnlock: the offline changes, the sync) until the answer says this app may open the vault: an app too old
+  // for the server, or no connection, drops the keys again here (the kept copy stays for the next load, as before).
+  const keptFirst = !early && !approve && !ssoReturn && !linkInvite && !browser.missing.length && mayHaveKept() && navigator.onLine !== false;
+  const kept: Promise<"none" | "open" | "failed"> | null = keptFirst
+    ? within(restoreKept(), 5000, false, "kept", (ok) => ok && client.lock()).then(async (ok) => {
+        if (!ok) return "none";
+        mark("kept restored");
+        try {
+          // the kept copy may hold a shared vault key that was rotated since (a member or service account taken away)
+          await timedOpen("kept", () => client.reloadVaults());
+          return "open";
+        } catch {
+          return "failed";
+        }
+      })
+    : null;
   await health;
+  const keptState = kept ? await kept : "none";
+  if (keptState !== "none" && (updateNeeded || !reachable)) client.lock();
   if (!early) document.title = state.appName;
   // MASVS-CODE-2 (#1518): an app older than the server serves does not open the vault
   if (updateNeeded) return renderUpdateRequired(updateNeeded);
@@ -175,12 +196,10 @@ void (async () => {
       return renderAuth("signin", SSO_ERRORS.expired!);
     }
   }
-  // reloaded within 15 minutes of the last activity: the vault opens again without signing in
-  if (reachable && !linkInvite && (await within(restoreKept(), 5000, false, "kept", (ok) => ok && client.lock()))) {
-    mark("kept restored");
+  // reloaded within 15 minutes of the last activity: the vault opens again without signing in (opened above, #3652)
+  if (reachable && keptState !== "none") {
     try {
-      // the kept copy may hold a shared vault key that was rotated since (a member or service account taken away)
-      await timedOpen("kept", () => client.reloadVaults());
+      if (keptState === "failed") throw new Error("kept vaults");
       await afterUnlock();
       mark("resume");
       return resume();

@@ -38,7 +38,7 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const original = readFileSync(serverIndex, "utf8");
 const otherSri = "sha384-" + createHash("sha384").update("another build of app.js").digest("base64");
-const changed = original.replace(/(src="\/app\.js" integrity=")[^"]+/, `$1${otherSri}`);
+const changed = original.replace(/(src="\/app\.js(?:\?v=[0-9a-f]+)?" integrity=")[^"]+/, `$1${otherSri}`);
 if (changed === original) throw new Error("no app.js integrity in apps/web/dist/index.html (run: npm run build -w @cap/web)");
 
 let server, app, browser;

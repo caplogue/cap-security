@@ -668,6 +668,22 @@ export type StageName = "prelogin" | "kdf" | "login" | "second_wait" | "second" 
 export type StageExtra = { rt?: number; vaults?: number; items?: number; kdf_m?: number; kdf_t?: number; kdf_p?: number; failed?: number; place?: string };
 const STAGE_EXTRA_KEYS = ["rt", "vaults", "items", "kdf_m", "kdf_t", "kdf_p", "failed", "place"] as const;
 /** 0 → 0, 1–9 → 1, 10–99 → 10, 100–999 → 100 … */
+/** #3652: how many vaults a sync reads at the same time */
+export const SYNC_POOL = 4;
+/** Runs fn over xs with at most n at a time; the answers come back in the order of xs (the first failure is thrown). */
+export async function inPool<X, Y>(xs: X[], n: number, fn: (x: X) => Promise<Y>): Promise<Y[]> {
+  const out = new Array<Y>(xs.length);
+  let next = 0;
+  const lane = async () => {
+    while (next < xs.length) {
+      const i = next++;
+      out[i] = await fn(xs[i]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(n, xs.length)) }, lane));
+  return out;
+}
+
 function magnitude(n: number): number {
   return n <= 0 ? 0 : 10 ** Math.floor(Math.log10(n));
 }
@@ -2201,8 +2217,9 @@ export class CapClient {
     return (await this.call<{ tickets: SupportTicket[] }>("GET", "/api/support")).tickets;
   }
 
-  async supportOpen(subject: string, body: string): Promise<SupportTicket> {
-    return this.call<SupportTicket>("POST", "/api/support", { subject, body });
+  /** `kind`: what it is about (the hosted edition asks it; the open edition keeps it if given). */
+  async supportOpen(subject: string, body: string, kind?: string): Promise<SupportTicket> {
+    return this.call<SupportTicket>("POST", "/api/support", kind ? { subject, body, kind } : { subject, body });
   }
 
   async supportGet(id: string): Promise<{ ticket: SupportTicket; messages: SupportMessage[] }> {
@@ -2229,6 +2246,12 @@ export class CapClient {
   /** For an edition's own endpoints (signed in as this client). */
   request<T>(method: string, path: string, body?: unknown): Promise<T> {
     return this.call<T>(method, path, body);
+  }
+
+  /** #4379 For an edition's endpoint that asks for the master password again: `body` goes with `ak` (the auth key, never the password). */
+  async requestWithPassword<T>(method: string, path: string, body: Record<string, unknown>, email: string, password: string): Promise<T> {
+    const ak = await this.authKeyOf(email, password);
+    return this.call<T>(method, path, { ...body, ak: toB64url(ak) });
   }
 
   /** #3126 For an edition's endpoint that answers with text (a CSV), signed in as this client. An error answer throws ApiError. */
@@ -2809,80 +2832,90 @@ export class CapClient {
     // One row that does not decrypt (damaged, or written under a key this device no longer has)
     // must not hide every other item: it is left out and reported by id.
     const unreadable: { vault_id: string; id: string }[] = [];
-    for (const v of k.vaults.values()) {
-      let cursor = start[v.id] ?? 0;
-      // ciphertext rows kept for an offline copy (emergency vaults are never kept)
-      const keep = v.kind === "emergency" ? null : cursor === 0 ? new Map<string, OfflineRow>() : this.rowsComplete.has(v.id) ? this.rows.get(v.id)! : null;
-      // live (id → revision) of the whole vault, when it can be known: from the start, or on top of
-      // what this client already had at or after `cursor` (rows come back as they are now, so applying
-      // one that was already counted changes nothing)
-      const known = this.heads.get(v.id);
-      const revs = cursor === 0 ? new Map<string, number>() : known && known.cursor >= cursor ? new Map(known.revs) : null;
-      let manifest: unknown = null;
-      // the roster is tracked only while this read covers the whole vault (the same rule as `revs`)
-      const roster = revs ? (cursor === 0 ? null : (this.rosters.get(v.id) ?? null)) : null;
-      let rosterSeen = roster;
-      // what this device knew before asking: the reply is judged against this, not against a read that finished meanwhile (#2030)
-      const base = await this.manifestBase(v.id);
-      // #3353: a read from cursor 0 starts with the page the sign-in's answer carried (the same checks follow)
-      let given = cursor === 0 ? this.takeFirstPage(v.id) : null;
-      for (;;) {
-        const r = given ?? (await this.call<SyncPage>("GET", `/api/sync?since=${cursor}&vault=${encodeURIComponent(v.id)}&trash=1`));
-        given = null;
-        manifest = r.manifest ?? null;
-        for (const it of r.items) {
-          if (it.deleted) revs?.delete(it.id);
-          else revs?.set(it.id, it.revision);
-          if (it.id === ROSTER_ID && v.kind === "shared") {
-            // 監査 T-60: the roster is kept for the member list and never listed as an item
-            rosterSeen = await this.readRosterRow(v, it);
-            if (it.deleted || !it.wrapped_ik || !it.body) keep?.delete(it.id);
-            else keep?.set(it.id, { id: it.id, revision: it.revision, wrapped_ik: it.wrapped_ik, body: it.body, updated_at: it.updated_at });
-            continue;
-          }
-          let body: T | null = null;
-          if (it.trashed && !it.deleted && it.wrapped_ik && it.body) {
-            // in the trash: decrypted for the trash list, never kept in the offline copy
-            keep?.delete(it.id);
-            try {
-              body = await this.decryptRow<T>(v.key, it.id, it.revision, { wrapped_ik: it.wrapped_ik, body: it.body });
-            } catch {
-              body = null;
-            }
-            items.push({ vault_id: v.id, id: it.id, revision: it.revision, deleted: true, updated_at: it.updated_at, body, trashed: true, trashed_at: it.trashed_at ?? it.updated_at });
-            continue;
-          }
-          if (!it.deleted && it.wrapped_ik && it.body) {
-            try {
-              body = await this.decryptRow<T>(v.key, it.id, it.revision, { wrapped_ik: it.wrapped_ik, body: it.body });
-            } catch {
-              unreadable.push({ vault_id: v.id, id: it.id });
-              keep?.delete(it.id);
+    // #3652: the vaults are read side by side (SYNC_POOL at a time) instead of one after another: a reload with 3 vaults
+    // waited for 3 reads in a row. Each vault keeps its own cursor, checks and copy, as before; the result is put
+    // together in the vaults' order, so it is the same as the one-by-one read
+    const one = async (v: VaultEntry) => {
+      const items: VaultItem<T>[] = [];
+      const unreadable: { vault_id: string; id: string }[] = [];
+        let cursor = start[v.id] ?? 0;
+        // ciphertext rows kept for an offline copy (emergency vaults are never kept)
+        const keep = v.kind === "emergency" ? null : cursor === 0 ? new Map<string, OfflineRow>() : this.rowsComplete.has(v.id) ? this.rows.get(v.id)! : null;
+        // live (id → revision) of the whole vault, when it can be known: from the start, or on top of
+        // what this client already had at or after `cursor` (rows come back as they are now, so applying
+        // one that was already counted changes nothing)
+        const known = this.heads.get(v.id);
+        const revs = cursor === 0 ? new Map<string, number>() : known && known.cursor >= cursor ? new Map(known.revs) : null;
+        let manifest: unknown = null;
+        // the roster is tracked only while this read covers the whole vault (the same rule as `revs`)
+        const roster = revs ? (cursor === 0 ? null : (this.rosters.get(v.id) ?? null)) : null;
+        let rosterSeen = roster;
+        // what this device knew before asking: the reply is judged against this, not against a read that finished meanwhile (#2030)
+        const base = await this.manifestBase(v.id);
+        // #3353: a read from cursor 0 starts with the page the sign-in's answer carried (the same checks follow)
+        let given = cursor === 0 ? this.takeFirstPage(v.id) : null;
+        for (;;) {
+          const r = given ?? (await this.call<SyncPage>("GET", `/api/sync?since=${cursor}&vault=${encodeURIComponent(v.id)}&trash=1`));
+          given = null;
+          manifest = r.manifest ?? null;
+          for (const it of r.items) {
+            if (it.deleted) revs?.delete(it.id);
+            else revs?.set(it.id, it.revision);
+            if (it.id === ROSTER_ID && v.kind === "shared") {
+              // 監査 T-60: the roster is kept for the member list and never listed as an item
+              rosterSeen = await this.readRosterRow(v, it);
+              if (it.deleted || !it.wrapped_ik || !it.body) keep?.delete(it.id);
+              else keep?.set(it.id, { id: it.id, revision: it.revision, wrapped_ik: it.wrapped_ik, body: it.body, updated_at: it.updated_at });
               continue;
             }
-            keep?.set(it.id, { id: it.id, revision: it.revision, wrapped_ik: it.wrapped_ik, body: it.body, updated_at: it.updated_at });
-          } else keep?.delete(it.id);
-          items.push({ vault_id: v.id, id: it.id, revision: it.revision, deleted: it.deleted, updated_at: it.updated_at, body });
+            let body: T | null = null;
+            if (it.trashed && !it.deleted && it.wrapped_ik && it.body) {
+              // in the trash: decrypted for the trash list, never kept in the offline copy
+              keep?.delete(it.id);
+              try {
+                body = await this.decryptRow<T>(v.key, it.id, it.revision, { wrapped_ik: it.wrapped_ik, body: it.body });
+              } catch {
+                body = null;
+              }
+              items.push({ vault_id: v.id, id: it.id, revision: it.revision, deleted: true, updated_at: it.updated_at, body, trashed: true, trashed_at: it.trashed_at ?? it.updated_at });
+              continue;
+            }
+            if (!it.deleted && it.wrapped_ik && it.body) {
+              try {
+                body = await this.decryptRow<T>(v.key, it.id, it.revision, { wrapped_ik: it.wrapped_ik, body: it.body });
+              } catch {
+                unreadable.push({ vault_id: v.id, id: it.id });
+                keep?.delete(it.id);
+                continue;
+              }
+              keep?.set(it.id, { id: it.id, revision: it.revision, wrapped_ik: it.wrapped_ik, body: it.body, updated_at: it.updated_at });
+            } else keep?.delete(it.id);
+            items.push({ vault_id: v.id, id: it.id, revision: it.revision, deleted: it.deleted, updated_at: it.updated_at, body });
+          }
+          // a server that says "more" without moving the cursor would loop forever
+          if (r.has_more && r.cursor <= cursor) throw new Error("sync did not advance");
+          cursor = r.cursor;
+          if (!r.has_more) break;
         }
-        // a server that says "more" without moving the cursor would loop forever
-        if (r.has_more && r.cursor <= cursor) throw new Error("sync did not advance");
-        cursor = r.cursor;
-        if (!r.has_more) break;
-      }
-      cursors[v.id] = cursor;
-      await this.checkManifest(v, cursor, manifest, revs, base);
-      // a read that overlapped a newer one (or this device's own write) must not move what is known back
-      const newer = (this.heads.get(v.id)?.cursor ?? -1) > cursor;
-      if (revs && this.keys === k && !newer) {
-        this.heads.set(v.id, { cursor, revs });
-        if (rosterSeen) this.rosters.set(v.id, rosterSeen);
-        else this.rosters.delete(v.id);
-      }
-      // stored only after the whole vault went through: a half-read vault is never kept
-      if (keep && this.keys === k && !((this.rowsComplete.get(v.id) ?? -1) > cursor)) {
-        this.rows.set(v.id, keep);
-        this.rowsComplete.set(v.id, cursor);
-      }
+        cursors[v.id] = cursor;
+        await this.checkManifest(v, cursor, manifest, revs, base);
+        // a read that overlapped a newer one (or this device's own write) must not move what is known back
+        const newer = (this.heads.get(v.id)?.cursor ?? -1) > cursor;
+        if (revs && this.keys === k && !newer) {
+          this.heads.set(v.id, { cursor, revs });
+          if (rosterSeen) this.rosters.set(v.id, rosterSeen);
+          else this.rosters.delete(v.id);
+        }
+        // stored only after the whole vault went through: a half-read vault is never kept
+        if (keep && this.keys === k && !((this.rowsComplete.get(v.id) ?? -1) > cursor)) {
+          this.rows.set(v.id, keep);
+          this.rowsComplete.set(v.id, cursor);
+        }
+      return { items, unreadable };
+    };
+    for (const p of await inPool([...k.vaults.values()], SYNC_POOL, one)) {
+      items.push(...p.items);
+      unreadable.push(...p.unreadable);
     }
     return { items, cursor: cursors[k.accountId] ?? 0, cursors, unreadable };
   }
@@ -3986,6 +4019,11 @@ export class CapClient {
     }
   }
 
+  /** #3640: where this account's own shared vaults stand on the way to post-quantum seals (counts only). */
+  pqProgress(): Promise<PqProgress> {
+    return this.call<PqProgress>("GET", "/api/account/pq");
+  }
+
   /** Service accounts this account made, with the vaults each may open. */
   async serviceAccounts(): Promise<ServiceAccountInfo[]> {
     return (await this.call<{ service_accounts: ServiceAccountInfo[] }>("GET", "/api/service-accounts")).service_accounts;
@@ -4150,6 +4188,18 @@ async function openServiceKeys(vk: Uint8Array, seal: string, id: string): Promis
   } catch {
     return { pk1: await unwrap(vk, seal, serviceSealAad(id)), pk2: null };
   }
+}
+
+/** #3640: GET /api/account/pq. A stage is the furthest step a shared vault reached (each needs the one before). */
+export type PqStage = "waiting" | "keys" | "rotated" | "v1_off";
+export interface PqProgress {
+  /** this account holds an X-Wing key pair */
+  my_key_v2: boolean;
+  /** the shared vaults this account owns */
+  vaults: { id: string; stage: PqStage; people: number; no_v2_key: number; v1_seals: number }[];
+  stages: Record<PqStage, number>;
+  /** service accounts this account made before #1818 (no X-Wing key) */
+  old_service_accounts: number;
 }
 
 export interface ServiceAccountInfo {

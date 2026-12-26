@@ -8,13 +8,18 @@
 //   --no-open        do not open the confirmation page in the browser (the URL is still returned)
 //   --no-phone       do not also ask the owner's phone to approve unlock and fill (#2697, phone.ts)
 //   --wait SECONDS   how long unlock/reveal wait for the user before returning the URL (default 45)
+//   --secrets MODE   how secret values may leave (?984, #4522; policy.ts): confirm = list `reveal`, each time only
+//                    after the master password on the local page / clipboard = `fill` only, the assistant never
+//                    sees a value (default) / off = no value leaves at all (no reveal, no fill)
+//   --allow-reveal   the older spelling of --secrets confirm. With CAP_SERVICE_TOKEN, confirm is held at clipboard.
 //   --verify-audit   check the hash chain of ~/.cap/audit.log and exit (0 = intact, 1 = broken)
 //   --tor            reach the server only through the local Tor (also CAP_TOR=1, CAP_TOR_SOCKS=host:port;
 //                    a session saved by `cap login --tor` and a .onion server use Tor without it)
 //
 // CAP_SERVICE_TOKEN (v1.1): sign in with a service account token instead of the `cap login` session.
-// Only the shared vaults the token was given are visible; there is no confirmation page (the grant
-// is the approval) and every use is still audited. CAP_SERVER overrides the server in the token.
+// Only the shared vaults the token was given are visible; adding, changing and fill show no confirmation
+// page (the grant is the approval), delete_item asks on the local page, reveal is not available, and every
+// use is still audited. CAP_SERVER overrides the server in the token.
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -25,6 +30,7 @@ import { parseServiceToken } from "@cap/core";
 import { trimTrailing } from "@cap/core/encoding";
 import { verify as verifyAudit } from "./auditlog.ts";
 import { createCapMcp } from "./server.ts";
+import { secretModeFromArgs } from "./policy.ts";
 import type { Session } from "./vault.ts";
 
 const store = capStore({ dir: join(homedir(), ".cap"), warn: (m) => process.stderr.write(`CAP SECURITY: ${m}\n`) });
@@ -92,6 +98,7 @@ const cap = createCapMcp({
   loadSession,
   openBrowser: open,
   ...(argv.includes("--no-phone") ? { phone: false as const } : {}),
+  secretMode: secretModeFromArgs(argv, !!service),
   // Only wait when the page opens by itself; otherwise the user needs the URL right away.
   confirmWaitMs: open && Number.isFinite(waitSec) && waitSec > 0 ? Math.min(waitSec, 55) * 1000 : 0,
 });

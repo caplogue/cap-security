@@ -1,5 +1,5 @@
 // #1659: a YubiKey (NFC or USB-C) opens the vault inside the Android app.
-// #1663: and inside the iOS app (NFC, Lightning, USB-C): apps/ios YubiKeyBridge.swift gives the same window.CAPYubiKey.
+// #1663: and inside the iOS app (NFC; none on an iPad): apps/ios YubiKeyBridge.swift gives the same window.CAPYubiKey.
 //
 // Inside the app's WebView a security key's PRF output cannot be had reliably, so the page asks the app,
 // which talks to the key itself with Yubico's library (apps/android YubiKeyBridge.java). The bridge is an

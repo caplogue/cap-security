@@ -3,6 +3,9 @@
 //   BASE=https://vault.example.com ADMIN_TOKEN=<test-smoke> EXPECT=<the ja operator line> node apps/web/test/prod-plan-ja.mjs [DIR]
 // A throwaway account (@example.test, operator invite) opens the Premium page, then the plan page, at PC 1280
 // and phone 390 in ja: the legal line reads EXPECT, has the three links, no console error. Deleted at the end.
+// #3369 / #4126: this run's own refusals (the 401s and 403s it asks for on purpose) are not counted into the
+// operator's refusal_spike alert: selftest.mjs marks every request to BASE (the server checks the mark against a test- key)
+import "./selftest.mjs";
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";

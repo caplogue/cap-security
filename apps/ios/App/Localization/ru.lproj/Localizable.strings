@@ -1,3 +1,4 @@
+"Open your CAP SECURITY vault" = "Открыть хранилище CAP SECURITY";
 "CAP SECURITY is locked." = "CAP SECURITY заблокирован.";
 "Unlock with Face ID" = "Разблокировать с Face ID";
 "Set a passcode for this iPhone (Settings > Face ID & Passcode) to open CAP SECURITY." = "Чтобы открыть CAP SECURITY, установите код-пароль на этом iPhone (Настройки > Face ID и код-пароль).";
@@ -7,17 +8,16 @@
 
 /* #1663: the security key (YubiKeyBridge.swift) */
 "Security key" = "Ключ безопасности";
-"Enter your security key's PIN, then hold the key to the top of the iPhone or plug it in." = "Введите PIN-код ключа безопасности, затем приложите ключ к верхней части iPhone или подключите его.";
+"Enter your security key's PIN, then hold the key to the top of the iPhone." = "Введите PIN-код ключа безопасности, затем приложите ключ к верхней части iPhone.";
 "PIN" = "PIN-код";
 "Use" = "Использовать";
 "Use a passkey on this iPhone" = "Использовать ключ доступа на этом iPhone";
 "Enter the PIN first." = "Сначала введите PIN-код.";
-"Plug in your security key." = "Подключите ключ безопасности.";
 "Done" = "Готово";
 "Wrong PIN. %d tries left." = "Неверный PIN-код. Осталось попыток: %d.";
-"The key's PIN is blocked. Take the key out and try again, or reset its PIN." = "PIN-код ключа заблокирован. Извлеките ключ и попробуйте снова или сбросьте PIN-код.";
+"The key's PIN is blocked. Move the key away and try again, or reset its PIN." = "PIN-код ключа заблокирован. Уберите ключ и попробуйте снова или сбросьте PIN-код.";
 "Set a PIN on this security key first." = "Сначала задайте PIN-код для этого ключа безопасности.";
 "This security key is not registered for this vault." = "Этот ключ безопасности не зарегистрирован для этого хранилища.";
 "The security key could not be used. Try again." = "Не удалось использовать ключ безопасности. Попробуйте снова.";
 "No key was held to the iPhone. Try again." = "Ключ не был приложен к iPhone. Попробуйте снова.";
-"NFC could not be used. Plug in your security key." = "Не удалось использовать NFC. Подключите ключ безопасности.";
+"NFC could not be used. Try again." = "Не удалось использовать NFC. Попробуйте снова.";

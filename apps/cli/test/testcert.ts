@@ -1,8 +1,7 @@
-// cap relay --mode tls: the certificates of the relay's own, short-lived authority.
+// Test only: a small certificate authority for the far side of the relay tests (two local HTTPS servers).
 //
-// The authority lives in this process only: its private key is made at start, never written to disk and
-// gone when the command ends. Only its certificate (public) is written to a 0600 file so the program can
-// trust it. Each leaf is for exactly one host of --allow. Used by apps/cli/src/relay.ts (tls mode) only.
+// Its private key lives in memory for the test run only. Not part of the CLI (cap relay has no TLS of its
+// own since ?897 chose the plain mode; this file used to be apps/cli/src/relaycert.ts of the tls mode).
 import { type KeyObject, createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { isIP } from "node:net";
 
@@ -75,7 +74,7 @@ export interface RelayAuthority {
 }
 
 /** A new authority (P-256). The private keys stay in memory. */
-export function newAuthority(label = "cap relay (this computer, this run only)"): RelayAuthority {
+export function newAuthority(label = "cap relay test authority"): RelayAuthority {
   const ca = generateKeyPairSync("ec", { namedCurve: "P-256" });
   const caId = keyId(ca.publicKey);
   const caDer = certificate({

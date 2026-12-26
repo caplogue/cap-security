@@ -15,6 +15,7 @@ export type NoticeKind =
   | "passkey_add"
   | "passkey_remove"
   | "mcp_token_create"
+  | "mcp_oauth_connect"
   | "totp_enable"
   | "totp_remove"
   | "backup_codes_new"
@@ -35,6 +36,7 @@ const WORDS: Record<NoticeKind, [string, string]> = {
   passkey_add: ["A passkey was added to your account.", "アカウントにパスキーが追加されました。"],
   passkey_remove: ["A passkey was removed from your account.", "アカウントからパスキーが外されました。"],
   mcp_token_create: ["A remote MCP token (access for an AI agent) was made.", "リモート MCP のトークン（AI エージェント用の入口）が作られました。"],
+  mcp_oauth_connect: ["An AI app was connected to your account (remote MCP, through its \"Add connector\" box).", "AI のアプリがアカウントにつながりました（リモート MCP・アプリの「コネクタを追加」から）。"],
   totp_enable: ["Sign-in with an authenticator app was turned on.", "認証アプリによる 2 段階目のサインインが有効になりました。"],
   totp_remove: ["Sign-in with an authenticator app was turned off.", "認証アプリによる 2 段階目のサインインが解除されました。"],
   backup_codes_new: ["New backup codes were made (the old ones no longer work).", "回復用コードが作り直されました（前のコードは使えなくなりました）。"],

@@ -18,6 +18,7 @@ import { exportSection } from "./transfer.ts";
 import { deleteAccountSection } from "./account.ts";
 import { emergencySection, mcpSection } from "./mcp.ts";
 import { serviceSection } from "./service.ts";
+import { pqSection } from "./pqprogress.ts";
 import { aiConnectSection } from "./aiconnect.ts";
 import { versionLine } from "./version.ts";
 import { pushSection } from "./approvalpush.ts";
@@ -39,6 +40,7 @@ export const SECURITY_PAGES = [
   ["ai", "Connect an AI"],
   ["agents", "AI agent access"],
   ["service-accounts", "Service accounts"],
+  ["post-quantum", "Post-quantum keys"],
 ] as const;
 /** the account menu: the account's data, then the account itself */
 export const DATA_PAGES = [
@@ -636,6 +638,12 @@ export async function renderSecurity(page: SecurityPage = "passkeys", notice = "
     }
     case "service-accounts": {
       const p = serviceSection();
+      body = bare(p.el);
+      load = p.load;
+      break;
+    }
+    case "post-quantum": {
+      const p = pqSection();
       body = bare(p.el);
       load = p.load;
       break;

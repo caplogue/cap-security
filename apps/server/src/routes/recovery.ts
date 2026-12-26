@@ -352,6 +352,9 @@ export function recoveryRoutes(app: Hono<App>) {
         c.env.DB.prepare("DELETE FROM key_pin_wrap WHERE account_id = ?").bind(r.row.id),
         c.env.DB.prepare("UPDATE account SET key_pin_optional = 0 WHERE id = ?").bind(r.row.id),
         c.env.DB.prepare("DELETE FROM mcp_token WHERE account_id = ?").bind(r.row.id),
+        // #4379: the apps connected by OAuth too
+        c.env.DB.prepare("DELETE FROM mcp_oauth_token WHERE account_id = ?").bind(r.row.id),
+        c.env.DB.prepare("DELETE FROM mcp_code WHERE account_id = ?").bind(r.row.id),
         // ... and so do the authenticator app and its backup codes
         clearCodes(c, r.row.id),
         c.env.DB.prepare("DELETE FROM login_pending WHERE account_id = ?").bind(r.row.id),

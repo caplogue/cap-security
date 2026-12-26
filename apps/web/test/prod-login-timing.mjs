@@ -19,6 +19,9 @@
 // --budget (#3358): the median of each path, over all its runs, against docs/speed-budget.json (the column its
 // `phase` names: web.signin, web.unlock, and web.open for the first screen); exit 1 when one is over.
 // CAP_SPEED_BUDGET=<file> reads another table (to see it fail).
+// #3369 / #4126: this run's own refusals (the 401s and 403s it asks for on purpose) are not counted into the
+// operator's refusal_spike alert: selftest.mjs marks every request to BASE (the server checks the mark against a test- key)
+import "./selftest.mjs";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { CapClient } from "@cap/core";
@@ -65,6 +68,8 @@ const ts = Date.now();
 await setup.register(email, master, undefined, invite?.code);
 registered = true;
 await setup.login(email, master);
+// #4442: the questions right after sign-up would stand in front of the list: marked as skipped (404 = no such form there)
+await setup.request("POST", "/api/forms/onboarding", { skip: true }).catch((e) => { if (e?.status !== 404) throw e; });
 await setup.sync();
 const vaultIds = [undefined];
 for (let v = 1; v < nVaults; v++) vaultIds.push(await setup.createSharedVault());
@@ -84,8 +89,26 @@ const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: "en-US" });
 const pg = await ctx.newPage();
 pg.on("dialog", (d) => d.accept());
+// #4059: the page notes by itself when a screen appears (ms from the start of the navigation). Playwright's waitFor
+// looks again only after 0, 20, 50, 100, 100 and then every 500 ms: timed by it, a screen reads up to 500 ms late
+await pg.addInitScript((first) => {
+  const seen = () => {
+    const shown = (e) => !!e && e.getClientRects().length > 0;
+    const items = document.querySelector('[data-testid="items"]');
+    const what = shown(items) && items.textContent.includes(first) ? "list"
+      : shown(document.querySelector('[data-testid="locked"]')) ? "locked"
+      : shown(document.querySelector('input[autocomplete^="username"], input[type="email"]')) ? "sign-in" : null;
+    if (what) { window.__capFirstScreen = { what, at: Math.round(performance.now()) }; mo.disconnect(); }
+  };
+  const mo = new MutationObserver(seen);
+  mo.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+}, first);
 if (cpu > 1) await (await ctx.newCDPSession(pg)).send("Emulation.setCPUThrottlingRate", { rate: cpu });
-const list = () => pg.getByTestId("items").getByText(first).waitFor({ timeout: 120_000 });
+// #4059: looked for at every frame (waitFor would read it up to 500 ms late, see above)
+const list = () => pg.waitForFunction((first) => {
+  const e = document.querySelector('[data-testid="items"]');
+  return !!e && e.getClientRects().length > 0 && e.textContent.includes(first);
+}, first, { polling: "raf", timeout: 120_000 });
 const signIn = async () => {
   await pg.getByLabel("Email").fill(email);
   await pg.getByLabel("Master password").fill(master);
@@ -154,7 +177,11 @@ try {
           await pg.goto(base + "/");
           const items = pg.getByTestId("items").getByText(first), locked = pg.getByTestId("locked"), form = pg.getByLabel("Email");
           await items.or(locked).or(form).first().waitFor({ timeout: 60_000 });
-          const screen = Date.now() - t0;
+          const waited = Date.now() - t0;
+          const noted = await pg.evaluate(() => window.__capFirstScreen ?? null);
+          if (!noted) throw new Error("open: the page did not note its first screen");
+          const screen = noted.at;
+          console.log(`  first screen noted by the page at ${screen} ms (waitFor saw it at ${waited} ms)`);
           const what = (await items.isVisible()) ? "list" : (await locked.isVisible()) ? "locked" : "sign-in";
           if (what === "locked") await unlock();
           if (what === "sign-in") await signIn();

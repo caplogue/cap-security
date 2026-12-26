@@ -6,7 +6,7 @@
 //   personal vault); no page, every use audited. Its token goes in the MCP settings.
 // The choice is read from the service accounts (core/aimode.ts), the same as `cap mcp`.
 
-import { type AiWriteMode, type ServiceAccountInfo, type VaultInfo, aiAccountName, aiConnection, mcpSettingsText } from "@cap/core";
+import { type AiWriteMode, MCP_GUIDE_URL, MCP_INSTALL_COMMANDS, type ServiceAccountInfo, type VaultInfo, aiAccountName, aiConnection, mcpSettingsText } from "@cap/core";
 import { busy, errorBox, explain, field, h } from "./dom.ts";
 import { explainAiConnect } from "./explain.ts";
 import { client, items, state } from "./state.ts";
@@ -104,7 +104,7 @@ export function aiConnectSection(): { el: HTMLElement; load: () => Promise<void>
   const renderApprove = (mode: AiWriteMode) => {
     approvePanel.replaceChildren(
       h("h3", {}, "Set up: approve each write"),
-      h("p", { class: "muted" }, "1. Install the cap command line and cap-mcp, then run this on that computer:"),
+      h("p", { class: "muted" }, "1. With cap and cap-mcp installed (above), run this on that computer:"),
       h("pre", { class: "ai-settings", translate: "no" }, `cap login ${state.email}`),
       h("p", { class: "muted" }, "This sign-in ends after 12 hours without use, or after 7 days. When it has ended, run the command again."),
       h("p", { class: "muted" }, "2. Paste these settings into the AI app's MCP settings (Claude Desktop: claude_desktop_config.json; Claude Code: claude mcp add-json). They hold no secret."),
@@ -233,6 +233,10 @@ export function aiConnectSection(): { el: HTMLElement; load: () => Promise<void>
       { class: "muted" },
       "An AI assistant on your computer (Claude Desktop, Claude Code or another MCP app) can use your vault through the local MCP, cap-mcp. Choose how it may write.",
     ),
+    // #4298: cap and cap-mcp have no installer yet: show the lines that work today, not just their names
+    h("p", { class: "muted" }, "First install cap and cap-mcp on that computer from the published source (needs Node.js 22.18 or later and git):"),
+    settingsBox(MCP_INSTALL_COMMANDS, "ai-install"),
+    h("p", { class: "muted" }, h("a", { href: MCP_GUIDE_URL, target: "_blank", rel: "noopener" }, "Step-by-step guide")),
     now,
     choice,
     approvePanel,

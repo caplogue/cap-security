@@ -39,7 +39,7 @@ describe("newerFrom", () => {
   const play = "https://play.google.com/store/apps/details?id=com.caplogue.capsecurity";
   it("takes a well formed answer", () => {
     expect(newerFrom({ platform: "android", version: "0.38.0", latest: "0.39.3", get: play })).toEqual({ platform: "android", version: "0.38.0", latest: "0.39.3", get: play });
-    expect(newerFrom({ platform: "desktop", version: "0.41.0", latest: "0.41.1", get: "" })?.get).toBe("");
+    expect(newerFrom({ platform: "desktop", version: "0.41.1", latest: "0.41.2", get: "" })?.get).toBe("");
   });
   it("drops an address that is not a store's or ours", () => {
     for (const get of ["javascript:alert(1)", "http://play.google.com/x", "https://play.google.com.evil.example/x", "https://evil.example/", 7, null]) {

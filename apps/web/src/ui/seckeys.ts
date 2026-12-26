@@ -15,6 +15,7 @@ import { client, state } from "./state.ts";
 import { guarded } from "./install.ts";
 import { header, renderAuth } from "./screens.ts";
 import { approveByCode, codeStep, PICK_NUMBER, WRONG_NUMBER } from "./second.ts";
+import { qrSvg } from "./qr.ts";
 import { worldIdBox, worldIdError } from "./worldid.ts";
 
 /**
@@ -26,7 +27,14 @@ export const webSecondFactor: SecondFactorHandler = async (step) => {
   // only a key and this browser can use it: ask for it right away (as before the authenticator app)
   if (step.kinds.length === 1 && step.kinds[0] === "security_key") {
     if (!passkeysAvailable()) return approveElsewhere(step);
-    return step.finish(await touchSecurityKey(step.options));
+    try {
+      return await step.finish(await touchSecurityKey(step.options));
+    } catch (e) {
+      // #4514: the key did not work here (an iPad has no NFC, a phone may not show the key's screen): stay in this
+      // sign-in and offer to try again or to approve it where the key works, instead of the sign-in form
+      if (e instanceof ApiError && e.message.endsWith("challenge expired")) throw e;
+      return codeStep(step, approveElsewhere, keyError(e));
+    }
   }
   return codeStep(step, approveElsewhere);
 };
@@ -54,8 +62,9 @@ const approveElsewhere: SecondFactorHandler = (step) => {
       "section",
       { class: "card", "data-testid": "approve-elsewhere" },
       h("h1", {}, "Approve on another device"),
-      h("p", {}, "Your account asks for its security key, and this browser cannot use one (Tor Browser turns security keys off)."),
+      passkeysAvailable() ? null : h("p", {}, "Your account asks for its security key, and this browser cannot use one (Tor Browser turns security keys off)."),
       h("p", {}, "Open this link on a phone or computer where your security key works, and touch the key there. This page then finishes signing in by itself."),
+      h("div", { class: "qr-box", "data-testid": "approve-qr" }, qrSvg(step.approveUrl, 200, "QR code")),
       field("Approve link", link, copy),
       matchBox(step.match),
       h("p", { class: "muted", "aria-live": "polite" }, "Waiting for approval…"),

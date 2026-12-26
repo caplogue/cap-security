@@ -89,6 +89,10 @@ export interface Env {
   PASSKEY_SITES_URL?: string;
   /** Secret. Sent as X-API-Key to SUPPORT_NOTIFY_URL. */
   SUPPORT_NOTIFY_KEY?: string;
+  /** #4442 hosted edition: where the form records go (the operator's form ledger, POST /hook/forms; never the values). Unset = nothing is sent. */
+  FORM_HOOK_URL?: string;
+  /** Secret, with FORM_HOOK_URL: sent as x-form-key. */
+  FORM_INGEST_KEY?: string;
   /** /.well-known/security.txt (RFC 9116): where to report a vulnerability in this server, "mailto:…" or "https://…". Unset = no file (404). */
   SECURITY_CONTACT?: string;
   /** With SECURITY_CONTACT: an https:// page with the disclosure policy (optional). */
@@ -278,17 +282,25 @@ export interface WorldIdConfig {
   verifyBase: string;
 }
 
+const worldIdVars = (env: Env) => [env.WORLDID_APP_ID ?? "", env.WORLDID_RP_ID ?? "", env.WORLDID_SIGNING_KEY ?? ""];
+/** Why the three World ID settings do not make a setting ("" = they do). */
+function worldIdFault(v: string[]): string {
+  if (v.some((x) => x === "")) return "WORLDID_APP_ID, WORLDID_RP_ID and secret WORLDID_SIGNING_KEY must be set together";
+  if (!/^app_[0-9a-z_]{8,64}$/.test(v[0]!)) return "WORLDID_APP_ID is not an app id";
+  if (!/^rp_[0-9a-z]{8,64}$/.test(v[1]!)) return "WORLDID_RP_ID is not a relying party id";
+  if (!/^(0x)?[0-9a-fA-F]{64}$/.test(v[2]!)) return "WORLDID_SIGNING_KEY is not a 32-byte hex key";
+  return "";
+}
+/** World ID is set up on this server (the same test as parseWorldId, without the log line): the web vault's policy lets the browser reach World's bridge only then (src/cspweb.ts). */
+export const worldIdConfigured = (env: Env): boolean => worldIdFault(worldIdVars(env)) === "";
+
 function parseWorldId(env: Env): WorldIdConfig | null {
-  const v = [env.WORLDID_APP_ID ?? "", env.WORLDID_RP_ID ?? "", env.WORLDID_SIGNING_KEY ?? ""];
-  const set = v.filter((x) => x !== "").length;
-  if (!set) return null;
+  const v = worldIdVars(env);
+  if (v.every((x) => x === "")) return null;
   // a half-made setting turns World ID off (logged), not the whole vault: the vars go out with the code and
   // the secret after it (npm run secret), so for a moment only some are there
-  const off = (why: string) => (console.error(`${why}: World ID is off`), null);
-  if (set !== 3) return off("WORLDID_APP_ID, WORLDID_RP_ID and secret WORLDID_SIGNING_KEY must be set together");
-  if (!/^app_[0-9a-z_]{8,64}$/.test(v[0]!)) return off("WORLDID_APP_ID is not an app id");
-  if (!/^rp_[0-9a-z]{8,64}$/.test(v[1]!)) return off("WORLDID_RP_ID is not a relying party id");
-  if (!/^(0x)?[0-9a-fA-F]{64}$/.test(v[2]!)) return off("WORLDID_SIGNING_KEY is not a 32-byte hex key");
+  const why = worldIdFault(v);
+  if (why) return (console.error(`${why}: World ID is off`), null);
   return { appId: v[0]!, rpId: v[1]!, signingKey: v[2]!, verifyBase: (env.WORLDID_VERIFY_BASE || "https://developer.world.org").replace(/\/$/, "") };
 }
 

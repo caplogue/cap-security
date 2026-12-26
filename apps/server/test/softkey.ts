@@ -30,13 +30,15 @@ export class SoftKey {
   private readonly priv: KeyObject;
   private readonly pub: Json;
   private count = 0;
-  constructor() {
+  /** uv: the authenticator says the user was verified (PIN), as unlocking the vault asks */
+  constructor(private readonly uv = false) {
     const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
     this.priv = privateKey;
     this.pub = publicKey.export({ format: "jwk" });
   }
   private authData(rpId: string, flags: number, attested: boolean): Uint8Array {
     this.count++;
+    if (this.uv) flags |= 0x04;
     const parts = [...sha(rpId), flags, (this.count >>> 24) & 255, (this.count >>> 16) & 255, (this.count >>> 8) & 255, this.count & 255];
     if (attested) {
       const cose = new Map<number, unknown>([

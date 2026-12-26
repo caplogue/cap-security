@@ -11,6 +11,9 @@
 //    vault and not for the personal one. PC 1280 and phone 390.
 // Accounts are throwaways (@example.test) made with operator invites; all are deleted at the end
 // (the admin DELETE), also when a step fails.
+// #3369 / #4126: this run's own refusals (the 401s and 403s it asks for on purpose) are not counted into the
+// operator's refusal_spike alert: selftest.mjs marks every request to BASE (the server checks the mark against a test- key)
+import "./selftest.mjs";
 import { createHmac } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";

@@ -25,6 +25,16 @@ export const MCP_SERVER_NAME = "cap-security";
 /** The command that starts the local MCP (apps/mcp-local, bin cap-mcp). */
 export const MCP_COMMAND = "cap-mcp";
 
+/**
+ * How to put `cap` and `cap-mcp` on that computer today (#4298): from the published source. There is no
+ * installer for them yet, so the screens and the guide show exactly these lines (Node.js 22.18 or later, git).
+ */
+/** One command (Node.js 22 or later, no git): the release's cap-security-cli.tgz (scripts/bundle-cli.mjs, #4380). */
+export const MCP_INSTALL_COMMANDS = "npm install -g https://github.com/caplogue/cap-security/releases/latest/download/cap-security-cli.tgz";
+
+/** The public guide for connecting an AI (the operator's site, /ai/setup/). */
+export const MCP_GUIDE_URL = "https://example.com/ai/setup/";
+
 /** The name for a new AI service account: "AI (local MCP)" or "AI (local MCP): <label>". */
 export function aiAccountName(label?: string): string {
   const l = (label ?? "").trim();

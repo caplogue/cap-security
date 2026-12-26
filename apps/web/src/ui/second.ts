@@ -90,11 +90,12 @@ function codeForm(kinds: SecondKind[], submitCode: (kind: "totp" | "backup", cod
  * Sign-in: the account asks for a second step that is not just "touch the key in this browser".
  * Resolves with the session once one of them passed; Cancel goes back to the sign-in screen.
  */
-export function codeStep(step: Step, elsewhere: SecondFactorHandler): Promise<Answer> {
+export function codeStep(step: Step, elsewhere: SecondFactorHandler, failed = ""): Promise<Answer> {
   return new Promise<Answer>((resolve, reject) => {
     const hasKey = step.kinds.includes("security_key");
     const codes = step.kinds.filter((k): k is "totp" | "backup" => k === "totp" || k === "backup");
     const keyErr = errorBox();
+    if (failed) keyErr.set(failed);
     const key = hasKey && passkeysAvailable() ? h("button", { type: "button", class: "primary full" }, "Touch my security key") : null;
     key?.addEventListener("click", async () => {
       keyErr.set("");
@@ -124,7 +125,7 @@ export function codeStep(step: Step, elsewhere: SecondFactorHandler): Promise<An
         widErr.set(worldIdError(e));
       }
     });
-    const other = hasKey && !passkeysAvailable() ? h("button", { type: "button", class: "ghost full" }, "Approve on another device") : null;
+    const other = hasKey ? h("button", { type: "button", class: "ghost full" }, "Approve from another device") : null;
     other?.addEventListener("click", () => elsewhere(step).then(resolve, reject));
     const cf = codes.length
       ? codeForm(codes, async (kind, code) => {

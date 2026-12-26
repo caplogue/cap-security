@@ -74,6 +74,8 @@ public class MainActivity extends FragmentActivity {
     private String origin;
     /** The Turnstile check's own origin (turnstile.txt), the one frame the vault may show; "" = none. */
     private String turnstileOrigin = "";
+    /** The server has World ID (worldid.txt): the vault's page may reach World's bridge (#2473). */
+    private boolean worldId = false;
     private com.caplogue.capsecurity.Bundle bundle;
     private WebView web;
     private BroadcastReceiver screenOff;
@@ -133,6 +135,8 @@ public class MainActivity extends FragmentActivity {
             bundle = com.caplogue.capsecurity.Bundle.load(this::assetOrNull);
             byte[] ts = assetOrNull("turnstile.txt");
             turnstileOrigin = com.caplogue.capsecurity.Bundle.turnstileOriginOf(ts == null ? null : new String(ts, StandardCharsets.UTF_8), origin);
+            byte[] wid = assetOrNull("worldid.txt");
+            worldId = com.caplogue.capsecurity.Bundle.worldIdOf(wid == null ? null : new String(wid, StandardCharsets.UTF_8));
         } catch (Exception e) {
             Log.e(TAG, "refusing to start: " + e.getMessage());
             showBroken();
@@ -209,19 +213,19 @@ public class MainActivity extends FragmentActivity {
                 String url = req.getUrl().toString();
                 // no service worker in the app: the vault's code is inside the app already
                 if (origin.equals(com.caplogue.capsecurity.Bundle.originOf(url)) && "/sw.js".equals(req.getUrl().getPath())) {
-                    return new WebResourceResponse("text/javascript", "utf-8", 404, "Not Found", new HashMap<>(com.caplogue.capsecurity.Bundle.headers(turnstileOrigin)), new ByteArrayInputStream(new byte[0]));
+                    return new WebResourceResponse("text/javascript", "utf-8", 404, "Not Found", new HashMap<>(com.caplogue.capsecurity.Bundle.headers(turnstileOrigin, worldId)), new ByteArrayInputStream(new byte[0]));
                 }
                 // MASVS-PLATFORM-2: the server's own pages (/verify-email, /turnstile…) never load in the vault's
                 // origin inside the app, as a frame or otherwise; a tap on one opens the browser (shouldOverrideUrlLoading)
                 if (com.caplogue.capsecurity.Bundle.isServerPage(origin, url)) {
                     Log.i(TAG, "refused a server page in the vault's origin");
-                    return new WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", new HashMap<>(com.caplogue.capsecurity.Bundle.headers(turnstileOrigin)), new ByteArrayInputStream(new byte[0]));
+                    return new WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", new HashMap<>(com.caplogue.capsecurity.Bundle.headers(turnstileOrigin, worldId)), new ByteArrayInputStream(new byte[0]));
                 }
                 String name = bundle.route(origin, url, req.getMethod(), req.isForMainFrame());
                 if (name == null) return null; // API calls go out as usual
                 byte[] body = "HEAD".equalsIgnoreCase(req.getMethod()) ? new byte[0] : bundle.files.get(name);
                 String type = com.caplogue.capsecurity.Bundle.typeOf(name);
-                Map<String, String> h = new HashMap<>(com.caplogue.capsecurity.Bundle.headers(turnstileOrigin));
+                Map<String, String> h = new HashMap<>(com.caplogue.capsecurity.Bundle.headers(turnstileOrigin, worldId));
                 return new WebResourceResponse(type, com.caplogue.capsecurity.Bundle.isText(type) ? "utf-8" : null, 200, "OK", h, new ByteArrayInputStream(body));
             }
 
@@ -265,7 +269,7 @@ public class MainActivity extends FragmentActivity {
                 } catch (Exception e) {
                     choosing = false;
                     chosen = null;
-                    Log.w(TAG, "no file picker on this phone");
+                    Log.w(TAG, "no file picker on this phone: " + e.getClass().getSimpleName());
                     return false;
                 }
             }
@@ -450,6 +454,11 @@ public class MainActivity extends FragmentActivity {
             return;
         }
         Log.w(TAG, "integrity: " + found);
+        if (found.contains(Integrity.RESIGNED)) {
+            // the fingerprints are public (Play Console shows them): log them so a wrong CAP_CERTS can be read with adb (#4074)
+            AndroidProbe pr = new AndroidProbe();
+            Log.w(TAG, "integrity: signers " + pr.signingCerts() + " lineage " + pr.signingHistory() + " expected " + BuildConfig.CAP_CERTS);
+        }
         StringBuilder t = new StringBuilder(getString(R.string.integrity_head));
         for (String f : found) {
             int id = Integrity.ROOT.equals(f) ? R.string.integrity_root
@@ -501,6 +510,25 @@ public class MainActivity extends FragmentActivity {
                 }
             } catch (Exception e) {
                 Log.w(TAG, "integrity: no signature " + e);
+            }
+            return out;
+        }
+
+        public java.util.List<String> signingHistory() {
+            java.util.List<String> out = new java.util.ArrayList<>();
+            try {
+                android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES);
+                if (pi.signingInfo == null || pi.signingInfo.hasMultipleSigners()) return out;
+                android.content.pm.Signature[] h = pi.signingInfo.getSigningCertificateHistory();
+                if (h == null) return out;
+                for (android.content.pm.Signature sig : h) {
+                    byte[] d = java.security.MessageDigest.getInstance("SHA-256").digest(sig.toByteArray());
+                    StringBuilder b = new StringBuilder();
+                    for (byte x : d) b.append(String.format("%02x", x));
+                    out.add(b.toString());
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "integrity: no lineage " + e);
             }
             return out;
         }

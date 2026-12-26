@@ -36,8 +36,17 @@ public final class Integrity {
         /** The text of /proc/self/maps, or null (only the names are looked at). */
         String procMaps();
 
-        /** SHA-256 (hex, lower case) of each certificate the installed app is signed with. */
+        /** SHA-256 (hex, lower case) of each certificate the installed app is signed with now. */
         List<String> signingCerts();
+
+        /**
+         * SHA-256 (hex, lower case) of every certificate in the signing lineage (APK signature scheme v3 key
+         * rotation), oldest first and the current one last; empty when the app has several signers or no lineage.
+         * Google Play's app signing key upgrade (#4074) signs installs on Android 13+ with the new key and carries
+         * the old one here: each step of the lineage is signed by the key before it, so someone who re-signs the
+         * app cannot put our key into their lineage.
+         */
+        List<String> signingHistory();
     }
 
     /** Where su and the root managers put their files. */
@@ -66,7 +75,7 @@ public final class Integrity {
         if (rooted(p)) found.add(ROOT);
         if (p.debuggerAttached() || tracerPid(p.procStatus()) > 0) found.add(DEBUGGER);
         if (hooked(p.procMaps())) found.add(HOOK);
-        if (resigned(p.signingCerts(), expectedCerts)) found.add(RESIGNED);
+        if (resigned(p.signingCerts(), p.signingHistory(), expectedCerts)) found.add(RESIGNED);
         return Collections.unmodifiableList(found);
     }
 
@@ -103,15 +112,23 @@ public final class Integrity {
         return false;
     }
 
-    static boolean resigned(List<String> certs, String expected) {
+    static boolean resigned(List<String> certs, List<String> history, String expected) {
         if (expected == null || expected.trim().isEmpty()) return false;
         if (certs == null || certs.isEmpty()) return true;
         List<String> ok = new ArrayList<>();
         for (String e : expected.split(",")) {
-            String s = e.trim().replace(":", "").toLowerCase(Locale.ROOT);
+            String s = norm(e);
             if (!s.isEmpty()) ok.add(s);
         }
-        for (String c : certs) if (!ok.contains(c.replace(":", "").toLowerCase(Locale.ROOT))) return true;
-        return false;
+        boolean all = true;
+        for (String c : certs) if (!ok.contains(norm(c))) all = false;
+        if (all) return false;
+        // one signer whose key was rotated (Play's key upgrade): ours if a key we know is in its lineage
+        if (certs.size() == 1 && history != null) for (String h : history) if (ok.contains(norm(h))) return false;
+        return true;
+    }
+
+    private static String norm(String s) {
+        return s == null ? "" : s.trim().replace(":", "").toLowerCase(Locale.ROOT);
     }
 }

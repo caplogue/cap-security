@@ -1,3 +1,4 @@
+"Open your CAP SECURITY vault" = "CAP SECURITY の保管庫を開きます";
 "CAP SECURITY is locked." = "CAP SECURITY はロックされています。";
 "Unlock with Face ID" = "Face ID でロックを解除";
 "Set a passcode for this iPhone (Settings > Face ID & Passcode) to open CAP SECURITY." = "CAP SECURITY を開くには、この iPhone にパスコードを設定してください（設定 > Face ID とパスコード）。";
@@ -7,17 +8,16 @@
 
 /* #1663: the security key (YubiKeyBridge.swift) */
 "Security key" = "セキュリティキー";
-"Enter your security key's PIN, then hold the key to the top of the iPhone or plug it in." = "セキュリティキーの PIN を入れてから、キーを iPhone の上の端にかざすか、差し込んでください。";
+"Enter your security key's PIN, then hold the key to the top of the iPhone." = "セキュリティキーの PIN を入れてから、キーを iPhone の上の端にかざしてください。";
 "PIN" = "PIN";
 "Use" = "使う";
 "Use a passkey on this iPhone" = "この iPhone のパスキーを使う";
 "Enter the PIN first." = "先に PIN を入れてください。";
-"Plug in your security key." = "セキュリティキーを差し込んでください。";
 "Done" = "完了";
 "Wrong PIN. %d tries left." = "PIN が違います。あと %d 回試せます。";
-"The key's PIN is blocked. Take the key out and try again, or reset its PIN." = "キーの PIN がロックされています。キーを抜いて試し直すか、PIN をリセットしてください。";
+"The key's PIN is blocked. Move the key away and try again, or reset its PIN." = "キーの PIN がロックされています。キーを離して試し直すか、PIN をリセットしてください。";
 "Set a PIN on this security key first." = "先にこのセキュリティキーに PIN を設定してください。";
 "This security key is not registered for this vault." = "このセキュリティキーはこの保管庫に登録されていません。";
 "The security key could not be used. Try again." = "セキュリティキーを使えませんでした。もう一度お試しください。";
 "No key was held to the iPhone. Try again." = "キーが iPhone にかざされませんでした。もう一度お試しください。";
-"NFC could not be used. Plug in your security key." = "NFC を使えませんでした。セキュリティキーを差し込んでください。";
+"NFC could not be used. Try again." = "NFC を使えませんでした。もう一度お試しください。";

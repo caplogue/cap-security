@@ -155,6 +155,39 @@ try {
       await ctx.close();
     }
   }
+  // ---- 5. #4344: health goes out before app.js has come; a reload asks for neither app.js nor app.css again ----
+  {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await ctx.newPage();
+    const at = {};
+    page.on("request", (r) => {
+      const p = new URL(r.url()).pathname;
+      if (p === "/api/health" && at.health === undefined) at.health = Date.now();
+    });
+    page.on("requestfinished", (r) => {
+      const p = new URL(r.url()).pathname;
+      if (p === "/app.js" && at.js === undefined) at.js = Date.now();
+    });
+    // app.js held back 1.5 s: the early health is asked meanwhile, not after it
+    await page.route("**/app.js*", async (route) => (await sleep(1500), route.continue()));
+    await page.goto(base + "/", { waitUntil: "commit" });
+    await page.waitForSelector("input[type=password]", { timeout: 20000 });
+    ok(at.health !== undefined && at.js !== undefined && at.health < at.js - 1000, `#4344 health asked before app.js came (${at.js - at.health} ms ahead)`);
+    await page.unroute("**/app.js*");
+    const src = await page.locator('script[type="module"]').first().getAttribute("src");
+    const href = await page.locator('link[rel="stylesheet"]').first().getAttribute("href");
+    ok(/^\/app\.js\?v=[0-9a-f]{16}$/.test(src ?? "") && /^\/app\.css\?v=[0-9a-f]{16}$/.test(href ?? ""), `#4344 index.html names app.js and app.css with ?v= (${src} ${href})`);
+    const cc = (await fetch(base + src)).headers.get("cache-control");
+    const plain = (await fetch(base + "/app.js")).headers.get("cache-control");
+    const wrong = (await fetch(base + "/app.js?v=0000000000000000")).headers.get("cache-control");
+    ok(cc === "public, max-age=31536000, immutable" && plain === "no-cache" && wrong === "no-cache", `#4344 kept for good only under its own version (${cc} / ${plain} / ${wrong})`);
+    // the reload: app.js and app.css come from the browser's own copy (transferSize 0: no request, no 304)
+    await page.reload({ waitUntil: "commit" });
+    await page.waitForSelector("input[type=password]", { timeout: 20000 });
+    const timing = await page.evaluate(() => performance.getEntriesByType("resource").filter((e) => /\/app\.(js|css)\?v=/.test(e.name)).map((e) => ({ n: e.name.replace(/^.*\//, ""), size: e.transferSize })));
+    ok(timing.length >= 2 && timing.some((e) => e.n.startsWith("app.css")) && timing.every((e) => e.size === 0), `#4344 reload: app.js and app.css from the browser's copy, no 304 (${JSON.stringify(timing)})`);
+    await ctx.close();
+  }
 } finally {
   await browser.close();
   child.kill();

@@ -264,3 +264,33 @@ describe("the carried copy after a write (#3353)", () => {
     expect(s.seen).toEqual(["GET /api/sync", "GET /api/sync", "GET /api/sync"]);
   });
 });
+
+describe("a sync reads the vaults side by side (#3652)", () => {
+  it("3 vaults are asked at the same time, and the list comes back in the vaults' order, as one by one did", async () => {
+    const s = await fakeServer({ first: false });
+    const c = new CapClient(BASE);
+    let open = 0, most = 0;
+    c.fetch = async (input, init) => {
+      const sync = new URL(String(input)).pathname === "/api/sync";
+      if (sync) most = Math.max(most, ++open);
+      try {
+        if (sync) await new Promise((r) => setTimeout(r, 20));
+        return await s.fetch(input, init);
+      } finally {
+        if (sync) open--;
+      }
+    };
+    await c.login(EMAIL, PASSWORD);
+    const r = await c.sync();
+    expect(most).toBe(3);
+    expect(r.items).toHaveLength(12);
+    // own vault first, then the shared ones in the order the server listed them
+    expect(r.items.map((i) => i.vault_id)).toEqual([...Array(4).fill(s.accountId), ...Array(4).fill(s.shared[0]), ...Array(4).fill(s.shared[1])]);
+    expect(Object.keys(r.cursors).sort()).toEqual([s.accountId, ...s.shared].sort());
+    // a vault whose read fails fails the whole sync, as before
+    const bad = new CapClient(BASE);
+    bad.fetch = async (input, init) => (new URL(String(input)).searchParams.get("vault") === s.shared[1] ? new Response("{}", { status: 500 }) : s.fetch(input, init));
+    await bad.login(EMAIL, PASSWORD);
+    await expect(bad.sync()).rejects.toThrow();
+  });
+});

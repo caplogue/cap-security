@@ -94,7 +94,9 @@ def main() -> None:
         # the shipping build: the server, its CA pins (MASVS-NETWORK-2) and the Turnstile frame's origin
         web_env = {**env, "CAP_VAULT_ORIGIN": a.origin,
                    "CAP_VAULT_PINS": os.environ.get("CAP_VAULT_PINS") or "@deploy/cloud/vault-pins.txt",
-                   "CAP_TURNSTILE_ORIGIN": os.environ.get("CAP_TURNSTILE_ORIGIN") or "https://check.example.com"}
+                   "CAP_TURNSTILE_ORIGIN": os.environ.get("CAP_TURNSTILE_ORIGIN") or "https://check.example.com",
+                   # the vault has World ID (#2473): the app's policy lets its page reach World's bridge
+                   "CAP_WORLDID": os.environ.get("CAP_WORLDID") or "1"}
         subprocess.run(["node", str(HERE / "copy-web.mjs")], cwd=ROOT, check=True, env=web_env)
     gradle = Path(os.environ.get("CAP_GRADLE") or TOOLS / "gradle-8.11.1" / "bin" / ("gradle.bat" if os.name == "nt" else "gradle"))
     subprocess.run([str(gradle), "--no-daemon", "-q", "assembleRelease", "bundleRelease"], cwd=APP, check=True, env=env, shell=os.name == "nt")

@@ -20,14 +20,22 @@ public final class Bundle {
         byte[] read(String name);
     }
 
+    /** World's bridge: where IDKit talks to from the vault's page (apps/server/src/cspweb.ts WORLDID_BRIDGE). */
+    public static final String WORLDID_BRIDGE = "https://bridge.worldcoin.org";
+
     /**
-     * The same policy the server sends with the web vault (apps/server/src/index.ts cspWeb). frame-src
+     * The same policy the server sends with the web vault (apps/server/src/cspweb.ts cspWeb). frame-src
      * names the Turnstile check's own origin (turnstile.txt, MASVS-PLATFORM-2) and nothing else: the
-     * server's pages never run inside the vault's origin in the app.
+     * server's pages never run inside the vault's origin in the app. connect-src names World's bridge
+     * only when the server has World ID (worldid.txt, #2473).
      */
     public static String cspWeb(String turnstileOrigin) {
+        return cspWeb(turnstileOrigin, false);
+    }
+
+    public static String cspWeb(String turnstileOrigin, boolean worldId) {
         return "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; "
-            + "connect-src 'self' https://api.pwnedpasswords.com; manifest-src 'self'; frame-src "
+            + "connect-src 'self' https://api.pwnedpasswords.com" + (worldId ? " " + WORLDID_BRIDGE : "") + "; manifest-src 'self'; frame-src "
             + (turnstileOrigin == null || turnstileOrigin.isEmpty() ? "'none'" : turnstileOrigin)
             + "; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; "
             + "require-trusted-types-for 'script'";
@@ -38,8 +46,12 @@ public final class Bundle {
 
     /** Headers the app sends with its own files. */
     public static Map<String, String> headers(String turnstileOrigin) {
+        return headers(turnstileOrigin, false);
+    }
+
+    public static Map<String, String> headers(String turnstileOrigin, boolean worldId) {
         Map<String, String> h = new LinkedHashMap<>();
-        h.put("Content-Security-Policy", cspWeb(turnstileOrigin));
+        h.put("Content-Security-Policy", cspWeb(turnstileOrigin, worldId));
         h.put("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()");
         h.put("X-Content-Type-Options", "nosniff");
         h.put("X-Frame-Options", "DENY");
@@ -63,6 +75,11 @@ public final class Bundle {
         String o = originOf(t);
         if (o == null || !o.equals(t) || !o.startsWith("https://") || o.equals(vaultOrigin)) return "";
         return o;
+    }
+
+    /** worldid.txt (written at build time from CAP_WORLDID): "1" = the server has World ID. Anything else, or no file: not. */
+    public static boolean worldIdOf(String raw) {
+        return raw != null && raw.trim().equals("1");
     }
 
     /** Pages that only the server has (they are not part of the web vault's build). */

@@ -136,13 +136,14 @@ const USAGE = `usage:
   cap run [--env TITLE[,TITLE…]] -- <command> [args…]
                                      start a program with the variables; any variable whose
                                      value is cap://<item>/<field> gets the value it points at
-  cap relay --env TITLE[,TITLE…] --allow HOST[,HOST…] [--mode plain|tls] [--port N] -- <command> [args…]
+  cap relay --env TITLE[,TITLE…] --allow HOST[,HOST…] [--port N] -- <command> [args…]
                                      start a program that never holds the values: it gets stand-ins, and a
                                      relay on 127.0.0.1 puts the real value into request headers toward the
-                                     --allow hosts only (plain: call $CAPRELAY_URL/<host>/<path>; tls: the
-                                     program's own https:// URLs through HTTPS_PROXY and the relay's CA)
-  cap inject <template|-> [--out FILE [--force]]
-                                     fill every {{ cap://<item>/<field> }} in a template
+                                     --allow hosts only (the program calls $CAPRELAY_URL/<host>/<path>)
+  cap inject <template|-> [--out FILE [--force]] [--names]
+                                     fill every {{ cap://<item>/<field> }} in a template; {{ cap-all://<title
+                                     prefix>/<NAME> }} becomes {title: value} JSON; --names puts the names list
+                                     (as cap env --names) and a NUL line first (one unlock for both)
   cap read cap://<item>/<field>      print one value (field: password, username, otp, a variable…)
   cap audit
   cap service ls                     service accounts you made, with their vaults

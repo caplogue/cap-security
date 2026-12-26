@@ -493,6 +493,16 @@ answer is wrong), the signal hash of our signal, and an accepted credential. Kep
 `REQUIRE_SECOND_FACTOR=hardware` (the proof is not bound to this site's origin). It never opens the vault:
 the VK stays wrapped by the master password. The recovery reset turns it off with the keys.
 
+In the browser IDKit reaches one place: World's bridge (`https://bridge.worldcoin.org`). It posts the
+request there, encrypted with a key that stays in the page and in the QR code, and polls it for World
+App's answer; the `world.org/verify` address is only the QR code and the link the person opens. The web
+vault's Content-Security-Policy therefore names the bridge in `connect-src`, and only on a server where
+World ID is set up (`apps/server/src/cspweb.ts`; `/api/health` says `worldid: true`). Without it the
+browser stops the first request and no QR code appears (#2473). The apps carry the same policy for the
+vault inside them and name the bridge when built for such a server (`CAP_WORLDID=1`; the desktop build
+reads `/api/health`). `apps/server/test/csp-worldid.test.ts` reads the installed IDKit and fails when it
+names another place to call or another way to call out, so an update cannot break this silently.
+
 ### Key-only mode (#1656)
 
 `POST /api/account/key-only` turns it on from a signed-in device: it needs the AK (master password),
@@ -524,6 +534,7 @@ Code: `apps/server/src/routes/keyonly.ts`, migration `0055_key_only.sql`; core `
 | `alias_sender` | alias_id, From domain, count, verified, esp, via, first/last seen (v0.4). No local parts, subjects or bodies |
 | `alias_message` | alias_id, at, From domain, auth, spf, dkim, dmarc, action; last 200 per alias (v0.4) |
 | `mcp_token` | id, token_hash (SHA-256), account_id, name, created_at, last_used_at (v0.2) |
+| `mcp_client`, `mcp_req`, `mcp_code`, `mcp_oauth_token` | the remote MCP through OAuth 2.1, hosted edition only (#4379, migration `0078_mcp_oauth.sql`, `src/cloud/oauth-mcp.ts`): registered public clients, requests waiting for approval (10 min), one-use codes (5 min, SHA-256), and one row per connected app (account_id, client, scope `read` \| `alias`, SHA-256 of the access and refresh tokens and their ends, last_used_at) |
 | `emergency_access` | id, grantor_id, grantee_id, access `view` \| `takeover`, wait_days (1–90), wrapped_vk (VK sealed to the grantee), status `idle` \| `requested` \| `approved`, requested_at (server time), created_at (v0.7, migration `0007_emergency_access.sql`), stale (1 = the grantor recovered the account since; the sealed VK is the old one, migration `0041_recovery_rekey.sql`) |
 | `recovery_stage` | account_id, id, key_gen, revision, wrapped_ik (under the new VK): item keys a large vault sends ahead of `/api/recovery/reset`, applied by it in one batch (audit T-11) |
 | `recovery_hold` | account_id, requested_at, ready_at, cancel_hash, grant_hash, grant_expires: the 72-hour hold of a recovery without the second step and the grant a passed second step gives (ASVS V6.4.3, migration `0050_recovery_hold.sql`) |
@@ -690,12 +701,29 @@ key that could decrypt them. An alias created over MCP is *unbound* (random
 commitment, `bound = 0`); the vault app binds it to a site once, inside the
 encrypted item.
 
+The hosted edition also lets an app connect from its "Add connector" box
+(claude.ai, ChatGPT; #4379, `src/cloud/oauth-mcp.ts`): OAuth 2.1 with RFC 9728
+and RFC 8414 metadata, RFC 7591 dynamic registration of public clients and PKCE
+S256. `POST /mcp` without a token answers 401 with
+`WWW-Authenticate: Bearer resource_metadata=".../.well-known/oauth-protected-resource/mcp"`.
+The app's browser lands on the vault's own approval screen, where the
+signed-in person sees the app and its return host, may lower `alias` to
+`read`, and enters the master password again (as for a `capmcp_` token). The
+access token (1 hour) and refresh token (30 days, both replaced on each
+refresh) reach the same tools with the same scope rule; nothing more. A master
+password change, the recovery code and deleting the account remove every
+connection; the Security screen lists them and cuts one. The open edition's
+`/mcp` takes `capmcp_` tokens only.
+
 Rules for AI tools:
 
 - Default output is metadata only: title, username, site, last change.
 - `reveal` returns a secret only after the user approves this exact item in a
   prompt the AI cannot answer for itself (OS dialog / terminal confirm).
 - Every reveal is written to the audit log.
+- Since #4298 `reveal` is off unless the person starts cap-mcp with `--allow-reveal`, a service
+  account can never use it, and `delete_item` only moves an item to the trash, always after a
+  confirmation on the local page (`apps/mcp-local/src/policy.ts`).
 - Items can be marked `ai: never` — they do not appear in any tool result.
 
 ## 7. Email aliases (v0.3) and leak monitoring (v0.4)
@@ -1074,8 +1102,9 @@ if it did not exist (no hint that it exists).
 | `GET /api/push/key` | person | the server's public VAPID key for Web Push, or null when notifications are off (#2704, PHONE_APPROVAL.md) |
 | `POST /api/push/subscribe` | person | save this browser's push subscription (https endpoint on a known push service; 10 per account) |
 | `POST /api/push/unsubscribe` | person | remove this account's subscription with that endpoint |
-| `POST /mcp` | MCP token | tools of the token's scope on its account |
+| `POST /mcp` | MCP token, or (hosted edition, #4379) an OAuth access token | tools of the token's scope on its account |
 | `GET /api/service-accounts` | person | service accounts the caller made |
+| `GET /api/account/pq` | session | the post-quantum steps (keys · rotated · v1_off) of shared vaults the caller owns (ids only), and how many of their service accounts predate #1818; counts only, rotates nothing (#3640) |
 | `POST /api/service-accounts` | person + password (not a service account) | grants only to vaults the caller owns; `kind: "machine"` = exactly one grant, role `read` (else 400) |
 | `PATCH /api/service-accounts/:id` | its owner | name, lifetime |
 | `DELETE /api/service-accounts/:id` | its owner | it and its memberships |
@@ -1094,6 +1123,7 @@ if it did not exist (no hint that it exists).
 | `POST /api/admin/aliases/routes` | operator `accounts` | alias routing table |
 | `POST /api/admin/aliases/stock` | operator `accounts` | alias stock |
 | `DELETE /api/admin/accounts/:id` | operator `accounts` | that account |
+| `GET /api/admin/pq` | operator `accounts` | totals only: shared vaults by post-quantum step, pre-#1818 service accounts, people without an X-Wing key; no vault id, account, name or content (#3640) |
 | `DELETE /api/admin/accounts/:id/sessions` | operator `accounts` | that account's sessions |
 | `DELETE /api/admin/sessions` | operator `accounts` | every session |
 | `GET /api/admin/support` | operator `support` | tickets (subject, status) |

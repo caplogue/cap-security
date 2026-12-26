@@ -8,6 +8,7 @@ import { guarded } from "./install.ts";
 import { header, renderList } from "./screens.ts";
 import { at, go } from "./router.ts";
 import { navOn } from "./shell.ts";
+import { edition } from "../edition.ts";
 
 const SUBJECT_MAX = 120;
 const BODY_MAX = 4000;
@@ -38,12 +39,16 @@ export async function renderSupport(page: "list" | "new" = "list") {
   const subject = h("input", { type: "text", maxlength: String(SUBJECT_MAX), required: true, "data-testid": "support-subject", autocomplete: "off" });
   const body = h("textarea", { rows: "6", maxlength: String(BODY_MAX), required: true, "data-testid": "support-body" });
   const send = h("button", { type: "submit", "data-testid": "support-send" }, "Send");
+  // #4442: the edition's own fields (the hosted one asks what it is about) and the line under the button
+  const extra = page === "new" && edition.supportFields ? await edition.supportFields().catch(() => null) : null;
   const form = h(
     "form",
     { class: "support-form" },
+    extra?.el ?? null,
     h("label", { class: "field" }, h("span", {}, "Subject"), subject),
     h("label", { class: "field" }, h("span", {}, "Message"), body),
     h("div", { class: "row end" }, send),
+    extra?.under ?? null,
   );
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
@@ -53,7 +58,12 @@ export async function renderSupport(page: "list" | "new" = "list") {
     const done = busy(send, "Sending…");
     err.set("");
     try {
-      const t = await guarded(() => client.supportOpen(s, b));
+      const kind = extra?.values().topic;
+      if (extra && !kind) {
+        err.set("Choose what it is about.");
+        return;
+      }
+      const t = await guarded(() => client.supportOpen(s, b, kind));
       if (t === undefined) return;
       void renderThread(t.id, true);
     } catch (e) {

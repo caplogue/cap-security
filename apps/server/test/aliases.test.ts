@@ -250,6 +250,14 @@ describe("remote MCP", () => {
 
     const tools = await (await rpc(token, { jsonrpc: "2.0", id: 2, method: "tools/list" })).json();
     expect(tools.result.tools.map((t: { name: string }) => t.name).sort()).toEqual(["create_alias", "leak_report", "list_aliases", "vault_health"]);
+    // #4298: all 4 tools carry a title and the three hints; only create_alias writes
+    for (const t of tools.result.tools as { name: string; title?: string; annotations?: Record<string, unknown> }[]) {
+      expect(typeof t.title, t.name).toBe("string");
+      expect(t.annotations?.title, t.name).toBe(t.title);
+      for (const k of ["readOnlyHint", "destructiveHint", "openWorldHint"]) expect(typeof t.annotations?.[k], `${t.name}.${k}`).toBe("boolean");
+      expect(t.annotations?.readOnlyHint, t.name).toBe(t.name !== "create_alias");
+      expect(t.annotations?.destructiveHint, t.name).toBe(false);
+    }
 
     const call = async (name: string, args: Record<string, unknown> = {}) =>
       (await (await rpc(token, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name, arguments: args } })).json()).result;

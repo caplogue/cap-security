@@ -1,4 +1,4 @@
-// #1663: a YubiKey (NFC, Lightning or USB-C) opens the vault inside the iOS app, the same key the owner
+// #1663: a YubiKey (NFC; Lightning once registered, see `lightning`) opens the vault inside the iOS app, the same key the owner
 // registered on a computer: the iOS twin of the Android app's YubiKeyBridge.java (#1659).
 //
 // Inside WKWebView the page cannot get the PRF output from a security key, so the page asks the app through
@@ -8,7 +8,7 @@
 // What the page sends and gets back, and the PRF salt rule, are in CapBundle KeyRequest.swift / Ctap.swift.
 //
 // The app asks for the key's PIN on its own alert (a YubiKey has no fingerprint), then the owner holds the key to
-// the top of the iPhone (iOS's NFC sheet) or plugs it in (Lightning, USB-C). When the vault was opened with a
+// the top of the iPhone (iOS's NFC sheet) or plugs it in (Lightning only: over USB-C YubiKit has no FIDO2, README 4.7.0). When the vault was opened with a
 // plugged-in key, pulling it out locks the vault; over NFC there is nothing to pull, so it locks `minutes` after
 // opening (5, 15 or 60 from the vault's settings, 15 by default). Leaving the app still locks it (VaultViewController).
 import CapBundle
@@ -47,9 +47,13 @@ final class YubiKeyBridge: NSObject, WKScriptMessageHandlerWithReply, YKFManager
     }
 
     private var pending: Pending?
-    /// keys plugged in now (Lightning = accessory, USB-C = smart card)
+    /// the key plugged in now (Lightning = accessory)
     private var wired: YKFConnectionProtocol?
     private var wiredDiscovery = false
+    /// Lightning (YubiKey 5Ci) only when Info.plist declares its accessory protocol: that needs Yubico's MFi registration
+    private static let lightning = (Bundle.main.object(forInfoDictionaryKey: "UISupportedExternalAccessoryProtocols") as? [String] ?? []).contains("com.yubico.ylp")
+    /// Whether this device can reach a key at all. An iPad has no NFC: the page then gets no bridge and uses WebAuthn as a browser does.
+    static var available: Bool { YubiKitDeviceCapabilities.supportsISO7816NFCTags || lightning }
     private var nfcOpen = false
     /// how the last key that opened the vault was reached, and whether pulling it out locks now
     private var lastTransport: String?
@@ -94,7 +98,7 @@ final class YubiKeyBridge: NSObject, WKScriptMessageHandlerWithReply, YKFManager
     private func askPin(_ why: String?) {
         guard let presenter else { return finish(KeyRequest.failure(pending?.request.id ?? "", "No security key was used.")) }
         let a = UIAlertController(title: NSLocalizedString("Security key", comment: ""),
-                                  message: why ?? NSLocalizedString("Enter your security key's PIN, then hold the key to the top of the iPhone or plug it in.", comment: ""),
+                                  message: why ?? NSLocalizedString("Enter your security key's PIN, then hold the key to the top of the iPhone.", comment: ""),
                                   preferredStyle: .alert)
         a.addTextField { f in
             f.isSecureTextEntry = true
@@ -131,7 +135,7 @@ final class YubiKeyBridge: NSObject, WKScriptMessageHandlerWithReply, YKFManager
     private func findKey() {
         if let wired { return talk(wired, transport: "usb") }
         guard YubiKitDeviceCapabilities.supportsISO7816NFCTags else {
-            return askPin(NSLocalizedString("Plug in your security key.", comment: ""))
+            return askPin(NSLocalizedString("NFC could not be used. Try again.", comment: ""))
         }
         nfcOpen = true
         YubiKitManager.shared.delegate = self
@@ -139,11 +143,10 @@ final class YubiKeyBridge: NSObject, WKScriptMessageHandlerWithReply, YKFManager
     }
 
     private func startWired() {
-        guard !wiredDiscovery else { return }
+        guard Self.lightning, !wiredDiscovery else { return }
         wiredDiscovery = true
         YubiKitManager.shared.delegate = self
         YubiKitManager.shared.startAccessoryConnection()
-        YubiKitManager.shared.startSmartCardConnection()
     }
 
     private func stopWired() {
@@ -151,7 +154,6 @@ final class YubiKeyBridge: NSObject, WKScriptMessageHandlerWithReply, YKFManager
         wiredDiscovery = false
         wired = nil
         YubiKitManager.shared.stopAccessoryConnection()
-        YubiKitManager.shared.stopSmartCardConnection()
     }
 
     private func talk(_ connection: YKFConnectionProtocol, transport: String) {
@@ -189,7 +191,7 @@ final class YubiKeyBridge: NSObject, WKScriptMessageHandlerWithReply, YKFManager
             let why: String
             switch e as? CtapStatus {
             case .pinInvalid?: why = String(format: NSLocalizedString("Wrong PIN. %d tries left.", comment: ""), retries ?? 0)
-            case .pinBlocked?, .pinAuthBlocked?: why = NSLocalizedString("The key's PIN is blocked. Take the key out and try again, or reset its PIN.", comment: "")
+            case .pinBlocked?, .pinAuthBlocked?: why = NSLocalizedString("The key's PIN is blocked. Move the key away and try again, or reset its PIN.", comment: "")
             case .pinNotSet?: why = NSLocalizedString("Set a PIN on this security key first.", comment: "")
             case .noCredentials?: why = NSLocalizedString("This security key is not registered for this vault.", comment: "")
             default: why = NSLocalizedString("The security key could not be used. Try again.", comment: "")
@@ -285,7 +287,7 @@ final class YubiKeyBridge: NSObject, WKScriptMessageHandlerWithReply, YKFManager
     nonisolated func didFailConnectingNFC(_ error: Error) {
         Task { @MainActor in
             self.nfcOpen = false
-            if self.pending != nil, self.pending?.busy == false { self.askPin(NSLocalizedString("NFC could not be used. Plug in your security key.", comment: "")) }
+            if self.pending != nil, self.pending?.busy == false { self.askPin(NSLocalizedString("NFC could not be used. Try again.", comment: "")) }
         }
     }
 

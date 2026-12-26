@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { lockGate, LOCK_RELOAD_MAX_MS } from "../src/lockgate.mjs";
-import { cspWeb, HEADERS, loadBundle, notFound, pageLabel, pageLine, respond, route } from "../src/serve.mjs";
+import { cspWeb, HEADERS, loadBundle, notFound, pageLabel, pageLine, respond, route, WORLDID_BRIDGE } from "../src/serve.mjs";
 
 const O = "https://vault.example.com";
 function bundleDir(files, tamper) {
@@ -162,16 +162,45 @@ describe("desktop bundle headers", () => {
 
   it("uses the same CSP as the server", async () => {
     const { readFileSync } = await import("node:fs");
-    const src = readFileSync(join(import.meta.dirname, "..", "..", "server", "src", "index.ts"), "utf8");
+    const src = readFileSync(join(import.meta.dirname, "..", "..", "server", "src", "cspweb.ts"), "utf8");
     // the checkout may have CRLF line ends; the server adds where violations are reported
     // (report-uri / report-to, #1266), which the app does not send: compare the rules themselves
-    // the server builds it with cspWeb(turnstileOrigin) (MASVS-PLATFORM-2): without a Turnstile origin frame-src is 'self'
-    const m = src.replace(/\r\n/g, "\n").match(/const cspWeb = \(turnstileOrigin: string\) =>\s*([\s\S]*?)\s*\/\/ violations/)[1];
+    // the server builds it with cspWeb(turnstileOrigin, worldId) (MASVS-PLATFORM-2): without a Turnstile origin frame-src is 'self';
+    // with World ID, connect-src names World's bridge (#2473)
+    const text = src.replace(/\r\n/g, "\n");
+    const m = text.match(/const cspWeb = \(turnstileOrigin: string, worldId: boolean\): string =>\s*([\s\S]*?);\n/)[1];
+    const bridge = text.match(/export const WORLDID_BRIDGE = "(https:\/\/[a-z0-9.-]+)";/)[1];
+    expect(WORLDID_BRIDGE).toBe(bridge);
     const rules = (csp) => csp.split(";").map((x) => x.trim()).filter((x) => x && !/^report-(uri|to)\b/.test(x));
-    const server = [...m.matchAll(/"([^"]*)"|`([^`]*)`/g)]
-      .map((x) => x[1] ?? x[2].replace("${turnstileOrigin || \"'self'\"}", "'self'"))
-      .join("");
-    expect(rules(HEADERS["content-security-policy"])).toEqual(rules(server));
+    const server = (worldId) =>
+      [...m.matchAll(/"([^"]*)"|`((?:[^`$]|\$\{(?:[^{}`]|`[^`]*`)*\})*)`/g)]
+        .map((x) => x[1] ?? x[2].replace("${turnstileOrigin || \"'self'\"}", "'self'").replace('${worldId ? ` ${WORLDID_BRIDGE}` : ""}', worldId ? ` ${bridge}` : ""))
+        .join("");
+    expect(server(false)).not.toContain("${");
+    expect(rules(HEADERS["content-security-policy"])).toEqual(rules(server(false)));
+    expect(rules(cspWeb("", true))).toEqual(rules(server(true)));
+    expect(cspWeb("", true)).toContain(`connect-src 'self' https://api.pwnedpasswords.com ${bridge};`);
+  });
+});
+
+describe("desktop CSP connect-src (#2473)", () => {
+  const connectSrc = (csp) => csp.split(";").map((x) => x.trim()).find((x) => x.startsWith("connect-src "));
+  it("names World's bridge when the server has World ID (worldid.txt written at build time)", () => {
+    const d = bundleDir(files);
+    writeFileSync(join(d, "worldid.txt"), "1\n");
+    const b = loadBundle(d);
+    expect(b.worldId).toBe(true);
+    expect(connectSrc(respond(b, "index.html", "GET").headers.get("content-security-policy"))).toBe(`connect-src 'self' https://api.pwnedpasswords.com ${WORLDID_BRIDGE}`);
+    expect(connectSrc(notFound(b).headers.get("content-security-policy"))).toBe(`connect-src 'self' https://api.pwnedpasswords.com ${WORLDID_BRIDGE}`);
+  });
+  it("stays closed without it, and the file cannot name another place", () => {
+    for (const body of [null, "\n", "0\n", "https://evil.example\n", "1 https://evil.example\n"]) {
+      const d = bundleDir(files);
+      if (body !== null) writeFileSync(join(d, "worldid.txt"), body);
+      const b = loadBundle(d);
+      expect(b.worldId).toBe(false);
+      expect(connectSrc(respond(b, "index.html", "GET").headers.get("content-security-policy"))).toBe("connect-src 'self' https://api.pwnedpasswords.com");
+    }
   });
 });
 

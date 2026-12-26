@@ -51,7 +51,25 @@ export interface Edition {
   expireLoans?(db: D1Database, now: number): Promise<number>;
   /** #3493: a first pass over a new support request (run in waitUntil, never throws). Absent = only the operator answers */
   supportAnswer?(env: Env, x: { ticketId: string; accountId: string; body: string }): Promise<unknown>;
+  /** #4442: checks a new support request against the edition's form (the kind, required there): an error, or null. Absent = no kind asked */
+  supportCheck?(c: C, b: Record<string, unknown> | null): string | null;
+  /** #4442: after a new support request was saved: the edition's record of the form (never the text; never throws) */
+  supportSent?(c: C, b: Record<string, unknown> | null, accountId: string): void;
+  /** #4379: POST /mcp with a Bearer value that is not a capmcp_ token: the connection it opens, or null. Absent = capmcp_ only */
+  mcpBearer?(db: D1Database, cfg: Config, token: string): Promise<McpGrant | null>;
+  /** #4379: the WWW-Authenticate of a 401 from POST /mcp (where to sign in). Absent / null = Bearer realm="mcp" */
+  mcpChallenge?(c: C, cfg: Config, err?: string): string | null;
 }
+
+/** A connection that may call the remote MCP: whose account, with which scope; touch = the last_used_at write. */
+export type McpGrant = {
+  id: string;
+  account_id: string;
+  scope: "read" | "alias";
+  last_used_at: number | null;
+  expires_at: number | null;
+  touch(now: number): D1PreparedStatement;
+};
 
 const NO_LIMIT: AttachRule = { verdict: () => null, ceiling: () => Number.MAX_SAFE_INTEGER, counted: false };
 

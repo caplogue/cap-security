@@ -35,9 +35,14 @@ const css = text(join(root, "src", "style.css"));
 const sri = (b) => "sha384-" + createHash("sha384").update(b).digest("base64");
 const sha256 = (b) => createHash("sha256").update(b).digest("hex");
 
+// #4344: the version mark in index.html's links (the start of the sha256 that build.json names): the server sends
+// these names as kept for good (apps/server/src/routes/web.ts pinned), so a reload makes no 304 round trip for them
+const ver = (b) => sha256(b).slice(0, 16);
 const html = text(join(root, "src", "index.html"))
   .replace("%APP_JS_SRI%", sri(js))
-  .replace("%APP_CSS_SRI%", sri(css));
+  .replace("%APP_CSS_SRI%", sri(css))
+  .replace("%APP_JS_V%", ver(js))
+  .replace("%APP_CSS_V%", ver(css));
 
 // public comparison page, from the same data as docs/COMPARISON.md
 // (line endings aside: a Windows checkout turns the file into CRLF, which is not a change of content)

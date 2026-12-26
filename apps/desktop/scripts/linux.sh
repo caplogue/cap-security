@@ -5,6 +5,9 @@
 #   bash apps/desktop/scripts/linux.sh test                          # the e2e test on Linux (xvfb)
 #   CAP_VAULT_ORIGIN=https://vault.example.com bash apps/desktop/scripts/linux.sh build
 #   bash apps/desktop/scripts/linux.sh all                           # both
+#   bash apps/desktop/scripts/linux.sh lock [<dir>]                  # only the lock test (#3376); with <dir> (an
+#       older apps/desktop/src, path from the repo) it runs once more with that source, to see what the older app does:
+#       git archive <commit>:cap-security/apps/desktop/src | tar -x -C .smoke/desktop-src-before
 #
 # CAP_MAINTAINER (optional) is written into the .deb as its maintainer, e.g. "Name <you@example.com>".
 #
@@ -13,8 +16,12 @@
 # Docker's default profile blocks; on a Linux desktop the app runs with its normal sandbox.
 set -euo pipefail
 what="${1:-all}"
-case "$what" in test | build | all) ;; *) echo "usage: linux.sh test|build|all" >&2; exit 2 ;; esac
-if [[ "$what" != test && -z "${CAP_VAULT_ORIGIN:-}" ]]; then
+before="${2:-}"
+case "$what" in test | build | all | lock) ;; *) echo "usage: linux.sh test|build|all|lock [<older src dir>]" >&2; exit 2 ;; esac
+if [[ -n "$before" && ! -f "$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)/$before/main.mjs" ]]; then
+  echo "no main.mjs in $before (path from the repo)" >&2; exit 2
+fi
+if [[ "$what" != test && "$what" != lock && -z "${CAP_VAULT_ORIGIN:-}" ]]; then
   echo "set CAP_VAULT_ORIGIN to your server, e.g. CAP_VAULT_ORIGIN=https://vault.example.com" >&2
   exit 2
 fi
@@ -36,6 +43,7 @@ cat > "$work/run.sh" <<'EOS'
 #!/bin/bash
 set -euo pipefail
 what="$1"
+before="${2:-}"
 U="runuser -u pwuser --"
 apt-get update -qq >/dev/null && apt-get install -y -qq xz-utils binutils >/dev/null 2>&1   # .deb needs xz and ar
 chown pwuser /out   # a Linux host keeps its own owner on the mounted folder
@@ -56,11 +64,19 @@ if [[ "$what" != build ]]; then
   chown root:root "$sb" && chmod 4755 "$sb"
   $U node scripts/copy-web.mjs --test
   $U mkdir -p /out/shots
-  $U xvfb-run -a -s "-screen 0 1280x900x24" node test/desktop.mjs --shots /out/shots 2>&1 | tee /out/e2e.log || status=1
+  if [[ "$what" != lock ]]; then
+    $U xvfb-run -a -s "-screen 0 1280x900x24" node test/desktop.mjs --shots /out/shots 2>&1 | tee /out/e2e.log || status=1
+  fi
   # #3376: the lock reload against a server with another build of the web vault
   $U xvfb-run -a -s "-screen 0 1280x900x24" node test/lock-mismatch.mjs 2>&1 | tee /out/lock-mismatch.log || status=1
+  if [[ -n "$before" ]]; then
+    # the same test with an older source of the app: what it prints is the record, it does not fail the run
+    $U rm -rf src && $U cp -r "/home/pwuser/cap/$before" src
+    echo "---- the older source ($before) ----"
+    $U xvfb-run -a -s "-screen 0 1280x900x24" node test/lock-mismatch.mjs 2>&1 | tee /out/lock-mismatch-before.log || echo "(the older source: rc=$?)"
+  fi
 fi
-if [[ "$what" != test ]]; then
+if [[ "$what" != test && "$what" != lock ]]; then
   $U env CAP_VAULT_ORIGIN="$CAP_VAULT_ORIGIN" node scripts/copy-web.mjs
   m=(); [[ -n "${CAP_MAINTAINER:-}" ]] && m=(-c.linux.maintainer="$CAP_MAINTAINER")
   $U npx electron-builder --linux AppImage deb --publish never "${m[@]}" >/out/build.log 2>&1 || { tail -30 /out/build.log; exit 1; }
@@ -91,6 +107,6 @@ chmod -R a+rX "$work"
 # Docker Desktop on Windows needs C:/ paths (Git Bash gives /tmp/...)
 dpath() { if command -v cygpath >/dev/null; then cygpath -m "$1"; else echo "$1"; fi; }
 MSYS_NO_PATHCONV=1 docker run --rm --ipc=host --security-opt seccomp=unconfined \
-  -e CAP_VAULT_ORIGIN="${CAP_VAULT_ORIGIN:-}" -e CAP_MAINTAINER="${CAP_MAINTAINER:-}" -v "$(dpath "$work"):/work:ro" -v "$(dpath "$out"):/out" "$image" bash /work/run.sh "$what"
+  -e CAP_VAULT_ORIGIN="${CAP_VAULT_ORIGIN:-}" -e CAP_MAINTAINER="${CAP_MAINTAINER:-}" -v "$(dpath "$work"):/work:ro" -v "$(dpath "$out"):/out" "$image" bash /work/run.sh "$what" "$before"
 echo "Linux output: $out"
 ls -l "$out"

@@ -5,6 +5,8 @@
 // The Turnstile check's own origin (the server's TURNSTILE_ORIGIN, MASVS-PLATFORM-2) is given as
 // CAP_TURNSTILE_ORIGIN and written as turnstile.txt: the vault's policy may frame that origin and nothing
 // else, and the server's pages never load in the vault's origin inside the app (Bundle.isServerPage).
+// World ID on the server (#2473) is given as CAP_WORLDID=1 and written as worldid.txt: the vault's policy
+// then lets its page reach World's bridge (Bundle.WORLDID_BRIDGE), and not otherwise.
 // The release build also pins the server's CA keys, given as CAP_VAULT_PINS (scripts/vault-pins.mjs).
 // --test: the e2e test's server on the computer, reached from the phone through adb reverse.
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -31,6 +33,9 @@ const turnstile = tsRaw ? new URL(tsRaw).origin : "";
 if (turnstile && (turnstile !== tsRaw.replace(/\/$/, "") || !turnstile.startsWith("https://") || turnstile === origin)) {
   throw new Error(`CAP_TURNSTILE_ORIGIN must be https://<host> apart from the vault: ${tsRaw}`);
 }
+const widRaw = process.argv.includes("--test") ? "" : process.env.CAP_WORLDID || "";
+if (widRaw && widRaw !== "1" && widRaw !== "none") throw new Error(`CAP_WORLDID must be 1 or none: ${widRaw}`);
+const worldId = widRaw === "1";
 // MASVS-NETWORK-2: the release build pins the server (CAP_VAULT_PINS, see scripts/vault-pins.mjs).
 // app/src/release/res/xml/network.xml overrides src/main's for the release build only; without pins
 // (the test server, CAP_VAULT_PINS=none) it is removed and the release build uses src/main's.
@@ -45,10 +50,11 @@ rmSync(to, { recursive: true, force: true });
 cpSync(from, to, { recursive: true });
 writeFileSync(join(to, "origin.txt"), origin + "\n");
 if (turnstile) writeFileSync(join(to, "turnstile.txt"), turnstile + "\n");
+if (worldId) writeFileSync(join(to, "worldid.txt"), "1\n");
 // the same check the app makes when it starts
 const manifest = JSON.parse(readFileSync(join(to, "build.json"), "utf8"));
 for (const [name, hash] of Object.entries(manifest)) {
   const got = createHash("sha256").update(readFileSync(join(to, name))).digest("hex");
   if (got !== hash) throw new Error(`${name} does not match build.json`);
 }
-console.log(`web vault copied into the Android app: ${Object.keys(manifest).length} files, server ${origin}, ${turnstile ? `check ${turnstile}` : "no Turnstile frame"}, ${pins ? `${pins.pins.length} pins until ${pins.expires}` : "not pinned"}`);
+console.log(`web vault copied into the Android app: ${Object.keys(manifest).length} files, server ${origin}, ${turnstile ? `check ${turnstile}` : "no Turnstile frame"}, World ID ${worldId ? "on" : "off"}, ${pins ? `${pins.pins.length} pins until ${pins.expires}` : "not pinned"}`);

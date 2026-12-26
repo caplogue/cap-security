@@ -14,7 +14,8 @@
     "./securestore": "./src/securestore.ts",
     "./passkeysites": "./src/passkeysites.ts",
     "./approve": "./src/approve.ts",
-    "./redact": "./src/redact.ts"
+    "./redact": "./src/redact.ts",
+    "./xwing": "./src/xwing.ts"
   },
   "scripts": {
     "test": "vitest run",

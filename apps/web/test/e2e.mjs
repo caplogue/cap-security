@@ -1503,9 +1503,18 @@ try {
     await box.getByLabel(`Type ${dEmail} to confirm`).fill("someone@example.test");
     await box.getByRole("button", { name: "Delete my account" }).click();
     await box.getByText(`Type ${dEmail} to confirm.`, { exact: true }).waitFor({ timeout: 10_000 });
+    ok(await box.getByTestId("delete-ask").isHidden(), "delete account: a wrong email does not open the last question");
     await box.getByLabel("Master password").fill("not the master password 1234");
     await box.getByLabel(`Type ${dEmail} to confirm`).fill(dEmail);
+    // #3910: the first button only opens the question; "Cancel" puts the form back and nothing is deleted
     await box.getByRole("button", { name: "Delete my account" }).click();
+    await box.getByTestId("delete-ask").getByText("Really delete all of your data?").waitFor({ timeout: 10_000 });
+    ok(await box.getByRole("button", { name: "Delete my account" }).isHidden(), "delete account: the first button is hidden while the last question is open");
+    if (shots) await box.screenshot({ path: join(shots, "pc-delete-ask.png") });
+    await box.getByTestId("delete-cancel").click();
+    ok((await box.getByTestId("delete-ask").isHidden()) && (await box.getByRole("button", { name: "Delete my account" }).isVisible()), "delete account: Cancel closes the last question");
+    await box.getByRole("button", { name: "Delete my account" }).click();
+    await box.getByTestId("delete-yes").click();
     await box.getByText("Wrong master password.").waitFor({ timeout: 60_000 });
     ok(true, "delete account: a wrong email or master password is refused");
     if (shots) {
@@ -1513,11 +1522,19 @@ try {
       await d.setViewportSize({ width: 390, height: 844 });
       await box.scrollIntoViewIfNeeded();
       await box.screenshot({ path: join(shots, "phone-delete-account.png") });
+      await box.getByLabel("Master password").fill(dMaster);
+      await box.getByRole("button", { name: "Delete my account" }).click();
+      await box.getByTestId("delete-ask").waitFor({ timeout: 10_000 });
+      await box.scrollIntoViewIfNeeded();
+      await box.screenshot({ path: join(shots, "phone-delete-ask.png") });
+      ok(!(await d.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)), "delete account: the last question has no horizontal scroll at phone width");
+      await box.getByTestId("delete-cancel").click();
       ok(!(await d.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)), "delete account: no horizontal scroll at phone width");
       await d.setViewportSize({ width: 1280, height: 860 });
     }
     await box.getByLabel("Master password").fill(dMaster);
     await box.getByRole("button", { name: "Delete my account" }).click();
+    await box.getByTestId("delete-yes").click();
     await d.getByText("Your account and everything in it were deleted.").waitFor({ timeout: 60_000 });
     ok(true, "delete account: back to sign in with a notice");
     const pre = await (await fetch(`${base}/api/prelogin`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: dEmail }) })).json();

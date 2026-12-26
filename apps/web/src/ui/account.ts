@@ -11,6 +11,7 @@ import { client, items, rememberedEmail, trash, state } from "./state.ts";
 import { disarmAutoLock, emergencyVaults, lockVault } from "./autolock.ts";
 import { renderAuth } from "./screens.ts";
 import { copy } from "./pwcheck.ts";
+import { edition } from "../edition.ts";
 
 export function deleteAccountSection(): HTMLElement {
   const err = errorBox();
@@ -21,14 +22,42 @@ export function deleteAccountSection(): HTMLElement {
     "data-1p-ignore": "", "data-lpignore": "true", "data-bwignore": "", "data-form-type": "other",
   });
   const go = h("button", { type: "submit", class: "danger" }, "Delete my account");
+  // One more step on the page itself (#3910): the first button only opens this question;
+  // nothing is sent until "Yes, delete everything" is pressed. "Cancel" puts the form back.
+  const yes = h("button", { type: "submit", class: "danger", "data-testid": "delete-yes" }, "Yes, delete everything");
+  const kept = edition.deleteNote?.() ?? null;
+  const ask = h(
+    "div",
+    { class: "notice", role: "alertdialog", "aria-labelledby": "delete-ask-title", "data-testid": "delete-ask", hidden: true },
+    h("p", { id: "delete-ask-title" }, h("strong", {}, "Really delete all of your data?")),
+    h("p", { class: "muted" }, "Every item, file and setting of this account is removed from the server at once. This cannot be undone."),
+    kept ? h("p", { class: "muted", "data-testid": "delete-kept" }, kept) : "",
+    h(
+      "div",
+      { class: "row" },
+      yes,
+      h("button", { type: "button", "data-testid": "delete-cancel", onclick: () => asking(false) }, "Cancel"),
+    ),
+  );
+  const asking = (on: boolean) => {
+    ask.hidden = !on;
+    go.hidden = on;
+    master.readOnly = on;
+    typed.readOnly = on;
+    if (on) yes.focus();
+  };
   const form = h(
     "form",
     {
       onsubmit: async (e: Event) => {
         e.preventDefault();
         err.set("");
-        if (typed.value.trim().toLowerCase() !== state.email.trim().toLowerCase()) return err.set(`Type ${state.email} to confirm.`);
-        if (!confirm("Delete this account and everything in it? This cannot be undone.")) return;
+        if (typed.value.trim().toLowerCase() !== state.email.trim().toLowerCase()) {
+          asking(false);
+          return err.set(`Type ${state.email} to confirm.`);
+        }
+        if (ask.hidden) return asking(true);
+        asking(false);
         const stop = busy(go, "Deleting…");
         try {
           await client.deleteAccount(state.email, master.value, typed.value.trim());
@@ -70,6 +99,7 @@ export function deleteAccountSection(): HTMLElement {
     field(`Type ${state.email} to confirm`, typed),
     err,
     go,
+    ask,
   );
   return h(
     "div",

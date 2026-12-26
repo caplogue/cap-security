@@ -4,7 +4,7 @@ import { edition } from "./edition.ts";
 export * from "./classes.ts";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { type Config, ConfigError, type Env, ONION_ORIGIN_RE, POLICY, loadConfig } from "./config.ts";
+import { type Config, ConfigError, type Env, ONION_ORIGIN_RE, POLICY, loadConfig, worldIdConfigured } from "./config.ts";
 import { handleEmail } from "./email.ts";
 import { sweep as sweepAttachments } from "./attachments.ts";
 import { updateRequired } from "./appversion.ts";
@@ -26,15 +26,17 @@ import { keyOnlyRoutes } from "./routes/keyonly.ts";
 import { keyPinRoutes } from "./routes/keypin.ts";
 import { securityKeyRoutes } from "./routes/seckeys.ts";
 import { worldIdRoutes } from "./worldid.ts";
+import { cspWeb } from "./cspweb.ts";
 import { secondFactorRoutes } from "./second.ts";
 import { aliasRoutes } from "./routes/aliases.ts";
 import { mcpTokenRoutes } from "./routes/mcp-tokens.ts";
 import { deviceApprovalRoutes } from "./routes/approvals.ts";
 import { serviceAccountRoutes } from "./routes/service-accounts.ts";
+import { pqProgressRoutes } from "./routes/pqprogress.ts";
 import { mcpRemoteRoutes } from "./routes/mcp-remote.ts";
 import { ssoRoutes } from "./routes/sso.ts";
 import { scimRoutes } from "./routes/scim.ts";
-import { REVALIDATED, webRoutes } from "./routes/web.ts";
+import { PINNED, REVALIDATED, webRoutes } from "./routes/web.ts";
 import { supportRoutes } from "./routes/support.ts";
 import { passkeySiteRoutes, refreshPasskeySites } from "./passkeysites.ts";
 import { auditKey, auditRetention, auditRoutes, retentionCfg } from "./auditchain.ts";
@@ -56,14 +58,7 @@ const CSP_API = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; fo
 // Every policy names the report location (ASVS V3.4.7): the API, the confirmation pages and the Turnstile frame too.
 const withReport = (csp: string) =>
   CSP_REPORT && !csp.includes("report-uri") ? `${csp}; report-uri ${CSP_REPORT}; report-to login-guard` : csp;
-// frame-src: the Turnstile check, on this origin or on its own (TURNSTILE_ORIGIN, MASVS-PLATFORM-2)
-const cspWeb = (turnstileOrigin: string) =>
-  "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; " +
-  `connect-src 'self' https://api.pwnedpasswords.com; manifest-src 'self'; frame-src ${turnstileOrigin || "'self'"}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; ` +
-  "require-trusted-types-for 'script'" +
-  // violations go to the login watchdog (login-guard, #1266)
-  (CSP_REPORT ? `; report-uri ${CSP_REPORT}; report-to login-guard` : "");
-
+// the web vault's policy: src/cspweb.ts (the report location is added by withReport, as for every policy)
 
 // One log line per request for Workers Logs (wrangler.jsonc "observability"): method, host, path, status, time.
 // Never the query string (one-time tokens: ?t=, SSO ?code=), headers, body or the client's IP.
@@ -104,7 +99,7 @@ app.use("*", async (c, next) => {
           ? CSP_VERIFY
           : path === TURNSTILE_PATH && nonce
             ? cspTurnstile(nonce, checkHost ? turnstileParent(c.env) : "'self'")
-            : cspWeb(turnstileParent(c.env) ? c.env.TURNSTILE_ORIGIN! : ""),
+            : cspWeb(turnstileParent(c.env) ? c.env.TURNSTILE_ORIGIN! : "", worldIdConfigured(c.env)),
     ),
   );
   if (CSP_REPORT && h.get("Content-Security-Policy")?.includes(CSP_REPORT)) h.set("Reporting-Endpoints", `login-guard="${CSP_REPORT}"`);
@@ -124,7 +119,10 @@ app.use("*", async (c, next) => {
   h.set("Cross-Origin-Embedder-Policy", "require-corp");
   // no-transform: a proxy in front (Cloudflare's analytics, for one) must not add scripts to these pages.
   // #3350: /app.js and /app.css are pinned by index.html's SRI (a changed copy does not run): kept and revalidated by ETag.
-  h.set("Cache-Control", REVALIDATED.has(path) && c.res.status < 400 ? "no-cache" : "no-store, no-transform");
+  // #4344: /app.js?v=<v> whose v is the file served (routes/web.ts pinnedVersion): kept for good, no 304 round trip
+  const pinned = h.get(PINNED) === "1";
+  h.delete(PINNED);
+  h.set("Cache-Control", REVALIDATED.has(path) && c.res.status < 400 ? (pinned ? "public, max-age=31536000, immutable" : "no-cache") : "no-store, no-transform");
   // Tor Browser offers the onion entrance (docs/onion.md) on the pages people open, not on the API.
   const onion = c.env.ONION_ORIGIN ?? "";
   if (onion && ONION_ORIGIN_RE.test(onion) && (c.env.ONION_RELAY_KEY ?? "").length >= 32 && !isApiPath(path) && !viaRelay(c)) {
@@ -188,6 +186,7 @@ for (const register of [
   mcpTokenRoutes,
   deviceApprovalRoutes,
   serviceAccountRoutes,
+  pqProgressRoutes,
   mcpRemoteRoutes,
   (a: typeof app) => edition.routes(a),
   supportRoutes,

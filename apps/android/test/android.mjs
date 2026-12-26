@@ -381,7 +381,20 @@ try {
   if (!page.url().startsWith(base)) throw new Error(`no vault page: ${page.url()}`);
   const problems = [];
   page.on("pageerror", (e) => problems.push(String(e)));
-  page.on("dialog", (d) => d.accept());
+  // what the page says in its dialogs (#3370: where a file was saved)
+  const said = [];
+  page.on("dialog", (d) => {
+    said.push(d.message());
+    return d.accept();
+  });
+  /** #3370: the names in the phone's Downloads folder. */
+  const downloads = () => {
+    try {
+      return adb("shell", "ls -1 /sdcard/Download/ 2>/dev/null || true").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    } catch {
+      return [];
+    }
+  };
 
   // ---------- the app opens on the lock screen; the master password needs the fingerprint (T-37, #3259) ----------
   ok(await waitLog(/shows the lock screen/), "the app opens on the page's lock screen");
@@ -423,21 +436,37 @@ try {
   await sleep(1500);
   shot("android-gate.png");
   adb("emu", "finger", "touch", "2");
+  // the emulator sometimes drops a touch sent while the prompt is still coming up: once more then (#3411)
+  if (!(await waitLog(/gate: not recognized/, 10_000))) adb("emu", "finger", "touch", "2");
   ok(await waitLog(/gate: not recognized/), "a finger the phone does not know is refused");
   await sleep(1000);
   ok(!/gate: open/.test(appLog()) && !(await page.getByTestId("recovery-code").count()), "a refused finger sends nothing");
   adb("emu", "finger", "touch", "1");
   ok(await waitLog(/gate: open/), "the enrolled finger lets the master password be used");
   await page.getByTestId("recovery-code").waitFor({ timeout: 120_000 });
+  // #3370 (点検書 F-2): a WebView cannot follow a blob: download; the app writes the file into Downloads and says so
+  const dlBefore = downloads();
   await page.getByTestId("recovery-download").click();
+  ok(await waitLog(/save: saved \d+ bytes/), "the recovery code's Download hands the file to the app, which saves it");
+  for (const until = Date.now() + 10_000; !said.some((m) => /Saved in Downloads/.test(m)) && Date.now() < until; ) await sleep(200);
+  ok(said.some((m) => /Saved in Downloads: cap-security-recovery-code\.txt/.test(m)), `the screen says the file is in Downloads (${said.at(-1) ?? "nothing said"})`);
+  const codeFile = downloads().find((n) => !dlBefore.includes(n) && /^cap-security-recovery-code.*\.txt$/.test(n));
+  const codeText = codeFile ? adb("shell", `cat '/sdcard/Download/${codeFile}'`) : "";
+  ok(!!codeFile && codeText.includes((await page.getByTestId("recovery-code").textContent()).trim()), `the file is in the phone's Downloads with the code in it (${codeFile ?? "no new file"})`);
+  ok(!/save: saved[^\n]*[A-Z0-9]{4}-[A-Z0-9]{4}/.test(appLog()), "the log has the size only, not the code");
   await page.getByRole("button", { name: "Continue" }).click();
   try {
+    // a new account is asked a few questions first (every answer is optional): skip them
+    const skip = page.getByRole("button", { name: "Skip", exact: true });
+    await skip.or(page.getByRole("button", { name: "New item" })).first().waitFor({ timeout: 30_000 });
+    if (await skip.isVisible()) await skip.click();
     await page.getByRole("button", { name: "New item" }).click({ timeout: 30_000 });
   } catch (e) {
     console.log("text:", (await page.locator("body").innerText().catch(() => "")).slice(0, 800), "\nproblems:", problems, "\napp:", appLog());
     throw e;
   }
   await page.getByLabel("Title").fill("Android Bank");
+  await page.getByLabel("Website").fill("https://bank.example"); // #3370: the import below finds it again by site and user name
   await page.getByLabel("Username").fill("dave");
   await page.locator('input[name="item-password"]').fill("a-long-android-password");
   await page.getByRole("button", { name: "Save" }).click();
@@ -451,6 +480,103 @@ try {
   const fits = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
   ok(fits, "the page fits the phone's width (no sideways scrolling)");
   shot("android-list.png");
+
+  // ---------- #3370 (点検書 F-2・F-3): an export goes into Downloads; the system's file picker opens for an import ----------
+  {
+    const go = async (path, testid) => {
+      await page.evaluate((p) => {
+        history.pushState(null, "", p);
+        dispatchEvent(new PopStateEvent("popstate"));
+      }, path);
+      await page.getByTestId(testid).waitFor({ timeout: 60_000 });
+    };
+    const uiDump = () => {
+      try {
+        adb("shell", "uiautomator", "dump", "/data/local/tmp/ui.xml");
+        return adb("shell", "cat", "/data/local/tmp/ui.xml");
+      } catch {
+        return "";
+      }
+    };
+    const uiTap = (re, xml) => {
+      for (const m of xml.matchAll(/<node [^>]*>/g)) {
+        if (!re.test(m[0])) continue;
+        const [a, b, c, d] = /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(m[0]).slice(1).map(Number);
+        adb("shell", "input", "tap", String((a + c) >> 1), String((b + d) >> 1));
+        return true;
+      }
+      return false;
+    };
+    // the export (in clear, so the import needs no password): written by the app, said on the screen
+    await go("/account/export", "export");
+    const expBefore = downloads();
+    const savedBefore = logged(/save: saved \d+ bytes/g);
+    const askedBefore = logged(/gate: asking/g);
+    await page.locator('select[name="export-format"]').selectOption("json");
+    await page.locator('input[name="export-master"]').fill(master);
+    await page.getByRole("button", { name: "Export", exact: true }).click();
+    for (const until = Date.now() + 60_000; Date.now() < until && logged(/save: saved \d+ bytes/g) <= savedBefore; await sleep(300)) {
+      // the master password is sent again: the app may ask for the owner
+      if (logged(/gate: asking/g) > askedBefore && !/gate: open[\s\S]*$/.test(appLog().split("gate: asking").at(-1))) {
+        await sleep(1500);
+        adb("emu", "finger", "touch", "1");
+        await sleep(2000);
+      }
+    }
+    ok(logged(/save: saved \d+ bytes/g) > savedBefore, "an export is handed to the app, which saves it");
+    for (const until = Date.now() + 10_000; !said.some((m) => /Saved in Downloads: cap-export-/.test(m)) && Date.now() < until; ) await sleep(200);
+    const expFile = downloads().find((n) => !expBefore.includes(n) && /^cap-export-.*\.json$/.test(n));
+    ok(said.some((m) => /Saved in Downloads: cap-export-/.test(m)) && !!expFile, `the screen says so and the file is in the phone's Downloads (${expFile ?? "no new file"})`);
+    ok(/Android Bank/.test(expFile ? adb("shell", `cat '/sdcard/Download/${expFile}'`) : ""), "the saved file is the export (the item is in it)");
+    shot("android-export-saved.png");
+
+    // the import: "Choose file" opens the phone's own picker; the vault stays open behind it
+    await go("/account/import", "import");
+    const startsThen = logged(/ready http/g);
+    const locksThen = logged(/shows the lock screen/g);
+    const stopsThen = logged(/stop behind the file picker: not locking/g);
+    const pickedThen = logged(/file picker: \d+ file\(s\)/g);
+    await page.locator('input[name="import-file"]').click();
+    let xml = "";
+    for (const until = Date.now() + 30_000; Date.now() < until; await sleep(700)) {
+      xml = uiDump();
+      if (/package="com\.(google\.)?android\.documentsui"/.test(xml)) break;
+    }
+    const pickerUp = /package="com\.(google\.)?android\.documentsui"/.test(xml);
+    ok(pickerUp, "tapping the file box opens the phone's file picker");
+    if (!pickerUp) console.log("note  no picker:", adb("shell", "pm list packages -d; pm list packages | grep -i documentsui; cmd package query-activities -a android.intent.action.OPEN_DOCUMENT -c android.intent.category.OPENABLE -t '*/*' | head -30; true"), "\n", adb("logcat", "-d", "-t", "400").split("\n").filter((l) => /AndroidRuntime|ActivityTaskManager|cap-android|Exception/.test(l)).slice(-40).join("\n"));
+    ok(await waitLog(/stop behind the file picker: not locking/, 15_000) && logged(/stop behind the file picker: not locking/g) > stopsThen, "the app does not lock while a file is being chosen");
+    await sleep(1500);
+    shot("android-file-picker.png");
+    // the exported file: in the list shown (Recent), else through the Downloads root
+    const nameRe = new RegExp(`text="${(expFile ?? "cap-export-").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`);
+    let tapped = false;
+    for (let i = 0; i < 12 && !tapped && pickerUp; i++) {
+      xml = uiDump();
+      tapped = uiTap(nameRe, xml);
+      if (tapped) break;
+      if (i === 2) uiTap(/content-desc="Show roots"/, xml);
+      else if (i === 3) uiTap(/text="Downloads"/, xml);
+      await sleep(1500);
+    }
+    ok(tapped, `the exported file is offered in the picker (${expFile})`);
+    ok(await waitLog(/file picker: 1 file\(s\)/, 20_000) && logged(/file picker: \d+ file\(s\)/g) > pickedThen, "the chosen file comes back to the page");
+    await sleep(1500);
+    ok(logged(/ready http/g) === startsThen && logged(/shows the lock screen/g) === locksThen && (await page.getByTestId("import").isVisible().catch(() => false)), "back from the picker the vault is still open on the import page");
+    ok((await page.locator('input[name="import-file"]').evaluate((el) => el.files?.[0]?.name ?? "")) === (expFile ?? "?"), "the file box holds the chosen file");
+    await page.locator('select[name="import-duplicates"]').selectOption("replace");
+    await page.getByRole("button", { name: "Import", exact: true }).click();
+    const doneText = await page.getByTestId("import").locator('p.notice[role="status"]:not([hidden])').innerText({ timeout: 90_000 }).catch(() => "");
+    ok(/CAP SECURITY[^:]*: 0 added, 1 replaced/.test(doneText), `the chosen file is imported (${doneText || (await page.getByTestId("import").innerText().catch(() => "")).slice(-200)})`);
+    if (!doneText) console.log("note  the import did not finish; server:", wlog.slice(-1200), "\nproblems:", problems, "\napp:", appLog().slice(-600));
+    shot("android-import-done.png");
+    await page.evaluate(() => {
+      history.pushState(null, "", "/");
+      dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await page.getByTestId("items").getByText("Android Bank").waitFor({ timeout: 30_000 });
+    if (process.env.CAP_ONLY_SAVE === "1") throw new Error(`stopped after the save and file picker checks (#3370):\n${appLog()}`);
+  }
 
   // ---------- the web build in the app gives the v2 contact code with its QR (#1763, #1813) ----------
   await page.evaluate(() => {
@@ -1235,6 +1361,49 @@ try {
   await useKey("required, the wrap is gone");
   await itemsOpen();
   ok(true, "PIN required: the PIN field is there from the start");
+
+  // ---------- #4076: master password + a security key as the second step, both inside the app ----------
+  // The second step used to call the WebView's own WebAuthn (Play build: "error connecting ..."). Last in the
+  // run: the fake key holds one credential, so registering here replaces the one that opened the vault.
+  const goTo = (path) =>
+    page.evaluate((p) => {
+      history.pushState(null, "", p);
+      dispatchEvent(new PopStateEvent("popstate"));
+    }, path);
+  adb("logcat", "-c");
+  await goTo("/security/keys");
+  const addKey = page.getByRole("button", { name: "Add a security key", exact: true });
+  await addKey.waitFor({ timeout: 30_000 });
+  await page.locator('input[name="key-name"]').fill("Fake key");
+  await page.locator('input[name="key-master"]').fill(master);
+  await addKey.click();
+  await useKey("second step: register");
+  ok(await waitLog(/fake key created/, 20_000, yubiLog), "the second-step key registers through the app's bridge");
+  await page.getByText("Fake key", { exact: true }).waitFor({ timeout: 30_000 });
+  await page.getByTestId("account-menu").click();
+  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await page.getByRole("button", { name: /^(Sign in|Unlock)$/ }).waitFor({ timeout: 30_000 });
+  adb("logcat", "-c");
+  const emailBox = page.getByLabel("Email");
+  if (await emailBox.isVisible()) await emailBox.fill(email);
+  await page.getByLabel("Master password", { exact: true }).fill(master);
+  const gatesBefore = logged(/gate: asking/g);
+  await page.getByRole("button", { name: /^(Sign in|Unlock)$/ }).click();
+  await approve(gatesBefore);
+  // a key is the account's only second step: the page asks for it right away (seckeys.ts webSecondFactor).
+  // The sign-in derives the keys first, which is slow on the emulator: wait for the key screen before the touch.
+  for (const until = Date.now() + 120_000; Date.now() < until && !/content-desc="cap-key-use"/.test(screen()); ) await sleep(500);
+  await touchWithoutPin("second step");
+  ok(true, "after the master password the app asks for the second-step key");
+  ok(await waitLog(/fake key answered without the PIN/, 20_000, yubiLog), "the second step asks the key through the app's bridge");
+  try {
+    await page.getByLabel("Master password", { exact: true }).waitFor({ state: "detached", timeout: 120_000 });
+    await goTo("/items");
+    await page.getByTestId("items").getByText("Android Bank").waitFor({ timeout: 120_000 });
+    ok(true, "master password + second-step security key opens the vault in the app");
+  } catch {
+    ok(false, `master password + second-step key: ${(await page.locator("body").innerText().catch(() => "")).slice(0, 400)}\n${yubiLog()}`);
+  }
 
   ok(!problems.length, `no errors on the page${problems.length ? ": " + problems.join(" | ") : ""}`);
   void logMark;

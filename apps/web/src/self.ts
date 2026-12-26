@@ -27,6 +27,16 @@ export interface WebEdition {
   footer?(): { copyright: string; links: { href: string; label: string }[]; siteTop?: string };
   /** where the device key is kept in the operator's own apps (Android Keystore, iOS Keychain); null / none = this browser (`before`) */
   deviceKeys?(before: DeviceKeyStore): DeviceKeyStore | null;
+  /** what the operator keeps after the account is deleted, said in the last question before deleting (none = nothing is kept) */
+  deleteNote?(): string | null;
+  /** #4379: a screen waiting to be shown right after unlock (an AI app's connection request), or null */
+  pendingPage?(): (() => Promise<void>) | null;
+  /** #4442: the edition's fields of a new support request besides subject and message (the kind), or null = none */
+  supportFields?(): Promise<{ el: HTMLElement; values: () => Record<string, string>; under: HTMLElement | null } | null>;
+  /** #4379: the apps connected to the remote MCP by OAuth, on the "AI agent access" screen (none = no such apps) */
+  mcpApps?(): { el: HTMLElement; load: () => Promise<void> };
+  /** #4379: who the /mcp address is for (none = apps that take a Bearer token only) */
+  mcpConnectorNote?(): string;
 }
 
 export const selfEdition: WebEdition = {

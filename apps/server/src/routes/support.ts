@@ -75,6 +75,10 @@ export function supportRoutes(app: Hono<App>) {
     const subject = cleanText(b?.subject, POLICY.supportSubjectMax, false);
     const body = cleanText(b?.body, POLICY.supportBodyMax, true);
     if (!subject || !body) return c.json({ error: `subject (1-${POLICY.supportSubjectMax}) and body (1-${POLICY.supportBodyMax} characters) required` }, 400);
+    // #4442: what it is about (a short key; the edition's form says which, and whether it is required)
+    const kindErr = edition.supportCheck?.(c, b) ?? null;
+    if (kindErr) return c.json({ error: kindErr }, 400);
+    const kind = typeof b?.kind === "string" && /^[a-z]{1,20}$/.test(b.kind) ? b.kind : null;
     if (await tooFast(c, "support", s.accountId)) return c.json({ error: "too fast" }, 429);
     if (await overLimit(c, `support:${s.accountId}`, POLICY.supportMaxPerWindow)) return c.json({ error: "too many requests" }, 429);
     const open = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM support_ticket WHERE account_id = ? AND status <> 'closed'")
@@ -84,10 +88,11 @@ export function supportRoutes(app: Hono<App>) {
     const id = newId();
     const now = Date.now();
     await c.env.DB.batch([
-      c.env.DB.prepare("INSERT INTO support_ticket (id, account_id, subject, status, created_at, updated_at) VALUES (?, ?, ?, 'open', ?, ?)").bind(
+      c.env.DB.prepare("INSERT INTO support_ticket (id, account_id, subject, kind, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'open', ?, ?)").bind(
         id,
         s.accountId,
         subject,
+        kind,
         now,
         now,
       ),
@@ -100,6 +105,7 @@ export function supportRoutes(app: Hono<App>) {
       ),
     ]);
     await audit(c, s.accountId, "support_open");
+    edition.supportSent?.(c, b, s.accountId);
     c.executionCtx.waitUntil(notifyOperator(c.env, "new", id));
     // #3493: the edition's first pass at an answer, if it has one; never blocks or fails the request
     if (edition.supportAnswer) c.executionCtx.waitUntil(edition.supportAnswer(c.env, { ticketId: id, accountId: s.accountId, body: `${subject}\n${body}` }));

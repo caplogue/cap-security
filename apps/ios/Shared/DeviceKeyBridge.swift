@@ -70,7 +70,7 @@ final class DeviceKeyBridge: NSObject, WKScriptMessageHandlerWithReply {
             q[kSecReturnData as String] = true
             q[kSecMatchLimit as String] = kSecMatchLimitOne
             if let context { q[kSecUseAuthenticationContext as String] = context }
-            q[kSecUseOperationPrompt as String] = "Open your CAP SECURITY vault"
+            q[kSecUseOperationPrompt as String] = NSLocalizedString("Open your CAP SECURITY vault", comment: "")
             var out: CFTypeRef?
             let s = SecItemCopyMatching(q as CFDictionary, &out)
             if s == errSecItemNotFound { return ["ok": true, "key": ""] }

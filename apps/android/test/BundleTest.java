@@ -64,6 +64,11 @@ public class BundleTest {
         ok(Bundle.headers(t).get("Content-Security-Policy").contains("frame-src " + t + ";"), "the policy frames the check's origin only");
         ok(Bundle.headers("").get("Content-Security-Policy").contains("frame-src 'none';") && !Bundle.CSP_WEB.contains("'self'; frame-ancestors"), "without it, no frame at all (not 'self')");
         ok(!Bundle.headers(t).get("Content-Security-Policy").matches(".*frame-src[^;]*'self'.*"), "the vault's origin is never framed");
+        // #2473: World's bridge is in connect-src only when the server has World ID (worldid.txt = "1")
+        ok(Bundle.worldIdOf("1\n") && !Bundle.worldIdOf(null) && !Bundle.worldIdOf("") && !Bundle.worldIdOf("0") && !Bundle.worldIdOf("https://evil.example") && !Bundle.worldIdOf("1 https://evil.example"), "worldid.txt is 1 or nothing");
+        ok(Bundle.headers(t, true).get("Content-Security-Policy").contains("connect-src 'self' https://api.pwnedpasswords.com https://bridge.worldcoin.org; manifest-src"), "with World ID the policy lets the page reach World's bridge");
+        ok(Bundle.headers(t, false).get("Content-Security-Policy").contains("connect-src 'self' https://api.pwnedpasswords.com; manifest-src") && Bundle.headers(t).equals(Bundle.headers(t, false)) && !Bundle.CSP_WEB.contains("worldcoin"), "without it the bridge stays closed");
+        ok(Bundle.cspWeb(t, true).replace(" https://bridge.worldcoin.org", "").equals(Bundle.cspWeb(t, false)), "World ID changes connect-src only");
 
         Map<String, byte[]> changed = new HashMap<>(real);
         byte[] js = changed.get("app.js").clone();

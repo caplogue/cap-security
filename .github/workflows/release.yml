@@ -22,7 +22,9 @@
 #                              EXTENSION_ABOUT_URL (the "About" link)
 #   cap-security-{chrome,firefox,safari}-<v>.zip
 #                              the browser extension, as uploaded to the stores
-#   cap-security-cli-<v>.tgz   the command-line client (npm pack)
+#   cap-security-cli-<v>.tgz   cap and cap-mcp, each bundled into one file with @cap/core inside
+#                              (scripts/bundle-cli.mjs); npm installs only @napi-rs/keyring for it
+#   cap-security-cli.tgz       the same file under a fixed name (releases/latest/download/…)
 #   SHA256SUMS                 the SHA-256 of every file above
 #
 # Every file also gets a SLSA build provenance attestation (監査 T-19): who built
@@ -120,8 +122,13 @@ jobs:
           mkdir -p "$d"
           gh release download "$prev" --repo "$GITHUB_REPOSITORY" --dir "$d" \
             -p build.json -p build.json.sigstore.json -p build-hosted.json -p build-hosted.json.sigstore.json
-          # Sigstore's public-good trusted root (gh reads it from the Sigstore TUF repository); the GitHub line is not it
-          gh attestation trusted-root | grep -m1 '"https://rekor.sigstore.dev"' > "$d/trusted_root.json"
+          # Sigstore's public-good trusted root (gh reads it from the Sigstore TUF repository); the GitHub line is not it.
+          # Read gh's whole output into a file first: piped into grep -m1, gh got SIGPIPE writing the GitHub line
+          # after grep had stopped, and pipefail made the step fail with 141 (v0.41.2, #4079).
+          gh attestation trusted-root > "$d/trusted_roots.jsonl"
+          grep -m1 '"https://rekor.sigstore.dev"' "$d/trusted_roots.jsonl" > "$d/trusted_root.json"
+          rm -f "$d/trusted_roots.jsonl"
+          [ "$(wc -l < "$d/trusted_root.json")" -eq 1 ] || { echo "trusted_root.json is not one line"; exit 1; }
           node apps/extension/scripts/release-hashes.mjs "$d" "$prev" "$GITHUB_REPOSITORY"
       - run: npm run build -w @cap/extension
         env:
@@ -171,9 +178,8 @@ jobs:
           set -euo pipefail
           out="$RUNNER_TEMP/release"
           cp apps/extension/dist/cap-security-*.zip "$out/"
-          v=$(node -p 'require("./apps/cli/package.json").version')
-          npm pack -w @cap/cli --pack-destination "$RUNNER_TEMP" >/dev/null
-          mv "$RUNNER_TEMP"/cap-cli-*.tgz "$out/cap-security-cli-$v.tgz"
+          # #4380: the old `npm pack -w @cap/cli` asked the registry for "@cap/core" (not ours); this one carries it inside
+          node scripts/bundle-cli.mjs "$out"
           (cd "$out" && sha256sum * | tee SHA256SUMS)
 
       # SLSA build provenance for every file of the release (gh attestation verify)

@@ -95,7 +95,12 @@ export function webRoutes(app: Hono<App>) {
     // The app's own screens (/items/<id>, /security/passkeys…) are one page: serve "/" for them.
     const spa = APP_PATH.test(c.req.path);
     const r = await c.env.ASSETS.fetch(spa ? new Request(new URL("/", c.req.url), c.req.raw) : c.req.raw);
-    if (REVALIDATED.has(c.req.path)) return bundle(c.req.raw, r);
+    if (REVALIDATED.has(c.req.path)) {
+      const res = bundle(c.req.raw, r);
+      // #4344: index.html names /app.js?v=<version>: when that is the file served here, the browser may keep it for good
+      if (res.status < 400 && (await pinnedVersion(c.env.ASSETS, c.req.url))) res.headers.set(PINNED, "1");
+      return res;
+    }
     return withCharset(new Response(r.body, r)); // copy so the header middleware can modify it
   });
 }
@@ -106,6 +111,30 @@ export function webRoutes(app: Hono<App>) {
  * gzip-compressed (1.72 MB → about 0.53 MB). Everything else stays no-store, no-transform.
  */
 export const REVALIDATED = new Set(["/app.js", "/app.css"]);
+
+/**
+ * #4344 (open's first screen, 650 ms before the first API request): index.html links /app.js?v=<v> and /app.css?v=<v>,
+ * v = the first 16 hex of the file's sha256 (apps/web/scripts/build.mjs, the same hash build.json names). Such a name
+ * is sent as kept for good (src/index.ts: max-age a year, immutable), so a reload makes no 304 round trip for it.
+ * **Only when v is the file this deployment serves** (read from its own build.json): a page of a newer build that
+ * reaches an older copy of the Worker during a deployment gets the old file under the new name, which must not be
+ * kept (its SRI fails; kept, it would fail for good). Then the answer stays no-cache, as without ?v=.
+ */
+export const PINNED = "x-cap-pinned";
+let built: Promise<Record<string, string> | null> | null = null;
+export async function pinnedVersion(assets: { fetch: (r: Request) => Promise<Response> }, url: string): Promise<boolean> {
+  const u = new URL(url);
+  const v = u.searchParams.get("v") ?? "";
+  if (!/^[0-9a-f]{16}$/.test(v) || [...u.searchParams.keys()].length !== 1) return false;
+  built ??= assets
+    .fetch(new Request(new URL("/build.json", u)))
+    .then((r) => (r.ok ? (r.json() as Promise<Record<string, string>>) : null))
+    .catch(() => null)
+    .then((j) => (j ? j : ((built = null), null)));
+  const files = await built;
+  const want = files?.[u.pathname.slice(1)];
+  return typeof want === "string" && want.startsWith(v);
+}
 
 const tagOf = (t: string) => t.trim().replace(/^W\//, "");
 /** If-None-Match names this ETag (or "*"): RFC 9110 13.1.2, the weak comparison. */

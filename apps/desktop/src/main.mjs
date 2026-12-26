@@ -90,6 +90,8 @@ try {
   bundle = loadBundle(join(here, "..", "web"));
   // tests from source may point the app at another server (CAP_VAULT_ORIGIN): its Turnstile origin with it
   if (devEnv("CAP_TURNSTILE_ORIGIN") !== undefined) bundle.turnstileOrigin = turnstileOriginOf(devEnv("CAP_TURNSTILE_ORIGIN"));
+  // …and whether that server has World ID (its page may then reach World's bridge)
+  if (devEnv("CAP_WORLDID") !== undefined) bundle.worldId = devEnv("CAP_WORLDID") === "1";
 } catch (e) {
   console.error(String(e?.message ?? e));
   app.exit(3);

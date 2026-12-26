@@ -209,6 +209,9 @@ export function accountRoutes(app: Hono<App>) {
       // Audit T-11: remote MCP tokens go too (made again with the new password).
       // Passkeys stay: they wrap the same VK, which a password change does not replace.
       c.env.DB.prepare("DELETE FROM mcp_token WHERE account_id = ?").bind(s.accountId),
+      // #4379: and the apps connected by OAuth (claude.ai, ChatGPT; the hosted edition), with their open codes
+      c.env.DB.prepare("DELETE FROM mcp_oauth_token WHERE account_id = ?").bind(s.accountId),
+      c.env.DB.prepare("DELETE FROM mcp_code WHERE account_id = ?").bind(s.accountId),
     ]);
     await audit(c, s.accountId, dk === null || dk === row.device_key ? "password_change" : dk ? "device_key_on" : "device_key_off");
     return c.json({ ok: true });
@@ -325,7 +328,7 @@ export async function removeAccount(c: C, accountId: string, kind: "account_dele
     db.prepare("DELETE FROM emergency_access WHERE grantor_id = ? OR grantee_id = ?").bind(accountId, accountId),
     // CAP SECURITY PRO for WordPress (#1849): the sites of the account's keys, then the keys
     by("DELETE FROM wp_site WHERE license_id IN (SELECT id FROM wp_license WHERE account_id = ?)"),
-    ...["session", "passkey", "key_pin_wrap", "mcp_token", "webauthn_challenge", "account_plan", "user_domain", "forward_domain", "domain_notice", "security_key", "login_pending", "support_msg", "support_ticket", "alias_lapse", "alias_lapsed_use", "promo_use", "wp_license", "wp_checkout"].map((tbl) =>
+    ...["session", "passkey", "key_pin_wrap", "mcp_token", "mcp_oauth_token", "mcp_code", "webauthn_challenge", "account_plan", "user_domain", "forward_domain", "domain_notice", "security_key", "login_pending", "support_msg", "support_ticket", "alias_lapse", "alias_lapsed_use", "promo_use", "wp_license", "wp_checkout"].map((tbl) =>
       by(`DELETE FROM ${tbl} WHERE account_id = ?`),
     ),
     // Family plan (#1449): the person's membership, the members of a family they own, and their open invites.

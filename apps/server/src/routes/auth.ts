@@ -55,6 +55,8 @@ export function authRoutes(app: Hono<App>) {
       // where the check is framed from ("" = this origin), MASVS-PLATFORM-2
       ...(turnstileOn(c) && cfg.turnstile?.origin ? { turnstile_origin: cfg.turnstile.origin } : {}),
       email_verify: cfg.verifyEmail,
+      // World ID is set up here: an app built for this server lets its copy of the vault reach World's bridge (src/cspweb.ts, #2473)
+      ...(cfg.worldId ? { worldid: true } : {}),
       version: CAP_VERSION,
       // MASVS-CODE-2 (#1518): the oldest phone apps served, and (for an older app) what to update
       min_app: MIN_APP,

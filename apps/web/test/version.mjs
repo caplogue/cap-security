@@ -163,7 +163,7 @@ try {
   // --- #3367: inside an app (the page is carried in it): /api/health says a newer app can be got ---
   const play = "https://play.google.com/store/apps/details?id=com.caplogue.capsecurity";
   for (const [label, width, newer, want] of [
-    ["app pc", 1280, { platform: "desktop", version: "0.41.0", latest: "0.41.1", get: "" }, { band: true, link: null }],
+    ["app pc", 1280, { platform: "desktop", version: "0.41.1", latest: "0.41.2", get: "" }, { band: true, link: null }],
     ["app phone", 390, { platform: "android", version: "0.38.0", latest: "0.39.3", get: play }, { band: true, link: play }],
     ["app phone, an address that is not a store's", 390, { platform: "android", version: "0.38.0", latest: "0.39.3", get: "https://evil.example/app.apk" }, { band: true, link: null }],
     ["app, malformed", 390, { platform: "android", version: "<img>", latest: "9" }, { band: false, link: null }],

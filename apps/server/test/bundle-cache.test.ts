@@ -84,7 +84,8 @@ describe.skipIf(!pw)("SRI still decides what runs (#3350)", () => {
       const errors: string[] = [];
       page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
       // a changed copy, as a cache or anything in between might hand out
-      await page.route("**/app.js", async (route) => {
+      // (#4344: index.html names it /app.js?v=<version>)
+      await page.route("**/app.js*", async (route) => {
         const res = await route.fetch();
         await route.fulfill({ response: res, body: "window.__tampered = 1;\n" + (await res.text()) });
       });
@@ -96,7 +97,7 @@ describe.skipIf(!pw)("SRI still decides what runs (#3350)", () => {
       expect(errors.join("\n")).toMatch(/integrity/i);
 
       // the real file runs (a fresh page: the blocked module stays failed in the first one), and a reload, which
-      // revalidates the kept copy, runs it again
+      // takes the kept copy (#4344: kept for good under its ?v= name, no request), runs it again
       const fresh = await browser.newPage();
       fresh.on("console", (m) => m.type() === "error" && errors.push(m.text()));
       const statuses: number[] = [];

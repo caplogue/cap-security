@@ -219,6 +219,8 @@ try {
   registered = true;
   await pc.getByTestId("recovery-download").click();
   await pc.getByRole("button", { name: "Continue" }).click();
+  // #4442: the questions right after sign-up (all optional) are skipped
+  await pc.getByTestId("onboarding-skip").click({ timeout: 30_000 });
   await pc.getByRole("button", { name: "New item" }).click();
   await pc.getByLabel("Title").fill(item.title);
   await pc.getByLabel("Username").fill(item.username);
@@ -513,6 +515,7 @@ try {
   await box.getByLabel("Master password").fill(master);
   await box.getByLabel(`Type ${email} to confirm`).fill(email);
   await box.getByRole("button", { name: "Delete my account" }).click();
+  await box.getByTestId("delete-yes").click(); // #3910: the last question on the page
   await phone.getByText("Your account and everything in it were deleted.").waitFor({ timeout: 90_000 });
   registered = false;
   ok(true, "the throwaway account deleted itself");
@@ -536,14 +539,21 @@ if (process.env.CAP_PRODCHECK_SKIP_TIMING === "1") console.log("timing: left out
 else {
   const b = JSON.parse(readFileSync(process.env.CAP_SPEED_BUDGET ?? new URL("../../../docs/speed-budget.json", import.meta.url), "utf8"));
   const c = b.conditions ?? {};
+  // #3407: the limits are for a line in Japan (speed-budget.json). From elsewhere (the cloud's scheduled run is in the
+  // US) the paths are still walked and their times printed, but not held against the limits. CAP_SPEED_LOC overrides
+  const loc = process.env.CAP_SPEED_LOC ?? (await fetch(base + "/cdn-cgi/trace").then((x) => x.text()).then((t) => /^loc=(\w+)/m.exec(t)?.[1]).catch(() => undefined));
+  const judged = !loc || loc === "JP";
   const r = spawnSync(
     process.execPath,
-    [join(dirname(fileURLToPath(import.meta.url)), "prod-login-timing.mjs"), "--vaults", String(c.vaults ?? 3), "--items", String(c.items ?? 300), "--runs", String(c.runs ?? 3), "--path", "signin,unlock,open", "--budget"],
+    [join(dirname(fileURLToPath(import.meta.url)), "prod-login-timing.mjs"), "--vaults", String(c.vaults ?? 3), "--items", String(c.items ?? 300), "--runs", String(c.runs ?? 3), "--path", "signin,unlock,open", ...(judged ? ["--budget"] : [])],
     { env: process.env, encoding: "utf8", timeout: 15 * 60_000 },
   );
   const lines = `${r.stdout ?? ""}${r.stderr ?? ""}`.split("\n");
   for (const l of lines) if (/^BUDGET |over docs\/speed-budget|LEFT BEHIND|throwaway account deleted/.test(l)) console.log(`  ${l}`);
-  ok(r.status === 0, `sign-in, unlock and open are within docs/speed-budget.json (${b.phase}, median of ${c.runs ?? 3}, ${c.vaults ?? 3} vaults, ${c.items ?? 300} items)${r.status === 0 ? "" : `: ${lines.filter((l) => l.trim()).slice(-3).join(" / ").slice(0, 400)}`}`);
+  if (!judged) {
+    for (const l of lines) if (/^\| (signin|unlock|open) /.test(l)) console.log(`  ${l}`);
+    ok(r.status === 0, `sign-in, unlock and open work (times not judged: this line is in ${loc}, the budget is for JP)${r.status === 0 ? "" : `: ${lines.filter((l) => l.trim()).slice(-3).join(" / ").slice(0, 400)}`}`);
+  } else ok(r.status === 0, `sign-in, unlock and open are within docs/speed-budget.json (${b.phase}, median of ${c.runs ?? 3}, ${c.vaults ?? 3} vaults, ${c.items ?? 300} items)${r.status === 0 ? "" : `: ${lines.filter((l) => l.trim()).slice(-3).join(" / ").slice(0, 400)}`}`);
 }
 console.log(failures ? `${failures} FAILED` : "ALL PASSED");
 process.exit(failures ? 1 : 0);

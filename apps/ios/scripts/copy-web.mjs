@@ -16,6 +16,8 @@
 // The Turnstile check's own origin (the server's TURNSTILE_ORIGIN) is given as CAP_TURNSTILE_ORIGIN and
 // written as turnstile.txt (in app.json): the pages' frame-src names it and nothing else, and the app lets
 // no other frame load (MASVS-PLATFORM-2: the server's pages never run in the vault's origin in the app).
+// World ID on the server (#2473) is given as CAP_WORLDID=1: the pages' connect-src then names World's
+// bridge (where IDKit talks to from the vault's page; apps/server/src/cspweb.ts WORLDID_BRIDGE), and not otherwise.
 // --test: a server on this computer (http://localhost:<port>).
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -42,6 +44,11 @@ const turnstile = tsRaw ? new URL(tsRaw).origin : "";
 if (turnstile && (turnstile !== tsRaw.replace(/\/$/, "") || !turnstile.startsWith("https://") || turnstile === origin)) {
   throw new Error(`CAP_TURNSTILE_ORIGIN must be https://<host> apart from the vault: ${tsRaw}`);
 }
+
+const WORLDID_BRIDGE = "https://bridge.worldcoin.org";
+const widRaw = testIdx > 0 ? "" : process.env.CAP_WORLDID || "";
+if (widRaw && widRaw !== "1" && widRaw !== "none") throw new Error(`CAP_WORLDID must be 1 or none: ${widRaw}`);
+const worldId = widRaw === "1";
 
 const pins = vaultPins(origin);
 const gen = join(root, "Generated");
@@ -71,7 +78,7 @@ function once(html, re, by, what) {
   return html.replace(re, () => by);
 }
 
-// The policy the server sends (apps/server/src/index.ts CSP_WEB) with the inline blocks allowed
+// The policy the server sends (apps/server/src/cspweb.ts cspWeb) with the inline blocks allowed
 // by hash instead of 'self' for scripts and styles. The page has no other script or style.
 const cspFor = (scriptHash, styleHash) =>
   [
@@ -79,7 +86,7 @@ const cspFor = (scriptHash, styleHash) =>
     `script-src ${scriptHash ? `'sha256-${scriptHash}' ` : ""}'wasm-unsafe-eval'`,
     `style-src 'sha256-${styleHash}'`,
     "img-src 'self' data:",
-    "connect-src 'self' https://api.pwnedpasswords.com",
+    `connect-src 'self' https://api.pwnedpasswords.com${worldId ? ` ${WORLDID_BRIDGE}` : ""}`,
     "manifest-src 'self'",
     // the Turnstile check on its own origin only; never the vault's own origin (MASVS-PLATFORM-2)
     `frame-src ${turnstile || "'none'"}`,
@@ -94,8 +101,11 @@ function inline(name, withScript) {
   const styleHash = sha256b64(css);
   const scriptHash = withScript ? sha256b64(js) : "";
   const csp = cspFor(scriptHash, styleHash);
-  html = once(html, /<link rel="stylesheet" href="\/app\.css"[^>]*>/, `<style>${css}</style>`, `${name} app.css`);
-  if (withScript) html = once(html, /<script type="module" src="\/app\.js"[^>]*><\/script>/, `<script type="module">${js}</script>`, `${name} app.js`);
+  // (#4344: index.html's links carry ?v=<version>)
+  html = once(html, /<link rel="stylesheet" href="\/app\.css(?:\?v=[0-9a-f]+)?"[^>]*>/, `<style>${css}</style>`, `${name} app.css`);
+  if (withScript) html = once(html, /<script type="module" src="\/app\.js(?:\?v=[0-9a-f]+)?"[^>]*><\/script>/, `<script type="module">${js}</script>`, `${name} app.js`);
+  // #4344: the early /api/health is for the served page; inside the app the vault asks the server itself
+  html = html.replace(/<!-- #4344: \/api\/health[^\n]*\n<link rel="preload" href="\/api\/health"[^>]*>\n?/, "");
   // the service worker's manifest is not for the app
   html = html.replace(/<link rel="manifest"[^>]*>\n?/, "");
   // (the <meta> copy leaves out frame-ancestors, which works only as a header; the app sends the header too)
@@ -127,4 +137,4 @@ const again = JSON.parse(readFileSync(join(to, "app.json"), "utf8"));
 for (const [name, hash] of Object.entries(again)) {
   if (sha256hex(readFileSync(join(to, name))) !== hash) throw new Error(`${name} does not match app.json`);
 }
-console.log(`web vault copied into the iOS app: ${Object.keys(again).length} files, server ${origin}, ${turnstile ? `check ${turnstile}` : "no Turnstile frame"}, ${pins ? `${pins.pins.length} pins` : "not pinned"}`);
+console.log(`web vault copied into the iOS app: ${Object.keys(again).length} files, server ${origin}, ${turnstile ? `check ${turnstile}` : "no Turnstile frame"}, World ID ${worldId ? "on" : "off"}, ${pins ? `${pins.pins.length} pins` : "not pinned"}`);

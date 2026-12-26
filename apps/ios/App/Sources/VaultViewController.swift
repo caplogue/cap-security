@@ -30,7 +30,7 @@ final class VaultViewController: UIViewController, WKNavigationDelegate, WKUIDel
     private var store: StoreBridge?
     private var keys: DeviceKeyBridge?
     private var clip: ClipBridge?
-    /// #1663: a YubiKey opens the vault (NFC, Lightning, USB-C); pulling it out or its time limit locks it
+    /// #1663: a YubiKey opens the vault (NFC); its time limit locks it
     private var yubikey: YubiKeyBridge?
     /// Shown instead of the vault until Face ID or the passcode goes through.
     private let gate = UIView()
@@ -93,7 +93,7 @@ final class VaultViewController: UIViewController, WKNavigationDelegate, WKUIDel
         }
         self.yubikey = yubikey
         config.userContentController.addScriptMessageHandler(yubikey, contentWorld: .page, name: "capYubiKey")
-        config.userContentController.addUserScript(YubiKeyBridge.script)
+        if YubiKeyBridge.available { config.userContentController.addUserScript(YubiKeyBridge.script) }
         webView = WKWebView(frame: view.bounds, configuration: config)
         // The page lays itself out for the whole web view: the web view sits between the status
         // bar and the home indicator (the safe area), and its scroll view adds no insets of its own.
@@ -217,7 +217,7 @@ final class VaultViewController: UIViewController, WKNavigationDelegate, WKUIDel
         }
         showIntegrity()
         asking = true
-        ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Open your CAP SECURITY vault") { ok, err in
+        ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: NSLocalizedString("Open your CAP SECURITY vault", comment: "")) { ok, err in
             DispatchQueue.main.async {
                 self.asking = false
                 if ok {

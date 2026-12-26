@@ -1,36 +1,24 @@
 // cap relay: a program uses a secret of the vault without ever holding it.
 //
-//   cap relay --env TITLE[,TITLE…] --allow HOST[,HOST…] [--mode plain|tls] [--port N] -- <command> [args…]
+//   cap relay --env TITLE[,TITLE…] --allow HOST[,HOST…] [--port N] -- <command> [args…]
 //
 // The program is started with a stand-in (cap-relay-<NAME>-<random>) in place of every variable of the
 // --env items. A relay listening on 127.0.0.1 only puts the real value back — in request headers only,
 // and only toward a host of --allow. The body and the URL are never changed, so a stand-in sent anywhere
 // else (or written to a log, a file, a prompt) stays a stand-in. A host that is not in --allow gets 403.
 //
-// Two ways to reach the relay (docs/RELAY.md compares them; the default is DEFAULT_RELAY_MODE):
-//   plain  the program calls http://127.0.0.1:<port>/<host>/<path> and the relay calls https://<host>/<path>
-//   tls    the program keeps its https:// URLs and goes through HTTPS_PROXY; the relay answers CONNECT and
-//          ends TLS with a certificate of its own authority (relaycert.ts: this run only, key in memory)
+// The program calls http://127.0.0.1:<port>/<host>/<path> and the relay calls https://<host>/<path>
+// (the destination is rewritten; no certificate of our own. ?897 chose this over ending TLS here: docs/RELAY.md).
 import { type ChildProcess, spawn, type StdioOptions } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { type IncomingMessage, type Server, type ServerResponse, createServer } from "node:http";
 import { Agent, request as httpsRequest } from "node:https";
-import type { AddressInfo, Socket } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import type { AddressInfo } from "node:net";
 import { stderr } from "node:process";
 import type { Duplex } from "node:stream";
-import { TLSSocket, createSecureContext } from "node:tls";
 import { type EnvDeps, runEnvironment, windowsLaunch } from "./envcmd.ts";
-import { newAuthority } from "./relaycert.ts";
 
-export type RelayMode = "plain" | "tls";
-/** The mode used without --mode. The one place to change it. */
-export const DEFAULT_RELAY_MODE: RelayMode = "plain";
-const MODES: readonly RelayMode[] = ["plain", "tls"];
-
-export const RELAY_USAGE = "usage: cap relay --env TITLE[,TITLE…] --allow HOST[,HOST…] [--mode plain|tls] [--port N] -- <command> [args…]";
+export const RELAY_USAGE = "usage: cap relay --env TITLE[,TITLE…] --allow HOST[,HOST…] [--port N] -- <command> [args…]";
 const LOOPBACK = "127.0.0.1";
 /** A real value shorter than this is not looked for in answers (it would match by chance). */
 const SCRUB_MIN = 8;
@@ -106,7 +94,6 @@ function scrubHeader(value: string, secrets: RelaySecret[]): string {
 }
 
 export interface RelayOptions {
-  mode: RelayMode;
   allow: RelayTarget[];
   secrets: RelaySecret[];
   /** 0 (default) = any free port */
@@ -116,13 +103,10 @@ export interface RelayOptions {
 }
 
 export interface Relay {
-  mode: RelayMode;
   /** the address it listens on: always 127.0.0.1 */
   address: string;
   port: number;
   url: string;
-  /** tls mode: the file holding the relay authority's certificate (public), removed by close() */
-  caFile: string | null;
   /** "<NAME>\t<host>" → how many times the stand-in was replaced */
   counts: Map<string, number>;
   /** hosts that were asked for but are not in --allow → how many times */
@@ -139,7 +123,6 @@ function refuse(res: ServerResponse, status: number, why: string) {
 
 /** Starts the relay. It listens on 127.0.0.1 only and holds the real values in memory until close(). */
 export async function startRelay(o: RelayOptions): Promise<Relay> {
-  if (!MODES.includes(o.mode)) throw new Error(`cap relay: --mode is plain or tls, not "${o.mode}"`);
   const allowed = new Map(o.allow.map((t) => [targetKey(t), t]));
   const counts = new Map<string, number>();
   const refused = new Map<string, number>();
@@ -192,76 +175,33 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
     return `${name} is not in --allow`;
   }
 
-  let server: Server;
-  let caFile: string | null = null;
-  let caDir: string | null = null;
-
-  if (o.mode === "plain") {
-    // http://127.0.0.1:<port>/<host>/<path>
-    server = createServer((req, res) => {
-      if (!isLoopback(req.socket.remoteAddress)) return refuse(res, 403, "this computer only");
-      const port = (server.address() as AddressInfo).port;
-      const host = (req.headers.host ?? "").toLowerCase();
-      // the page of another site cannot reach the relay under its own name (DNS rebinding)
-      if (host !== `${LOOPBACK}:${port}` && host !== `localhost:${port}`) return refuse(res, 403, "call the relay as 127.0.0.1");
-      const m = /^\/([^/?#]+)(\/[^#]*)?$/.exec(req.url ?? "");
-      // the host is read as written: a name needs no % escape, so one with an escape is simply not a host
-      const target = m ? parseTarget(m[1]!) : null;
-      if (!m || !target) return refuse(res, 403, "the path starts with the host: /<host>/<path>");
-      if (!allowed.has(targetKey(target))) return refuse(res, 403, notAllowed(targetName(target)));
-      forward(req, res, target, m[2] ?? "/");
-    });
-  } else {
-    // HTTPS_PROXY: CONNECT <host>:<port>, then TLS ended here with a certificate for that host
-    const authority = newAuthority();
-    const contexts = new Map<string, ReturnType<typeof createSecureContext>>();
-    const targets = new WeakMap<Duplex, RelayTarget>();
-    const inner = createServer((req, res) => {
-      const target = targets.get(req.socket);
-      if (!target) return refuse(res, 403, "no tunnel");
-      forward(req, res, target, req.url ?? "/");
-    });
-    server = createServer((_req, res) => refuse(res, 403, "tls mode relays https only (CONNECT); plain http is not sent on"));
-    server.on("connect", (req: IncomingMessage, socket: Socket, head: Buffer) => {
-      const deny = (status: string, why: string) => socket.end(`HTTP/1.1 ${status}\r\ncontent-type: text/plain; charset=utf-8\r\nconnection: close\r\n\r\ncap relay: ${why}\n`);
-      socket.on("error", () => socket.destroy());
-      if (!isLoopback(socket.remoteAddress)) return deny("403 Forbidden", "this computer only");
-      const target = parseTarget(req.url ?? "");
-      if (!target) return deny("403 Forbidden", "CONNECT takes <host>:<port>");
-      if (!allowed.has(targetKey(target))) return deny("403 Forbidden", notAllowed(targetName(target)));
-      let ctx = contexts.get(target.host);
-      if (!ctx) contexts.set(target.host, (ctx = createSecureContext({ ...authority.leaf(target.host), minVersion: "TLSv1.2" })));
-      socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
-      if (head.length) socket.unshift(head);
-      const tls = new TLSSocket(socket, { isServer: true, secureContext: ctx, ALPNProtocols: ["http/1.1"] });
-      tls.on("error", () => tls.destroy());
-      targets.set(tls, target);
-      track(tls);
-      inner.emit("connection", tls);
-    });
-    caDir = mkdtempSync(join(tmpdir(), "cap-relay-"));
-    caFile = join(caDir, "ca.pem");
-    writeFileSync(caFile, authority.caPem, { mode: 0o600 });
-  }
-
+  // http://127.0.0.1:<port>/<host>/<path>
+  const server: Server = createServer((req, res) => {
+    if (!isLoopback(req.socket.remoteAddress)) return refuse(res, 403, "this computer only");
+    const port = (server.address() as AddressInfo).port;
+    const host = (req.headers.host ?? "").toLowerCase();
+    // the page of another site cannot reach the relay under its own name (DNS rebinding)
+    if (host !== `${LOOPBACK}:${port}` && host !== `localhost:${port}`) return refuse(res, 403, "call the relay as 127.0.0.1");
+    const m = /^\/([^/?#]+)(\/[^#]*)?$/.exec(req.url ?? "");
+    // the host is read as written: a name needs no % escape, so one with an escape is simply not a host
+    const target = m ? parseTarget(m[1]!) : null;
+    if (!m || !target) return refuse(res, 403, "the path starts with the host: /<host>/<path>");
+    if (!allowed.has(targetKey(target))) return refuse(res, 403, notAllowed(targetName(target)));
+    forward(req, res, target, m[2] ?? "/");
+  });
   server.on("connection", track);
   server.on("clientError", (_e, socket) => socket.destroy());
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     // 127.0.0.1 only: never 0.0.0.0, never a name that could resolve elsewhere
     server.listen(o.port ?? 0, LOOPBACK, () => resolve());
-  }).catch((e) => {
-    if (caDir) rmSync(caDir, { recursive: true, force: true });
-    throw e;
   });
   const { port, address } = server.address() as AddressInfo;
   let closed: Promise<void> | null = null;
   return {
-    mode: o.mode,
     address,
     port,
     url: `http://${LOOPBACK}:${port}`,
-    caFile,
     counts,
     refused,
     close: () =>
@@ -269,7 +209,6 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
         server.close(() => resolve());
         for (const s of sockets) s.destroy();
         agent.destroy();
-        if (caDir) rmSync(caDir, { recursive: true, force: true });
       })),
   };
 }
@@ -280,20 +219,11 @@ export function relayEnvironment(relay: Relay, base: Record<string, string>): Re
   const drop = (name: string) => {
     for (const k of Object.keys(env)) if (k.toUpperCase() === name) delete env[k];
   };
-  env.CAPRELAY_MODE = relay.mode;
-  if (relay.mode === "plain") {
-    env.CAPRELAY_URL = relay.url;
-    // a proxy already set for the program must not carry the call to the relay away from this computer
-    const no = Object.entries(env).find(([k]) => k.toUpperCase() === "NO_PROXY")?.[1] ?? "";
-    drop("NO_PROXY");
-    env.NO_PROXY = env.no_proxy = [no, LOOPBACK, "localhost"].filter(Boolean).join(",");
-  } else {
-    for (const n of ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY"]) drop(n);
-    env.HTTPS_PROXY = env.https_proxy = env.HTTP_PROXY = env.http_proxy = relay.url;
-    env.NODE_USE_ENV_PROXY = "1";
-    const ca = relay.caFile!;
-    env.CAPRELAY_CA = env.NODE_EXTRA_CA_CERTS = env.SSL_CERT_FILE = env.REQUESTS_CA_BUNDLE = env.CURL_CA_BUNDLE = env.GIT_SSL_CAINFO = ca;
-  }
+  env.CAPRELAY_URL = relay.url;
+  // a proxy already set for the program must not carry the call to the relay away from this computer
+  const no = Object.entries(env).find(([k]) => k.toUpperCase() === "NO_PROXY")?.[1] ?? "";
+  drop("NO_PROXY");
+  env.NO_PROXY = env.no_proxy = [no, LOOPBACK, "localhost"].filter(Boolean).join(",");
   return env;
 }
 
@@ -314,9 +244,9 @@ export async function reportRelay(relay: Relay, report: RelayReport, fetcher: ty
   const at = Math.floor(Date.now() / 1000);
   const items = [...relay.counts].map(([k, n]) => {
     const [name, host] = k.split("\t") as [string, string];
-    return { tool: "cap-relay", target: host, summary: `cap relay (${relay.mode}): ${name} -> ${host} x${n}`, decision: "done", at };
+    return { tool: "cap-relay", target: host, summary: `cap relay: ${name} -> ${host} x${n}`, decision: "done", at };
   });
-  for (const [host, n] of relay.refused) items.push({ tool: "cap-relay", target: host, summary: `cap relay (${relay.mode}): refused ${host} x${n} (not in --allow)`, decision: "deny", at });
+  for (const [host, n] of relay.refused) items.push({ tool: "cap-relay", target: host, summary: `cap relay: refused ${host} x${n} (not in --allow)`, decision: "deny", at });
   for (let i = 0; i < items.length; i += 100) {
     const r = await fetcher(u, {
       method: "POST",
@@ -347,7 +277,6 @@ export async function relayCommand(argv: string[], deps: RelayDeps): Promise<num
   const [cmd, ...args] = argv.slice(cut + 1) as [string, ...string[]];
   const titles: string[] = [];
   const hosts: string[] = [];
-  let mode: RelayMode = DEFAULT_RELAY_MODE;
   let port = 0;
   const list = (s: string) => s.split(",").map((x) => x.trim()).filter(Boolean);
   for (let i = 0; i < own.length; i++) {
@@ -355,10 +284,7 @@ export async function relayCommand(argv: string[], deps: RelayDeps): Promise<num
     const v = own[i + 1];
     if (a === "--env" && v) titles.push(...list(own[++i]!));
     else if (a === "--allow" && v) hosts.push(...list(own[++i]!));
-    else if (a === "--mode" && v) {
-      if (!MODES.includes(v as RelayMode)) throw new Error(`cap relay: --mode is plain or tls, not "${v}"`);
-      mode = own[++i] as RelayMode;
-    } else if (a === "--port" && v && /^\d{1,5}$/.test(v) && Number(v) <= 65535) port = Number(own[++i]);
+    else if (a === "--port" && v && /^\d{1,5}$/.test(v) && Number(v) <= 65535) port = Number(own[++i]);
     else throw new Error(`unknown option "${a}" (${RELAY_USAGE})`);
   }
   if (!titles.length) throw new Error(`cap relay: --env names the item whose variables are relayed (${RELAY_USAGE})`);
@@ -388,12 +314,12 @@ export async function relayCommand(argv: string[], deps: RelayDeps): Promise<num
   }
   if (!secrets.length) throw new Error("cap relay: the --env items hold no variable with a value");
 
-  const relay = await startRelay({ mode, allow, secrets, port, testOnlyUpstreamCa: deps.testOnly?.upstreamCa });
+  const relay = await startRelay({ allow, secrets, port, testOnlyUpstreamCa: deps.testOnly?.upstreamCa });
   let code: number;
   try {
     deps.testOnly?.onRelay?.(relay);
     const childEnv = relayEnvironment(relay, env);
-    log(`cap relay: ${mode} mode on ${relay.url} · ${secrets.length} variable${secrets.length === 1 ? "" : "s"} replaced by stand-ins (${secrets.map((s) => s.name).join(", ")}) · allowed: ${allow.map(targetName).join(", ")}`);
+    log(`cap relay: on ${relay.url} · ${secrets.length} variable${secrets.length === 1 ? "" : "s"} replaced by stand-ins (${secrets.map((s) => s.name).join(", ")}) · allowed: ${allow.map(targetName).join(", ")}`);
     const { file, args: argv2, verbatim } = windowsLaunch(cmd, args, childEnv);
     code = await new Promise<number>((resolve, reject) => {
       // no shell (as cap run, 監査 T-33)

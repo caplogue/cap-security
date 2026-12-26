@@ -92,6 +92,8 @@ export async function register(browser, tag, problems, holder = {}) {
   await page.getByTestId("recovery-code").waitFor({ timeout: 90_000 });
   await page.getByTestId("recovery-download").click();
   await page.getByRole("button", { name: "Continue" }).click();
+  // #4442: the questions right after sign-up (all optional) are skipped
+  await page.getByTestId("onboarding-skip").click({ timeout: 30_000 });
   const item = `${tag} item`;
   await page.getByRole("button", { name: "New item" }).click();
   await page.getByLabel("Title").fill(item);
@@ -113,6 +115,7 @@ export async function deleteSelf(acct) {
   await box.getByLabel("Master password").fill(acct.master);
   await box.getByLabel(`Type ${acct.email} to confirm`).fill(acct.email);
   await box.getByRole("button", { name: "Delete my account" }).click();
+  await box.getByTestId("delete-yes").click(); // #3910: the last question on the page
   await p.getByText("Your account and everything in it were deleted.").waitFor({ timeout: 90_000 });
   acct.registered = false;
 }

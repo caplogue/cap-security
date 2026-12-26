@@ -10,6 +10,9 @@
 //   -> delete the service account: the token gets 401 -> the owner still opens every item.
 // Last, the owner and the service account are removed (DELETE /api/admin/accounts/:id), so nothing stays on
 // the server. A run that stops half way prints what it left behind.
+// #3369 / #4126: this run's own refusals (the 401s and 403s it asks for on purpose) are not counted into the
+// operator's refusal_spike alert: selftest.mjs marks every request to BASE (the server checks the mark against a test- key)
+import "./selftest.mjs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { ApiError, CapClient, newId } from "@cap/core";

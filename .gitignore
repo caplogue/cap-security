@@ -11,3 +11,4 @@ wrangler.*.local.jsonc
 apps/desktop/web/
 apps/desktop/release/
 apps/desktop/native/passkey-plugin/out/
+dist-cli/

@@ -1,4 +1,5 @@
 // The unlocked vault, held only in this process's memory.
+import { createHash, timingSafeEqual } from "node:crypto";
 import { ApiError, type ApprovalAnswer, type ApprovalKeys, type ApprovalRequest, CapClient, DeviceKeyRequired, KeyOnlyRequired, type DeviceKeyStore, type ItemBody, type ItemKind, type SyncCursors, type VaultInfo, type VaultItem, applySync, itemKey, itemKind, itemSummary } from "@cap/core";
 import { TorUnavailable } from "@cap/core/tor";
 
@@ -340,11 +341,22 @@ export class Vault {
     await this.all();
   }
 
-  /** Deletes an item for good (through the trash). */
-  async remove(it: VaultItem): Promise<void> {
+  /** Moves an item to the trash (restorable for 30 days in the app); never deletes for good (#4298). */
+  async trash(it: VaultItem): Promise<void> {
     this.checkWrite(it.vault_id);
-    await this.need().deleteItem(it.id, it.revision, it.vault_id);
+    await this.need().trashItem(it.id, it.revision, it.body, it.vault_id);
     await this.all();
+  }
+
+  /**
+   * Verifier for a service account's delete page (#4298): the person pastes the token this MCP runs on.
+   * Compared as digests in constant time. Returns null when it is the same token.
+   */
+  checkServiceToken(typed: string): string | null {
+    const own = this.session.serviceToken;
+    if (own === undefined) return "This sign-in is not a service account.";
+    const h = (v: string) => createHash("sha256").update(v).digest();
+    return timingSafeEqual(h(typed.trim()), h(own)) ? null : "This is not the token this assistant runs on.";
   }
 }
 

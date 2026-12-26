@@ -300,7 +300,7 @@ export async function renderSharing(notice = "", page: "you" | "vaults" | string
             h(
               "p",
               { class: "notice" },
-              "Some members now have a post-quantum key. Re-protect this vault: a new vault key is made and sealed to those keys, so what is written from now on stays safe even from a future quantum computer. Items written before stay under the old key.",
+              "Some members now have a post-quantum key. Re-protect this vault: a new vault key is made and sealed to those keys, so opening what is written from now on takes breaking both the current method and the post-quantum method. Items written before stay under the old key.",
             ),
             h("div", { class: "row end" }, go2),
           );
