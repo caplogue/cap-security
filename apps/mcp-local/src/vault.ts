@@ -1,5 +1,5 @@
 // The unlocked vault, held only in this process's memory.
-import { createHash, timingSafeEqual } from "node:crypto";
+import { timingSafeEqual } from "node:crypto";
 import { ApiError, type ApprovalAnswer, type ApprovalKeys, type ApprovalRequest, CapClient, DeviceKeyRequired, KeyOnlyRequired, type DeviceKeyStore, type ItemBody, type ItemKind, type SyncCursors, type VaultInfo, type VaultItem, applySync, itemKey, itemKind, itemSummary } from "@cap/core";
 import { TorUnavailable } from "@cap/core/tor";
 
@@ -350,13 +350,14 @@ export class Vault {
 
   /**
    * Verifier for a service account's delete page (#4298): the person pastes the token this MCP runs on.
-   * Compared as digests in constant time. Returns null when it is the same token.
+   * Compared in constant time (same length first, as confirm.ts does). Returns null when it is the same token.
    */
   checkServiceToken(typed: string): string | null {
     const own = this.session.serviceToken;
     if (own === undefined) return "This sign-in is not a service account.";
-    const h = (v: string) => createHash("sha256").update(v).digest();
-    return timingSafeEqual(h(typed.trim()), h(own)) ? null : "This is not the token this assistant runs on.";
+    const have = Buffer.from(typed.trim());
+    const want = Buffer.from(own);
+    return have.length === want.length && timingSafeEqual(have, want) ? null : "This is not the token this assistant runs on.";
   }
 }
 

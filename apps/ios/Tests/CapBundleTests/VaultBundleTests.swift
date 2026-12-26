@@ -176,7 +176,8 @@ final class RealBundleTests: XCTestCase {
         XCTAssertTrue(b.origin.hasPrefix("https://") || b.origin.hasPrefix("http://localhost"))
         let page = String(decoding: b.files["vault.html"]!, as: UTF8.self)
         XCTAssertTrue(page.contains("<script type=\"module\">"))
-        XCTAssertFalse(page.contains("src=\"/app.js\""))
+        // The loading tag is gone; the script itself still names the selector script[src="/app.js"] (ui/version.ts).
+        XCTAssertFalse(page.contains("<script type=\"module\" src=\"/app.js"))
         XCTAssertTrue(b.policy(for: "vault.html").contains("script-src 'sha256-"))
         XCTAssertEqual(b.navigation(b.origin + "/"), .own("vault.html"))
     }
