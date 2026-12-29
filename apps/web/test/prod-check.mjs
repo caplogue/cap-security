@@ -96,6 +96,7 @@ ok(/<script[^>]+integrity="sha384-/.test(html) && /<link[^>]+integrity="sha384-/
 }
 
 let invite;
+let inviteId = null;
 if (hBody.signup === "invite" || (hBody.signup === "open" && hBody.turnstile === true)) {
   const r = await fetch(base + "/api/admin/invites", {
     method: "POST",
@@ -103,7 +104,9 @@ if (hBody.signup === "invite" || (hBody.signup === "open" && hBody.turnstile ===
     body: JSON.stringify({ ttl_seconds: 3600, note: "prod-check (deleted with its account)" }),
   });
   ok(r.status === 201, `invite created (${r.status})`);
-  invite = (await r.json()).code;
+  const made = await r.json();
+  invite = made.code;
+  inviteId = made.id;
 }
 
 const email = `prodcheck-${Date.now()}@example.test`;
@@ -532,7 +535,19 @@ try {
   throw e;
 } finally {
   await browser.close();
-  if (registered) console.log(`LEFT BEHIND  ${email} (delete it by hand)`);
+  // #4680: a failed step used to leave the account ("delete it by hand"); the admin removes it now, found by the run's invite
+  if (registered || inviteId) {
+    const H = { authorization: `Bearer ${admin}`, ...accessHeaders };
+    const list = inviteId ? await fetch(base + "/api/admin/invites", { headers: H }).then((x) => x.json()).catch(() => ({ invites: [] })) : { invites: [] };
+    const mine = (list.invites ?? []).find((i) => i.id === inviteId);
+    if (mine?.status === "unused") {
+      const d = await fetch(`${base}/api/admin/invites/${encodeURIComponent(mine.id)}`, { method: "DELETE", headers: H });
+      console.log(`cleanup: the run's unused invite revoked (${d.status}); no account was made`);
+    } else if (mine?.used_by) {
+      const d = await fetch(`${base}/api/admin/accounts/${encodeURIComponent(mine.used_by)}`, { method: "DELETE", headers: H });
+      console.log(d.status === 200 || d.status === 404 ? `cleanup: ${email} ${d.status === 200 ? "deleted by the admin (200)" : "already gone (404)"}` : `LEFT BEHIND  ${email} (admin DELETE ${d.status}; delete it by hand)`);
+    } else if (registered) console.log(`LEFT BEHIND?  ${email} (the run's invite was not found; check by hand)`);
+  }
 }
 // ---------- #3358: the speed limits (docs/speed-budget.json), by the median of a few runs ----------
 if (process.env.CAP_PRODCHECK_SKIP_TIMING === "1") console.log("timing: left out (CAP_PRODCHECK_SKIP_TIMING=1)");

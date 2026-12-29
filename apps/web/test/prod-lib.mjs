@@ -40,7 +40,7 @@ export function watch(page, tag, problems) {
   });
 }
 
-async function makeInvite(note) {
+export async function makeInvite(note) {
   const h = await (await fetch(base + "/api/health")).json();
   if (!(h.signup === "invite" || (h.signup === "open" && h.turnstile === true))) return null;
   const r = await fetch(base + "/api/admin/invites", {

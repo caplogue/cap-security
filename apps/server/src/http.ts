@@ -707,7 +707,7 @@ export const inviteCodeOf = (v: unknown): string | null => (typeof v === "string
 export const ADMIN_TOKEN_NAME = "(ADMIN_TOKEN)";
 
 /** Told of every call that passed ADMIN_TOKEN (the edition's operator alert; none in the open edition). Set once by index.ts. */
-let onAdmin: ((c: C) => void) | undefined;
+let onAdmin: ((c: C) => void | Promise<void>) | undefined;
 export const setAdminHook = (f: ((c: C) => void) | undefined) => {
   onAdmin = f;
 };
@@ -760,7 +760,7 @@ export const requireAdmin = (scope: AdminScope | "any"): MiddlewareHandler<App> 
   // who called (src/approval.ts): the all-scope ADMIN_TOKEN has a name no ADMIN_TOKENS entry can have
   c.set("admin", all ? { name: ADMIN_TOKEN_NAME, scope: ADMIN_SCOPES } : { name: hit!.name, scope: hit!.scope });
   try {
-    onAdmin?.(c);
+    await onAdmin?.(c);
   } catch (e) {
     console.error("admin hook", String(e).slice(0, 200));
   }

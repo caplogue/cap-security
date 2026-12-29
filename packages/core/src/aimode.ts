@@ -61,19 +61,37 @@ export function aiConnection(all: ServiceAccountInfo[]): AiConnection {
   return { mode: accounts.length ? "auto" : "approve", accounts, writable };
 }
 
+/**
+ * How cap-mcp hands a secret value (a password, a note, a TOTP code) to the assistant: one of three, chosen by the
+ * customer (?984 → #4522, #4616). The same names as apps/mcp-local/src/policy.ts SecretMode; it goes in the settings as
+ * `--secrets <mode>`. A service account (automatic) is never "confirm": cap-mcp holds it at "clipboard".
+ */
+export type McpSecretMode = "confirm" | "clipboard" | "off";
+export const MCP_SECRET_MODES: readonly McpSecretMode[] = ["confirm", "clipboard", "off"];
+/** The mode the screens pick first (the same as cap-mcp with no --secrets). */
+export const MCP_DEFAULT_SECRET_MODE: McpSecretMode = "clipboard";
+
 export interface McpServerEntry {
   command: string;
   args?: string[];
   env?: Record<string, string>;
 }
 
+export interface McpSettingsOptions {
+  token?: string;
+  tor?: boolean;
+  /** written as `--secrets <mode>` when given (#4616) */
+  secrets?: McpSecretMode;
+}
+
 /**
  * The MCP settings to paste ({"mcpServers": {...}}, the shape Claude Desktop, Claude Code and
  * most MCP clients read). "approve" has no secret in it; "auto" carries the service account token.
  */
-export function mcpSettings(mode: AiWriteMode, opts: { token?: string; tor?: boolean } = {}): { mcpServers: Record<string, McpServerEntry> } {
+export function mcpSettings(mode: AiWriteMode, opts: McpSettingsOptions = {}): { mcpServers: Record<string, McpServerEntry> } {
   const entry: McpServerEntry = { command: MCP_COMMAND };
-  if (opts.tor) entry.args = ["--tor"];
+  const args = [...(opts.tor ? ["--tor"] : []), ...(opts.secrets ? ["--secrets", opts.secrets] : [])];
+  if (args.length) entry.args = args;
   if (mode === "auto") {
     if (!opts.token) throw new Error("automatic mode needs the service account token");
     entry.env = { CAP_SERVICE_TOKEN: opts.token };
@@ -82,5 +100,5 @@ export function mcpSettings(mode: AiWriteMode, opts: { token?: string; tor?: boo
 }
 
 /** The same as text, ready to paste. */
-export const mcpSettingsText = (mode: AiWriteMode, opts: { token?: string; tor?: boolean } = {}): string =>
+export const mcpSettingsText = (mode: AiWriteMode, opts: McpSettingsOptions = {}): string =>
   JSON.stringify(mcpSettings(mode, opts), null, 2);

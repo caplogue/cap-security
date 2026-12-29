@@ -1,6 +1,6 @@
 // #3366: which build the page is, and when a /build.json counts as newer (apps/web/src/ui/buildcmp.ts, used by version.ts).
 import { describe, expect, it } from "vitest";
-import { entryOf, isNewer, newerFrom } from "../src/ui/buildcmp.ts";
+import { entryOf, isNewer, newerFrom, versionText } from "../src/ui/buildcmp.ts";
 
 const A = "a".repeat(64);
 const B = "b".repeat(64);
@@ -31,6 +31,20 @@ describe("entryOf", () => {
     expect(entryOf("Mozilla/5.0 Electron/38 CAPSecurityDesktop/0.41.2")).toEqual({ name: "Desktop app", version: "0.41.2" });
     expect(entryOf("Mozilla/5.0 (Linux; Android 15) CAPSecurityAndroid/0.38.0")).toEqual({ name: "Android app", version: "0.38.0" });
     expect(entryOf("CAPSecurityiOS/1.2")).toEqual({ name: "iPhone app", version: "1.2" });
+  });
+});
+
+// #4930: the version line with and without this page's build number
+describe("versionText", () => {
+  const ios = { name: "iPhone app", version: "1.0.0" };
+  const web = { name: "Browser", version: "" };
+  it("shows the short number when there is one", () => {
+    expect(versionText(A, web)).toEqual({ hash: "aaaaaaa", full: "aaaaaaa · Browser" });
+    expect(versionText(A, ios)).toEqual({ hash: "aaaaaaa", full: "aaaaaaa · iPhone app 1.0.0" });
+  });
+  it("leaves out the ? and the dot in an app without a number, and keeps the browser's ?", () => {
+    expect(versionText(null, ios)).toEqual({ hash: null, full: "iPhone app 1.0.0" });
+    expect(versionText(null, web)).toEqual({ hash: "?", full: "? · Browser" });
   });
 });
 

@@ -327,6 +327,12 @@ export async function removeAccount(c: C, accountId: string, kind: "account_dele
     by("DELETE FROM alias WHERE account_id = ?"),
     db.prepare("DELETE FROM emergency_access WHERE grantor_id = ? OR grantee_id = ?").bind(accountId, accountId),
     // CAP SECURITY PRO for WordPress (#1849): the sites of the account's keys, then the keys
+    // (#4810) and every row of those sites (watch, self-test jobs, CSP, countries, the audit log) before the sites
+    //   (the same tables as WP_SITE_TABLES + WP_AUDIT_TABLES in cloud/wplicense.ts; written out here so the open
+    //   core does not import the hosted code. test/cloud/wplicense.unit.test.ts checks the two lists agree)
+    ...["wp_baseline", "wp_seen", "wp_watch_event", "wp_selftest_job", "wp_csp_key", "wp_csp", "wp_geo_last", "wp_geo_block", "wp_audit", "wp_audit_anchor"].map((tbl) =>
+      by(`DELETE FROM ${tbl} WHERE site_id IN (SELECT id FROM wp_site WHERE license_id IN (SELECT id FROM wp_license WHERE account_id = ?))`),
+    ),
     by("DELETE FROM wp_site WHERE license_id IN (SELECT id FROM wp_license WHERE account_id = ?)"),
     ...["session", "passkey", "key_pin_wrap", "mcp_token", "mcp_oauth_token", "mcp_code", "webauthn_challenge", "account_plan", "user_domain", "forward_domain", "domain_notice", "security_key", "login_pending", "support_msg", "support_ticket", "alias_lapse", "alias_lapsed_use", "promo_use", "wp_license", "wp_checkout"].map((tbl) =>
       by(`DELETE FROM ${tbl} WHERE account_id = ?`),

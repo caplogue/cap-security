@@ -18,6 +18,12 @@
 	<array>
 		<string>TAG</string>
 	</array>
+	<!-- #665 iPad: the app looks at the smart card slots to see whether the security key is still in the USB-C port
+	     (TKSmartCardSlotManager, KeyWatchBridge.swift). It never opens a session with the key.
+	     Yubico's YubiKit README asks for this entitlement for USB-C; Xcode leaves it out of an iOS signature
+	     (Actions run 52030513456), and Apple says it is needed on macOS only. Kept for a toolchain that keeps it. -->
+	<key>com.apple.security.smartcard</key>
+	<true/>
 	<key>keychain-access-groups</key>
 	<array>
 		<string>$(AppIdentifierPrefix)$(CAP_APP_BUNDLE_ID)</string>

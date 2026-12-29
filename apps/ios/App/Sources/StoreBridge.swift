@@ -78,14 +78,24 @@ final class StoreBridge: NSObject, WKScriptMessageHandlerWithReply {
     }
 
     private func restore() async throws -> [String: Any] {
-        // asks the App Store for this Apple Account's purchases (it may ask to sign in): only on the buyer's tap
-        try await AppStore.sync()
+        // #4930: what this device already knows first. AppStore.sync() asks for the Apple Account password every
+        // time (seen on an iPad 2026-12-28), so it runs only when no subscription is on this device: on the buyer's tap
+        var out = await Self.entitled()
+        if out.isEmpty {
+            try await AppStore.sync()
+            out = await Self.entitled()
+        }
+        return ["ok": true, "receipts": out]
+    }
+
+    /// The auto-renewing subscriptions this device holds, verified and not revoked.
+    private static func entitled() async -> [[String: Any]] {
         var out: [[String: Any]] = []
         for await result in Transaction.currentEntitlements {
             guard case .verified(let t) = result, t.productType == .autoRenewable, t.revocationDate == nil else { continue }
             out.append(["transaction_id": String(t.id)])
         }
-        return ["ok": true, "receipts": out]
+        return out
     }
 
     private static func fail(_ why: String) -> [String: Any] { ["ok": false, "error": why] }

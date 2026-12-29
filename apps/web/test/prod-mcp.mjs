@@ -36,11 +36,29 @@ try {
   ok(/^capmcp_[\w-]{20,}$/.test(token), "mcp: a read-only token is made on AI agent access (shown once)");
   ok(await p.getByTestId("mcp-tokens").getByText("prod-mcp check").waitFor({ timeout: 30_000 }).then(() => true, () => false), "mcp: the token is in the list");
 
+  // #4298 / #4377: "Connect an AI" shows how to install cap and cap-mcp (4 lines from source in #4298, one npm line since #4380) and the link to the guide, at a desktop and a phone width
+  for (const w of [1280, 390]) {
+    await p.setViewportSize({ width: w, height: 900 });
+    await p.goto(base + "/security/ai");
+    const box = p.getByTestId("ai-install");
+    const shown = await box.waitFor({ timeout: 60_000 }).then(() => true, () => false);
+    const lines = shown ? ((await box.textContent()) ?? "").split("\n").filter((l) => l.trim()) : [];
+    const guide = await p.getByTestId("ai-connect").locator('a[href$="/ai/setup/"]').isVisible().catch(() => false);
+    const wide = await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    ok(shown && lines.length >= 1 && /^(npm install|git clone) /.test(lines[0]) && guide && wide <= 0, `mcp: Connect an AI shows the install lines and the guide link at ${w}px (lines ${lines.length}, guide ${guide}, overflow ${wide})`);
+  }
+  await p.setViewportSize({ width: 1280, height: 900 });
+  await p.goto(base + "/security/agents"); // back to the list: the token is revoked from it below
+  await p.getByTestId("mcp-tokens").getByText("prod-mcp check").waitFor({ timeout: 60_000 });
+
   const init = await rpc(token, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "prod-mcp", version: "1" } });
   ok(init.status === 200 && !!init.body?.result?.serverInfo, `mcp: initialize answers (${init.status} ${init.body?.result?.serverInfo?.name ?? init.body?.error?.message ?? ""})`);
   const tools = await rpc(token, "tools/list", {}, 2);
   const names = (tools.body?.result?.tools ?? []).map((t) => t.name);
   ok(tools.status === 200 && names.includes("vault_health") && !names.includes("create_alias"), `mcp: tools/list for a read token (${names.join(", ")})`);
+  // #4298 / #4377: every tool carries a title, at the top and in annotations.title (older apps read the latter)
+  const untitled = (tools.body?.result?.tools ?? []).filter((t) => !t.title || t.annotations?.title !== t.title).map((t) => t.name);
+  ok(names.length > 0 && untitled.length === 0, `mcp: every tool has title and annotations.title (${untitled.join(", ") || "all " + names.length})`);
   const health = await rpc(token, "tools/call", { name: "vault_health", arguments: {} }, 3);
   const text = JSON.stringify(health.body?.result ?? health.body?.error ?? null);
   ok(health.status === 200 && !health.body?.result?.isError && /\b1\b/.test(text), `mcp: tools/call vault_health counts the one item (${text.slice(0, 160)})`);

@@ -31,7 +31,7 @@ export function cleanText(v: unknown, max: number, multiline: boolean): string |
 }
 
 /** Tells the operator that a request is waiting. Never fails the request; never sends the text. */
-async function notifyOperator(env: Env, what: string, ticketId: string): Promise<void> {
+export async function notifyOperator(env: Env, what: string, ticketId: string): Promise<void> {
   const url = env.SUPPORT_NOTIFY_URL ?? "";
   if (!/^https?:\/\//.test(url)) return;
   const headers: Record<string, string> = { "content-type": "application/json", "user-agent": "Mozilla/5.0 (compatible; CAP SECURITY support)" };

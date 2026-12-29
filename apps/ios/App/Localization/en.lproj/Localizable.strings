@@ -21,3 +21,9 @@
 "The security key could not be used. Try again." = "The security key could not be used. Try again.";
 "No key was held to the iPhone. Try again." = "No key was held to the iPhone. Try again.";
 "NFC could not be used. Try again." = "NFC could not be used. Try again.";
+
+/* #1519: what the gate says about an unsafe iPhone (CapBundle Integrity.swift; shown by VaultViewController) */
+"Warning: this iPhone may not be safe. Someone could read your vault while it is open." = "Warning: this iPhone may not be safe. Someone could read your vault while it is open.";
+"This iPhone is jailbroken (Cydia, Sileo or a jailbreak's files were found)." = "This iPhone is jailbroken (Cydia, Sileo or a jailbreak's files were found).";
+"A debugger is attached to the app." = "A debugger is attached to the app.";
+"A tool that changes how apps behave (Frida, Substrate or similar) is running inside the app." = "A tool that changes how apps behave (Frida, Substrate or similar) is running inside the app.";

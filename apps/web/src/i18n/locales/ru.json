@@ -769,6 +769,7 @@
     "Approve link": "Ссылка для подтверждения",
     "Copy link": "Копировать ссылку",
     "Approve from another device": "Подтвердить с другого устройства",
+    "The security key is already being used.": "Ключ безопасности уже используется.",
     "Approve on another device": "Подтвердите на другом устройстве",
     "Your account asks for its security key, and this browser cannot use one (Tor Browser turns security keys off).": "Ваша учётная запись требует ключ безопасности, а этот браузер не может его использовать (Tor Browser отключает ключи безопасности).",
     "Open this link on a phone or computer where your security key works, and touch the key there. This page then finishes signing in by itself.": "Откройте эту ссылку на телефоне или компьютере, где работает ваш ключ безопасности, и коснитесь ключа. Эта страница затем завершит вход сама.",
@@ -1332,7 +1333,15 @@
     "The key's PIN was not confirmed. Try again and enter the PIN when asked.": "PIN ключа не подтверждён. Попробуйте ещё раз и введите PIN, когда его запросят.",
     "Security key PIN": "PIN ключа безопасности",
     "If the PIN is not required, whoever has both the key and one of these devices can open the vault without the PIN. A device you have not opened with the PIN yet still asks for it once. Devices that are passkeys of their own (Windows Hello and the like) always ask.": "Если PIN не требуется, тот, у кого окажутся и ключ, и одно из этих устройств, сможет открыть хранилище без PIN. Устройство, ещё не открытое с PIN, один раз запросит его. Устройства со своей собственной passkey (Windows Hello и подобные) запрашивают всегда.",
-    "A touch without the PIN is not offered in this app.": "В этом приложении касание без PIN пока недоступно."
+    "A touch without the PIN is not offered in this app.": "В этом приложении касание без PIN пока недоступно.",
+    "Show to the AI after your master password": "Показывать ИИ после мастер-пароля",
+    "The AI may ask to see a password or code. Every time, a page on this computer asks for your master password first. Not for automatic (it stays at copy to clipboard).": "ИИ может попросить показать пароль или код. Каждый раз страница на этом компьютере сначала спрашивает мастер-пароль. Не для автоматического режима (там остаётся копирование в буфер обмена).",
+    "Copy to the clipboard only (default)": "Только копировать в буфер обмена (по умолчанию)",
+    "The AI can copy a password to the clipboard for you to paste, but never sees it.": "ИИ может скопировать пароль в буфер обмена, чтобы вы его вставили, но сам его не видит.",
+    "Never hand out secrets": "Никогда не выдавать секреты",
+    "No password, note or code leaves the vault through the AI, not even to the clipboard.": "Ни пароль, ни заметка, ни код не покидают хранилище через ИИ, даже в буфер обмена.",
+    "What the AI may do with passwords and codes": "Что ИИ может делать с паролями и кодами",
+    "The settings below change with this choice (--secrets). The same on the command line: cap-mcp --secrets confirm, clipboard or off": "Настройки ниже меняются от этого выбора (--secrets). То же в командной строке: cap-mcp --secrets confirm, clipboard или off"
   },
   "patterns": [
     [

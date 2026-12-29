@@ -37,5 +37,9 @@ describe("#2329 AI write mode (approve each write / automatic)", () => {
     });
     expect(() => mcpSettings("auto")).toThrow(/token/);
     expect(JSON.parse(mcpSettingsText("approve"))).toEqual(mcpSettings("approve"));
+    // #4616: the secrets mode the customer picks goes in args as --secrets <mode>
+    expect(mcpSettings("approve", { secrets: "confirm" }).mcpServers["cap-security"].args).toEqual(["--secrets", "confirm"]);
+    expect(mcpSettings("approve", { tor: true, secrets: "off" }).mcpServers["cap-security"].args).toEqual(["--tor", "--secrets", "off"]);
+    expect(mcpSettings("auto", { token: "t", secrets: "clipboard" }).mcpServers["cap-security"]).toEqual({ command: "cap-mcp", args: ["--secrets", "clipboard"], env: { CAP_SERVICE_TOKEN: "t" } });
   });
 });

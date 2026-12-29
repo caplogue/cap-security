@@ -21,3 +21,9 @@
 "The security key could not be used. Try again." = "از کلید امنیتی نمی‌شد استفاده کرد. دوباره امتحان کنید.";
 "No key was held to the iPhone. Try again." = "کلیدی به آیفون نزدیک نشد. دوباره امتحان کنید.";
 "NFC could not be used. Try again." = "از NFC نمی‌شد استفاده کرد. دوباره امتحان کنید.";
+
+/* #1519: what the gate says about an unsafe iPhone (CapBundle Integrity.swift; shown by VaultViewController) */
+"Warning: this iPhone may not be safe. Someone could read your vault while it is open." = "هشدار: این iPhone ممکن است امن نباشد. تا وقتی گاوصندوق باز است، ممکن است کسی محتوای آن را بخواند.";
+"This iPhone is jailbroken (Cydia, Sileo or a jailbreak's files were found)." = "این iPhone جیلبریک شده است (Cydia، Sileo یا فایل‌های جیلبریک پیدا شد).";
+"A debugger is attached to the app." = "یک دیباگر به برنامه وصل است.";
+"A tool that changes how apps behave (Frida, Substrate or similar) is running inside the app." = "ابزاری که رفتار برنامه‌ها را تغییر می‌دهد (Frida، Substrate یا مشابه آن) درون برنامه در حال اجراست.";

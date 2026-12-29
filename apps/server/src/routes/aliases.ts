@@ -7,7 +7,7 @@ import { type Hono, type MiddlewareHandler } from "hono";
 import { COMMITMENT_RE } from "@cap/core/alias";
 import { insertAlias, insertOwnAlias, insertStockAlias, listAliases, relayCount } from "../aliases.ts";
 import { giveBackStock, takeStock, topUpStock } from "../aliasstock.ts";
-import { POLICY } from "../config.ts";
+import { POLICY, relayNotOpen } from "../config.ts";
 import { aliasDomainFor, isActiveUserDomain } from "../userdomain.ts";
 import { aliasBases, isServerAliasDomain, onServerAliasDomain, pickAliasDomain } from "../aliaspool.ts";
 import { normEmail } from "../util.ts";
@@ -92,6 +92,8 @@ export function aliasRoutes(app: Hono<App>) {
     // No domain (or one of the server's own) = the server's alias domain: with a pool, the next subdomain with room.
     const ours = !b?.domain || (typeof b.domain === "string" && isServerAliasDomain(cfg, b.domain));
     if (ours && !cfg.aliasDomain) return c.json({ error: "not found" }, 404);
+    const closed = relayNotOpen(cfg);
+    if (closed) return c.json({ error: closed }, 403);
     // Fast path: a ready-made address (its rule exists). The client binds the site afterwards with
     // PUT /commitment, because the address is only known now; a commitment sent up front was made
     // for the client's own `local`, so that request takes the slow path below.

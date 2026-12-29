@@ -2,7 +2,7 @@
 
 import { type Hono } from "hono";
 import { utf8 } from "@cap/core/encoding";
-import { POLICY } from "../config.ts";
+import { POLICY, relayNotOpen } from "../config.ts";
 import { handleRpc, MCP_PROTOCOL_VERSIONS, MCP_TOKEN_RE } from "../mcp.ts";
 import { sha256Hex } from "../util.ts";
 import type { McpGrant } from "../self.ts";
@@ -77,9 +77,10 @@ export function mcpRemoteRoutes(app: Hono<App>) {
         pickDomain: () => pickAliasDomain(c.env.DB, cfg),
         // the same plan limit as POST /api/aliases
         relayRefused: async () =>
-          (await edition.overLimit(c.env.DB, cfg, row.account_id, "relayAliases", await relayCount(c.env.DB, row.account_id)))
+          relayNotOpen(cfg) ??
+          ((await edition.overLimit(c.env.DB, cfg, row.account_id, "relayAliases", await relayCount(c.env.DB, row.account_id)))
             ? "Relayed aliases need the Premium plan."
-            : null,
+            : null),
       },
       msg,
     );

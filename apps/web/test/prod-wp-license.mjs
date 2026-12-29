@@ -3,6 +3,8 @@
 // and deleted at the end, which also deletes its wp_license and wp_site rows.
 //
 //   BASE=https://cap-security-dev.example ADMIN_TOKEN=... node apps/web/test/prod-wp-license.mjs
+// The key is issued with PRO_TOKEN when set (an ADMIN_TOKENS key with the "pro" scope; a test- key that has only
+// invites and accounts gets 403 there, #4136); without it, with ADMIN_TOKEN.
 // With ADMIN_TWO_PERSON=1 on the server (#1639), give a test- ADMIN_TOKENS key: only it deletes the test accounts (made in the last 24 hours) without a second approval.
 // #3369 / #4126: this run's own refusals (the 401s and 403s it asks for on purpose) are not counted into the
 // operator's refusal_spike alert: selftest.mjs marks every request to BASE (the server checks the mark against a test- key)
@@ -13,6 +15,7 @@ const { CapClient } = await import("@cap/core");
 
 const base = (process.env.BASE ?? "").replace(/\/$/, "");
 const admin = process.env.ADMIN_TOKEN ?? "";
+const proToken = process.env.PRO_TOKEN || admin;
 if (!base || !admin) throw new Error("set BASE and ADMIN_TOKEN");
 let failures = 0;
 const ok = (c, m) => { console.log(`${c ? "PASS" : "FAIL"}  ${m}`); if (!c) failures++; };
@@ -28,7 +31,7 @@ try {
   const c = new CapClient(base);
   accountId = (await c.register(email, `prod wp license ${crypto.randomUUID()} ${Date.now()}`, undefined, (await inv.json()).code)).accountId;
 
-  const lic = await call("POST", "/api/admin/wp-licenses", { bearer: admin, body: { account_id: accountId, interval: "month" } });
+  const lic = await call("POST", "/api/admin/wp-licenses", { bearer: proToken, body: { account_id: accountId, interval: "month" } });
   const licBody = await read(lic);
   ok(lic.status === 201 && typeof licBody.key === "string", `issue a key: ${lic.status}`);
   const key = licBody.key;

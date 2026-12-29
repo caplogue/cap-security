@@ -769,6 +769,7 @@
     "Approve link": "承認のリンク",
     "Copy link": "リンクをコピー",
     "Approve from another device": "別の端末で承認する",
+    "The security key is already being used.": "セキュリティキーはすでに使用中です。",
     "Approve on another device": "別の端末で承認してください",
     "Your account asks for its security key, and this browser cannot use one (Tor Browser turns security keys off).": "このアカウントはセキュリティキーを求めていますが、このブラウザではセキュリティキーを使えません（Tor Browser は最初から切っています）。",
     "Open this link on a phone or computer where your security key works, and touch the key there. This page then finishes signing in by itself.": "セキュリティキーが使えるスマホかパソコンでこのリンクを開き、そこでキーに触れてください。承認されると、このページのログインは自動で終わります。",
@@ -1332,7 +1333,15 @@
     "The key's PIN was not confirmed. Try again and enter the PIN when asked.": "キーの PIN を確かめられませんでした。もう一度、求められたら PIN を入力してください。",
     "Security key PIN": "セキュリティキーの PIN",
     "If the PIN is not required, whoever has both the key and one of these devices can open the vault without the PIN. A device you have not opened with the PIN yet still asks for it once. Devices that are passkeys of their own (Windows Hello and the like) always ask.": "PIN を不要にすると、キーとここに並ぶ端末のどれかの両方を手にした人は、PIN なしで保管庫を開けられます。まだ PIN で開いていない端末では、最初の 1 回は PIN を聞きます。端末そのもののパスキー（Windows Hello など）は常に PIN などを聞きます。",
-    "A touch without the PIN is not offered in this app.": "このアプリでは、PIN なしのタッチはまだ使えません。"
+    "A touch without the PIN is not offered in this app.": "このアプリでは、PIN なしのタッチはまだ使えません。",
+    "Show to the AI after your master password": "毎回マスターパスワードを入れて AI に見せる",
+    "The AI may ask to see a password or code. Every time, a page on this computer asks for your master password first. Not for automatic (it stays at copy to clipboard).": "AI がパスワードやコードを見たいと頼めます。そのたびに、このコンピューターのページで先にマスターパスワードを求めます。自動の方式では使えません（クリップボードにコピーだけになります）。",
+    "Copy to the clipboard only (default)": "クリップボードにコピーだけ（既定）",
+    "The AI can copy a password to the clipboard for you to paste, but never sees it.": "AI はパスワードをクリップボードにコピーして貼ってもらうだけで、中身は見ません。",
+    "Never hand out secrets": "秘密の値は一切出さない",
+    "No password, note or code leaves the vault through the AI, not even to the clipboard.": "パスワード・メモ・コードは、AI を通して金庫の外へ出ません（クリップボードにも出しません）。",
+    "What the AI may do with passwords and codes": "パスワードやコードを AI にどう扱わせるか",
+    "The settings below change with this choice (--secrets). The same on the command line: cap-mcp --secrets confirm, clipboard or off": "下の設定は、この選び方で変わります（--secrets）。コマンドでは cap-mcp --secrets confirm・clipboard・off です"
   },
   "patterns": [
     [

@@ -103,7 +103,16 @@ try {
       // #3363: the sign-in is not "once": it ends after 12 hours without use
       const steps = await page.getByTestId("ai-panel-approve").innerText();
       ok(!/sign in once/i.test(steps) && steps.includes("12 hours without use"), "approve: says when the cap login ends (no \"sign in once\")");
+      // #4616: the secrets choice (default clipboard) changes --secrets in the settings
+      const argsOf = async (id) => JSON.parse(await page.getByTestId(id).innerText()).mcpServers["cap-security"].args ?? [];
+      ok((await page.getByTestId("ai-secrets-clipboard").isChecked()) && (await argsOf("ai-settings-approve")).join(" ") === "--secrets clipboard", "secrets: clipboard is the default and in the settings");
+      ok((await page.getByTestId("ai-secrets").innerText()).includes("master password"), "secrets: confirm says it asks for the master password");
+      await page.getByTestId("ai-secrets-confirm").check();
+      ok((await argsOf("ai-settings-approve")).join(" ") === "--secrets confirm", "secrets: choosing confirm puts --secrets confirm");
+      await page.getByTestId("ai-secrets-off").check();
+      ok((await argsOf("ai-settings-approve")).join(" ") === "--secrets off", "secrets: choosing off puts --secrets off");
       if (shots) await page.screenshot({ path: join(shots, "ai-approve-pc.png"), fullPage: true });
+      await page.getByTestId("ai-secrets-clipboard").check();
 
       await page.getByTestId("ai-mode-auto").check();
       ok(await page.getByTestId("ai-panel-auto").isVisible(), "choosing Automatic shows its panel");
@@ -117,6 +126,9 @@ try {
       const auto = await page.getByTestId("ai-settings-auto").innerText({ timeout: 60_000 });
       const cfg = JSON.parse(auto);
       const token = cfg.mcpServers["cap-security"].env.CAP_SERVICE_TOKEN;
+      await page.getByTestId("ai-secrets-off").check();
+      ok((await argsOf("ai-settings-auto")).join(" ") === "--secrets off" && JSON.parse(await page.getByTestId("ai-settings-auto").innerText()).mcpServers["cap-security"].env.CAP_SERVICE_TOKEN === token, "secrets: the shown automatic settings follow the choice and keep the token");
+      await page.getByTestId("ai-secrets-clipboard").check();
       ok(typeof token === "string" && token.length > 20, "automatic: settings carry the new service account token");
       ok((await page.getByTestId("ai-mode-now").innerText()).includes("automatic") && (await page.getByTestId("ai-writable").count()) === 1, "status says automatic with the one vault");
       const c = aiConnection(await owner.serviceAccounts());
@@ -150,6 +162,7 @@ try {
       if (shots) await page.screenshot({ path: join(shots, "ai-approve-phone-ja.png"), fullPage: true });
       const w = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
       ok(w, "phone: no sideways scroll");
+      ok((await page.getByTestId("ai-secrets").innerText()).includes("毎回マスターパスワード"), "phone (ja): the secrets choice is in Japanese");
       const ja = await page.getByTestId("ai-panel-approve").innerText();
       ok(!ja.includes("一度サインイン") && ja.includes("12 時間使わないか"), "phone (ja): says when the cap login ends");
     }
