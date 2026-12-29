@@ -57,6 +57,8 @@ describe("admin: deleting an account", () => {
     await a.c.putItem(newId(), 0, { title: "solo" }, shared);
     const id = a.c.accountId!;
     const token = a.c.token!;
+    // the invite keeps the name of the key that made it (never its value): the ops mail tells a test- key's own clean-up by it
+    expect(sql(`SELECT made_by FROM invite WHERE used_by = '${id}'`)).toEqual([{ made_by: "(ADMIN_TOKEN)" }]);
 
     const r = await admin("DELETE", `/api/admin/accounts/${id}`);
     expect(r.status).toBe(200);

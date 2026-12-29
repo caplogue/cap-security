@@ -38,6 +38,8 @@ export interface Env {
   SEND?: SendEmail;
   /** Relay sender, an address on a domain onboarded to Email Sending, e.g. "relay@mail.example.com". Unset = forward() (self-hosted). */
   ALIAS_SENDER?: string;
+  /** Date and time with offset, e.g. "2027-01-01T00:00:00+09:00": no new relayed alias before it. Unset = open. */
+  RELAY_OPENS_AT?: string;
   /** Tests only: a fake relay API instead of the SEND binding. */
   RELAY_API_BASE?: string;
   CENTER_URL?: string;
@@ -224,6 +226,8 @@ export interface Config {
   /** #3396: extension origins a passkey sign-in (and nothing else) may come from, next to the vault's own origin */
   extensionOrigins: string[];
   /** The first (default) alias domain; "" = aliases off. */
+  /** RELAY_OPENS_AT in ms, or null: new relayed aliases are refused before it. */
+  relayOpensAt: number | null;
   aliasDomain: string;
   /** Every alias domain, the first being aliasDomain. Empty when aliases are off. */
   aliasDomains: string[];
@@ -423,6 +427,7 @@ export function loadConfig(env: Env): Config {
     appName: env.APP_NAME || "CAP SECURITY",
     publicOrigin: env.PUBLIC_ORIGIN ?? "",
     extensionOrigins: extensionOriginsOf(env.EXTENSION_ORIGINS),
+    relayOpensAt: parseRelayOpensAt(env.RELAY_OPENS_AT),
     aliasDomain: aliasDomains[0] ?? "",
     aliasDomains,
     aliasRouting:
@@ -478,6 +483,22 @@ function parsePeppers(env: Env) {
   if (cur) peppers.set(ver, bytes(cur));
   if (next) peppers.set(ver + 1, bytes(next));
   return { peppers, pepperVer: next ? ver + 1 : ver, oldest: bytes(cur || next) };
+}
+
+/** A value without an offset, or no date at all, is refused: the opening must not move with the machine's time zone. */
+function parseRelayOpensAt(v: string | undefined): number | null {
+  const s = (v ?? "").trim();
+  if (!s) return null;
+  const t = /T\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:\d{2})$/.test(s) ? Date.parse(s) : NaN;
+  if (Number.isNaN(t)) throw new ConfigError("RELAY_OPENS_AT must look like 2027-01-01T00:00:00+09:00");
+  return t;
+}
+
+/** Why no relayed alias can be made yet (shown to the user as is), or null when the relay is open. */
+export function relayNotOpen(cfg: Pick<Config, "relayOpensAt">, now = Date.now()): string | null {
+  if (cfg.relayOpensAt === null || now >= cfg.relayOpensAt) return null;
+  const day = new Date(cfg.relayOpensAt).toLocaleDateString("en-US", { timeZone: "Asia/Tokyo", year: "numeric", month: "long", day: "numeric" });
+  return `Forwarding aliases open on ${day} (Japan time).`;
 }
 
 /** Relay: ALIAS_SENDER and a way to send (the SEND binding). Half a setup fails closed. */

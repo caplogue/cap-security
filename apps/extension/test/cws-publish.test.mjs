@@ -33,6 +33,10 @@ describe("cws-publish", () => {
   it("knows a build that still points at the placeholder vault", () => {
     expect(placeholderBuild('var x="https://vault.example.com"')).toBe(true);
     expect(placeholderBuild('var x="https://vault.operator.test"')).toBe(false);
+    // the example in a message (instance-check.ts) is in the store's build too
+    expect(placeholderBuild('var m="Check the URL (for example https://vault.example.com).",x="https://vault.operator.test"')).toBe(false);
+    expect(placeholderBuild('var m="Check the URL (for example https://vault.example.com).",x="https://vault.example.com"')).toBe(true);
+    expect(placeholderBuild('var x="https://vault.operator.test"', '<input placeholder="https://vault.example.com" />')).toBe(true);
   });
   it("stops unless the manifest is above the published version", () => {
     const st = (v, sub) => ({ publishedItemRevisionStatus: { state: "PUBLISHED", distributionChannels: [{ crxVersion: v }] }, submittedItemRevisionStatus: sub });

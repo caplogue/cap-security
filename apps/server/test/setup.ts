@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { TestProject } from "vitest/node";
 import { killTrees, oneRunAtATime } from "./procs.mjs";
+import { wantedValues } from "./wanted.ts";
 
 const serverDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 const wrangler = join(serverDir, "..", "..", "node_modules", "wrangler", "bin", "wrangler.js");
@@ -45,6 +46,8 @@ declare module "vitest" {
     /** SIGNUP=invite, with ADMIN_TOKEN; the audit log chained (AUDIT_KEY, AUDIT_RETENTION_DAYS 396, AUDIT_IP_DAYS 90) */
     inviteUrl: string;
     adminToken: string;
+    /** SUPPORT_INTAKE_KEY on the inviteUrl server (test/cloud/support-intake.test.ts) */
+    intakeKey: string;
     /** scoped admin tokens on the inviteUrl server (ADMIN_TOKENS, 監査 T-14): support only; invites only but expired */
     supportToken: string;
     expiredToken: string;
@@ -349,7 +352,7 @@ const cloudDir = join(dirname(fileURLToPath(import.meta.url)), "cloud");
 export type StartServer = (port: number, vars: Record<string, string>) => Promise<{ url: string; persist: string }>;
 interface CloudTests {
   fakes: FakeHandler;
-  servers(project: TestProject, start: StartServer, ports: number[], fakeUrl: string): Promise<void>;
+  servers(project: TestProject, start: StartServer, ports: number[], fakeUrl: string, need?: Set<string> | null): Promise<void>;
 }
 
 export default async function setup(project: TestProject) {
@@ -359,6 +362,7 @@ export default async function setup(project: TestProject) {
   const release = await oneRunAtATime();
   const port = 18000 + Math.floor(Math.random() * 2000);
   const adminToken = randomBytes(32).toString("base64url");
+  const intakeKey = randomBytes(32).toString("base64url");
   const scimToken = randomBytes(32).toString("base64url");
   const supportToken = randomBytes(32).toString("base64url");
   const expiredToken = randomBytes(32).toString("base64url");
@@ -377,17 +381,25 @@ export default async function setup(project: TestProject) {
   const onionOrigin = `http://${"a".repeat(50)}234567.onion`;
   const cloud: CloudTests | null = existsSync(join(cloudDir, "servers.ts")) ? await import(pathToFileURL(join(cloudDir, "servers.ts")).href) : null;
   const fakeCf = await fakeServices(port + 3, cloud?.fakes);
+  // #4693: only the servers this run's files read (null = all of them)
+  const need = await wantedValues(project);
+  const started: string[] = [];
+  const up = (name: string, reads: string[], p: number, vars: Record<string, string>) => {
+    if (need && !reads.some((k) => need.has(k))) return Promise.resolve(null);
+    started.push(name);
+    return start(p, vars);
+  };
   try {
     const [open, invite, sso, relay, gate, ssoTrust, access, mfa, two] = await Promise.all([
       // the vars the tests rely on are given here, not read from wrangler.jsonc (the open export blanks them)
-      start(port, { PEPPER: randomBytes(32).toString("hex"), SIGNUP: "open", ALIAS_DOMAIN: "alias.example.com",
+      up("open", ["baseUrl", "persist", "baseLog"], port, { PEPPER: randomBytes(32).toString("hex"), SIGNUP: "open", ALIAS_DOMAIN: "alias.example.com",
         PUBLIC_ORIGIN: "https://vault.example.test", SECURITY_CONTACT: "mailto:security@example.test",
         ONION_ORIGIN: onionOrigin, ONION_RELAY_KEY: onionKey,
         WORLDID_APP_ID: "app_test_cap0001", WORLDID_RP_ID: "rp_0123456789abcdef", WORLDID_SIGNING_KEY: worldIdKey, WORLDID_VERIFY_BASE: `${fakeCf.url}/worldid` }),
       // the audit log is chained here (AUDIT_KEY) and kept 396 days, addresses 90 (test/auditchain.test.ts)
-      start(port + 1, { PEPPER: randomBytes(32).toString("hex"), SIGNUP: "invite", ADMIN_TOKEN: adminToken, ADMIN_TOKENS: adminTokens, SUPPORT_NOTIFY_URL: `${fakeCf.url}/notify`, SUPPORT_NOTIFY_KEY: "notify-key",
+      up("invite", ["inviteUrl", "invitePersist"], port + 1, { PEPPER: randomBytes(32).toString("hex"), SIGNUP: "invite", ADMIN_TOKEN: adminToken, ADMIN_TOKENS: adminTokens, SUPPORT_NOTIFY_URL: `${fakeCf.url}/notify`, SUPPORT_NOTIFY_KEY: "notify-key", SUPPORT_INTAKE_KEY: intakeKey,
         AUDIT_KEY: randomBytes(32).toString("hex"), AUDIT_RETENTION_DAYS: "396", AUDIT_IP_DAYS: "90" }),
-      start(port + 5, {
+      up("sso", ["ssoUrl", "ssoPersist"], port + 5, {
         PEPPER: randomBytes(32).toString("hex"),
         SIGNUP: "sso",
         PUBLIC_ORIGIN: `http://127.0.0.1:${port + 5}`,
@@ -397,7 +409,7 @@ export default async function setup(project: TestProject) {
         SSO_CLIENT_SECRET: "idp-secret",
         SCIM_TOKEN: scimToken,
       }),
-      start(port + 6, {
+      up("relay", ["relayUrl", "relayPersist"], port + 6, {
         PEPPER: randomBytes(32).toString("hex"),
         SIGNUP: "open",
         ALIAS_DOMAIN: "relay.example.com",
@@ -405,7 +417,7 @@ export default async function setup(project: TestProject) {
         RELAY_API_BASE: `${fakeCf.url}/relay`,
         PUBLIC_ORIGIN: `http://127.0.0.1:${port + 6}`,
       }),
-      start(port + 7, {
+      up("gate", ["gateUrl", "gatePersist"], port + 7, {
         PEPPER: randomBytes(32).toString("hex"),
         SIGNUP: "open",
         EMAIL_VERIFY: "1",
@@ -420,7 +432,7 @@ export default async function setup(project: TestProject) {
         ADMIN_TOKEN: adminToken,
         PASSKEY_SITES_URL: `${fakeCf.url}/passkeys/all.json`,
       }),
-      start(port + 8, {
+      up("ssoTrust", ["ssoTrustUrl"], port + 8, {
         PEPPER: randomBytes(32).toString("hex"),
         SIGNUP: "sso",
         PUBLIC_ORIGIN: `http://127.0.0.1:${port + 8}`,
@@ -429,7 +441,7 @@ export default async function setup(project: TestProject) {
         SSO_CLIENT_SECRET: "idp-secret",
         SSO_TRUST_EMAIL: "1",
       }),
-      start(port + 9, {
+      up("access", ["accessUrl"], port + 9, {
         PEPPER: randomBytes(32).toString("hex"),
         SIGNUP: "invite",
         ADMIN_TOKEN: adminToken,
@@ -437,41 +449,59 @@ export default async function setup(project: TestProject) {
         ADMIN_ACCESS_TEAM: "capteam",
         ADMIN_ACCESS_CERTS_URL: `${fakeCf.url}/access/certs`,
       }),
-      start(port + 10, { PEPPER: randomBytes(32).toString("hex"), SIGNUP: "open", PUBLIC_ORIGIN: "https://mfa.example.test", REQUIRE_SECOND_FACTOR: "hardware" }),
-      start(port + 11, { PEPPER: randomBytes(32).toString("hex"), SIGNUP: "open", ADMIN_TWO_PERSON: "1", ADMIN_TOKENS: twoAdminTokens, ...(cloud ? { CLOUD: "1" } : {}) }),
-      cloud?.servers(project, (p, vars) => start(p, { PEPPER: randomBytes(32).toString("hex"), ...vars }), [port + 2, port + 4], fakeCf.url),
+      up("mfa", ["mfaUrl"], port + 10, { PEPPER: randomBytes(32).toString("hex"), SIGNUP: "open", PUBLIC_ORIGIN: "https://mfa.example.test", REQUIRE_SECOND_FACTOR: "hardware" }),
+      up("two", ["twoUrl", "twoPersist"], port + 11, { PEPPER: randomBytes(32).toString("hex"), SIGNUP: "open", ADMIN_TWO_PERSON: "1", ADMIN_TOKENS: twoAdminTokens, ...(cloud ? { CLOUD: "1" } : {}) }),
+      cloud?.servers(project, (p, vars) => {
+        started.push(p === port + 2 ? "cloud" : "sale");
+        return start(p, { PEPPER: randomBytes(32).toString("hex"), ...vars });
+      }, [port + 2, port + 4], fakeCf.url, need),
     ]);
-    project.provide("gateUrl", gate.url);
-    project.provide("mfaUrl", mfa.url);
-    project.provide("twoUrl", two.url);
-    project.provide("twoPersist", two.persist);
+    if (need) console.log(`test servers: ${started.length ? started.join(", ") : "none"} (only what the files of this run read; CAP_TEST_ALL_SERVERS=1 starts all)`);
+    // a server that was not started provides nothing: inject() of its values is undefined in a file that was not searched
+    if (gate) {
+      project.provide("gateUrl", gate.url);
+      project.provide("gatePersist", gate.persist);
+    }
+    if (mfa) project.provide("mfaUrl", mfa.url);
+    if (two) {
+      project.provide("twoUrl", two.url);
+      project.provide("twoPersist", two.persist);
+    }
     project.provide("twoTokens", twoTokens);
-    project.provide("gatePersist", gate.persist);
-    project.provide("relayUrl", relay.url);
-    project.provide("relayPersist", relay.persist);
-    project.provide("ssoUrl", sso.url);
-    project.provide("ssoTrustUrl", ssoTrust.url);
-    project.provide("ssoPersist", sso.persist);
+    if (relay) {
+      project.provide("relayUrl", relay.url);
+      project.provide("relayPersist", relay.persist);
+    }
+    if (sso) {
+      project.provide("ssoUrl", sso.url);
+      project.provide("ssoPersist", sso.persist);
+    }
+    if (ssoTrust) project.provide("ssoTrustUrl", ssoTrust.url);
     project.provide("scimToken", scimToken);
     project.provide("fakeCfUrl", fakeCf.url);
     project.provide("worldIdApp", "app_test_cap0001");
     project.provide("worldIdRp", "rp_0123456789abcdef");
     project.provide("worldIdKey", worldIdKey);
-    project.provide("baseUrl", open.url);
+    if (open) {
+      project.provide("baseUrl", open.url);
+      project.provide("persist", open.persist);
+      project.provide("baseLog", open.logFile);
+    }
     project.provide("onionKey", onionKey);
     project.provide("onionOrigin", onionOrigin);
-    project.provide("persist", open.persist);
-    project.provide("baseLog", open.logFile);
     project.provide("serverDir", serverDir);
     project.provide("wrangler", wrangler);
-    project.provide("inviteUrl", invite.url);
+    if (invite) {
+      project.provide("inviteUrl", invite.url);
+      project.provide("invitePersist", invite.persist);
+    }
     project.provide("adminToken", adminToken);
+    project.provide("intakeKey", intakeKey);
     project.provide("supportToken", supportToken);
     project.provide("expiredToken", expiredToken);
-    project.provide("accessUrl", access.url);
+    if (access) project.provide("accessUrl", access.url);
     project.provide("accessAud", accessAud);
     project.provide("accessKey", accessKey.privateKey.export({ format: "pem", type: "pkcs8" }) as string);
-    project.provide("invitePersist", invite.persist);
   } catch (e) {
     stopAll();
     fakeCf.close();

@@ -62,9 +62,14 @@ export function checkSignedZip({ zip, zipName, list, bundle, trustedRoot, repo, 
   return { identity: r.identity, sha256: got };
 }
 
-/** True when the built options page still prefills the open source's placeholder vault (not a store build). */
-export function placeholderBuild(optionsJs) {
-  return optionsJs.includes("https://vault.example.com");
+/**
+ * True when the built options page still prefills the open source's placeholder vault (not a store build).
+ * Only the default itself counts: the address as a whole string literal in options.js (DEFAULT_SERVER) or as the
+ * input's placeholder in options.html. The same address inside a sentence ("for example https://vault.example.com",
+ * instance-check.ts and its translations) is in every build, the store's included.
+ */
+export function placeholderBuild(optionsJs, optionsHtml = "") {
+  return /(["'`])https:\/\/vault\.example\.com\1/.test(optionsJs) || optionsHtml.includes('placeholder="https://vault.example.com"');
 }
 
 /** Step 2 on the store's answer: the versions published / in review, and whether `version` may go up. */
@@ -147,7 +152,7 @@ async function main() {
   const v = checkStoreVersion(await store(at, "GET", `${name}:fetchStatus`), version);
   console.log(`2 ✓ store published ${v.published}${v.submitted ? ` (last submitted: ${v.submitted})` : ""} < ${version}`);
   if (o.dry) return console.log("--dry: stopped before uploading");
-  if (placeholderBuild(readFileSync(join(root, "dist", "chrome", "options.js"), "utf8"))) {
+  if (placeholderBuild(readFileSync(join(root, "dist", "chrome", "options.js"), "utf8"), readFileSync(join(root, "dist", "chrome", "options.html"), "utf8"))) {
     throw new Error("this build points at the placeholder vault: build with CAP_DEFAULT_SERVER / CAP_ABOUT_URL set to the store's values");
   }
 

@@ -32,6 +32,7 @@ final class VaultViewController: UIViewController, WKNavigationDelegate, WKUIDel
     private var clip: ClipBridge?
     /// #1663: a YubiKey opens the vault (NFC); its time limit locks it
     private var yubikey: YubiKeyBridge?
+    private var keyWatch: KeyWatchBridge?
     /// Shown instead of the vault until Face ID or the passcode goes through.
     private let gate = UIView()
     private let gateMessage = UILabel()
@@ -93,7 +94,17 @@ final class VaultViewController: UIViewController, WKNavigationDelegate, WKUIDel
         }
         self.yubikey = yubikey
         config.userContentController.addScriptMessageHandler(yubikey, contentWorld: .page, name: "capYubiKey")
-        if YubiKeyBridge.available { config.userContentController.addUserScript(YubiKeyBridge.script) }
+        if YubiKeyBridge.available {
+            config.userContentController.addUserScript(YubiKeyBridge.script)
+        } else if let keyWatch = KeyWatchBridge(origin: bundle.origin, lock: { [weak self] why in
+            log.info("[cap-ios] \(why, privacy: .public)")
+            self?.lock()
+        }) {
+            // #665 an iPad (no NFC): the page uses WebAuthn itself; the app only watches whether the key is still in the USB-C port
+            self.keyWatch = keyWatch
+            config.userContentController.addScriptMessageHandler(keyWatch, contentWorld: .page, name: "capKeyWatch")
+            config.userContentController.addUserScript(KeyWatchBridge.script)
+        }
         webView = WKWebView(frame: view.bounds, configuration: config)
         // The page lays itself out for the whole web view: the web view sits between the status
         // bar and the home indicator (the safe area), and its scroll view adds no insets of its own.
@@ -205,7 +216,7 @@ final class VaultViewController: UIViewController, WKNavigationDelegate, WKUIDel
     @objc private func askOwner() {
         guard bundle != nil, !asking, AppLock.shared.context == nil else { return }
         let ctx = LAContext()
-        ctx.localizedCancelTitle = "Cancel"
+        ctx.localizedCancelTitle = NSLocalizedString("Cancel", comment: "")
         // the Keychain reuses this check for the device key for a short while (no second Face ID)
         ctx.touchIDAuthenticationAllowableReuseDuration = 10
         var why: NSError?
@@ -254,7 +265,9 @@ final class VaultViewController: UIViewController, WKNavigationDelegate, WKUIDel
             }
         ))
         if !found.isEmpty { log.error("[cap-ios] integrity: \(found.map(\.rawValue).joined(separator: ","), privacy: .public)") }
-        gateWarning.text = Integrity.warning(found)
+        // the lines are CapBundle's English ones, shown in the phone's language (Localizable.strings)
+        gateWarning.text = found.isEmpty ? nil : ([NSLocalizedString(Integrity.head, comment: "")]
+            + found.map { "・" + NSLocalizedString($0.message, comment: "") }).joined(separator: "\n")
         gateWarning.isHidden = found.isEmpty
     }
 
@@ -341,6 +354,7 @@ final class VaultViewController: UIViewController, WKNavigationDelegate, WKUIDel
         guard let bundle, webView != nil else { return }
         log.info("[cap-ios] lock")
         yubikey?.disarm()
+        keyWatch?.disarm()
         closeGate()
         load(page: "vault.html", url: URL(string: bundle.origin + "/")!)
     }

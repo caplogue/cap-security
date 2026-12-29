@@ -16,6 +16,7 @@
 //     Only the throwaway vault made here is lent; the owner takes the lending mark off at the end.
 // #3369 / #4126: this run's own refusals (the 401s and 403s it asks for on purpose) are not counted into the
 // operator's refusal_spike alert: selftest.mjs marks every request to BASE (the server checks the mark against a test- key)
+import { randomBytes } from "node:crypto";
 import "./selftest.mjs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
@@ -60,7 +61,7 @@ const sql = (q) =>
   });
 
 const made = []; // throwaway accounts made here (local only)
-const pw = () => `loan check ${Math.random().toString(36).slice(2)} walnut harbor lantern`;
+const pw = () => `loan check ${randomBytes(8).toString("base64url")} walnut harbor lantern`;
 async function signIn(email, password) {
   const c = new CapClient(base);
   await c.login(email, password);
@@ -101,7 +102,7 @@ try {
 
   vault = await owner.createSharedVault();
   ok((await owner.lendMark(vault)) === null, "before marking, the owner reads no lending mark (lendable:false)");
-  await owner.putItem(newId(), 0, { title: "prod-loan root", password: `before-${Math.random().toString(36).slice(2)}` }, vault);
+  await owner.putItem(newId(), 0, { title: "prod-loan root", password: `before-${randomBytes(8).toString("base64url")}` }, vault);
   await owner.setLendable(vault, "prod-loan: test server root", 30);
   const mark = await owner.lendMark(vault);
   ok(mark?.label === "prod-loan: test server root" && mark?.max_minutes === 30, "the owner reads the lending mark back (label and longest time, #3234)");

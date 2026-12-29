@@ -22,6 +22,18 @@ export function entryOf(ua: string): { name: string; version: string } {
 }
 const ENTRY_NAMES: Record<string, string> = { Desktop: "Desktop app", Android: "Android app", iOS: "iPhone app", Mac: "Mac app" };
 
+/**
+ * #4930: what the version line shows. `hash` is the short build number, or null when the line shows none:
+ * an app whose page carries its code inside the HTML (no /app.js tag, the iPhone app) has no number to show,
+ * so it says only the app's name and version instead of "? · iPhone app 1.0.0". The browser keeps "?".
+ */
+export function versionText(js: string | null, entry: { name: string; version: string }): { hash: string | null; full: string } {
+  const what = `${entry.name}${entry.version ? ` ${entry.version}` : ""}`;
+  if (js) return { hash: js.slice(0, 7), full: `${js.slice(0, 7)} · ${what}` };
+  if (entry.name === "Browser") return { hash: "?", full: `? · ${what}` };
+  return { hash: null, full: what };
+}
+
 /** #3367: /api/health's "newer": this app is older than the newest one people can get (apps/server/src/appversion.ts). */
 export interface NewerApp {
   platform: "android" | "ios" | "desktop";

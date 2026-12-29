@@ -6,7 +6,7 @@
 //   personal vault); no page, every use audited. Its token goes in the MCP settings.
 // The choice is read from the service accounts (core/aimode.ts), the same as `cap mcp`.
 
-import { type AiWriteMode, MCP_GUIDE_URL, MCP_INSTALL_COMMANDS, type ServiceAccountInfo, type VaultInfo, aiAccountName, aiConnection, mcpSettingsText } from "@cap/core";
+import { type AiWriteMode, MCP_DEFAULT_SECRET_MODE, MCP_GUIDE_URL, MCP_INSTALL_COMMANDS, MCP_SECRET_MODES, type McpSecretMode, type ServiceAccountInfo, type VaultInfo, aiAccountName, aiConnection, mcpSettingsText } from "@cap/core";
 import { busy, errorBox, explain, field, h } from "./dom.ts";
 import { explainAiConnect } from "./explain.ts";
 import { client, items, state } from "./state.ts";
@@ -28,8 +28,30 @@ function settingsBox(text: string, testid: string): HTMLElement {
   return h("div", {}, h("pre", { class: "ai-settings", translate: "no", "data-testid": testid }, text), h("div", { class: "row end" }, cp));
 }
 
+// #4616 (?984 → #4522): how cap-mcp hands a secret value to the AI, one of three; the choice goes in the settings as --secrets <mode>
+const SECRET_CHOICES: Record<McpSecretMode, { name: string; sub: string }> = {
+  confirm: { name: "Show to the AI after your master password", sub: "The AI may ask to see a password or code. Every time, a page on this computer asks for your master password first. Not for automatic (it stays at copy to clipboard)." },
+  clipboard: { name: "Copy to the clipboard only (default)", sub: "The AI can copy a password to the clipboard for you to paste, but never sees it." },
+  off: { name: "Never hand out secrets", sub: "No password, note or code leaves the vault through the AI, not even to the clipboard." },
+};
+
 export function aiConnectSection(): { el: HTMLElement; load: () => Promise<void> } {
   const err = errorBox();
+  let secrets: McpSecretMode = MCP_DEFAULT_SECRET_MODE;
+  const secretRadios = MCP_SECRET_MODES.map(
+    (m) => h("input", { type: "radio", name: "ai-secrets", value: m, checked: m === secrets, "data-testid": `ai-secrets-${m}` }) as HTMLInputElement,
+  );
+  const secretChoice = h(
+    "fieldset",
+    { class: "ai-choice", "data-testid": "ai-secrets" },
+    h("legend", {}, "What the AI may do with passwords and codes"),
+    ...MCP_SECRET_MODES.map((m, i) =>
+      h("label", { class: "check" }, secretRadios[i], h("span", {}, h("strong", {}, SECRET_CHOICES[m].name), h("span", { class: "sub" }, SECRET_CHOICES[m].sub))),
+    ),
+    h("p", { class: "muted" }, "The settings below change with this choice (--secrets). The same on the command line: cap-mcp --secrets confirm, clipboard or off"),
+  );
+  let lastMode: AiWriteMode = "approve";
+  let shownToken = "";
   const now = h("div", { class: "notice", role: "status", "data-testid": "ai-mode-now" });
   const radio = (value: AiWriteMode) =>
     h("input", { type: "radio", name: "ai-write-mode", value, "data-testid": `ai-mode-${value}` }) as HTMLInputElement;
@@ -94,6 +116,25 @@ export function aiConnectSection(): { el: HTMLElement; load: () => Promise<void>
     );
   };
 
+  // the token is kept only while its settings are on screen (Done forgets it)
+  const renderShown = () => {
+    if (!shownToken) return ((shown.hidden = true), shown.replaceChildren());
+    shown.replaceChildren(
+      h("p", { class: "notice" }, "Copy these settings now. The token in them is not shown again. Keep the file private: anyone with the token can write to these vaults."),
+      settingsBox(mcpSettingsText("auto", { token: shownToken, secrets }), "ai-settings-auto"),
+      h("div", { class: "row end" }, h("button", { type: "button", class: "ghost", onclick: () => ((shownToken = ""), renderShown()) }, "Done")),
+    );
+    shown.hidden = false;
+  };
+  secretRadios.forEach((r) =>
+    r.addEventListener("change", () => {
+      if (!r.checked) return;
+      secrets = r.value as McpSecretMode;
+      renderApprove(lastMode);
+      renderShown();
+    }),
+  );
+
   const showPanel = () => {
     approvePanel.hidden = !rApprove.checked;
     autoPanel.hidden = !rAuto.checked;
@@ -102,13 +143,14 @@ export function aiConnectSection(): { el: HTMLElement; load: () => Promise<void>
   rAuto.addEventListener("change", showPanel);
 
   const renderApprove = (mode: AiWriteMode) => {
+    lastMode = mode;
     approvePanel.replaceChildren(
       h("h3", {}, "Set up: approve each write"),
       h("p", { class: "muted" }, "1. With cap and cap-mcp installed (above), run this on that computer:"),
       h("pre", { class: "ai-settings", translate: "no" }, `cap login ${state.email}`),
       h("p", { class: "muted" }, "This sign-in ends after 12 hours without use, or after 7 days. When it has ended, run the command again."),
       h("p", { class: "muted" }, "2. Paste these settings into the AI app's MCP settings (Claude Desktop: claude_desktop_config.json; Claude Code: claude mcp add-json). They hold no secret."),
-      settingsBox(mcpSettingsText("approve"), "ai-settings-approve"),
+      settingsBox(mcpSettingsText("approve", { secrets }), "ai-settings-approve"),
       h("p", { class: "muted" }, "When the AI adds or changes an item, a page opens on 127.0.0.1 and asks for your master password. The same on the command line: cap mcp setup --write approve"),
       ...(mode === "auto"
         ? [h("p", { class: "notice" }, "Switching deletes the AI's service account: its token stops working at once and its vaults get new keys."), h("div", { class: "row end" }, toApprove)]
@@ -175,7 +217,8 @@ export function aiConnectSection(): { el: HTMLElement; load: () => Promise<void>
       err.set(failure(e));
     }
     done();
-    shown.hidden = true;
+    shownToken = "";
+    renderShown();
     await load();
   });
 
@@ -211,12 +254,8 @@ export function aiConnectSection(): { el: HTMLElement; load: () => Promise<void>
       await guarded(() => removeAi(before));
       done();
       await load();
-      shown.replaceChildren(
-        h("p", { class: "notice" }, "Copy these settings now. The token in them is not shown again. Keep the file private: anyone with the token can write to these vaults."),
-        settingsBox(mcpSettingsText("auto", { token: r.token }), "ai-settings-auto"),
-        h("div", { class: "row end" }, h("button", { type: "button", class: "ghost", onclick: () => ((shown.hidden = true), shown.replaceChildren()) }, "Done")),
-      );
-      shown.hidden = false;
+      shownToken = r.token;
+      renderShown();
     } catch (e) {
       done();
       err.set(failure(e));
@@ -239,6 +278,7 @@ export function aiConnectSection(): { el: HTMLElement; load: () => Promise<void>
     h("p", { class: "muted" }, h("a", { href: MCP_GUIDE_URL, target: "_blank", rel: "noopener" }, "Step-by-step guide")),
     now,
     choice,
+    secretChoice,
     approvePanel,
     autoPanel,
     err,

@@ -770,6 +770,7 @@
     "Approve link": "پیوند تأیید",
     "Copy link": "کپی پیوند",
     "Approve from another device": "تأیید از دستگاهی دیگر",
+    "The security key is already being used.": "کلید امنیتی هم‌اکنون در حال استفاده است.",
     "Approve on another device": "در دستگاهی دیگر تأیید کنید",
     "Your account asks for its security key, and this browser cannot use one (Tor Browser turns security keys off).": "حساب شما کلید امنیتی‌اش را می‌خواهد و این مرورگر نمی‌تواند از آن استفاده کند (Tor Browser کلیدهای امنیتی را خاموش می‌کند).",
     "Open this link on a phone or computer where your security key works, and touch the key there. This page then finishes signing in by itself.": "این پیوند را در تلفن یا رایانه‌ای باز کنید که کلید امنیتی‌تان در آن کار می‌کند و همان‌جا کلید را لمس کنید. سپس این صفحه خودش ورود را کامل می‌کند.",
@@ -1333,7 +1334,15 @@
     "The key's PIN was not confirmed. Try again and enter the PIN when asked.": "PIN کلید تأیید نشد. دوباره امتحان کنید و هنگام درخواست، PIN را وارد کنید.",
     "Security key PIN": "PIN کلید امنیتی",
     "If the PIN is not required, whoever has both the key and one of these devices can open the vault without the PIN. A device you have not opened with the PIN yet still asks for it once. Devices that are passkeys of their own (Windows Hello and the like) always ask.": "اگر PIN لازم نباشد، هر کس هم کلید و هم یکی از این دستگاه‌ها را داشته باشد، می‌تواند گاوصندوق را بدون PIN باز کند. دستگاهی که هنوز با PIN باز نشده، یک بار آن را می‌پرسد. دستگاه‌هایی که خودشان passkey دارند (مانند Windows Hello) همیشه می‌پرسند.",
-    "A touch without the PIN is not offered in this app.": "در این برنامه لمس بدون PIN هنوز در دسترس نیست."
+    "A touch without the PIN is not offered in this app.": "در این برنامه لمس بدون PIN هنوز در دسترس نیست.",
+    "Show to the AI after your master password": "پس از گذرواژهٔ اصلی به هوش مصنوعی نشان بده",
+    "The AI may ask to see a password or code. Every time, a page on this computer asks for your master password first. Not for automatic (it stays at copy to clipboard).": "هوش مصنوعی می‌تواند درخواست دیدن گذرواژه یا کد کند. هر بار، صفحه‌ای روی همین رایانه ابتدا گذرواژهٔ اصلی شما را می‌پرسد. برای حالت خودکار نیست (در آن حالت فقط کپی در کلیپ‌بورد می‌ماند).",
+    "Copy to the clipboard only (default)": "فقط کپی در کلیپ‌بورد (پیش‌فرض)",
+    "The AI can copy a password to the clipboard for you to paste, but never sees it.": "هوش مصنوعی می‌تواند گذرواژه را برای چسباندن شما در کلیپ‌بورد کپی کند، اما هرگز آن را نمی‌بیند.",
+    "Never hand out secrets": "هرگز اسرار را بیرون نده",
+    "No password, note or code leaves the vault through the AI, not even to the clipboard.": "هیچ گذرواژه، یادداشت یا کدی از طریق هوش مصنوعی از گاوصندوق بیرون نمی‌رود، حتی به کلیپ‌بورد.",
+    "What the AI may do with passwords and codes": "هوش مصنوعی با گذرواژه‌ها و کدها چه می‌تواند بکند",
+    "The settings below change with this choice (--secrets). The same on the command line: cap-mcp --secrets confirm, clipboard or off": "تنظیمات زیر با این انتخاب تغییر می‌کند (--secrets). همین در خط فرمان: cap-mcp --secrets confirm، clipboard یا off"
   },
   "patterns": [
     [

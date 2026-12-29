@@ -8,7 +8,7 @@
 
 import { h } from "./dom.ts";
 import { translateTree } from "../i18n/index.ts";
-import { type NewerApp, type OwnBuild, entryOf, isNewer } from "./buildcmp.ts";
+import { type NewerApp, type OwnBuild, entryOf, isNewer, versionText } from "./buildcmp.ts";
 
 const CHECK_EVERY_MS = 30 * 60 * 1000;
 /** looking at the tab again asks at most this often */
@@ -54,20 +54,25 @@ export function ownBuild(): Promise<OwnBuild> {
 export function versionLine(): HTMLElement {
   const entry = entryOf(navigator.userAgent);
   const id = h("span", { translate: "no", "data-testid": "version-hash" }, "…");
+  const label = h("span", {}, "Version");
+  const gap = document.createTextNode(" ");
+  const dot = document.createTextNode(" · ");
   const btn = h(
     "button",
     { type: "button", class: "version-line", title: "Copy", "data-testid": "version-line" },
-    h("span", {}, "Version"),
-    " ",
+    label,
+    gap,
     id,
-    " · ",
+    dot,
     h("span", {}, entry.name),
     entry.version ? h("span", { translate: "no" }, ` ${entry.version}`) : null,
   ) as HTMLButtonElement;
   let full = "";
   void ownBuild().then((b) => {
-    id.textContent = b.js ? b.js.slice(0, 7) : "?";
-    full = `${b.js?.slice(0, 7) ?? "?"} · ${entry.name}${entry.version ? ` ${entry.version}` : ""}`;
+    const v = versionText(b.js, entry);
+    full = v.full;
+    if (v.hash) id.textContent = v.hash;
+    else for (const n of [label, gap, id, dot]) n.remove();   // #4930: no number (the iPhone app): the app's name and version only
   });
   btn.addEventListener("click", async () => {
     if (!full || btn.dataset.busy) return;

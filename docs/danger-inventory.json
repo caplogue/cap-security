@@ -318,13 +318,14 @@
     },
     {
       "id": "D5",
-      "name": "iOS script message handlers (capStore, capKeys, capAutoFill, capClip, capYubiKey)",
+      "name": "iOS script message handlers (capStore, capKeys, capAutoFill, capClip, capYubiKey, capKeyWatch)",
       "files": [
         "apps/ios/App/Sources/VaultViewController.swift",
         "apps/ios/App/Sources/StoreBridge.swift",
         "apps/ios/Shared/DeviceKeyBridge.swift",
         "apps/ios/App/Sources/ClipBridge.swift",
         "apps/ios/App/Sources/YubiKeyBridge.swift",
+        "apps/ios/App/Sources/KeyWatchBridge.swift",
         "apps/ios/AutoFill/CredentialProviderViewController.swift"
       ],
       "guards": [
@@ -347,6 +348,11 @@
           "file": "apps/ios/App/Sources/YubiKeyBridge.swift",
           "must": "message\\.frameInfo\\.isMainFrame",
           "why": "top frame of the vault origin only (#1663)"
+        },
+        {
+          "file": "apps/ios/App/Sources/KeyWatchBridge.swift",
+          "must": "message\\.frameInfo\\.isMainFrame",
+          "why": "top frame of the vault origin only; it only hears opened/closed and locks, never opens a session with the key (#665)"
         },
         {
           "file": "apps/ios/AutoFill/CredentialProviderViewController.swift",

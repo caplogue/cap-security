@@ -44,7 +44,7 @@ export interface Edition {
   /** after an account is deleted: the Cloudflare zones of its own alias domains (rows already gone) */
   afterAccountDelete?(cfg: Config, zoneIds: string[]): Promise<void>;
   /** a call passed ADMIN_TOKEN (requireAdmin): the operator's alert, if the edition has one */
-  onAdmin?(c: C): void;
+  onAdmin?(c: C): void | Promise<void>;
   /** right after an account is created (any sign-up path) */
   afterRegister?(db: D1Database, cfg: Config, accountId: string, now: number): Promise<void>;
   /** #3101: ends loans past their end (deletes the read rows); the number ended. Absent = no loans in this edition */

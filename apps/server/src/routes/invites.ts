@@ -36,8 +36,9 @@ export function inviteRoutes(app: Hono<App>) {
     const id = newId();
     const now = Date.now();
     const expiresAt = now + ((ttl as number | undefined) ?? POLICY.inviteDefaultTtlSeconds) * 1000; // ASVS V6.4.1: never without an expiry
-    await c.env.DB.prepare("INSERT INTO invite (id, code_hash, note, created_at, expires_at) VALUES (?, ?, ?, ?, ?)")
-      .bind(id, await sha256Hex(utf8(code)), (note as string | undefined) ?? null, now, expiresAt)
+    // made_by: the name of the admin key (never its value), so a test- key deleting what its own invite made can be told apart
+    await c.env.DB.prepare("INSERT INTO invite (id, code_hash, note, created_at, expires_at, made_by) VALUES (?, ?, ?, ?, ?, ?)")
+      .bind(id, await sha256Hex(utf8(code)), (note as string | undefined) ?? null, now, expiresAt, (c.get("admin") as { name?: string } | undefined)?.name ?? null)
       .run();
     await audit(c, null, "invite_create");
     // The code is returned exactly once; only its SHA-256 is stored.

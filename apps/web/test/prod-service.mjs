@@ -12,6 +12,7 @@
 // the server. A run that stops half way prints what it left behind.
 // #3369 / #4126: this run's own refusals (the 401s and 403s it asks for on purpose) are not counted into the
 // operator's refusal_spike alert: selftest.mjs marks every request to BASE (the server checks the mark against a test- key)
+import { randomBytes } from "node:crypto";
 import "./selftest.mjs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
@@ -58,7 +59,7 @@ if (health.signup === "invite" || (health.signup === "open" && health.turnstile 
 }
 
 const email = `prodservice-${Date.now()}@example.test`;
-const pw = `prod service check ${Math.random().toString(36).slice(2)} walnut harbor`;
+const pw = `prod service check ${randomBytes(8).toString("base64url")} walnut harbor`;
 const owner = new CapClient(base);
 let sa = null;
 try {
