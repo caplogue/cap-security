@@ -5,7 +5,7 @@
 //   record  per server and account: the session token, the session's key pair (its private half cannot be read out)
 //           and either `open` (the open session) or, while locked with a passcode, `locked`
 // The master password, and the authentication key made from it, are never kept: changing the password after a
-// restart asks for it again.
+// restart asks for it again (#5431: on the page that changes it, CapClient.passwordAgain; no lock needed).
 //
 // Locked with a passcode: `locked` is the session sealed under a key made from the four digits AND 32 bytes that
 // only the server holds. The server gives them for the right digits and drops them after five wrong tries in a

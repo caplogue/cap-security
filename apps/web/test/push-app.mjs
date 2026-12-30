@@ -34,7 +34,8 @@ const ok = (cond, msg) => {
 
 // a service account made for the run (the routes only read it; this test never sends through FCM)
 const rsa = await crypto.subtle.generateKey({ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign"]);
-const pem = `-----BEGIN PRIVATE KEY-----\n${Buffer.from(await crypto.subtle.exportKey("pkcs8", rsa.privateKey)).toString("base64")}\n-----END PRIVATE KEY-----\n`;
+const pemOf = (kind, b64) => [`-----BEGIN ${kind}-----`, b64, `-----END ${kind}-----`, ""].join("\n");
+const pem = pemOf("PRIVATE KEY", Buffer.from(await crypto.subtle.exportKey("pkcs8", rsa.privateKey)).toString("base64"));
 const fcmSa = JSON.stringify({ type: "service_account", project_id: "cap-push-test", client_email: "push@cap-push-test.iam.gserviceaccount.com", private_key: pem });
 const persist = mkdtempSync(join(tmpdir(), "cap-push-app-"));
 execFileSync(process.execPath, [wrangler, "d1", "migrations", "apply", "DB", "--local", "--persist-to", persist], { cwd: serverDir, env, stdio: "pipe", maxBuffer: 64 << 20 });

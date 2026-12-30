@@ -36,6 +36,26 @@ try {
   ok(await seen(list(), 90_000), "quick: a reload finds the vault open, the item is on the list");
   ok((await p.locator('input[type="password"]').count()) === 0, "quick: and no password was asked for");
 
+  // ---------- #5431: the pages that need the master password ask for it where they are ----------
+  await p.goto(base + "/security/device-key");
+  const dkAgain = p.getByTestId("dk-password-again");
+  ok(await seen(dkAgain, 60_000), "quick: after a reload the device key page has a master password field of its own");
+  await dkAgain.getByLabel("Master password", { exact: true }).fill(acct.master);
+  await dkAgain.getByRole("button", { name: "Continue", exact: true }).click();
+  ok(
+    (await seen(p.getByTestId("device-key-section").getByRole("button", { name: "Turn on the device key" }), 90_000)) && (await p.getByTestId("locked").count()) === 0,
+    "quick: the master password shows the device key form on the same page, the vault was not locked",
+  );
+  await p.goto(base + "/security/master-password");
+  const mpAgain = p.getByTestId("mp-password-again");
+  ok(await seen(mpAgain, 60_000), "quick: after a page load the master password page has the field too");
+  await mpAgain.getByLabel("Master password", { exact: true }).fill(acct.master);
+  await mpAgain.getByRole("button", { name: "Continue", exact: true }).click();
+  ok(
+    (await seen(p.getByTestId("master-password-section").getByRole("button", { name: "Change master password" }), 90_000)) && (await p.getByTestId("locked").count()) === 0,
+    "quick: the master password shows the change form on the same page",
+  );
+
   // ---------- the settings ----------
   await p.goto(base + "/security/lock");
   await p.getByTestId("auto-lock").waitFor({ timeout: 60_000 });
@@ -81,6 +101,9 @@ try {
   await p.locator('input[type="password"]').first().fill(acct.master);
   await p.locator('input[type="password"]').first().press("Enter");
   ok(await seen(p.getByTestId("account-menu"), 90_000), "quick: the master password opens the vault");
+  // #5435: the session is kept a moment after the list shows (once the account's status was read); a page load
+  // before that asks to sign in again (quicklock.mjs fell there on a slow machine)
+  await p.waitForFunction(() => localStorage.getItem("cap.quick") === "1", null, { timeout: 60_000 }).catch(() => {});
   await p.goto(base + "/security/lock");
   await p.getByTestId("auto-lock").waitFor({ timeout: 60_000 });
   ok(/^Off\./.test(await p.getByTestId("passcode-status").innerText()), "quick: the settings say the passcode is off");

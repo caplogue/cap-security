@@ -99,6 +99,21 @@ async function withMaster(page, email) {
   await page.locator('input[type="password"]:not([data-testid="passcode"])').first().fill(master);
   await page.locator('input[type="password"]:not([data-testid="passcode"])').first().press("Enter");
   await unlockedAt(page).waitFor({ timeout: 90_000 });
+  await kept(page);
+}
+/**
+ * #5435: the session is kept on the device only after the account's status was read (install.ts: keeper.account),
+ * which is after the list is on the screen. A page load before that finds nothing kept and shows the sign-in
+ * screen. keeper.ts sets "cap.quick" once the session is written: wait for it before leaving the page.
+ */
+async function kept(page) {
+  const mark = () => page.evaluate(() => localStorage.getItem("cap.quick"));
+  const before = await mark();
+  await page.waitForFunction(() => localStorage.getItem("cap.quick") === "1", null, { timeout: 60_000 }).catch((e) => {
+    console.log(`the session was not kept within 60 s after the unlock [${page.url()}]`);
+    throw e;
+  });
+  if (before !== "1") console.log(`(the session was kept a moment after the vault opened: a page load in between would have asked to sign in)`);
 }
 async function lockPage(page) {
   await page.goto(base + "/security/lock");

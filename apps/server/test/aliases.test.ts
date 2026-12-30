@@ -247,6 +247,10 @@ describe("remote MCP", () => {
     const init = await (await rpc(token, { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } } })).json();
     expect(init.result.protocolVersion).toBe("2025-06-18");
     expect(init.result.capabilities.tools).toBeDefined();
+    // #5426: the service's icons (the web vault's icon-512 / icon-192 on this server's origin)
+    const icons = init.result.serverInfo.icons as { src: string; mimeType: string; sizes: string[] }[];
+    expect(icons.map((i) => i.sizes[0])).toEqual(["512x512", "192x192"]);
+    for (const i of icons) expect(i.src, i.sizes[0]).toMatch(/^https?:\/\/[^/]+\/icon-(512|192)\.png$/);
 
     const tools = await (await rpc(token, { jsonrpc: "2.0", id: 2, method: "tools/list" })).json();
     expect(tools.result.tools.map((t: { name: string }) => t.name).sort()).toEqual(["create_alias", "leak_report", "list_aliases", "vault_health"]);

@@ -106,6 +106,36 @@ describe("a device keeps its session and opens with four digits", () => {
     expect((await pins(email))[0]!.tries).toBe(0);
   });
 
+  it("#5431 the master password typed again gives the kept vault its key back: the password changes without a lock", async () => {
+    const { email, st, c, q, item } = await account("again");
+    void c;
+    void q;
+    const d = start(st, email);
+    expect(await d.q.restore()).toBe("open");
+    expect(d.c.unlockedByPassword).toBe(false);
+    // a wrong password changes nothing
+    expect(await d.c.passwordAgain(email, `${pw} wrong`)).toBe(false);
+    expect(d.c.unlockedByPassword).toBe(false);
+    await expect(d.c.changePassword(`${pw} 2`)).rejects.toThrow("master password");
+    // the right one: same vault, still open, and the change goes through
+    expect(await d.c.passwordAgain(email, pw)).toBe(true);
+    expect(d.c.unlockedByPassword).toBe(true);
+    expect(await readItem(d.c, item)).toMatchObject({ title: "kept", password: "s3cret" });
+    await d.c.changePassword(`${pw} 2`);
+    expect(await d.c.verifyMasterPassword(email, `${pw} 2`)).toBe(true);
+    // what the device keeps still has no key made from the password
+    await d.q.save(null);
+    const e = start(st, email);
+    expect(await e.q.restore()).toBe("open");
+    expect(e.c.unlockedByPassword).toBe(false);
+    // a fresh sign-in with the new password opens the same item
+    const f = new CapClient(ORIGIN);
+    f.bindSessions = true;
+    await f.login(email, `${pw} 2`);
+    expect(await readItem(f, item)).toMatchObject({ title: "kept", password: "s3cret" });
+    await expect(new CapClient(ORIGIN).login(email, pw)).rejects.toThrow();
+  });
+
   it("five wrong passcodes: the digits open nothing any more, the master password does", async () => {
     const { email, st, c, q, item } = await account("five");
     await q.setPasscode("1111");

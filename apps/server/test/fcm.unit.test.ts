@@ -89,8 +89,8 @@ describe("fcm", () => {
     const a1 = await browser();
     const a2 = await browser();
     const rows = [
-      { id: "p1", fcm_token: "tok-one-0123456789abcdef", ...a1.keys },
-      { id: "p2", fcm_token: "tok-two-0123456789abcdef", ...a2.keys },
+      { id: "p1", fcm_token: "tok-one", ...a1.keys },
+      { id: "p2", fcm_token: "tok-two", ...a2.keys },
     ];
     const ran: { sql: string; args: unknown[] }[] = [];
     const db = {

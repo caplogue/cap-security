@@ -72,6 +72,7 @@ export function mcpRemoteRoutes(app: Hono<App>) {
         accountId: row.account_id,
         scope: row.scope,
         appName: cfg.appName,
+        origin: new URL(cfg.publicOrigin || c.req.url).origin,
         aliasDomain: cfg.aliasDomain,
         aliasRouting: cfg.aliasRouting,
         pickDomain: () => pickAliasDomain(c.env.DB, cfg),

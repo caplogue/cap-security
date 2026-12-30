@@ -826,14 +826,31 @@ try {
   ok((await page.getByLabel("Master password", { exact: true }).count()) === 0, "a reload within the auto-lock window keeps the vault open");
   ok(new URL(page.url()).pathname === "/security/devices", "a reload keeps the page");
   // a vault that was kept open over the reload holds no key made from the master password (keeper.ts keeps the
-  // vault key alone): the device key and the master password are changed after a lock and the master password
+  // vault key alone). #5431: the device key and the master password pages ask for it on the page itself (one
+  // field) and go on there; before, they told the person to lock the vault and open it again
   await go(page, "Security/Device key");
-  ok(await page.getByTestId("device-key-section").getByText("Lock the vault and unlock it with your master password to see or change the device key.").waitFor({ timeout: 30_000 }).then(() => true, () => false), "after the reload the device key page asks for a lock and the master password first");
-  await page.getByTestId("shell-lock").click();
-  await page.getByTestId("locked").waitFor({ timeout: 30_000 });
-  await page.getByLabel("Master password", { exact: true }).fill(master);
-  await page.getByRole("button", { name: "Unlock", exact: true }).click();
-  await page.getByTestId("account-menu").waitFor({ timeout: 90_000 });
+  const dkAgain = page.getByTestId("dk-password-again");
+  ok(await dkAgain.waitFor({ timeout: 30_000 }).then(() => true, () => false), "after the reload the device key page asks for the master password on the page");
+  ok((await page.getByText("Lock the vault and unlock it with your master password to see or change the device key.").count()) === 0, "the device key page no longer says to lock the vault first");
+  await dkAgain.getByLabel("Master password", { exact: true }).fill(master + " wrong");
+  await dkAgain.getByRole("button", { name: "Continue", exact: true }).click();
+  await dkAgain.getByRole("alert").filter({ hasText: "Wrong master password." }).waitFor({ timeout: 60_000 });
+  ok((await page.getByTestId("locked").count()) === 0, "a wrong master password on the device key page leaves the vault open");
+  await dkAgain.getByLabel("Master password", { exact: true }).fill(master);
+  await dkAgain.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByTestId("device-key-section").getByRole("button", { name: "Turn on the device key" }).waitFor({ timeout: 60_000 });
+  ok((await page.locator('input[name="dk-master"]').inputValue()) === master && (await dkAgain.count()) === 0, "the right master password shows the device key form on the same page, the password already in it");
+  ok(new URL(page.url()).pathname === "/security/device-key" && (await page.getByTestId("locked").count()) === 0, "the vault was not locked on the way");
+  // the same on the master password page, after another reload
+  await go(page, "Security/Master password");
+  await page.getByTestId("master-password-section").waitFor({ timeout: 30_000 });
+  await page.reload();
+  const mpAgain = page.getByTestId("mp-password-again");
+  ok(await mpAgain.waitFor({ timeout: 60_000 }).then(() => true, () => false), "after a reload the master password page asks for the master password on the page");
+  await mpAgain.getByLabel("Master password", { exact: true }).fill(master);
+  await mpAgain.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByTestId("master-password-section").getByRole("button", { name: "Change master password" }).waitFor({ timeout: 60_000 });
+  ok((await page.locator('input[name="current-master"]').inputValue()) === master && (await page.getByTestId("locked").count()) === 0, "the right master password shows the change form on the same page");
   await go(page, "Security/Signed-in devices");
   await page.getByTestId("sessions").locator("li").first().waitFor({ timeout: 30_000 });
   await go(page, "Security/Device key");

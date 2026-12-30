@@ -3350,6 +3350,41 @@ export class CapClient {
   }
 
   /**
+   * #5431: an open vault that holds no authentication key (a session kept on its device comes back without it,
+   * quicklock.ts; a passkey unlock never had one) gets it from the master password typed again, so the master
+   * password and the device key can be changed without locking the vault first. Checked on this device like
+   * verifyMasterPassword: nothing derived from the password is sent. false: not the master password (nothing
+   * changes). An account that opens only with a security key throws KeyOnlyRequired.
+   */
+  async passwordAgain(email: string, password: string): Promise<boolean> {
+    const k = this.need();
+    const { mk, dk } = await this.keyFromPassword(email, password);
+    try {
+      const r = await this.call<AccountAnswer>("GET", "/api/account");
+      if (r.key_only || !r.wrapped_vk) throw new KeyOnlyRequired();
+      let vk: Bytes;
+      try {
+        vk = await unwrapVaultKey(await deriveKek(mk), r.wrapped_vk, r.account_id);
+      } catch (e) {
+        if (e instanceof Error && e.message === "decryption failed") return false;
+        throw e;
+      }
+      const same = r.account_id === k.accountId && vk.length === k.vk.length && vk.every((b, i) => b === k.vk[i]);
+      vk.fill(0);
+      // locked, or opened again, while the password was being checked: that vault is not this one
+      if (!same || this.keys !== k) return false;
+      const ak = await deriveAuthKey(mk);
+      k.ak?.fill(0);
+      this.keys = { ...k, ak };
+      // the device key this password was checked with is the one a change must keep
+      this.dkInUse = dk;
+      return true;
+    } finally {
+      mk.fill(0);
+    }
+  }
+
+  /**
    * Every live item of every vault, decrypted, for an export. Requires the
    * master password again (verified on this device, see verifyMasterPassword).
    */

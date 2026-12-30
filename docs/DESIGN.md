@@ -89,6 +89,17 @@ apps/extension    Browser extension, Manifest V3, one codebase built for
     passcode. A vault that met a rolled-back copy (audit T-10) is dropped
     instead of sealed. Changing the instance or the email forgets the kept
     session here and the passcode's half on the server, then signs out.
+  - *The master password, once more (web vault, #5431, 2026-12-30).* A
+    vault that came back from the kept session has no authentication key
+    (it is never kept), and the pages that change the master password or
+    the device key need it. Before: they said to lock the vault and open it
+    with the master password. Now: the page shows one master password field
+    (`apps/web/src/ui/pwagain.ts`); `CapClient.passwordAgain` checks the
+    password on the device (it must unwrap the same vault key; nothing made
+    from it is sent), puts the authentication key and the device key in use
+    into memory, and the page goes on. The kept copy still has no such key.
+    A vault opened with a passkey gets the same field. An account that
+    opens only with a security key keeps the old line.
   - *What this costs* is written in `docs/THREAT_MODEL.md` (C10, A7, A20,
     "Session lifetime"): whoever can use the signed-in computer can use the
     vault until it is locked.

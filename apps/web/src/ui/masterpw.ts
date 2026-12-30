@@ -9,6 +9,7 @@ import { busy, errorBox, explain, field, h } from "./dom.ts";
 import { client, state } from "./state.ts";
 import { keepOfflineCopy } from "./offline.ts";
 import { keeper } from "./quick.ts";
+import { passwordAgainGate } from "./pwagain.ts";
 
 /**
  * Sign-up, recovery and change (#1467): a new master password must not be one of the common passwords,
@@ -27,14 +28,23 @@ export async function newMasterPasswordError(pw: string, email: string, btn: HTM
 
 export function masterPasswordSection(): { el: HTMLElement; load: () => void } {
   const el = h("div", { class: "section", "data-testid": "master-password-section" });
-  const load = () => {
+  // `typed`: the master password just entered in the gate below (#5431), so the form does not ask for it twice
+  const load = (typed = "") => {
     if (!client.unlockedByPassword) {
-      el.replaceChildren(h("p", { class: "muted" }, "Lock the vault and unlock it with your master password to change the master password."));
+      el.replaceChildren(
+        passwordAgainGate(
+          "mp-password",
+          "Lock the vault and unlock it with your master password to change the master password.",
+          "Enter your master password to change the master password.",
+          (password) => load(password),
+        ),
+      );
       return;
     }
     const err = errorBox();
     const done = h("p", { class: "notice", role: "status", hidden: true, "data-testid": "master-password-changed" });
     const current = h("input", { type: "password", name: "current-master", autocomplete: "current-password", required: true });
+    current.value = typed;
     const next = h("input", { type: "password", name: "new-master", autocomplete: "new-password", required: true });
     const next2 = h("input", { type: "password", name: "new-master2", autocomplete: "new-password", required: true });
     const go = h("button", { type: "submit", class: "primary" }, "Change master password") as HTMLButtonElement;
@@ -94,5 +104,5 @@ export function masterPasswordSection(): { el: HTMLElement; load: () => void } {
       form,
     );
   };
-  return { el, load };
+  return { el, load: () => load() };
 }
