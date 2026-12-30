@@ -2,9 +2,11 @@
 //
 // Registered by inline-setup.ts only while the setting is on and the browser
 // grants https pages; runs in the extension's isolated world of every frame.
-// It never fills on its own: the icon opens a small list, and only a click on
-// one login asks the background to fill it, through the same fill() as the
-// popup (which probes the tab, picks the frame and re-checks its origin).
+// The icon opens a small list, and a click on one login asks the background to
+// fill it, through the same fill() as the popup (which probes the tab, picks
+// the frame and re-checks its origin). #5169: when a sign-in form appears, this
+// script tells the background so once per field ("auto"); the background alone
+// decides whether one saved login fits and fills it. No value passes through here.
 //
 // What a page can learn: nothing of the vault. The icon and the list live in
 // closed shadow roots (the page gets no handle on them), the titles and
@@ -70,7 +72,7 @@ const STATUS_TTL = 10_000;
 
 let seq = 0;
 /** One short-lived port per question: the background reads the frame from the browser, not from the message. */
-function ask(req: { op: "status" | "list" | "unlock" } | { op: "pick"; id: string } | { op: "offer"; username: string; password: string }): Promise<Answer> {
+function ask(req: { op: "status" | "list" | "unlock" | "auto" } | { op: "pick"; id: string } | { op: "offer"; username: string; password: string }): Promise<Answer> {
   return new Promise((resolve) => {
     let port: ReturnType<typeof ext.runtime.connect>;
     try {
@@ -88,7 +90,9 @@ function ask(req: { op: "status" | "list" | "unlock" } | { op: "pick"; id: strin
       }
       resolve(a);
     };
-    const timer = setTimeout(() => done({ show: false }), req.op === "pick" ? 20_000 : 5_000);
+    // #5169: status waits too: after a restart of the browser the background first brings the kept session back
+    // (a sync over the network); a 5-second give-up was cached as "no icon" and the opening page was never filled
+    const timer = setTimeout(() => done({ show: false }), req.op === "pick" || req.op === "auto" || req.op === "status" ? 20_000 : 5_000);
     port.onMessage.addListener((m) => {
       const r = m as { seq?: number; result?: Answer };
       if (r?.seq === n) done(r.result ?? {});
@@ -217,6 +221,9 @@ function loginFields(): HTMLInputElement[] {
     .filter((el) => el instanceof HTMLInputElement && el.getBoundingClientRect().width >= MIN_FIELD_WIDTH);
 }
 
+/** #5169: the fields a fill was already asked for: what the person clears stays empty */
+const asked = new WeakSet<HTMLInputElement>();
+
 let scanning = false;
 async function scan(force = false) {
   // the open list covers fields of the page: they would look hidden; look again once it closes
@@ -239,6 +246,10 @@ async function scan(force = false) {
       }
       if (!i.host.isConnected) document.documentElement.append(i.host);
       place(i);
+    }
+    if (!status.locked && targets.some((f) => !asked.has(f))) {
+      for (const f of targets) asked.add(f);
+      void ask({ op: "auto" });
     }
   } finally {
     scanning = false;
@@ -404,6 +415,10 @@ if (!g.__capInline && document.documentElement) {
   document.addEventListener("focusin", (e) => {
     if (e.target instanceof HTMLInputElement && (e.target.type === "password" || icons.has(e.target) || !icons.size)) later(true);
   }, true);
+  // back from the toolbar popup or another window: the vault may be open now
+  window.addEventListener("focus", () => {
+    if (status?.locked) later(true);
+  });
   const reposition = () => {
     for (const i of icons.values()) place(i);
     placePanel();

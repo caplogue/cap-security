@@ -4,6 +4,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- MASVS-PLATFORM-3: other apps' overlays are hidden while the vault is on screen (Android 12+) -->
     <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
+    <!-- #3646: a computer's approval request while the app is closed (asked when the owner turns it on) -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- no backups: the offline copy of the vault stays on this phone only -->
     <application
@@ -75,5 +77,16 @@
                 android:name="android.credentials.provider"
                 android:resource="@xml/credential_provider" />
         </service>
+        <!-- #3646: FCM delivers a computer's approval request (encrypted to this install, Push.java). No token is made
+             until the owner turns notifications on in the vault (auto init off). -->
+        <service
+            android:name=".CapMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+        <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" />
+        <meta-data android:name="firebase_analytics_collection_deactivated" android:value="true" />
     </application>
 </manifest>

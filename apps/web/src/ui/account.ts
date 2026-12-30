@@ -4,6 +4,7 @@
 // must be typed. Refused while the account is the only owner of a shared vault
 // others use, or has a purchased domain still running.
 
+import { keeper, tellTabs } from "./quick.ts";
 import { ApiError } from "@cap/core";
 import { clearSnapshot, loadSnapshot } from "../offline.ts";
 import { busy, errorBox, explain, field, h } from "./dom.ts";
@@ -85,6 +86,9 @@ export function deleteAccountSection(): HTMLElement {
         const snap = await loadSnapshot();
         if (snap && snap.email.trim().toLowerCase() === state.email.trim().toLowerCase()) await clearSnapshot().catch(() => {});
         disarmAutoLock();
+        // #5169: nothing of the account stays on this device (the server dropped its sessions and passcodes)
+        await keeper.forget();
+        tellTabs("out");
         items.clear();
         trash.clear();
         emergencyVaults.clear();

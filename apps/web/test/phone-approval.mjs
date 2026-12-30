@@ -92,6 +92,8 @@ try {
     await page.getByTestId("recovery-code").waitFor({ timeout: 60_000 });
     await page.getByTestId("recovery-download").click();
     await page.getByRole("button", { name: "Continue" }).click();
+    // #4442: the questions right after sign-up (hosted edition; all optional) are skipped when they are there
+    await page.getByTestId("onboarding-skip").click({ timeout: 5000 }).catch(() => {});
     await page.getByRole("button", { name: "New item" }).click();
     await page.getByLabel("Title").fill("GitHub");
     await page.locator('input[name="item-password"]').fill("pw-GitHub-phone");
@@ -121,7 +123,7 @@ try {
     const st = await waitAnswer(asker, id);
     ok(st.status === "approved" && typeof st.answer?.sealed === "string", `${width} the computer gets a sealed answer`);
     ok(!sent.join("\n").includes(master), `${width} the master password is not in anything the phone sent`);
-    const keys = await openUnlockAnswer(id, unlockReq.request, unlockReq.ecdh, st.answer);
+    const keys = await openUnlockAnswer(id, unlockReq.request, unlockReq.ecdh, st.answer, { pq: unlockReq.pq }); // #3905: v2 answers need the X-Wing seed
     await asker.unlockWithApproval(keys);
     const { items } = await asker.sync();
     ok(items.some((x) => x.body?.title === "GitHub"), `${width} the computer opened the vault without the master password`);
@@ -157,6 +159,28 @@ try {
     await page.getByTestId("shell-lock").first().click();
     ok((await card.count()) === 0, `${width} locking removes the card`);
     ok(errors.length === 0, `${width} no page errors (${errors.join(" | ").slice(0, 200)})`);
+
+    // #5163: the sign-in ends on the server while the page stays open (here: every other session is ended from
+    // the computer). The page must not go on asking every 4 seconds: one 401, then it stops looking.
+    await page.reload();
+    const pw2 = page.locator('input[type="password"]').first();
+    const lockBtn = page.getByTestId("shell-lock").first();
+    await Promise.race([lockBtn.waitFor({ timeout: 30_000 }), pw2.waitFor({ timeout: 30_000 })]);
+    if (await pw2.isVisible()) {
+      await pw2.fill(master);
+      await pw2.press("Enter");
+      await lockBtn.waitFor({ timeout: 30_000 });
+    }
+    const polls = [];
+    page.on("response", (r) => new URL(r.url()).pathname === "/api/approvals" && r.request().method() === "GET" && polls.push(r.status()));
+    await page.waitForResponse((r) => new URL(r.url()).pathname === "/api/approvals" && r.status() === 200, { timeout: 15_000 });
+    const pc2 = new CapClient(base);
+    await pc2.login(me, master);
+    ok((await pc2.revokeSessions(me, master)) >= 1, `${width} the other sessions are ended from the computer`);
+    await page.waitForResponse((r) => new URL(r.url()).pathname === "/api/approvals" && r.status() === 401, { timeout: 15_000 });
+    await page.waitForTimeout(13_000); // three more looks at the old pace
+    const refused = polls.filter((x) => x === 401).length;
+    ok(refused === 1, `${width} after the sign-in ended the page asked for requests once more, not every 4 seconds (401s: ${refused})`);
     await ctx.close();
   }
 } finally {

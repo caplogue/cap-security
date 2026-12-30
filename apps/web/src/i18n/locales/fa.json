@@ -176,7 +176,6 @@
     "Linked item not found": "مورد پیوندشده پیدا نشد",
     "Loading…": "در حال بارگیری…",
     "Lock": "قفل کردن",
-    "Locked after 15 minutes without activity.": "پس از 15 دقیقه بی‌فعالیتی قفل شد.",
     "Login": "ورود",
     "Master password (asked again for every export)": "گذرواژهٔ اصلی (برای هر خروجی دوباره پرسیده می‌شود)",
     "Master password": "گذرواژهٔ اصلی",
@@ -304,6 +303,7 @@
     "This password is built from easy-to-guess words (the service name or your email). Choose another one.": "این گذرواژه از واژه‌های قابل حدس (نام سرویس یا ایمیل شما) ساخته شده است. گذرواژهٔ دیگری انتخاب کنید.",
     "This password has appeared in a data breach. Choose another one.": "این گذرواژه در یک نشت داده دیده شده است. گذرواژهٔ دیگری انتخاب کنید.",
     "Lock the vault and unlock it with your master password to change the master password.": "برای تغییر گذرواژهٔ اصلی، گاوصندوق را قفل کنید و با گذرواژهٔ اصلی باز کنید.",
+    "Enter your master password to change the master password.": "برای تغییر گذرواژهٔ اصلی، گذرواژهٔ اصلی فعلی را وارد کنید.",
     "Change master password": "تغییر گذرواژهٔ اصلی",
     "The new master password is the same as the current one.": "گذرواژهٔ اصلی جدید با گذرواژهٔ فعلی یکسان است.",
     "Changing…": "در حال تغییر…",
@@ -487,6 +487,7 @@
     "Write this device key down and keep it with your recovery code. Every new device asks for it once, together with the master password.": "این کلید دستگاه را یادداشت کنید و کنار کد بازیابی نگه دارید. هر دستگاه جدید یک بار آن را همراه با گذرواژهٔ اصلی می‌خواهد.",
     "Device key": "کلید دستگاه",
     "Lock the vault and unlock it with your master password to see or change the device key.": "برای دیدن یا تغییر کلید دستگاه، گاوصندوق را قفل کنید و با گذرواژهٔ اصلی دوباره باز کنید.",
+    "Enter your master password to see or change the device key.": "برای دیدن یا تغییر کلید دستگاه، گذرواژهٔ اصلی را وارد کنید.",
     "Turn off the device key": "خاموش کردن کلید دستگاه",
     "Turn on the device key": "روشن کردن کلید دستگاه",
     "Turning off…": "در حال خاموش کردن…",
@@ -1312,6 +1313,8 @@
     "Try again": "دوباره تلاش کنید",
     "Changing the role…": "در حال تغییر نقش…",
     "Notifications are blocked for this site in the browser's settings.": "اعلان‌های این سایت در تنظیمات مرورگر مسدود شده‌اند.",
+    "Notifications are turned off for CAP SECURITY in Android's settings.": "اعلان‌های CAP SECURITY در تنظیمات اندروید خاموش است.",
+    "This phone did not give a notification token. Try again in a moment.": "این تلفن توکن اعلان نداد. کمی بعد دوباره امتحان کنید.",
     "This browser did not give a push subscription.": "این مرورگر اشتراک اعلان را ارائه نکرد.",
     "Notify me on this device": "در این دستگاه به من اطلاع بده",
     "Notifications on this device": "اعلان‌ها در این دستگاه",
@@ -1319,6 +1322,7 @@
     "On for this device.": "برای این دستگاه روشن است.",
     "Off for this device.": "برای این دستگاه خاموش است.",
     "Turn off notifications": "خاموش کردن اعلان‌ها",
+    "If Chrome on Android shows a warning about a suspicious notification in place of ours, choose \"Show notification\", then \"Always allow\". Chrome judges the words of every site's notification on the phone, and a computer's name can set it off.": "ممکن است Chrome در اندروید به‌جای اعلان ما هشداری دربارهٔ اعلان مشکوک نشان دهد. در این صورت «نمایش اعلان» و سپس «همیشه مجاز است» را انتخاب کنید. Chrome متن اعلان هر سایت را روی خود گوشی بررسی می‌کند و نام رایانه می‌تواند باعث این هشدار شود.",
     "This security key asks for its PIN on every touch (it was added with the PIN made compulsory), so the PIN stays required. Remove the key and add it again, then try once more.": "این کلید امنیتی در هر لمس PIN را می‌خواهد (با PIN اجباری افزوده شده است)، پس PIN همچنان لازم می‌ماند. کلید را حذف و دوباره اضافه کنید، سپس دوباره امتحان کنید.",
     "Not required: a device that was opened with the key and its PIN once opens with a touch alone.": "لازم نیست: دستگاهی که یک بار با کلید و PIN آن باز شده، تنها با یک لمس باز می‌شود.",
     "Required (the default): the PIN is asked at every touch.": "لازم است (پیش‌فرض): در هر لمس PIN پرسیده می‌شود.",
@@ -1342,7 +1346,40 @@
     "Never hand out secrets": "هرگز اسرار را بیرون نده",
     "No password, note or code leaves the vault through the AI, not even to the clipboard.": "هیچ گذرواژه، یادداشت یا کدی از طریق هوش مصنوعی از گاوصندوق بیرون نمی‌رود، حتی به کلیپ‌بورد.",
     "What the AI may do with passwords and codes": "هوش مصنوعی با گذرواژه‌ها و کدها چه می‌تواند بکند",
-    "The settings below change with this choice (--secrets). The same on the command line: cap-mcp --secrets confirm, clipboard or off": "تنظیمات زیر با این انتخاب تغییر می‌کند (--secrets). همین در خط فرمان: cap-mcp --secrets confirm، clipboard یا off"
+    "The settings below change with this choice (--secrets). The same on the command line: cap-mcp --secrets confirm, clipboard or off": "تنظیمات زیر با این انتخاب تغییر می‌کند (--secrets). همین در خط فرمان: cap-mcp --secrets confirm، clipboard یا off",
+    "A passcode cannot be set: this device is not keeping the session.": "نمی‌توان رمز عبور کوتاه تنظیم کرد: این دستگاه نشست را نگه نمی‌دارد.",
+    "30 minutes": "30 دقیقه",
+    "Never": "هرگز",
+    "1 hour": "1 ساعت",
+    "4 hours": "4 ساعت",
+    "This server does not offer the passcode yet. Update the server and try again.": "این سرور هنوز از رمز عبور کوتاه پشتیبانی نمی‌کند. سرور را به‌روز کنید و دوباره امتحان کنید.",
+    "Your vault stays open on this device until you lock it. Set a 4-digit passcode to open it quickly after a lock, without the master password.": "گاوصندوق شما در این دستگاه تا وقتی آن را قفل نکنید باز می‌ماند. یک رمز ۴ رقمی تنظیم کنید تا پس از قفل، بدون گذرواژهٔ اصلی سریع باز شود.",
+    "Set a passcode": "تنظیم رمز عبور کوتاه",
+    "Lock by itself": "قفل خودکار",
+    "Lock the vault after this long without activity": "قفل کردن گاوصندوق پس از این مدت بی‌فعالیتی",
+    "A vault that opens only with a security key locks after 15 minutes without activity, and nothing is kept on this device.": "گاوصندوقی که فقط با کلید امنیتی باز می‌شود پس از 15 دقیقه بی‌فعالیتی قفل می‌شود و چیزی در این دستگاه نگه داشته نمی‌شود.",
+    "Never: the vault stays open on this device until you lock it, also after the page is loaded again, the browser or the app is started again, the screen locks or the device sleeps. With a time, it locks only after that long without activity. This setting is for this device.": "هرگز: گاوصندوق در این دستگاه تا وقتی آن را قفل نکنید باز می‌ماند؛ حتی پس از بارگذاری دوبارهٔ صفحه، راه‌اندازی دوبارهٔ مرورگر یا برنامه، قفل شدن صفحه یا خواب دستگاه. با انتخاب زمان، فقط پس از همان مدت بی‌فعالیتی قفل می‌شود. این تنظیم مخصوص این دستگاه است.",
+    "Set passcode": "تنظیم رمز",
+    "Remove passcode": "حذف رمز",
+    "On. A passcode is set on this device.": "روشن. در این دستگاه رمز عبور کوتاه تنظیم شده است.",
+    "Off. After a lock, the master password opens this vault.": "خاموش. پس از قفل، گاوصندوق با گذرواژهٔ اصلی باز می‌شود.",
+    "Change passcode": "تغییر رمز",
+    "The passcode was removed from this device.": "رمز عبور کوتاه از این دستگاه حذف شد.",
+    "The passcode is 4 digits.": "رمز عبور کوتاه ۴ رقم است.",
+    "The two passcodes are not the same.": "دو رمز یکسان نیستند.",
+    "The passcode is set. After a lock, it opens the vault on this device.": "رمز تنظیم شد. پس از قفل، گاوصندوق در این دستگاه با آن باز می‌شود.",
+    "New passcode (4 digits)": "رمز جدید (۴ رقم)",
+    "New passcode again": "تکرار رمز جدید",
+    "Passcode": "رمز عبور کوتاه",
+    "After you lock the vault, 4 digits open it on this device instead of the master password. After 5 wrong tries in a row the passcode is turned off and the master password is needed. The passcode is for this device only; signing out removes it.": "پس از قفل کردن گاوصندوق، در این دستگاه به‌جای گذرواژهٔ اصلی با ۴ رقم باز می‌شود. پس از ۵ تلاش نادرست پیاپی، رمز خاموش می‌شود و گذرواژهٔ اصلی لازم است. این رمز فقط برای همین دستگاه است و با خروج از حساب حذف می‌شود.",
+    "A vault that opens only with a security key has no passcode.": "گاوصندوقی که فقط با کلید امنیتی باز می‌شود رمز عبور کوتاه ندارد.",
+    "A passcode cannot be set right now: this device is not keeping the session (an offline copy, or the browser does not allow it). Sign in again online and try once more.": "اکنون نمی‌توان رمز تنظیم کرد: این دستگاه نشست را نگه نمی‌دارد (نسخهٔ آفلاین باز است یا مرورگر اجازه نمی‌دهد). دوباره آنلاین وارد شوید و باز امتحان کنید.",
+    "The passcode was turned off: too many wrong tries, or the session on this device ended. Enter your master password.": "رمز عبور کوتاه خاموش شد: تلاش‌های نادرست زیاد بود یا نشست این دستگاه پایان یافت. گذرواژهٔ اصلی را وارد کنید.",
+    "Wrong passcode. 1 try left, then the master password is needed.": "رمز نادرست است. ۱ تلاش باقی مانده؛ پس از آن گذرواژهٔ اصلی لازم است.",
+    "Passcode (4 digits)": "رمز عبور کوتاه (۴ رقم)",
+    "Use the master password instead": "استفاده از گذرواژهٔ اصلی",
+    "Use the passcode instead": "استفاده از رمز عبور کوتاه",
+    "Lock and passcode": "قفل و رمز عبور کوتاه"
   },
   "patterns": [
     [
@@ -2388,6 +2425,14 @@
     [
       "^last opened (.+)$",
       "آخرین بازکردن: $1"
+    ],
+    [
+      "^Locked after (\\d+) minutes without activity\\.$",
+      "پس از $1 دقیقه بی‌فعالیتی قفل شد."
+    ],
+    [
+      "^Wrong passcode\\. (\\d+) tries left\\.$",
+      "رمز نادرست است. $1 تلاش باقی مانده."
     ]
   ]
 }

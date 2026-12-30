@@ -26,6 +26,8 @@ export interface McpContext {
   /** what the token may do (audit T-05): "read" has no create_alias; default "alias" = every tool */
   scope?: "read" | "alias";
   appName: string;
+  /** #5426: this server's https origin: the web vault's icon-512 / icon-192 are the service's icons in serverInfo (MCP 2025-11-25). "" = none */
+  origin?: string;
   /** "" = aliases are off on this server */
   aliasDomain: string;
   /** Per-alias Email Routing rules; null when a catch-all routes the domain. */
@@ -176,7 +178,12 @@ export async function handleRpc(ctx: McpContext, msg: unknown): Promise<object |
       return ok(id, {
         protocolVersion: version,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "cap-security", title: ctx.appName, version: MCP_SERVER_VERSION },
+        serverInfo: {
+          name: "cap-security",
+          title: ctx.appName,
+          version: MCP_SERVER_VERSION,
+          ...(ctx.origin ? { icons: [512, 192].map((n) => ({ src: `${ctx.origin}/icon-${n}.png`, mimeType: "image/png", sizes: [`${n}x${n}`] })) } : {}),
+        },
         instructions:
           "Zero-knowledge vault: these tools see alias addresses, sender domains and counts only. Passwords, notes, titles and URLs are encrypted with keys this server never has.",
       });

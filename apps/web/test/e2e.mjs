@@ -6,7 +6,7 @@
 // Checks: register → recovery code → add item → sign out → sign in → item
 // decrypts; edit and delete; passkey unlock with a PRF authenticator and the
 // password fallback without PRF; recovery code → new password → new code; no plaintext (master password, item fields) in any
-// request URL or body; 15 minutes without activity locks the vault; strict CSP
+// request URL or body; the chosen 15 minutes without activity lock the vault; strict CSP
 // with no violations; email aliases (create for an item, leak flag from an
 // authenticated third-party sender, disable), remote MCP tokens and emergency
 // access (contact code, request, approve, open, reject), shared vaults (fingerprint
@@ -128,7 +128,7 @@ const child = spawn(
     "--var", `PEPPER:${pepper}`, "--var", "SIGNUP:open",
     "--var", "ALIAS_DOMAIN:alias.example.com",
     // wrangler.jsonc carries the hosted operator values; this test runs the open edition
-    ...["CLOUD", "FREE_PREMIUM_DAYS", "EMAIL_VERIFY", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY", "TURNSTILE_ORIGIN", "ONION_ORIGIN", "ONION_RELAY_CERT"].flatMap((k) => ["--var", `${k}:`]), "--var", `PUBLIC_ORIGIN:http://localhost:${port}`,
+    ...["CLOUD", "FREE_PREMIUM_DAYS", "EMAIL_VERIFY", "RELAY_OPENS_AT", "ALIAS_POOL_SIZE", "ALIAS_POOL_SKIP", "ALIAS_ROUTE_ZONE_ID", "ALIAS_ROUTE_WORKER", "ALIAS_SENDER", "TURNSTILE_SITE_KEY", "TURNSTILE_ORIGIN", "ONION_ORIGIN", "ONION_RELAY_CERT"].flatMap((k) => ["--var", `${k}:`]), "--var", `PUBLIC_ORIGIN:http://localhost:${port}`,
     "--var", `PASSKEY_SITES_URL:http://127.0.0.1:${port + 500}/all.json`, "--test-scheduled", "--show-interactive-dev-session=false"],
   { cwd: serverDir, env, stdio: ["ignore", "pipe", "pipe"] },
 );
@@ -151,6 +151,11 @@ const firstMaster = master;
 const item = { title: "Example Bank", username: "alice.example", url: "https://bank.example.org/login", notes: "branch 012 secret note" };
 
 const browser = await chromium.launch();
+// the words below are the English ones: a machine whose own language is another one (the test machines are Japanese) opens the pages in English too
+{
+  const newContext = browser.newContext.bind(browser);
+  browser.newContext = (o = {}) => newContext({ locale: "en-US", ...o });
+}
 try {
   // ---------- headers ----------
   const idx = await fetch(base + "/");
@@ -166,6 +171,9 @@ try {
 
   // ---------- browser ----------
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+  // #5169: the vault does not lock by itself unless a time is chosen; this run chooses 15 minutes
+  // (the default, the passcode and the other times are in test/quicklock.mjs)
+  await ctx.addInitScript(() => localStorage.setItem("cap.autoLock", "15"));
   const page = await ctx.newPage();
   await page.clock.install();
   const problems = [];
@@ -175,6 +183,7 @@ try {
   let expect403 = false;
   page.on("console", (m) => {
     // 401s are expected: the test deliberately tries the old password and a used recovery code.
+    if (m.type() === "error" && /status of 404/.test(m.text())) console.log("404 AT: " + (m.location()?.url ?? "?"));
     if (m.type() === "error" && !/status of 401/.test(m.text()) && !(!hibpUp && /status of 503/.test(m.text())) && !(expect403 && /status of 40[39]/.test(m.text()))) problems.push(m.text());
   });
   page.on("pageerror", (e) => problems.push(String(e)));
@@ -183,7 +192,10 @@ try {
   page.on("dialog", (d) => d.accept());
 
   await page.goto(base + "/");
-  await page.getByRole("button", { name: "Create an account" }).click();
+  await page.getByRole("button", { name: "Create an account" }).click().catch(async (e) => {
+    console.log(`the first page said: ${(await page.locator("body").innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 600)} [${page.url()}]`);
+    throw e;
+  });
   await page.getByLabel("Email").fill(email);
   // ASVS V6.2.4・V6.2.11 (#1467): a common or context-word master password is refused before anything is sent
   for (const [weak, says] of [
@@ -809,10 +821,38 @@ try {
   // one URL per screen: a reload opens the same page, Back returns to the one before
   ok(new URL(page.url()).pathname === "/security/devices", "the devices page has its own URL");
   await page.reload();
-  // within the auto-lock window a reload keeps the vault open (keepopen.ts, 2026-12-08) and opens the same page
+  // within the auto-lock window a reload keeps the vault open (quick.ts, #5169) and opens the same page
   await page.getByTestId("sessions").locator("li").first().waitFor({ timeout: 60_000 });
   ok((await page.getByLabel("Master password", { exact: true }).count()) === 0, "a reload within the auto-lock window keeps the vault open");
   ok(new URL(page.url()).pathname === "/security/devices", "a reload keeps the page");
+  // a vault that was kept open over the reload holds no key made from the master password (keeper.ts keeps the
+  // vault key alone). #5431: the device key and the master password pages ask for it on the page itself (one
+  // field) and go on there; before, they told the person to lock the vault and open it again
+  await go(page, "Security/Device key");
+  const dkAgain = page.getByTestId("dk-password-again");
+  ok(await dkAgain.waitFor({ timeout: 30_000 }).then(() => true, () => false), "after the reload the device key page asks for the master password on the page");
+  ok((await page.getByText("Lock the vault and unlock it with your master password to see or change the device key.").count()) === 0, "the device key page no longer says to lock the vault first");
+  await dkAgain.getByLabel("Master password", { exact: true }).fill(master + " wrong");
+  await dkAgain.getByRole("button", { name: "Continue", exact: true }).click();
+  await dkAgain.getByRole("alert").filter({ hasText: "Wrong master password." }).waitFor({ timeout: 60_000 });
+  ok((await page.getByTestId("locked").count()) === 0, "a wrong master password on the device key page leaves the vault open");
+  await dkAgain.getByLabel("Master password", { exact: true }).fill(master);
+  await dkAgain.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByTestId("device-key-section").getByRole("button", { name: "Turn on the device key" }).waitFor({ timeout: 60_000 });
+  ok((await page.locator('input[name="dk-master"]').inputValue()) === master && (await dkAgain.count()) === 0, "the right master password shows the device key form on the same page, the password already in it");
+  ok(new URL(page.url()).pathname === "/security/device-key" && (await page.getByTestId("locked").count()) === 0, "the vault was not locked on the way");
+  // the same on the master password page, after another reload
+  await go(page, "Security/Master password");
+  await page.getByTestId("master-password-section").waitFor({ timeout: 30_000 });
+  await page.reload();
+  const mpAgain = page.getByTestId("mp-password-again");
+  ok(await mpAgain.waitFor({ timeout: 60_000 }).then(() => true, () => false), "after a reload the master password page asks for the master password on the page");
+  await mpAgain.getByLabel("Master password", { exact: true }).fill(master);
+  await mpAgain.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByTestId("master-password-section").getByRole("button", { name: "Change master password" }).waitFor({ timeout: 60_000 });
+  ok((await page.locator('input[name="current-master"]').inputValue()) === master && (await page.getByTestId("locked").count()) === 0, "the right master password shows the change form on the same page");
+  await go(page, "Security/Signed-in devices");
+  await page.getByTestId("sessions").locator("li").first().waitFor({ timeout: 30_000 });
   await go(page, "Security/Device key");
 
   // ---------- device key ----------
@@ -859,6 +899,12 @@ try {
     // a new tab of the same browser (no kept session) signs in without typing the device key again
     const p2 = await other.newPage();
     await p2.goto(base + "/");
+    // #5169: the vault stays open across the tabs of one browser, so the new tab opens as it is.
+    // Sign out there to get the sign-in form, which is what this step is about.
+    await p2.getByTestId("items").getByText(item.title).waitFor({ timeout: 60_000 });
+    ok(true, "a new tab of the same browser opens the vault as it is");
+    await p2.getByTestId("account-menu").click();
+    await p2.getByRole("button", { name: "Sign out", exact: true }).click();
     await p2.getByLabel("Email").fill(email);
     await p2.getByLabel("Master password").fill(master);
     await p2.getByRole("button", { name: "Sign in", exact: true }).click();
@@ -904,7 +950,10 @@ try {
   await page.getByRole("button", { name: "Generate email" }).waitFor({ timeout: 30_000 });
   ok((await page.getByLabel("Title").inputValue()) === "Bank sign-up" && /bank\.example\.org/.test(await page.getByLabel("Website").inputValue()), "back in the editor with what was typed");
   await page.getByRole("button", { name: "Generate email" }).click();
-  await page.waitForFunction(() => /@/.test(document.querySelector('input[name="username"]')?.value ?? ""), null, { timeout: 30_000 });
+  await page.waitForFunction(() => /@/.test(document.querySelector('input[name="username"]')?.value ?? ""), null, { timeout: 30_000 }).catch(async (e) => {
+    console.log("SCREEN (alias not filled): " + (await page.locator("body").innerText()).replace(/\s+/g, " ").slice(0, 900));
+    throw e;
+  });
   const aliasAddr = await page.locator('input[name="username"]').inputValue();
   ok(/^[a-z]{2,10}\.[a-z]{2,10}\.[a-z0-9]{4}@alias\.example\.com$/.test(aliasAddr), `the alias fills the username (${aliasAddr})`);
   await page.getByRole("button", { name: "Save" }).click();
@@ -1625,7 +1674,7 @@ try {
     const cp = await cctx.newPage();
     const cProblems = [];
     cp.on("pageerror", (e) => cProblems.push(String(e)));
-    cp.on("console", (m) => m.type() === "error" && cProblems.push(m.text()));
+    cp.on("console", (m) => m.type() === "error" && cProblems.push(`${m.text()} (${m.location()?.url ?? "?"})`));
     await cp.goto(base + "/");
     await cp.getByLabel("Email").fill(cEmail);
     await cp.getByLabel("Master password").fill(cOld);

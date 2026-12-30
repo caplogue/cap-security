@@ -60,6 +60,14 @@ export interface Env {
   TOTP_SEAL_KEY?: string;
   /** Secret, 32+ characters. Seals the audit log into a keyed chain (src/auditchain.ts). Unset = no chain. */
   AUDIT_KEY?: string;
+  /**
+   * Secret: the key of a log watch. Set together with LOGWATCH_URL = audit rows are forwarded there after they are written
+   * (src/logwatch.ts: sign-ins, second steps removed, sharing, admin actions; no e-mail address, nothing from a vault).
+   * Unset = nothing is sent.
+   */
+  LOGWATCH_KEY?: string;
+  /** Where the audit rows go (https; POST { events: [...] } with Authorization: Bearer LOGWATCH_KEY). Unset = nothing is sent. */
+  LOGWATCH_URL?: string;
   /** Audit rows older than this many days are deleted by the daily cron. Unset = kept. */
   AUDIT_RETENTION_DAYS?: string;
   /** The address (ip) of audit rows older than this many days is erased by the daily cron. Unset = kept. */
@@ -67,6 +75,8 @@ export interface Env {
   /** Secret. Bearer token for /api/admin/* (every scope, no expiry). Unset (and no ADMIN_TOKENS) = admin API off. */
   /** #2704: P-256 private JWK for Web Push (VAPID). Unset: no notifications (the phone still finds requests when opened) */
   VAPID_KEY?: string;
+  /** #3646: the Firebase project's service account JSON (FCM HTTP v1) for the Android app's notifications. Unset: the app's switch is hidden */
+  FCM_SA?: string;
   ADMIN_TOKEN?: string;
   /**
    * Secret (監査 T-14). Scoped admin tokens as JSON: [{"name","scope":["invites"|"support"|"accounts"|"pro"],"hash","expires"}].
@@ -93,6 +103,14 @@ export interface Env {
   SUPPORT_NOTIFY_KEY?: string;
   /** #4442 hosted edition: where the form records go (the operator's form ledger, POST /hook/forms; never the values). Unset = nothing is sent. */
   FORM_HOOK_URL?: string;
+  /** #5396 hosted edition: a service binding to the operator's task list. With PM_SVC_KEY and PM_ACCOUNTS,
+   * two-person approvals, loan requests on the listed accounts' vaults and those accounts' "new way in" mails become
+   * tasks there, and are closed when settled (src/cloud/pmlink.ts). Unset = nothing is sent or kept. */
+  PM?: Fetcher;
+  /** Secret, with PM: the task list's service key (sent as x-key). */
+  PM_SVC_KEY?: string;
+  /** With PM: the operator's own account ids, comma-separated. Only these accounts' loans and notices are handed over. */
+  PM_ACCOUNTS?: string;
   /** Secret, with FORM_HOOK_URL: sent as x-form-key. */
   FORM_INGEST_KEY?: string;
   /** /.well-known/security.txt (RFC 9116): where to report a vulnerability in this server, "mailto:…" or "https://…". Unset = no file (404). */
@@ -565,6 +583,14 @@ export function relyingParty(cfg: Config, requestUrl: string): { origin: string;
 export const POLICY = {
   sessionIdleMs: 12 * 60 * 60 * 1000,
   sessionAbsoluteMs: 7 * 24 * 60 * 60 * 1000,
+  /**
+   * #5169: the same two for a session its device asked to keep (session.keep = 1; only one bound to a device key):
+   * the app stays open on a device that is in use, and a device left alone for 90 days needs the master password.
+   */
+  keepIdleMs: 90 * 24 * 60 * 60 * 1000,
+  keepAbsoluteMs: 365 * 24 * 60 * 60 * 1000,
+  /** #5169: wrong passcodes in a row before the device's passcode is gone (routes/devicepin.ts) */
+  pinMaxTries: 5,
   /** last_seen_at is written at most this often */
   sessionTouchMs: 60 * 1000,
   /**

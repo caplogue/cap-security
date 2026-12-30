@@ -206,6 +206,8 @@ export function accountRoutes(app: Hono<App>) {
       ),
       // Sign out every other session.
       c.env.DB.prepare("DELETE FROM session WHERE account_id = ? AND token_hash <> ?").bind(s.accountId, s.tokenHash),
+      // #5169: every device's passcode is set again after the new password
+      c.env.DB.prepare("DELETE FROM device_pin WHERE account_id = ?").bind(s.accountId),
       // Audit T-11: remote MCP tokens go too (made again with the new password).
       // Passkeys stay: they wrap the same VK, which a password change does not replace.
       c.env.DB.prepare("DELETE FROM mcp_token WHERE account_id = ?").bind(s.accountId),

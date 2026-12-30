@@ -11,6 +11,7 @@ type ApprovalRequest = { v: 1; detail: { kind: "unlock" | "fill" }; pc_pub: stri
 type ApprovalAnswer = { approve: false } | { approve: true; phone_pub: string; sealed: string } | { approve: true; v: 2; phone_pub: string; ct: string; sealed: string } | { approve: true; tag: string };
 import { type App, audit, json, requireSession } from "../http.ts";
 import { PUSH_MAX_PER_ACCOUNT, b64u, endpointOk, keysOk, pushAccount, vapidOf } from "../webpush.ts";
+import { fcmOf, fcmTokenOk, pushApps } from "../fcm.ts";
 
 export const APPROVAL_TTL_MS = 5 * 60_000;
 const MAX_PENDING = 5;
@@ -65,10 +66,12 @@ export function deviceApprovalRoutes(app: Hono<App>) {
       .run();
     await audit(c, s.accountId, `approval_request_${request.detail.kind}`);
     // #2704: the account's phones that turned notifications on hear of it (only the kind and the computer's name)
+    // #3646: and the Android app's installs (FCM, the same encrypted payload)
     const vapid = vapidOf(c.env.VAPID_KEY);
-    if (vapid) {
+    const fcm = fcmOf(c.env.FCM_SA);
+    if (vapid || fcm) {
       const msg = { t: "approval", kind: request.detail.kind, device: String((request.detail as { device?: string }).device ?? "").slice(0, 64) };
-      const sent = pushAccount(c.env.DB, vapid, s.accountId, msg, c.get("cfg").publicOrigin || new URL(c.req.url).origin);
+      const sent = Promise.all([pushAccount(c.env.DB, vapid, s.accountId, msg, c.get("cfg").publicOrigin || new URL(c.req.url).origin), pushApps(c.env.DB, fcm, s.accountId, msg)]);
       try {
         c.executionCtx.waitUntil(sent);
       } catch {
@@ -162,6 +165,36 @@ export function deviceApprovalRoutes(app: Hono<App>) {
     const b = await json(c);
     if (typeof b?.endpoint !== "string") return c.json({ error: "invalid subscription" }, 400);
     const r = await c.env.DB.prepare("DELETE FROM push_sub WHERE account_id = ? AND endpoint = ?").bind(s.accountId, b.endpoint).run();
+    if (r.meta.changes) await audit(c, s.accountId, "push_off");
+    return c.json({ ok: true });
+  });
+
+  // ---------- #3646: the Android app (FCM; its WebView has no Web Push) ----------
+  // whether the server sends to the app (FCM_SA set); the app hides its switch otherwise
+  app.get("/api/push/app", requireSession, (c) => c.json({ on: !!fcmOf(c.env.FCM_SA) }));
+
+  // this install's FCM token and its own P-256 key and auth secret (the payload is encrypted to them as for a browser)
+  app.post("/api/push/app/subscribe", requireSession, async (c) => {
+    const s = c.get("session");
+    const b = await json(c);
+    if (!fcmOf(c.env.FCM_SA)) return c.json({ error: "notifications are off on this server" }, 404);
+    if (!fcmTokenOk(b?.token) || !keysOk(b?.keys)) return c.json({ error: "invalid subscription" }, 400);
+    const keys = b.keys as { p256dh: string; auth: string };
+    await c.env.DB.prepare("DELETE FROM push_app WHERE fcm_token = ?").bind(b.token).run();
+    const n = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM push_app WHERE account_id = ?").bind(s.accountId).first<{ n: number }>();
+    if ((n?.n ?? 0) >= PUSH_MAX_PER_ACCOUNT) return c.json({ error: "too many devices with notifications" }, 429);
+    await c.env.DB.prepare("INSERT INTO push_app (id, account_id, token_hash, fcm_token, p256dh, auth, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .bind(newId(), s.accountId, s.tokenHash, b.token, keys.p256dh, keys.auth, Date.now())
+      .run();
+    await audit(c, s.accountId, "push_on");
+    return c.json({ ok: true });
+  });
+
+  app.post("/api/push/app/unsubscribe", requireSession, async (c) => {
+    const s = c.get("session");
+    const b = await json(c);
+    if (typeof b?.token !== "string") return c.json({ error: "invalid subscription" }, 400);
+    const r = await c.env.DB.prepare("DELETE FROM push_app WHERE account_id = ? AND fcm_token = ?").bind(s.accountId, b.token).run();
     if (r.meta.changes) await audit(c, s.accountId, "push_off");
     return c.json({ ok: true });
   });

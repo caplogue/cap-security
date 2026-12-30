@@ -24,7 +24,9 @@
   "textarea#userInput, textarea",
   "revision mismatch",
   "actions locked-exits",
-  "muted checking"
+  "muted checking",
+  "another username is filled in",
+  "nothing to fill"
  ],
  "prefix": [
   "CAP SECURITY — "

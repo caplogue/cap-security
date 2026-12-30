@@ -28,5 +28,6 @@ The only places a log line leaves the Worker for:
 
 - `send_email` binding and the `mail` service (operator alerts)
 - the `notify` service (support notice)
+- the `logwatch` service (only with `LOGWATCH_KEY` and `LOGWATCH_URL`: audit rows of sign-ins, second steps removed, sharing, keys made, exports and admin actions go to the operator's log watch as time, kind, address and `acct:<id>`; `src/logwatch.ts`)
 - Cloudflare Workers Logs of this Worker (`observability` in `wrangler.jsonc`; no Logpush, no tail consumer)
 - the browser-side `report-uri` in `src/index.ts` (CSP reports; the browser sends them, not the server)

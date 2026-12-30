@@ -71,6 +71,9 @@ limits hold for everyone at once (the whole application). Windows are `POLICY.lo
 |---|---|---|
 | `sessionIdleMs` | 12 hours | a session unused this long ends |
 | `sessionAbsoluteMs` | 7 days | a session ends this long after sign-in, used or not |
+| `keepIdleMs` | 90 days | the idle limit of a session its device asked to keep (only one bound to a device key) |
+| `keepAbsoluteMs` | 365 days | the absolute limit of such a session |
+| `pinMaxTries` | 5 | wrong passcodes in a row before the device's passcode is gone |
 | `sessionTouchMs` | 1 minute | last use is written at most this often |
 | `maxSessions` | 20 | sessions one account may have at once; a new sign-in past it ends the least recently used (ASVS V7.1.2) |
 | `firstSyncRows` | 2,000 | item rows a sign-in's answer may carry (`include: ["sync"]`, `first.sync`), over all vaults; a vault that does not fit gets only `next` |

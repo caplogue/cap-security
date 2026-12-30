@@ -1,6 +1,6 @@
-// Injected into the tab (all frames the browser lets us reach) only when the
+// Injected into the tab (all frames the browser lets us reach) when the
 // person asks for a fill (popup, or a login picked from the field icon's list),
-// via scripting.executeScript. It runs in the
+// or when a sign-in page of a saved login opens (#5169, fillEmpty), via scripting.executeScript. It runs in the
 // extension's isolated world: the page cannot see these functions or the
 // values passed to them, and nothing here opens a port or sends a message, so
 // a page has no channel back into the extension.
@@ -9,11 +9,13 @@
 // fields only after re-checking the frame's origin against the one the
 // background chose. No secret ever reaches a frame that was not chosen.
 import { collect } from "./collect.ts";
-import { type AddressData, type CardData, countFormFields, countLoginFields, isVisibleField, pickCodeTarget, pickFillTargets, pickReadTargets, planAddressFill, planCardFill } from "./fields.ts";
+import { type AddressData, type CardData, countFormFields, countLoginFields, isVisibleField, pickAutofillTargets, pickCodeTarget, pickFillTargets, pickReadTargets, planAddressFill, planCardFill } from "./fields.ts";
 
 interface Api {
   probe(): { url: string; top: boolean; passwords: number; usernames: number; codes: number; cards: number; addresses: number };
   fill(username: string, password: string, origin: string): { ok: boolean; filled: number; reason?: string };
+  /** #5169: with no click: a plain sign-in form only, empty boxes only, and the focus stays where it is */
+  fillEmpty(username: string, password: string, origin: string): { ok: boolean; filled: number; reason?: string };
   fillCode(code: string, origin: string): { ok: boolean; filled: number; reason?: string };
   /** payment card or address (v0.17): top frame only, chosen by the background */
   fillForm(kind: "card" | "address", data: CardData | AddressData, origin: string): { ok: boolean; filled: number; reason?: string };
@@ -23,8 +25,8 @@ interface Api {
 
 const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
 
-function setValue(el: HTMLInputElement, v: string) {
-  el.focus();
+function setValue(el: HTMLInputElement, v: string, focus = true) {
+  if (focus) el.focus();
   // The native setter, so frameworks that track the value property see it.
   if (valueSetter) valueSetter.call(el, v);
   else el.value = v;
@@ -74,6 +76,26 @@ const api: Api = {
       filled++;
     }
     return filled ? { ok: true, filled } : { ok: false, filled: 0, reason: "no visible login form on this page" };
+  },
+  fillEmpty(username, password, origin) {
+    if (location.origin !== origin) return { ok: false, filled: 0, reason: "the frame navigated away" };
+    const { inputs, fields } = collect();
+    const t = pickAutofillTargets(fields);
+    const user = t.username === null ? null : inputs[t.username]!;
+    const pw = t.password === null ? null : inputs[t.password]!;
+    // another account is typed there already: its password is not this one
+    const typed = user?.value.trim().toLowerCase() ?? "";
+    if (typed && typed !== username.trim().toLowerCase()) return { ok: false, filled: 0, reason: "another username is filled in" };
+    let filled = 0;
+    if (user && username && !typed) {
+      setValue(user, username, false);
+      filled++;
+    }
+    if (pw && password && !pw.value && isVisibleField(fields[t.password!]!)) {
+      setValue(pw, password, false);
+      filled++;
+    }
+    return filled ? { ok: true, filled } : { ok: false, filled: 0, reason: "nothing to fill" };
   },
   fillCode(code, origin) {
     if (location.origin !== origin) return { ok: false, filled: 0, reason: "the frame navigated away" };

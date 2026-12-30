@@ -6,6 +6,7 @@ import { ADMIN_SCOPES, type AdminKey, type AdminScope, type Config, type Env, PO
 import { checkAccessJwt } from "./access.ts";
 import { constantTimeEqual, matchesAuth, randomToken, sha256Hex } from "./util.ts";
 import { auditKey, sealAudit } from "./auditchain.ts";
+import { d1Store, forwardAudit, watchCfg } from "./logwatch.ts";
 import { noteSignIn } from "./notify.ts";
 import { checkProof, parseSessionJwk, PROOF_HEADER, type SessionJwk } from "@cap/core/proof";
 
@@ -16,6 +17,8 @@ export interface Session {
   enrollOnly?: boolean;
   /** a service account's (or machine key's) session */
   service?: boolean;
+  /** bound to the device's key (監査 T-59) */
+  bound?: boolean;
 }
 
 export type App = { Bindings: Env; Variables: { cfg: Config; session: Session; audited?: boolean; admin?: { name: string; scope: readonly AdminScope[] } } };
@@ -42,13 +45,13 @@ export const requireSession: MiddlewareHandler<App> = async (c, next) => {
   if (!m) return unauthorized(c);
   const tokenHash = await sha256Hex(utf8(m[1]!));
   const row = await c.env.DB.prepare(
-    `SELECT s.account_id, s.created_at, s.last_seen_at, s.pub_jwk, s.bound, s.enroll_only, a.disabled_at, a.email_verified_at,
+    `SELECT s.account_id, s.created_at, s.last_seen_at, s.pub_jwk, s.bound, s.keep, s.enroll_only, a.disabled_at, a.email_verified_at,
        a.service_owner, a.service_expires_at, o.disabled_at AS owner_disabled, o.id AS owner_id
      FROM session s JOIN account a ON a.id = s.account_id LEFT JOIN account o ON o.id = a.service_owner WHERE s.token_hash = ?`,
   )
     .bind(tokenHash)
     .first<{
-      account_id: string; created_at: number; last_seen_at: number; pub_jwk: string | null; bound: number; enroll_only: number;
+      account_id: string; created_at: number; last_seen_at: number; pub_jwk: string | null; bound: number; keep: number; enroll_only: number;
       disabled_at: number | null; email_verified_at: number | null;
       service_owner: string | null; service_expires_at: number | null; owner_disabled: number | null; owner_id: string | null;
     }>();
@@ -73,7 +76,9 @@ export const requireSession: MiddlewareHandler<App> = async (c, next) => {
     await c.env.DB.prepare("DELETE FROM session WHERE token_hash = ?").bind(tokenHash).run();
     return c.json({ error: "account disabled" }, 403);
   }
-  if (now - row.created_at > POLICY.sessionAbsoluteMs || now - row.last_seen_at > POLICY.sessionIdleMs) {
+  // #5169: a kept session lives longer, and only one that answers to its device's key can be kept
+  const life = lifeOf(row.bound === 1 && row.keep === 1);
+  if (now - row.created_at > life.absolute || now - row.last_seen_at > life.idle) {
     await c.env.DB.prepare("DELETE FROM session WHERE token_hash = ?").bind(tokenHash).run();
     return c.json({ error: "session expired" }, 401);
   }
@@ -92,9 +97,13 @@ export const requireSession: MiddlewareHandler<App> = async (c, next) => {
     await audit(c, row.account_id, "service_denied");
     return c.json({ error: "not allowed for a service account" }, 403);
   }
-  c.set("session", { tokenHash, accountId: row.account_id, enrollOnly: kind.enrollOnly, service });
+  c.set("session", { tokenHash, accountId: row.account_id, enrollOnly: kind.enrollOnly, service, bound: row.bound === 1 });
   await next();
 };
+
+/** How long a session lives: the usual, or kept by its device (#5169). */
+export const lifeOf = (keep: boolean) =>
+  keep ? { idle: POLICY.keepIdleMs, absolute: POLICY.keepAbsoluteMs } : { idle: POLICY.sessionIdleMs, absolute: POLICY.sessionAbsoluteMs };
 
 /** The kind of a session, for refusedFor: whose it is, whether it may only set up a second step, whether it is a service account's. */
 export type SessionKind = { accountId: string; enrollOnly: boolean; service: boolean };
@@ -374,6 +383,7 @@ export const auditStatement = (c: C, accountId: string | null, kind: string): D1
 export function audited(c: C) {
   c.set("audited", true);
   sealSoon(c);
+  watchSoon(c);
 }
 export async function audit(c: C, accountId: string | null, kind: string) {
   const r = await auditStatement(c, accountId, kind).run();
@@ -495,6 +505,21 @@ export const securityEvents: MiddlewareHandler<App> = async (c, next) => {
     await q; // no execution context (a test calling app.fetch directly)
   }
 };
+
+/** With LOGWATCH_KEY: forward the new audit rows to the log watch after the response (src/logwatch.ts). Writing the row never waits for it. */
+export function watchSoon(c: C) {
+  const cfg = watchCfg(c.env);
+  if (!cfg) return;
+  const country = String((c.req.raw as { cf?: { country?: unknown } }).cf?.country ?? "").toUpperCase() || null;
+  const p = forwardAudit(d1Store(c.env.DB), cfg, { here: { ip: ipOf(c), country, now: Date.now() } }).then((r) => {
+    if (r.failed) console.error("logwatch forward", r.failed);
+  });
+  try {
+    c.executionCtx.waitUntil(p);
+  } catch {
+    // no execution context (not in a Worker request): the promise runs on its own
+  }
+}
 
 /** With AUDIT_KEY: seal the new audit rows into the chain after the response (the cron catches up on a failure). */
 export function sealSoon(c: C) {
@@ -814,15 +839,16 @@ export async function renewSession(c: C, tokenHash: string, now: number) {
   const newHash = await sha256Hex(utf8(token));
   const [ins] = await c.env.DB.batch([
     c.env.DB.prepare(
-      `INSERT INTO session (token_hash, account_id, created_at, last_seen_at, ip, ua, pub_jwk, bound, enroll_only)
-       SELECT ?, account_id, created_at, ?, ?, ?, pub_jwk, bound, enroll_only FROM session WHERE token_hash = ?`,
+      `INSERT INTO session (token_hash, account_id, created_at, last_seen_at, ip, ua, pub_jwk, bound, enroll_only, keep)
+       SELECT ?, account_id, created_at, ?, ?, ?, pub_jwk, bound, enroll_only, keep FROM session WHERE token_hash = ?`,
     ).bind(newHash, now, ipOf(c), (c.req.header("user-agent") ?? "").slice(0, 200), tokenHash),
     c.env.DB.prepare("DELETE FROM session WHERE token_hash = ?").bind(tokenHash),
   ]);
   if (!ins?.meta.changes) return null;
-  const row = await c.env.DB.prepare("SELECT created_at, bound FROM session WHERE token_hash = ?").bind(newHash).first<{ created_at: number; bound: number }>();
+  const row = await c.env.DB.prepare("SELECT created_at, bound, keep FROM session WHERE token_hash = ?").bind(newHash).first<{ created_at: number; bound: number; keep: number }>();
   if (!row) return null;
-  return { token, idle_timeout_ms: POLICY.sessionIdleMs, expires_at: row.created_at + POLICY.sessionAbsoluteMs, bound: row.bound === 1, server_time: now };
+  const life = lifeOf(row.bound === 1 && row.keep === 1);
+  return { token, idle_timeout_ms: life.idle, expires_at: row.created_at + life.absolute, bound: row.bound === 1, server_time: now };
 }
 
 /** Turned off by the company's directory (SCIM)? Every way in checks this before a session is made. */

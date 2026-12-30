@@ -11,6 +11,7 @@ import { renderList, resume, renderLocked } from "./screens.ts";
 import { keyPullOff, unlockedWith } from "./keypull.ts";
 import { startApprovals } from "./approvals.ts";
 import { dropTiming, finishTiming, timedOpen } from "./timing.ts";
+import { keeper, tellTabs } from "./quick.ts";
 
 export function registerServiceWorker() {
   if (!("serviceWorker" in navigator)) return;
@@ -45,7 +46,16 @@ export async function afterUnlock() {
     await loadEmailStatus(status ?? undefined);
     // #1657: the lock screen of a key-only account offers only the key
     const st = await status;
-    if (st) state.keyOnly = st.keyOnly;
+    if (st) {
+      state.keyOnly = st.keyOnly;
+      // #5169: now that the account is known: its lock time (a key-only account keeps its 15 minutes), and the open
+      // session is kept on this device so a reload or a restart finds the vault open (key-only: nothing is kept)
+      armAutoLock();
+      void keeper
+        .account(st.keyOnly)
+        .then(() => keeper.keepsOpen() && tellTabs("open"))
+        .catch(() => {});
+    }
     // #3355: the list is ready: this unlock's steps are kept on this device (and in the Windows app's passkey.log)
     finishTiming();
   } catch (e) {

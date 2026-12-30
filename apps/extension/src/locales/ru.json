@@ -93,7 +93,6 @@
   "Site passkeys": "Ключи доступа для сайтов",
   "When a website asks to create or use a passkey, a CAP SECURITY window asks you first; nothing is saved or signed without your click. The passkey is stored encrypted in your vault and works only on the site it was made for. Passkeys work only on the sites you add here: adding a site asks the browser for access to that one site.": "Когда сайт просит создать или использовать ключ доступа, сначала появляется окно CAP SECURITY; без вашего нажатия ничего не сохраняется и не подписывается. Ключ доступа хранится в хранилище в зашифрованном виде и работает только на сайте, для которого создан. Ключи доступа работают только на сайтах, добавленных здесь: при добавлении сайта браузер запрашивает доступ к этому сайту.",
   "Add site": "Добавить сайт",
-  "The master password is never stored. The extension keeps the vault in memory only and locks after 15 minutes without use, when the computer is idle or locked, and whenever the browser stops its background.": "Мастер-пароль никогда не сохраняется. Расширение держит хранилище только в памяти и блокирует его после 15 минут без использования, когда компьютер простаивает или заблокирован, и всякий раз, когда браузер останавливает фоновую работу.",
   "username": "логин",
   "password": "пароль",
   "alias": "псевдоним",
@@ -106,7 +105,6 @@
   "On the web vault page, choose “Create account”.": "На странице веб-хранилища выберите «Создать учётную запись».",
   "Icon in login fields": "Значок в полях входа",
   "Show the CAP SECURITY icon in login fields": "Показывать значок CAP SECURITY в полях входа",
-  "The icon fills nothing by itself. Click it to see the logins saved for that site, then pick one to fill it. Nothing is filled when a page opens, and the icon never appears inside a frame of another site. Showing it asks the browser for access to the websites you open.": "Сам значок ничего не заполняет. Нажмите его, чтобы увидеть входы, сохранённые для этого сайта, и выберите один, чтобы заполнить. При открытии страницы ничего не заполняется, а во фреймах другого сайта значок не появляется. Для показа значка браузер запросит доступ к открываемым сайтам.",
   "Allow access to websites": "Разрешить доступ к сайтам",
   "The icon is on. Reload open tabs to see it there.": "Значок включён. Перезагрузите открытые вкладки, чтобы он появился.",
   "Not shown yet: the browser has not allowed access to websites.": "Пока не показывается: браузер не разрешил доступ к сайтам.",
@@ -125,7 +123,6 @@
   "When you sign in or sign up with a username and password that are not in your vault yet, a “+” appears on the CAP SECURITY button. Open it to save the login, update its password, or say never for that site. Nothing is saved without your click, and the password is kept only in the extension's memory for five minutes. This uses the same access to websites as the icon.": "Когда вы входите или регистрируетесь с именем и паролем, которых ещё нет в хранилище, на кнопке CAP SECURITY появляется «+». Откройте её, чтобы сохранить вход, обновить пароль или отказаться для этого сайта. Без вашего нажатия ничего не сохраняется, а пароль хранится только в памяти расширения пять минут. Используется тот же доступ к сайтам, что и для значка.",
   "Turn it on": "Включить",
   "Recommended setting": "Рекомендуемая настройка",
-  "A CAP SECURITY icon appears in login fields. Click it and pick a saved login to fill it; nothing is filled until you pick one.": "В полях входа появляется значок CAP SECURITY. Нажмите его и выберите сохранённый вход, чтобы заполнить поля; пока вы не выберете, ничего не заполняется.",
   "The icon in login fields is off.": "Значок в полях входа выключен.",
   "Not allowed. You can turn it on later from the toolbar button or below.": "Не разрешено. Включить можно в любой момент кнопкой на панели инструментов или ниже.",
   "Passkeys on this site: CAP SECURITY opens first.": "Ключи доступа на этом сайте: сначала открывается CAP SECURITY.",
@@ -158,7 +155,32 @@
   "The passkey was not used. Try again, or use the master password.": "Ключ доступа не был использован. Повторите попытку или используйте мастер-пароль.",
   "This browser does not let the extension use the vault's passkey. Use the master password.": "Этот браузер не позволяет расширению использовать ключ доступа хранилища. Используйте мастер-пароль.",
   "The server did not accept this passkey from the extension. Use the master password.": "Сервер не принял этот ключ доступа от расширения. Используйте мастер-пароль.",
-  "Use the passkey of your vault to open it.": "Откройте хранилище его ключом доступа."
+  "Use the passkey of your vault to open it.": "Откройте хранилище его ключом доступа.",
+  "Your saved username and password are filled in when a sign-in page opens. The icon in the field lets you pick another login.": "При открытии страницы входа сохранённые имя пользователя и пароль подставляются сами. Другую запись можно выбрать значком в поле.",
+  "Click the icon to see the logins saved for that site and pick one. It never appears inside a frame of another site. Showing it asks the browser for access to the websites you open.": "Нажмите значок, чтобы увидеть записи для этого сайта и выбрать одну. Внутри фрейма другого сайта он не появляется. Для показа браузер запросит доступ к открываемым сайтам.",
+  "The master password is never stored. The vault stays open on this device until you lock it or the time above passes, even after the browser restarts. At least every 90 days the master password is asked for again.": "Мастер-пароль никогда не сохраняется. Хранилище остаётся открытым на этом устройстве, пока вы его не заблокируете или не пройдёт указанное выше время, даже после перезапуска браузера. Не реже чем раз в 90 дней мастер-пароль запрашивается снова.",
+  "Automatic fill": "Автозаполнение",
+  "Fill in the username and password when a sign-in page opens": "Подставлять имя пользователя и пароль при открытии страницы входа",
+  "Only on the exact site the login was saved for, over https, and only into empty boxes. With several logins, the one you picked last is used. Sign-up and change-of-password pages are never filled. This needs the icon above.": "Только на том самом сайте, для которого сохранена запись, по https и только в пустые поля. Если записей несколько, используется выбранная последней. Страницы регистрации и смены пароля не заполняются. Нужен включённый значок выше.",
+  "Lock after": "Блокировать через",
+  "How long the computer may go without use before the vault locks. Anyone who can use this computer while it is signed in can also use an open vault.": "Сколько компьютер может простаивать, прежде чем хранилище заблокируется. Любой, кто пользуется этим компьютером после входа в систему, может пользоваться и открытым хранилищем.",
+  "Set the four-digit passcode from the toolbar button while the vault is open.": "Код из четырёх цифр задаётся кнопкой на панели, когда хранилище открыто.",
+  "Never": "Никогда",
+  "1 hour": "1 час",
+  "Four digits open the vault after a lock, instead of the master password.": "После блокировки хранилище открывается четырьмя цифрами вместо мастер-пароля.",
+  "New passcode": "Новый код",
+  "Type the same four digits again.": "Введите те же четыре цифры ещё раз.",
+  "The two did not match. Choose four digits again.": "Коды не совпали. Выберите четыре цифры снова.",
+  "Passcode set": "Код задан",
+  "Remove the passcode": "Удалить код",
+  "Change the passcode": "Изменить код",
+  "Set a four-digit passcode": "Задать код из четырёх цифр",
+  "Passcode": "Код",
+  "Enter your four-digit passcode": "Введите код из четырёх цифр",
+  "Use the master password": "Открыть мастер-паролем",
+  "Too many wrong tries. Open it with the master password.": "Слишком много неверных попыток. Откройте мастер-паролем.",
+  "No connection to the server. The vault opens by itself when the connection is back.": "Нет связи с сервером. Хранилище откроется само, когда связь восстановится.",
+  "this account opens only with its security key, so it cannot have a passcode": "этот аккаунт открывается только ключом безопасности, поэтому код для него недоступен"
  },
  "patterns": [
   [
@@ -252,6 +274,18 @@
   [
    "^On the approve page, pick (.+)$",
    "На странице подтверждения выберите $1"
+  ],
+  [
+   "^Wrong passcode\\. (\\d+) tries left\\.$",
+   "Неверный код. Осталось попыток: $1"
+  ],
+  [
+   "^(\\d+) minutes$",
+   "$1 мин"
+  ],
+  [
+   "^(\\d+) hours$",
+   "$1 ч"
   ]
  ]
 }
