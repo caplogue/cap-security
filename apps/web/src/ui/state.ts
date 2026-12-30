@@ -110,6 +110,49 @@ export function setCan(p: PlanInfo): boolean {
   return !same;
 }
 
+/**
+ * #5430: the plan answer of the account signed in, asked once per sign-in and shared by whoever needs it
+ * (resume() asks it fresh; the hosted edition's screens wait on the same request instead of a second one).
+ */
+let planAsk: { id: string | null; p: Promise<PlanInfo | null> } | null = null;
+export function planOnce(fresh = false): Promise<PlanInfo | null> {
+  if (fresh || !planAsk || planAsk.id !== client.accountId) {
+    const p = client.planInfo().then(
+      (r) => {
+        rememberHosted(!!r?.cloud);
+        return r;
+      },
+      () => null,
+    );
+    planAsk = { id: client.accountId, p };
+  }
+  return planAsk.p;
+}
+const HOSTED = "cap.hosted";
+function rememberHosted(on: boolean) {
+  try {
+    localStorage.setItem(HOSTED, on ? "1" : "0");
+  } catch {}
+}
+/**
+ * #5430: whether this server is the hosted service (its plan answer says cloud). This repository builds the
+ * hosted edition of the page, and the same build is run against an open-edition server (apps/web/test/e2e.mjs,
+ * anyone serving this repository): there the hosted-only endpoints (/api/forms, /api/oauth/mcp/apps) are not
+ * found, and asking them anyway gives a 404 in the console. Where this device already saw the hosted answer it
+ * says so at once (no wait added to the list after unlock, #4814); otherwise it waits for the plan answer.
+ */
+export async function hostedServer(): Promise<boolean> {
+  let seen: string | null = null;
+  try {
+    seen = localStorage.getItem(HOSTED);
+  } catch {}
+  if (seen === "1") {
+    void planOnce();
+    return true;
+  }
+  return (await planOnce())?.cloud === true;
+}
+
 /** Device keys (v0.22) kept in this browser, per account email: sealed in IndexedDB under a non-extractable key (監査 T-24, dkstore.ts). */
 export const browserDeviceKeys: DeviceKeyStore = sealedDeviceKeys;
 /**

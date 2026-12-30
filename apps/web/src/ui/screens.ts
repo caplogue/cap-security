@@ -10,7 +10,7 @@ import { serverIsKnown, serverKnown } from "./health.ts";
 import { busy, type Child, download, errorBox, explain, field, h, show, subLine } from "./dom.ts";
 import { t } from "../i18n/index.ts";
 import { copySecret } from "./clip.ts";
-import { client, items, linkInvite, rememberedCan, setCan, state } from "./state.ts";
+import { client, items, linkInvite, planOnce, rememberedCan, setCan, state } from "./state.ts";
 import { armAutoLock, disarmAutoLock, load, lockVault, signOut, unreadable } from "./autolock.ts";
 import { offlineSection, renderOffline, savedAt, sentNotice } from "./offline.ts";
 import { afterUnlock, guarded, passkeySignIn, refresh } from "./install.ts";
@@ -552,9 +552,9 @@ export function resume() {
   state.can = rememberedCan(state.email) ?? { aliases: false, files: false, free: false };
   redrawNav();
   // The menu's Plan and Your own domains pages show only where the server has them.
-  void client
-    .planInfo()
+  void planOnce(true)
     .then((p) => {
+      if (!p) return;
       const plans = !!p?.cloud, domains = !!p?.domains;
       const can = setCan(p);
       if (!can && plans === state.plansOn && domains === state.domainsOn) return;
