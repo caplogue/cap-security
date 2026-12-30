@@ -7,7 +7,7 @@
 // The first request from a computer shows the 6-digit code to compare with the one the assistant shows; after
 // "Remember this computer" its key is kept here (localStorage, not a secret) and a changed key is warned about.
 
-import type { PendingApproval } from "@cap/core";
+import { ApiError, type PendingApproval } from "@cap/core";
 import { busy, explain, h } from "./dom.ts";
 import { client } from "./state.ts";
 import { translateTree } from "../i18n/index.ts";
@@ -57,7 +57,11 @@ async function tick() {
   let list: PendingApproval[];
   try {
     list = await client.pendingApprovals();
-  } catch {
+  } catch (e) {
+    // #5163: the sign-in has ended on the server (expired, or ended from another device) while this page stayed
+    // open. Asking again every 4 seconds only adds a 401 each time (15 a minute into the operator's count of
+    // refusals, which read as someone guessing); the next unlock or sign-in starts the looking again.
+    if (e instanceof ApiError && e.status === 401) stopApprovals();
     return; // no network, or an older server: try again at the next tick
   }
   const ids = new Set(list.map((a) => a.id));

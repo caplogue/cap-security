@@ -27,9 +27,10 @@ const event = (name: string) => ({ addListener: (cb: (...a: unknown[]) => unknow
 const ID = "8F3A2C1D-1111-4222-8333-944455566677";
 const BASE = `safari-web-extension://${ID}`;
 const alarms: string[] = [];
+const stored: Record<string, unknown> = {};
 (globalThis as { browser?: unknown }).browser = {
   runtime: { id: ID, getURL: (p: string) => `${BASE}/${p}`, onConnect: event("connect"), getPlatformInfo: async () => ({ os: "mac" }) },
-  storage: { local: { get: async () => ({ server: "https://vault.example.test", email: "a@example.test" }), set: async () => {} }, onChanged: event("storage") },
+  storage: { local: { get: async () => ({ server: "https://vault.example.test", email: "a@example.test", ...stored }), set: async () => {} }, onChanged: event("storage") },
   permissions: { contains: async () => true },
   tabs: { query: async () => [{ id: 1, url: "https://shop.example.com/login", windowId: 1 }] },
   windows: { onRemoved: event("windowRemoved") },
@@ -72,16 +73,24 @@ describe("background on Safari (no idle, no offscreen)", () => {
     expect(listeners.get("alarm")?.length).toBe(1);
   });
 
-  it("unlocks, then the auto-lock alarm locks after 15 minutes", async () => {
+  it("stays open for ever unless a time is chosen; then the alarm locks after it", async () => {
     expect((await ask({ op: "unlock", password: "master" })).ok).toBe(true);
     expect(((await ask({ op: "state" })).result as { unlocked: boolean }).unlocked).toBe(true);
     expect(alarms).toContain("autolock");
     // the alarm before the time is up keeps the vault open
     for (const cb of listeners.get("alarm")!) cb({ name: "autolock" });
     expect(((await ask({ op: "state" })).result as { unlocked: boolean }).unlocked).toBe(true);
+    const open = async () => ((await ask({ op: "state" })).result as { unlocked: boolean }).unlocked;
     const now = Date.now();
-    vi.spyOn(Date, "now").mockReturnValue(now + 15 * 60 * 1000 + 1);
+    vi.spyOn(Date, "now").mockReturnValue(now + 30 * 24 * 60 * 60 * 1000);
     for (const cb of listeners.get("alarm")!) cb({ name: "autolock" });
+    await tick();
+    expect(await open()).toBe(true);
+    stored.lockAfter = 15;
+    for (const cb of listeners.get("storage")!) cb({ lockAfter: { newValue: 15 } }, "local");
+    vi.spyOn(Date, "now").mockReturnValue(now + 30 * 24 * 60 * 60 * 1000 + 15 * 60 * 1000 + 1);
+    for (const cb of listeners.get("alarm")!) cb({ name: "autolock" });
+    await tick();
     vi.restoreAllMocks();
     expect(((await ask({ op: "state" })).result as { unlocked: boolean }).unlocked).toBe(false);
   });

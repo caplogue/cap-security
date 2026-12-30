@@ -5,6 +5,7 @@
 // the account menu at the top right. A feature's section keeps its own content; on its page the
 // page title (h1) replaces the section's own heading.
 
+import { keyOnlyChanged, lockPage } from "./passcode.ts";
 import { createPasskey, passkeysAvailable, touchSecurityKey } from "../webauthn.ts";
 import { appKey } from "../appkey.ts";
 import { pinWraps, sealedUsable } from "./dkstore.ts";
@@ -35,6 +36,7 @@ export const SECURITY_PAGES = [
   ["passkeys", "Passkeys"],
   ["keys", "Second step"],
   ["device-key", "Device key"],
+  ["lock", "Lock and passcode"],
   ["devices", "Signed-in devices"],
   ["emergency", "Emergency access"],
   ["ai", "Connect an AI"],
@@ -280,6 +282,7 @@ function keyOnlySection(master: HTMLInputElement, reload: () => Promise<void>) {
     try {
       await guarded(() => client.enableKeyOnly(state.email, master.value, code.value.trim()));
       state.keyOnly = true;
+      keyOnlyChanged();
       master.value = "";
       code.value = "";
     } catch (e) {
@@ -299,6 +302,7 @@ function keyOnlySection(master: HTMLInputElement, reload: () => Promise<void>) {
     try {
       await guarded(() => client.disableKeyOnly(state.email, master.value));
       state.keyOnly = false;
+      keyOnlyChanged();
       master.value = "";
     } catch (e) {
       err.set(passkeyError(e));
@@ -326,7 +330,9 @@ function keyOnlySection(master: HTMLInputElement, reload: () => Promise<void>) {
     el,
     update: (securityKeys: number, keyOnly: boolean) => {
       keys = securityKeys;
+      const changed = state.keyOnly !== keyOnly;
       state.keyOnly = keyOnly;
+      if (changed) keyOnlyChanged();
       paint();
     },
   };
@@ -604,6 +610,12 @@ export async function renderSecurity(page: SecurityPage = "passkeys", notice = "
     }
     case "device-key": {
       const p = deviceKeySection();
+      body = p.el;
+      load = p.load;
+      break;
+    }
+    case "lock": {
+      const p = lockPage();
       body = p.el;
       load = p.load;
       break;

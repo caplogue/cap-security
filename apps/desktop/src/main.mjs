@@ -126,7 +126,7 @@ async function usbDevices() {
   }
   return usbNative.nativeGetDevices();
 }
-const keys = keyWatch({ list: usbDevices, lock: () => lockNow("security key removed") });
+const keys = keyWatch({ list: usbDevices, lock: () => void userLock("security key removed") });
 let keyPoll = null;
 async function armKey(on) {
   const armed = await keys.arm(on);
@@ -265,15 +265,59 @@ const fromVault = (e) => {
 };
 
 const lockReload = lockGate();
-function lockNow(reason) {
+/**
+ * Loads the page anew: everything it holds in memory is dropped, keys included (the offline copy stays encrypted).
+ * #5169: the page keeps its session on this device (apps/web/src/ui/quick.ts), so a plain reload opens the vault
+ * again unless the account keeps nothing (key-only). `forced`: the page locks the kept session before anything
+ * opens (?caplock=1, read by quick.ts): four digits or the master password open it.
+ */
+function lockNow(reason, forced = false) {
   if (!win || win.isDestroyed()) return;
   log("lock", reason);
   // #3348: a second lock while the lock reload is under way (Windows raises lock-screen twice, 30 ms apart) reloads nothing
   if (!lockReload.begin()) return passkeyLog("lock", reason, "(reload already under way)");
   passkeyLog("lock", reason);
   void armKey(false);
-  // a reload drops everything the page holds in memory, keys included; the offline copy stays encrypted
-  win.webContents.reloadIgnoringCache();
+  const wc = win.webContents;
+  let at = null;
+  try {
+    at = forced ? new URL(wc.getURL()) : null;
+  } catch {}
+  if (at && at.origin === ORIGIN) {
+    at.searchParams.set("caplock", "1");
+    void wc.loadURL(at.href).catch(() => {});
+  } else wc.reloadIgnoringCache();
+}
+
+/** What the page answers to a line of script, or undefined when it does not answer in time (still loading, stuck). */
+function askPage(js, ms) {
+  if (!win || win.isDestroyed()) return Promise.resolve(undefined);
+  return Promise.race([
+    win.webContents.executeJavaScript(js, false).catch(() => undefined),
+    new Promise((res) => setTimeout(() => res(undefined), ms)),
+  ]);
+}
+
+/**
+ * #5169: the screen lock, sleep and a closed window no longer lock a vault that stays open on this device
+ * (the page says so: capKeepOpen, false for a key-only account and while nothing is open). The time the
+ * person chose is the page's own timer; it reads the clock when the computer wakes.
+ */
+async function osLock(reason) {
+  if ((await askPage("globalThis.capKeepOpen === true", 1000)) === true) return passkeyLog("lock", reason, "(the vault stays open)");
+  lockNow(reason);
+}
+
+/**
+ * #5169: "Lock now" in the tray and a security key pulled out go through the page (capLock, autolock.ts): it
+ * seals the session under the passcode first, so four digits open the vault again. A page that does not
+ * answer is loaded anew with the lock forced.
+ */
+async function userLock(reason) {
+  const did = await askPage("typeof globalThis.capLock === 'function' ? globalThis.capLock() === true : null", 2000);
+  if (did !== true && did !== false) return lockNow(reason, true);
+  passkeyLog("lock", reason, did ? "(by the page)" : "(nothing open)");
+  void armKey(false);
 }
 
 function showWindow() {
@@ -309,12 +353,13 @@ function createWindow(show = !HIDDEN) {
   // other apps (screen recorders, screen sharing, screenshots) see a blank window instead of the vault
   win.setContentProtection(true);
   win.on("closed", () => (win = null));
-  // closing the window locks the vault and keeps the app in the tray; Quit (tray menu) ends it
+  // closing the window keeps the app in the tray; Quit (tray menu) ends it. #5169: the vault is locked only
+  // when it does not stay open on this device (osLock)
   win.on("close", (e) => {
     if (quitting || !tray) return;
     e.preventDefault();
     win.hide();
-    lockNow("window closed");
+    void osLock("window closed");
     if (process.platform === "darwin") app.dock?.hide();
   });
   win.on("show", () => {
@@ -374,7 +419,7 @@ function buildTrayMenu() {
   const w = wordsFor(app.getLocale());
   const items = [
     { label: w.open, click: () => showWindow() },
-    { label: w.lock, click: () => lockNow("tray") },
+    { label: w.lock, click: () => void userLock("tray") },
     { type: "separator" },
     { label: w.login, type: "checkbox", checked: openAtLogin(), click: (i) => setOpenAtLogin(i.checked) },
     { label: w.shortcut.replace("{key}", shortcutLabel(process.platform)), enabled: false },
@@ -392,7 +437,7 @@ function quit() {
 }
 
 function createTray() {
-  const png = nativeImage.createFromPath(join(here, "..", "web", "icon-192.png"));
+  const png = nativeImage.createFromPath(join(here, "tray.png")) /* cropped to the face so the bar still reads at 16px */;
   const icon = png.resize({ width: process.platform === "darwin" ? 18 : 16, quality: "best" });
   tray = new Tray(icon);
   tray.setToolTip(wordsFor(app.getLocale()).tip);
@@ -531,8 +576,8 @@ app.whenReady().then(async () => {
     if (app.isPackaged) ensurePlugin({ dir: join(process.resourcesPath, "passkey"), appExe: process.execPath, run, log }).catch((e) => log("passkey plugin", String(e)));
   }
 
-  powerMonitor.on("lock-screen", () => lockNow("lock-screen"));
-  powerMonitor.on("suspend", () => lockNow("suspend"));
+  powerMonitor.on("lock-screen", () => void osLock("lock-screen"));
+  powerMonitor.on("suspend", () => void osLock("suspend"));
   powerMonitor.on("unlock-screen", () => void unstick("unlock-screen"));
   powerMonitor.on("resume", () => void unstick("resume"));
 
@@ -564,7 +609,11 @@ if (TEST && devEnv("CAP_DESKTOP_CTL")) {
     } catch {}
     for (const line of text.split("\n")) {
       const [cmd, ...args] = line.trim().split(/\s+/);
-      if (cmd === "lock") lockNow("test");
+      // (forced: the kept session is locked too, as after a key pulled out with a page that does not answer)
+      if (cmd === "lock") lockNow("test", true);
+      // #5169: the computer's screen lock, and the tray's "Lock now"
+      else if (cmd === "oslock") void osLock("lock-screen");
+      else if (cmd === "traylock") void userLock("tray");
       else if (cmd === "size" && win) win.setContentSize(Number(args[0]), Number(args[1]));
       else if (cmd === "close" && win) win.close();
       else if (cmd === "show") showWindow();
@@ -591,7 +640,7 @@ if (TEST && devEnv("CAP_DESKTOP_CTL")) {
       else if (cmd === "unlock") void unstick("unlock-screen");
       // #2531: the lock reload and a passkey request in the same moment
       else if (cmd === "lockpasskey") {
-        lockNow("test");
+        lockNow("test", true);
         passkeys.request(line.trim().slice(12), (a) => console.log("[cap-desktop] passkey-answer " + JSON.stringify(a)));
       }
       else if (cmd === "report") {

@@ -135,6 +135,26 @@ export function pickFillTargets(fields: readonly FieldInfo[]): FillTargets {
   return { username: user?.index ?? null, password: pw?.index ?? null };
 }
 
+/** A password-type box that does not take the saved password: a new or repeated one, a card's code, a PIN, a one-time code. */
+const NOT_LOGIN = /new|confirm|repeat|again|regist|sign.?up|create|cvc|cvv|csc|card|security.?code|one-time|otp|\bpin\b/i;
+const LOGIN_HINT = /user|login|log.?in|sign.?in|account|identifier/i;
+
+/**
+ * #5169: where a login goes when its page opens, with no click. Narrower than pickFillTargets: only a page that is
+ * plainly a sign-in. Nothing on a page with several password fields or with a new-password one (sign-up, change of
+ * password), and with no password field only a box that says it takes the user name (not a newsletter's email box).
+ */
+export function pickAutofillTargets(fields: readonly FieldInfo[]): FillTargets {
+  const none: FillTargets = { username: null, password: null };
+  const visible = fields.filter(isVisibleField);
+  const pws = visible.filter(isPassword);
+  if (pws.length > 1 || pws.some((f) => NOT_LOGIN.test(`${f.autocomplete} ${f.name} ${f.id}`))) return none;
+  const t = pickFillTargets(fields);
+  if (t.password !== null || t.username === null) return t;
+  const u = fields.find((f) => f.index === t.username)!;
+  return /username/i.test(u.autocomplete) || LOGIN_HINT.test(`${u.name} ${u.id}`) ? t : none;
+}
+
 const READ_PW_HINT = /pass|pwd|パスワード|暗証/i;
 const READ_USER_HINT = /user|login|email|e-mail|mail|account|identifier|principal|upn|signin|sign-in|uid|ユーザー|メール|アカウント|ログイン/i;
 

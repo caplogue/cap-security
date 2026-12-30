@@ -29,4 +29,9 @@
     <string name="passkey_entry_sub">گاوصندوق را باز کنید و یکی را انتخاب کنید</string>
     <string name="passkey_save_to">گاوصندوق CAP SECURITY</string>
     <string name="passkey_save_desc">کلید عبور به‌صورت رمزگذاری‌شده در گاوصندوق شما ذخیره می‌شود.</string>
+    <!-- #3646: a computer's approval request (the same words as apps/web/src/sw.js PUSH_TEXT) -->
+    <string name="push_channel">درخواست تأیید از رایانه</string>
+    <string name="push_title">CAP SECURITY: لطفاً تأیید کنید</string>
+    <string name="push_unlock">رایانهٔ «%1$s» می‌خواهد گاوصندوق شما را باز کند. برای بررسی باز کنید.</string>
+    <string name="push_fill">رایانهٔ «%1$s» می‌خواهد از گاوصندوق شما کپی کند. برای بررسی باز کنید.</string>
 </resources>

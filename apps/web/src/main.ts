@@ -1,8 +1,8 @@
 // CAP SECURITY web vault. All crypto happens here, in the browser, through
 // packages/core. The server only ever receives ciphertext, AK and the session
-// token. Keys and decrypted items live in memory and are dropped on lock. In a
-// browser tab, a reload within the 15-minute window reopens the vault from a
-// session sealed in this tab under a non-extractable key (src/ui/keepopen.ts). The opt-in offline copy (v0.17, src/offline.ts) keeps
+// token. Keys and decrypted items live in memory and are dropped on lock. #5169: a
+// reload or a restart reopens the vault from the session kept on this device under a
+// non-extractable key (src/ui/quick.ts; not for key-only accounts), until it is locked. The opt-in offline copy (v0.17, src/offline.ts) keeps
 // ciphertext only, as the server holds it.
 // The screens are in src/ui/, one file per part; this file starts the app.
 
@@ -11,14 +11,15 @@ import { syncRollbackBand } from "./ui/rollback.ts";
 import { edition } from "./edition.ts";
 import { loadSnapshot } from "./offline.ts";
 import { client, linkInvite, ssoReturn, state, useAppDeviceKeys } from "./ui/state.ts";
-import { lockTimer, lockVault } from "./ui/autolock.ts";
+import { ApiError, type QuickState } from "@cap/core";
+import { isArmed, lockVault } from "./ui/autolock.ts";
 import { renderOffline } from "./ui/offline.ts";
 import { afterUnlock, registerServiceWorker } from "./ui/install.ts";
 import { timedOpen } from "./ui/timing.ts";
 import { showNewerApp, watchVersion } from "./ui/version.ts";
 import { newerFrom } from "./ui/buildcmp.ts";
-import { forgetKept, keepAllowed, mayHaveKept, restoreKept } from "./ui/keepopen.ts";
-import { authShown, refreshAuth, renderAuth, renderSsoCode, resume } from "./ui/screens.ts";
+import { forcedLock, keeper } from "./ui/quick.ts";
+import { authShown, refreshAuth, renderAuth, renderLocked, renderSsoCode, resume } from "./ui/screens.ts";
 import { applyHealth, applyRemembered, authLook, type HealthAnswer, healthSettled, rememberHealth } from "./ui/health.ts";
 import { renderApprove } from "./ui/seckeys.ts";
 import { copy } from "./ui/pwcheck.ts";
@@ -79,10 +80,10 @@ addEventListener("pagehide", () => client.lock());
 // 監査 T-10: an action failed on a rollback (dom.ts explain): the band at the top
 document.addEventListener("cap-rollback", (ev) => syncRollbackBand((ev as CustomEvent).detail ?? true));
 // A page restored from the back/forward cache still has decrypted text in its DOM: load the page
-// again (it reopens from the session kept in this tab while within the 15 minutes), or lock it.
+// again (it reopens from the session kept on this device), or lock it.
 addEventListener("pageshow", (e) => {
-  if (!e.persisted || lockTimer === undefined) return;
-  if (keepAllowed()) {
+  if (!e.persisted || !isArmed()) return;
+  if (keeper.keepsOpen()) {
     document.getElementById("app")?.replaceChildren();
     location.reload();
   } else lockVault();
@@ -123,12 +124,12 @@ const health: Promise<void> = fetch("/api/health", { signal: healthStop.signal }
 // an app too old for the server gets the update page, no connection with an offline copy gets the offline screen,
 // other settings draw the sign-in screen anew (what was typed stays). Sending waits for the answer (screens.ts).
 // The starts that need the answer first wait for it as before: a sign-in to approve, the way back from the
-// company's sign-in, a session kept in this tab (it opens the vault, with no sign-in screen in between), and a
+// company's sign-in, a session kept on this device (it opens the vault, with no sign-in screen in between), and a
 // browser without a connection.
 void (async () => {
   const approve = /^#approve=([A-Za-z0-9_-]{43})$/.exec(location.hash);
   // (a browser that says it is offline gets its answer, a failure, at once: nothing to gain, and the offline screen comes first)
-  const early = !approve && !ssoReturn && !mayHaveKept() && navigator.onLine !== false;
+  const early = !approve && !ssoReturn && !keeper.mayHave() && navigator.onLine !== false;
   // docs/BROWSER.md: missing required features stop here; missing protections open with a warning band
   const browser = await browserCheck();
   mark("browser checked");
@@ -140,28 +141,30 @@ void (async () => {
     mark("auth");
     renderAuth(linkInvite && state.signup !== "closed" ? "register" : "signin");
   }
-  // #3652: a reload while signed in (a session kept in this tab) used to wait for the answer above, then open the
+  // #3652: a reload while signed in (a session kept on this device) used to wait for the answer above, then open the
   // kept session, then ask for the vault list: two round trips in a row before the sync. Now the kept session is
   // opened and the vault list asked for while the answer is on its way. Nothing is drawn and nothing is sent
   // (afterUnlock: the offline changes, the sync) until the answer says this app may open the vault: an app too old
   // for the server, or no connection, drops the keys again here (the kept copy stays for the next load, as before).
-  const keptFirst = !early && !approve && !ssoReturn && !linkInvite && !browser.missing.length && mayHaveKept() && navigator.onLine !== false;
-  const kept: Promise<"none" | "open" | "failed"> | null = keptFirst
-    ? within(restoreKept(), 5000, false, "kept", (ok) => ok && client.lock()).then(async (ok) => {
-        if (!ok) return "none";
+  // #5169: "passcode" = the vault was locked on this device and four digits open it (the lock screen, below).
+  // "ended" = the server no longer knows the kept session; "failed" = it did not answer (the kept session stays).
+  const keptFirst = !early && !approve && !ssoReturn && !linkInvite && !browser.missing.length && keeper.mayHave() && navigator.onLine !== false;
+  const kept: Promise<QuickState | "failed" | "ended"> | null = keptFirst
+    ? within<QuickState>(keeper.restore(forcedLock), 5000, "none", "kept", (st) => st === "open" && client.lock()).then(async (st) => {
+        if (st !== "open") return st;
         mark("kept restored");
         try {
           // the kept copy may hold a shared vault key that was rotated since (a member or service account taken away)
           await timedOpen("kept", () => client.reloadVaults());
           return "open";
-        } catch {
-          return "failed";
+        } catch (e) {
+          return e instanceof ApiError && e.status === 401 ? "ended" : "failed";
         }
       })
     : null;
   await health;
   const keptState = kept ? await kept : "none";
-  if (keptState !== "none" && (updateNeeded || !reachable)) client.lock();
+  if (keptState !== "none" && keptState !== "passcode" && (updateNeeded || !reachable)) client.lock();
   if (!early) document.title = state.appName;
   // MASVS-CODE-2 (#1518): an app older than the server serves does not open the vault
   if (updateNeeded) return renderUpdateRequired(updateNeeded);
@@ -196,16 +199,25 @@ void (async () => {
       return renderAuth("signin", SSO_ERRORS.expired!);
     }
   }
-  // reloaded within 15 minutes of the last activity: the vault opens again without signing in (opened above, #3652)
+  // locked on this device with a passcode: the lock screen asks for the four digits
+  if (keptState === "passcode") {
+    mark("passcode");
+    return renderLocked();
+  }
+  // kept on this device and not locked: the vault opens again without signing in (opened above, #3652)
   if (reachable && keptState !== "none") {
+    let ended = keptState === "ended";
     try {
-      if (keptState === "failed") throw new Error("kept vaults");
+      if (keptState !== "open") throw new Error("kept vaults");
       await afterUnlock();
       mark("resume");
       return resume();
-    } catch {
+    } catch (e) {
+      ended ||= e instanceof ApiError && e.status === 401;
+      client.lock();
       client.token = null;
-      await forgetKept();
+      // the session ended: nothing is left to keep. The server did not answer: the next start tries again
+      if (ended) await keeper.forget();
     }
   }
   mark("auth");

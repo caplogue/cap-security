@@ -4,12 +4,17 @@
 //   CAP_E2E_SERVER=http://localhost:8787 CAP_E2E_EMAIL=… CAP_E2E_PASSWORD=… \
 //   node scripts/build.mjs && node test/inline-ext-browser.mjs [screenshot-dir]
 //
-// Checks: nothing is filled when the page opens; while locked the icon offers only
-// "Unlock"; unlocked, the icon sits in the login fields of the page and of a
-// same-origin iframe but not in an iframe of another site, nor on a page without
-// a matching login; the page's own script cannot read the icon or the list (closed
-// shadow roots, no names in the DOM); a click on the icon lists the logins and
-// only picking one fills it; the setting turns the icon off.
+// Checks: while locked nothing is filled and the icon offers only "Unlock";
+// unlocked, the icon sits in the login fields of the page and of a same-origin
+// iframe but not in an iframe of another site, nor on a page without a matching
+// login; the page's own script cannot read the icon or the list (closed shadow
+// roots, no names in the DOM); a click on the icon lists the logins and picking
+// one fills it; the setting turns the icon off.
+//
+// #5169: a sign-in page is now filled when it opens. This site has two saved
+// logins, so nothing is filled until one was picked from the list; after that
+// the picked one is in the top page's fields as soon as the page opens again.
+// (One saved login, sign-up pages, other sites' frames: test/quick-lock-ext-browser.mjs.)
 //
 // The browser's "allow access to websites" dialog cannot be clicked headless, so the
 // copy loaded here declares the same origins the options page asks for as granted.
@@ -169,7 +174,7 @@ try {
   await page.bringToFront();
   await page.reload();
   await page.waitForTimeout(2000);
-  ok(JSON.stringify(await values(page)) === '["",""]', "3. opening the page fills nothing (unlocked)");
+  ok(JSON.stringify(await values(page)) === '["",""]', "3. opening the page fills nothing (unlocked: two saved logins, none picked yet)");
   hs = await hosts(page);
   const r = await page.evaluate(() => {
     const u = document.querySelector("[name=email]").getBoundingClientRect();
@@ -225,10 +230,15 @@ try {
   const fv = await same.evaluate(() => [document.querySelector("[name=email]").value, document.querySelector("[name=pw]").value]);
   ok(!!fbox && fv[0].endsWith("@example.test") && fv[1].startsWith("site-pass-"), `picking in the iframe's list fills the iframe (${fv[0]})`);
 
+  // #5169: the login picked last is filled when the page opens again, with no click
+  const last = fbox ? fv : v;
   // phone width
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
-  await page.waitForTimeout(1500);
+  let again = [];
+  for (const end = Date.now() + 8000; Date.now() < end && JSON.stringify(again) !== JSON.stringify(last); await page.waitForTimeout(100)) again = await values(page);
+  ok(JSON.stringify(again) === JSON.stringify(last), `#5169: opened again, the login picked last is filled without a click (${again[0] || "nothing"})`);
+  await page.waitForTimeout(1000);
   hs = await hosts(page);
   await page.mouse.click(hs[1].x + 9, hs[1].y + 9);
   await page.waitForTimeout(700);
@@ -253,6 +263,7 @@ try {
   await page.reload();
   await page.waitForTimeout(1500);
   ok((await hosts(page)).length === 0, "6. with the setting off the icon is gone");
+  ok(JSON.stringify(await values(page)) === '["",""]', "6. and with the icon off nothing is filled when the page opens (#5169)");
   await sw.evaluate(() => chrome.storage.local.remove(["inlineIcons", "askSave"]));
 } finally {
   await ctx.close();

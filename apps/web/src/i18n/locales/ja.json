@@ -175,7 +175,6 @@
     "Linked item not found": "つないだアイテムが見つかりません",
     "Loading…": "読み込んでいます…",
     "Lock": "ロック",
-    "Locked after 15 minutes without activity.": "15 分操作が無かったのでロックしました。",
     "Login": "ログイン情報",
     "Master password (asked again for every export)": "マスターパスワード（書き出しのたびに聞きます）",
     "Master password": "マスターパスワード",
@@ -1311,6 +1310,8 @@
     "Try again": "もう一度試す",
     "Changing the role…": "役割を変えています…",
     "Notifications are blocked for this site in the browser's settings.": "このサイトの通知がブラウザの設定で止められています。",
+    "Notifications are turned off for CAP SECURITY in Android's settings.": "Android の設定で CAP SECURITY の通知が止められています。",
+    "This phone did not give a notification token. Try again in a moment.": "この端末から通知の受け口を受け取れませんでした。少し待ってからもう一度お試しください。",
     "This browser did not give a push subscription.": "このブラウザは通知の登録を返しませんでした。",
     "Notify me on this device": "この端末に通知する",
     "Notifications on this device": "この端末への通知",
@@ -1318,6 +1319,7 @@
     "On for this device.": "この端末では入っています。",
     "Off for this device.": "この端末では切れています。",
     "Turn off notifications": "通知を止める",
+    "If Chrome on Android shows a warning about a suspicious notification in place of ours, choose \"Show notification\", then \"Always allow\". Chrome judges the words of every site's notification on the phone, and a computer's name can set it off.": "Android の Chrome が、こちらの通知の代わりに「不正な疑いのある通知」と出すことがあります。そのときは「通知を表示」を押し、続けて「常に許可」を押すと、次からそのまま表示されます。Chrome は各サイトの通知の文を端末の中で判定していて、パソコンの名前によって当たることがあります。",
     "This security key asks for its PIN on every touch (it was added with the PIN made compulsory), so the PIN stays required. Remove the key and add it again, then try once more.": "このセキュリティキーは、触れるたびに PIN を求める形で登録されています（PIN を必須にして追加されたキー）。そのため PIN は必要のままです。キーを外して追加し直してから、もう一度お試しください。",
     "Not required: a device that was opened with the key and its PIN once opens with a touch alone.": "不要：キーと PIN で一度開いた端末では、キーに触れるだけで開きます。",
     "Required (the default): the PIN is asked at every touch.": "必要（既定）：キーに触れるたびに PIN を聞きます。",
@@ -1341,7 +1343,40 @@
     "Never hand out secrets": "秘密の値は一切出さない",
     "No password, note or code leaves the vault through the AI, not even to the clipboard.": "パスワード・メモ・コードは、AI を通して金庫の外へ出ません（クリップボードにも出しません）。",
     "What the AI may do with passwords and codes": "パスワードやコードを AI にどう扱わせるか",
-    "The settings below change with this choice (--secrets). The same on the command line: cap-mcp --secrets confirm, clipboard or off": "下の設定は、この選び方で変わります（--secrets）。コマンドでは cap-mcp --secrets confirm・clipboard・off です"
+    "The settings below change with this choice (--secrets). The same on the command line: cap-mcp --secrets confirm, clipboard or off": "下の設定は、この選び方で変わります（--secrets）。コマンドでは cap-mcp --secrets confirm・clipboard・off です",
+    "A passcode cannot be set: this device is not keeping the session.": "パスコードを設定できません。この端末はセッションを保持していません。",
+    "30 minutes": "30 分",
+    "Never": "無制限（自動ではロックしない）",
+    "1 hour": "1 時間",
+    "4 hours": "4 時間",
+    "This server does not offer the passcode yet. Update the server and try again.": "このサーバーはまだパスコードに対応していません。サーバーを更新してから、もう一度お試しください。",
+    "Your vault stays open on this device until you lock it. Set a 4-digit passcode to open it quickly after a lock, without the master password.": "この端末では、ロックするまで保管庫は開いたままです。4 桁のパスコードを設定すると、ロックしたあともマスターパスワードなしですぐに開けます。",
+    "Set a passcode": "パスコードを設定する",
+    "Lock by itself": "自動ロック",
+    "Lock the vault after this long without activity": "操作が無いまま、この時間が過ぎたらロックする",
+    "A vault that opens only with a security key locks after 15 minutes without activity, and nothing is kept on this device.": "セキュリティキーだけで開く保管庫は、15 分操作が無いとロックします。この端末には何も残しません。",
+    "Never: the vault stays open on this device until you lock it, also after the page is loaded again, the browser or the app is started again, the screen locks or the device sleeps. With a time, it locks only after that long without activity. This setting is for this device.": "無制限：この端末では、ロックするまで保管庫は開いたままです。ページの読み直し、ブラウザやアプリの再起動、画面のロック、スリープのあとも開いています。時間を選ぶと、操作が無いままその時間が過ぎたときだけロックします。この設定はこの端末だけのものです。",
+    "Set passcode": "パスコードを設定",
+    "Remove passcode": "パスコードを削除",
+    "On. A passcode is set on this device.": "オン。この端末にパスコードを設定しています。",
+    "Off. After a lock, the master password opens this vault.": "オフ。ロックしたあとは、マスターパスワードで開きます。",
+    "Change passcode": "パスコードを変更",
+    "The passcode was removed from this device.": "この端末のパスコードを削除しました。",
+    "The passcode is 4 digits.": "パスコードは数字 4 桁です。",
+    "The two passcodes are not the same.": "2 つのパスコードが一致しません。",
+    "The passcode is set. After a lock, it opens the vault on this device.": "パスコードを設定しました。ロックしたあと、この端末ではパスコードで保管庫を開けます。",
+    "New passcode (4 digits)": "新しいパスコード（数字 4 桁）",
+    "New passcode again": "新しいパスコード（もう一度）",
+    "Passcode": "パスコード",
+    "After you lock the vault, 4 digits open it on this device instead of the master password. After 5 wrong tries in a row the passcode is turned off and the master password is needed. The passcode is for this device only; signing out removes it.": "保管庫をロックしたあと、この端末ではマスターパスワードの代わりに数字 4 桁で開けます。5 回続けて間違えるとパスコードは無効になり、マスターパスワードが必要になります。パスコードはこの端末だけのもので、サインアウトすると削除されます。",
+    "A vault that opens only with a security key has no passcode.": "セキュリティキーだけで開く保管庫には、パスコードを設定できません。",
+    "A passcode cannot be set right now: this device is not keeping the session (an offline copy, or the browser does not allow it). Sign in again online and try once more.": "いまはパスコードを設定できません。この端末がセッションを保持していません（オフラインの控えを開いている、またはブラウザが許可していません）。オンラインでサインインし直してから、もう一度お試しください。",
+    "The passcode was turned off: too many wrong tries, or the session on this device ended. Enter your master password.": "パスコードは無効になりました（間違いが続いたか、この端末のセッションが終了しました）。マスターパスワードを入力してください。",
+    "Wrong passcode. 1 try left, then the master password is needed.": "パスコードが違います。あと 1 回間違えると、マスターパスワードが必要になります。",
+    "Passcode (4 digits)": "パスコード（数字 4 桁）",
+    "Use the master password instead": "マスターパスワードで開く",
+    "Use the passcode instead": "パスコードで開く",
+    "Lock and passcode": "ロックとパスコード"
   },
   "patterns": [
     [
@@ -2395,6 +2430,14 @@
     [
       "^last opened (.+)$",
       "最後に開いた日時 $1"
+    ],
+    [
+      "^Locked after (\\d+) minutes without activity\\.$",
+      "$1 分操作が無かったのでロックしました。"
+    ],
+    [
+      "^Wrong passcode\\. (\\d+) tries left\\.$",
+      "パスコードが違います。あと $1 回試せます。"
     ]
   ]
 }

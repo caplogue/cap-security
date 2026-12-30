@@ -93,7 +93,6 @@
   "Site passkeys": "کلیدهای عبور سایت‌ها",
   "When a website asks to create or use a passkey, a CAP SECURITY window asks you first; nothing is saved or signed without your click. The passkey is stored encrypted in your vault and works only on the site it was made for. Passkeys work only on the sites you add here: adding a site asks the browser for access to that one site.": "وقتی وب‌سایتی بخواهد کلید عبور بسازد یا به کار ببرد، ابتدا پنجرهٔ CAP SECURITY از شما می‌پرسد؛ بدون کلیک شما چیزی ذخیره یا امضا نمی‌شود. کلید عبور به‌صورت رمزگذاری‌شده در خزانه نگه داشته می‌شود و فقط در سایتی که برایش ساخته شده کار می‌کند. کلیدهای عبور فقط در سایت‌هایی که اینجا اضافه می‌کنید کار می‌کنند: افزودن سایت از مرورگر دسترسی به همان یک سایت را می‌خواهد.",
   "Add site": "افزودن سایت",
-  "The master password is never stored. The extension keeps the vault in memory only and locks after 15 minutes without use, when the computer is idle or locked, and whenever the browser stops its background.": "گذرواژهٔ اصلی هرگز ذخیره نمی‌شود. افزونه خزانه را فقط در حافظه نگه می‌دارد و پس از ۱۵ دقیقه بی‌استفادگی، وقتی رایانه بیکار یا قفل است، و هر بار که مرورگر کار پس‌زمینه را متوقف کند، آن را قفل می‌کند.",
   "username": "نام کاربری",
   "password": "گذرواژه",
   "alias": "نام مستعار",
@@ -106,7 +105,6 @@
   "On the web vault page, choose “Create account”.": "در صفحهٔ خزانهٔ وب، «ساخت حساب» را انتخاب کنید.",
   "Icon in login fields": "نماد در فیلدهای ورود",
   "Show the CAP SECURITY icon in login fields": "نمایش نماد CAP SECURITY در فیلدهای ورود",
-  "The icon fills nothing by itself. Click it to see the logins saved for that site, then pick one to fill it. Nothing is filled when a page opens, and the icon never appears inside a frame of another site. Showing it asks the browser for access to the websites you open.": "این نماد به‌تنهایی چیزی پر نمی‌کند. با زدن آن، ورودهای ذخیره‌شده برای آن سایت را می‌بینید و فقط با انتخاب یکی پر می‌شود. با باز شدن صفحه چیزی پر نمی‌شود و نماد هرگز درون قاب سایت دیگری نمایش داده نمی‌شود. برای نمایش آن، مرورگر دسترسی به سایت‌هایی را که باز می‌کنید درخواست می‌کند.",
   "Allow access to websites": "اجازهٔ دسترسی به سایت‌ها",
   "The icon is on. Reload open tabs to see it there.": "نماد روشن است. برای دیدن آن، زبانه‌های باز را دوباره بارگذاری کنید.",
   "Not shown yet: the browser has not allowed access to websites.": "هنوز نمایش داده نمی‌شود: مرورگر دسترسی به سایت‌ها را اجازه نداده است.",
@@ -125,7 +123,6 @@
   "When you sign in or sign up with a username and password that are not in your vault yet, a “+” appears on the CAP SECURITY button. Open it to save the login, update its password, or say never for that site. Nothing is saved without your click, and the password is kept only in the extension's memory for five minutes. This uses the same access to websites as the icon.": "وقتی با نام کاربری و گذرواژه‌ای که هنوز در گاوصندوق نیست وارد می‌شوید یا ثبت‌نام می‌کنید، روی دکمهٔ CAP SECURITY یک «+» ظاهر می‌شود. آن را باز کنید تا ورود را ذخیره کنید، گذرواژه را به‌روز کنید یا برای این سایت هرگز را انتخاب کنید. بدون کلیک شما چیزی ذخیره نمی‌شود و گذرواژه فقط پنج دقیقه در حافظهٔ افزونه می‌ماند. همان دسترسی به وب‌سایت‌ها که برای نماد است استفاده می‌شود.",
   "Turn it on": "روشن کن",
   "Recommended setting": "تنظیم پیشنهادی",
-  "A CAP SECURITY icon appears in login fields. Click it and pick a saved login to fill it; nothing is filled until you pick one.": "نماد CAP SECURITY در فیلدهای ورود نمایش داده می‌شود. روی آن بزنید و یک ورود ذخیره‌شده را انتخاب کنید تا پر شود؛ تا انتخاب نکنید چیزی پر نمی‌شود.",
   "The icon in login fields is off.": "نماد در فیلدهای ورود خاموش است.",
   "Not allowed. You can turn it on later from the toolbar button or below.": "اجازه داده نشد. هر زمان می‌توانید از دکمهٔ نوار ابزار یا تنظیمات پایین روشنش کنید.",
   "Passkeys on this site: CAP SECURITY opens first.": "کلیدهای عبور در این سایت: ابتدا CAP SECURITY باز می‌شود.",
@@ -158,7 +155,32 @@
   "The passkey was not used. Try again, or use the master password.": "از گذرکلید استفاده نشد. دوباره تلاش کنید یا از گذرواژهٔ اصلی استفاده کنید.",
   "This browser does not let the extension use the vault's passkey. Use the master password.": "این مرورگر به افزونه اجازه نمی‌دهد از گذرکلید گاوصندوق استفاده کند. از گذرواژهٔ اصلی استفاده کنید.",
   "The server did not accept this passkey from the extension. Use the master password.": "سرور این گذرکلید را از افزونه نپذیرفت. از گذرواژهٔ اصلی استفاده کنید.",
-  "Use the passkey of your vault to open it.": "گاوصندوق را با گذرکلید آن باز کنید."
+  "Use the passkey of your vault to open it.": "گاوصندوق را با گذرکلید آن باز کنید.",
+  "Your saved username and password are filled in when a sign-in page opens. The icon in the field lets you pick another login.": "با باز شدن صفحهٔ ورود، نام کاربری و گذرواژهٔ ذخیره‌شده خودکار پر می‌شوند. با نماد داخل کادر می‌توانید ورود دیگری را انتخاب کنید.",
+  "Click the icon to see the logins saved for that site and pick one. It never appears inside a frame of another site. Showing it asks the browser for access to the websites you open.": "روی نماد بزنید تا ورودهای ذخیره‌شدهٔ آن سایت را ببینید و یکی را انتخاب کنید. نماد هرگز در قاب سایت دیگری ظاهر نمی‌شود. برای نمایش آن، مرورگر اجازهٔ دسترسی به سایت‌هایی را که باز می‌کنید می‌پرسد.",
+  "The master password is never stored. The vault stays open on this device until you lock it or the time above passes, even after the browser restarts. At least every 90 days the master password is asked for again.": "گذرواژهٔ اصلی هرگز ذخیره نمی‌شود. گاوصندوق در این دستگاه باز می‌ماند تا خودتان آن را قفل کنید یا زمان بالا بگذرد، حتی پس از راه‌اندازی دوبارهٔ مرورگر. دست‌کم هر ۹۰ روز گذرواژهٔ اصلی دوباره پرسیده می‌شود.",
+  "Automatic fill": "پر کردن خودکار",
+  "Fill in the username and password when a sign-in page opens": "هنگام باز شدن صفحهٔ ورود، نام کاربری و گذرواژه پر شود",
+  "Only on the exact site the login was saved for, over https, and only into empty boxes. With several logins, the one you picked last is used. Sign-up and change-of-password pages are never filled. This needs the icon above.": "فقط در همان سایتی که ورود برایش ذخیره شده، روی https و فقط در کادرهای خالی. اگر چند ورود باشد، آخرین انتخاب شما به کار می‌رود. صفحه‌های ثبت‌نام و تغییر گذرواژه هرگز پر نمی‌شوند. این کار به نماد بالا نیاز دارد.",
+  "Lock after": "قفل شدن پس از",
+  "How long the computer may go without use before the vault locks. Anyone who can use this computer while it is signed in can also use an open vault.": "مدتی که رایانه می‌تواند بدون استفاده بماند تا گاوصندوق قفل شود. هر کسی که بتواند از این رایانه پس از ورود استفاده کند، از گاوصندوق باز هم می‌تواند استفاده کند.",
+  "Set the four-digit passcode from the toolbar button while the vault is open.": "رمز چهاررقمی را وقتی گاوصندوق باز است از دکمهٔ نوار ابزار تعیین کنید.",
+  "Never": "هرگز",
+  "1 hour": "۱ ساعت",
+  "Four digits open the vault after a lock, instead of the master password.": "پس از قفل شدن، گاوصندوق به‌جای گذرواژهٔ اصلی با چهار رقم باز می‌شود.",
+  "New passcode": "رمز تازه",
+  "Type the same four digits again.": "همان چهار رقم را دوباره وارد کنید.",
+  "The two did not match. Choose four digits again.": "دو رمز یکسان نبودند. دوباره چهار رقم انتخاب کنید.",
+  "Passcode set": "رمز تعیین شد",
+  "Remove the passcode": "حذف رمز",
+  "Change the passcode": "تغییر رمز",
+  "Set a four-digit passcode": "تعیین رمز چهاررقمی",
+  "Passcode": "رمز",
+  "Enter your four-digit passcode": "رمز چهاررقمی خود را وارد کنید",
+  "Use the master password": "استفاده از گذرواژهٔ اصلی",
+  "Too many wrong tries. Open it with the master password.": "تلاش‌های نادرست زیاد بود. با گذرواژهٔ اصلی باز کنید.",
+  "No connection to the server. The vault opens by itself when the connection is back.": "ارتباط با سرور برقرار نیست. با برگشت ارتباط، گاوصندوق خودبه‌خود باز می‌شود.",
+  "this account opens only with its security key, so it cannot have a passcode": "این حساب فقط با کلید امنیتی باز می‌شود و نمی‌تواند رمز داشته باشد"
  },
  "patterns": [
   [
@@ -252,6 +274,18 @@
   [
    "^On the approve page, pick (.+)$",
    "در صفحهٔ تأیید، $1 را انتخاب کنید"
+  ],
+  [
+   "^Wrong passcode\\. (\\d+) tries left\\.$",
+   "رمز نادرست است. $1 تلاش مانده"
+  ],
+  [
+   "^(\\d+) minutes$",
+   "$1 دقیقه"
+  ],
+  [
+   "^(\\d+) hours$",
+   "$1 ساعت"
   ]
  ]
 }

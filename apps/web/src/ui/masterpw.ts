@@ -8,6 +8,7 @@ import { BREACHED_MESSAGE, checkMasterPasswordBreached, masterPasswordMessage, m
 import { busy, errorBox, explain, field, h } from "./dom.ts";
 import { client, state } from "./state.ts";
 import { keepOfflineCopy } from "./offline.ts";
+import { keeper } from "./quick.ts";
 
 /**
  * Sign-up, recovery and change (#1467): a new master password must not be one of the common passwords,
@@ -59,6 +60,9 @@ export function masterPasswordSection(): { el: HTMLElement; load: () => void } {
             await client.changePassword(next.value);
             current.value = next.value = next2.value = "";
             stop();
+            // #5221: the server dropped every device's passcode with the change; this device's goes at once
+            // (it said "set" until the next lock failed), and the hint to set a new one is due again
+            await keeper.passwordChanged();
             // the offline copy on this device is wrapped with the master password: replace it
             await keepOfflineCopy();
             done.textContent = "Your master password was changed. Your other devices were signed out and your AI agent tokens were removed.";

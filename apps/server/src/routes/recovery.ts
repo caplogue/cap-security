@@ -350,6 +350,8 @@ export function recoveryRoutes(app: Hono<App>) {
         c.env.DB.prepare("DELETE FROM passkey WHERE account_id = ?").bind(r.row.id),
         // #3506: the devices that opened without the PIN wrapped the old VK; the setting goes back to "required"
         c.env.DB.prepare("DELETE FROM key_pin_wrap WHERE account_id = ?").bind(r.row.id),
+        // #5169: and every device's passcode
+        c.env.DB.prepare("DELETE FROM device_pin WHERE account_id = ?").bind(r.row.id),
         c.env.DB.prepare("UPDATE account SET key_pin_optional = 0 WHERE id = ?").bind(r.row.id),
         c.env.DB.prepare("DELETE FROM mcp_token WHERE account_id = ?").bind(r.row.id),
         // #4379: the apps connected by OAuth too

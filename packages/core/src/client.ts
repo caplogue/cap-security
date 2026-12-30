@@ -2737,6 +2737,20 @@ export class CapClient {
     await this.call("POST", "/api/push/unsubscribe", { endpoint });
   }
 
+  /** #3646: whether the server sends notifications to the Android app (FCM) */
+  async pushAppOn(): Promise<boolean> {
+    return !!(await this.call<{ on?: boolean }>("GET", "/api/push/app")).on;
+  }
+
+  /** #3646: the app's FCM token and its own key and auth secret (the payload is encrypted to them) */
+  async pushAppSubscribe(sub: { token: string; keys: { p256dh: string; auth: string } }): Promise<void> {
+    await this.call("POST", "/api/push/app/subscribe", { token: sub.token, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } });
+  }
+
+  async pushAppUnsubscribe(token: string): Promise<void> {
+    await this.call("POST", "/api/push/app/unsubscribe", { token });
+  }
+
   /**
    * The computer: open the vaults with the keys a phone sealed to it (approve.ts openUnlockAnswer), without the
    * master password. The account must be this session's; a wrong vault key fails when the account keys open.

@@ -64,7 +64,9 @@ const browser = await chromium.launch({ channel: "chromium" });
 const master = "correct horse battery staple 42";
 try {
   for (const [width, height] of [[1280, 860], [390, 844]]) {
-    const ctx = await browser.newContext({ viewport: { width, height }, locale: "en-US", deviceScaleFactor: 1, permissions: ["notifications"] });
+    // the phone width runs as Chrome on Android (#5134: the help about Chrome's warning shows there only)
+    const android = width < 600;
+    const ctx = await browser.newContext({ viewport: { width, height }, locale: "en-US", deviceScaleFactor: 1, permissions: ["notifications"], ...(android ? { userAgent: "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36" } : {}) });
     const page = await ctx.newPage();
     page.on("dialog", (d) => d.accept());
     const errors = [];
@@ -82,6 +84,8 @@ try {
     await page.getByTestId("recovery-code").waitFor({ timeout: 60_000 });
     await page.getByTestId("recovery-download").click();
     await page.getByRole("button", { name: "Continue" }).click();
+    // the welcome questions (hosted edition), when shown
+    await page.getByTestId("onboarding-skip").click({ timeout: 5000 }).catch(() => {});
     await page.getByRole("button", { name: "New item" }).waitFor();
 
     // the switch on "Signed-in devices"
@@ -91,6 +95,9 @@ try {
     ok((await page.getByTestId("push-toggle").textContent()) === "Notify me on this device", `${width} the devices page offers notifications on this device`);
     ok(/Off for this device/.test((await page.getByTestId("push-status").textContent()) ?? ""), `${width} it says it is off`);
     ok(/names only the computer/.test((await section.textContent()) ?? ""), `${width} it says what a notification holds`);
+    const help = page.getByTestId("push-warn-help");
+    ok((await help.isVisible()) === android, `${width} the help about Chrome's warning is ${android ? "shown on Android" : "not shown off Android"}`);
+    if (android) ok(/Show notification/.test((await help.textContent()) ?? "") && /Always allow/.test((await help.textContent()) ?? ""), `${width} it names the two buttons`);
     const box = await section.boundingBox();
     ok(!!box && box.x >= 0 && box.x + box.width <= width + 1, `${width} the section fits the width`);
     ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${width} no sideways scrolling`);
@@ -126,7 +133,16 @@ try {
       shown = await page.evaluate(() => navigator.serviceWorker.ready.then((r) => r.getNotifications()).then((l) => l.map((n) => ({ title: n.title, body: n.body, tag: n.tag }))));
     }
     ok(shown.length === 1 && shown[0].tag === "cap-approval", `${width} the push shows one notification`);
-    ok(/"office-pc"/.test(shown[0]?.body ?? "") && /unlock your vault/.test(shown[0]?.body ?? ""), `${width} it names the computer and what it asks`);
+    // #5134 the words measured on a phone: the title is the product, the body the computer and the kind, no sentence
+    ok(shown[0]?.title === "CAP SECURITY" && shown[0]?.body === "office-pc: unlock", `${width} it names the computer and what it asks (${shown[0]?.title} / ${shown[0]?.body})`);
+    ok(!/confirm|check|open|please|確かめ|ください/i.test(`${shown[0]?.title} ${shown[0]?.body}`), `${width} no words that hurry the reader`);
+    await cdp.send("ServiceWorker.deliverPushMessage", { origin: base, registrationId: reg.registrationId, data: JSON.stringify({ t: "approval", kind: "fill", device: "office-pc" }) });
+    let fill = [];
+    for (let i = 0; i < 50 && fill[0]?.body !== "office-pc: copy"; i++) {
+      await page.waitForTimeout(100);
+      fill = await page.evaluate(() => navigator.serviceWorker.ready.then((r) => r.getNotifications()).then((l) => l.map((n) => ({ title: n.title, body: n.body }))));
+    }
+    ok(fill.length === 1 && fill[0].body === "office-pc: copy", `${width} a copy request replaces it and says so`);
     ok(!/GitHub|password|correct horse/i.test(JSON.stringify(shown)), `${width} it holds no item, field or secret`);
     await cdp.send("ServiceWorker.deliverPushMessage", { origin: base, registrationId: reg.registrationId, data: JSON.stringify({ t: "other" }) });
     await page.waitForTimeout(500);
@@ -139,7 +155,8 @@ try {
 } finally {
   await browser.close();
   child.kill();
-  rmSync(persist, { recursive: true, force: true });
+  // on Windows workerd lets go of the files a moment after the kill: a leftover temp folder must not hide the result
+  try { rmSync(persist, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch {}
 }
 console.log(failures ? `${failures} FAILED` : "all passed");
 process.exit(failures ? 1 : 0);

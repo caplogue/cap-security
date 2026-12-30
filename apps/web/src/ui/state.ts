@@ -80,7 +80,7 @@ export const state = {
 };
 export const client = new CapClient(location.origin);
 // 監査 T-59: every session of the web vault is bound to a key made in this browser (its private half cannot be
-// read out). keepopen.ts keeps that key in IndexedDB with the rest of a kept session.
+// read out). quick.ts keeps that key in IndexedDB with the rest of a kept session (packages/core quicklock.ts).
 client.bindSessions = typeof crypto !== "undefined" && !!crypto.subtle;
 
 type Can = typeof state.can;

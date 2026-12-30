@@ -128,6 +128,11 @@ public class AutofillSaveActivity extends MainActivity {
         finish();
     }
 
+    @Override
+    protected boolean mayStayOpen() {
+        return false;
+    }
+
     /** Out of sight or the screen off: the screen closes without saving (the vault is not kept open for later). */
     @Override
     protected void lockNow(String why) {

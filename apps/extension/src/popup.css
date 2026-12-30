@@ -78,3 +78,6 @@ pre.timings:empty { display: none; }
 .newer button { padding: 2px 10px; font-size: 12px; }
 .newer .newer-note { flex-basis: 100%; }
 .newer .newer-note:empty { display: none; }
+
+/* #5169: the four-digit passcode */
+input.pin { width: 8em; text-align: center; font-size: 20px; letter-spacing: .4em; }

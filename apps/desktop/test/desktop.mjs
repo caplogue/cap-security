@@ -229,7 +229,8 @@ ${out}`);
   await page.locator("aside.side").getByRole("link", { name: "Items", exact: true }).click();
   await page.getByTestId("items").getByText("Desktop Bank").waitFor();
   send("lock");
-  const helloBtn = page.getByRole("button", { name: "Sign in with a passkey" });
+  // (after a lock by the page itself, #5169, the lock screen says "Unlock with a passkey")
+  const helloBtn = page.getByRole("button", { name: /^(Sign in|Unlock) with a passkey$/ });
   await helloBtn.waitFor({ timeout: 20_000 });
   if (shots) await page.screenshot({ path: join(shots, "desktop-hello-locked.png") });
   ok((await page.getByLabel("Email").inputValue()) === email.toLowerCase(), "after the lock the app remembers the email: one click opens the vault");
@@ -280,7 +281,7 @@ ${out}`);
   ok((await report()).keyArmed === true, "opened with the security key, the app watches the USB key");
   send("usb 046d");
   await page.getByLabel("Master password", { exact: true }).waitFor({ timeout: 20_000 });
-  ok(!(await page.getByText("Desktop Bank").count()) && /lock security key removed/.test(out), "pulling the key out (a fake detach) locks the vault: the window is reloaded");
+  ok(!(await page.getByText("Desktop Bank").count()) && /lock security key removed/.test(out), "pulling the key out (a fake detach) locks the vault");
   ok((await report()).keyArmed === false, "and the watch is off again until the next key unlock");
   // with the switch off, a key unlock does not arm it
   send("usb 1050");
@@ -398,10 +399,25 @@ ${out}`);
   send("close");
   await new Promise((r) => setTimeout(r, 1500));
   r = await report();
-  ok(r.visible === false && r.windows === 1 && /lock window closed/.test(out), "closing the window hides it to the tray and locks the vault");
+  // #5169: the vault stays open on this device: a closed window, the screen lock and sleep do not lock it
+  ok(r.visible === false && r.windows === 1 && /lock window closed \(the vault stays open\)/.test(out), "closing the window hides it to the tray; the vault stays open");
   send("show");
+  await new Promise((r) => setTimeout(r, 1000));
+  ok((await report()).visible === true && (await page.getByTestId("items").getByText("Desktop Bank").isVisible()), "it comes back from the tray open");
+  send("oslock");
+  await new Promise((r) => setTimeout(r, 1500));
+  ok(/lock lock-screen \(the vault stays open\)/.test(out) && (await page.getByTestId("items").getByText("Desktop Bank").isVisible()), "locking the computer's screen leaves the vault open");
+  // a restart of the page (as after the app is started again) finds the vault open, with no sign-in
+  await page.reload();
+  await page.getByTestId("items").getByText("Desktop Bank").waitFor({ timeout: 30_000 });
+  ok((await page.getByLabel("Master password", { exact: true }).count()) === 0, "loaded anew, the vault opens from the session kept on this device");
+  // "Lock now" in the tray: the page locks itself (no passcode on this device: the master password opens it)
+  send("traylock");
   await page.getByLabel("Master password", { exact: true }).waitFor({ timeout: 20_000 });
-  ok((await report()).visible === true && !(await page.getByText("Desktop Bank").count()), "it comes back from the tray locked");
+  ok(!(await page.getByText("Desktop Bank").count()) && /lock tray \(by the page\)/.test(out), "the tray's Lock now locks the vault");
+  await page.reload();
+  await page.getByLabel("Email").waitFor({ timeout: 20_000 });
+  ok(!(await page.getByText("Desktop Bank").count()), "after that lock, loading the page anew asks to sign in");
   const bad = problems.filter((p) => !/status of 40[14]/.test(p));
   ok(bad.length === 0, `no page errors (${bad.join(" | ")})`);
   await browser.close().catch(() => {});
