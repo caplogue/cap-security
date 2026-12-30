@@ -446,7 +446,9 @@ try {
   {
     const oldMaster = master;
     const newMaster = `prod check new ${Math.random().toString(36).slice(2)} ${Date.now()}`;
-    await phone.goto(base + "/security/master-password");
+    // through the menu, not a page load: a vault reopened from the session kept on the device (#5169) was not opened
+    // with the master password, and the page then says to lock and unlock first
+    await go(phone, "Security/Master password");
     const sec = phone.getByTestId("master-password-section");
     await sec.waitFor({ timeout: 60_000 });
     const fill = async (cur, pw) => {

@@ -93,7 +93,6 @@
   "Site passkeys": "サイトのパスキー",
   "When a website asks to create or use a passkey, a CAP SECURITY window asks you first; nothing is saved or signed without your click. The passkey is stored encrypted in your vault and works only on the site it was made for. Passkeys work only on the sites you add here: adding a site asks the browser for access to that one site.": "サイトがパスキーを作る・使うと言ってきたら、先に CAP SECURITY の窓が確かめます。押さない限り何も保存・署名しません。パスキーは保管庫に暗号化して置き、作ったサイトでだけ使えます。パスキーが使えるのはここに足したサイトだけで、サイトを足すとそのサイトへのアクセスをブラウザに求めます。",
   "Add site": "サイトを足す",
-  "The master password is never stored. The extension keeps the vault in memory only and locks after 15 minutes without use, when the computer is idle or locked, and whenever the browser stops its background.": "マスターパスワードは保存しません。拡張機能は保管庫をメモリの中にだけ置き、15 分使わないとき・パソコンを操作していないかロックしたとき・ブラウザが裏の処理を止めたときに閉じます。",
   "username": "ユーザー名",
   "password": "パスワード",
   "alias": "別名のメール",
@@ -106,7 +105,6 @@
   "On the web vault page, choose “Create account”.": "Web の保管庫のページで「アカウントを作る」を選びます。",
   "Icon in login fields": "ログイン欄のアイコン",
   "Show the CAP SECURITY icon in login fields": "ログイン欄に CAP SECURITY のアイコンを出す",
-  "The icon fills nothing by itself. Click it to see the logins saved for that site, then pick one to fill it. Nothing is filled when a page opens, and the icon never appears inside a frame of another site. Showing it asks the browser for access to the websites you open.": "アイコンだけでは何も入りません。押すとそのサイトに保存したログインの一覧が出て、1 件を選んだときだけ入ります。ページを開いただけで入ることはなく、別のサイトの枠の中にはアイコンを出しません。アイコンを出すには、開くウェブサイトへのアクセスをブラウザが確かめます。",
   "Allow access to websites": "ウェブサイトへのアクセスを許可する",
   "The icon is on. Reload open tabs to see it there.": "アイコンは ON です。開いているタブは読み込み直すと出ます。",
   "Not shown yet: the browser has not allowed access to websites.": "まだ出ません：ブラウザがウェブサイトへのアクセスを許可していません。",
@@ -125,7 +123,6 @@
   "When you sign in or sign up with a username and password that are not in your vault yet, a “+” appears on the CAP SECURITY button. Open it to save the login, update its password, or say never for that site. Nothing is saved without your click, and the password is kept only in the extension's memory for five minutes. This uses the same access to websites as the icon.": "保管庫にまだ無いユーザー名とパスワードでログイン・登録すると、CAP SECURITY のボタンに「+」が付きます。開くと、ログインを保存する・パスワードを更新する・このサイトでは聞かない、を選べます。押さない限り何も保存されず、パスワードは拡張機能のメモリに 5 分だけ置かれます。ウェブサイトへのアクセスはアイコンと同じものを使います。",
   "Turn it on": "オンにする",
   "Recommended setting": "おすすめの設定",
-  "A CAP SECURITY icon appears in login fields. Click it and pick a saved login to fill it; nothing is filled until you pick one.": "ログイン欄に CAP SECURITY のアイコンが出ます。押して保存したログインを選ぶと入力されます。選ぶまでは何も入力されません。",
   "The icon in login fields is off.": "ログイン欄のアイコンはオフです。",
   "Not allowed. You can turn it on later from the toolbar button or below.": "許可されませんでした。ツールバーのボタンか、この下の設定からいつでもオンにできます。",
   "Passkeys on this site: CAP SECURITY opens first.": "このサイトのパスキーは CAP SECURITY が最初に開きます。",
@@ -158,7 +155,32 @@
   "The passkey was not used. Try again, or use the master password.": "パスキーが使われませんでした。もう一度試すか、マスターパスワードを使ってください。",
   "This browser does not let the extension use the vault's passkey. Use the master password.": "このブラウザーでは、拡張機能から保管庫のパスキーを使えません。マスターパスワードを使ってください。",
   "The server did not accept this passkey from the extension. Use the master password.": "サーバーが、拡張機能からのこのパスキーを受け付けませんでした。マスターパスワードを使ってください。",
-  "Use the passkey of your vault to open it.": "保管庫のパスキーで開きます。"
+  "Use the passkey of your vault to open it.": "保管庫のパスキーで開きます。",
+  "Your saved username and password are filled in when a sign-in page opens. The icon in the field lets you pick another login.": "ログインのページを開くと、保存したユーザー名とパスワードが自動で入ります。別のログインは、欄のアイコンから選べます。",
+  "Click the icon to see the logins saved for that site and pick one. It never appears inside a frame of another site. Showing it asks the browser for access to the websites you open.": "アイコンを押すと、そのサイトに保存したログインの一覧が出て選べます。別のサイトの枠の中には出しません。アイコンを出すには、開くウェブサイトへのアクセスをブラウザが確かめます。",
+  "The master password is never stored. The vault stays open on this device until you lock it or the time above passes, even after the browser restarts. At least every 90 days the master password is asked for again.": "マスターパスワードは保存しません。保管庫は、自分でロックするか上の時間が過ぎるまで、ブラウザを開き直してもこの端末で開いたままです。少なくとも 90 日に 1 回は、マスターパスワードを入れ直します。",
+  "Automatic fill": "自動入力",
+  "Fill in the username and password when a sign-in page opens": "ログインのページを開いたら、ユーザー名とパスワードを自動で入れる",
+  "Only on the exact site the login was saved for, over https, and only into empty boxes. With several logins, the one you picked last is used. Sign-up and change-of-password pages are never filled. This needs the icon above.": "入るのは、保存したときと同じサイトの https のページで、欄が空のときだけです。ログインが複数あるときは、最後に選んだものを使います。登録やパスワード変更のページには入りません。上のアイコンがオンのときに使えます。",
+  "Lock after": "ロックするまでの時間",
+  "How long the computer may go without use before the vault locks. Anyone who can use this computer while it is signed in can also use an open vault.": "パソコンを操作しない時間がこれを超えると、保管庫をロックします。ログインしたままのパソコンを触れる人は、開いている保管庫も使えます。",
+  "Set the four-digit passcode from the toolbar button while the vault is open.": "4 桁のパスコードは、保管庫を開いた状態でツールバーのボタンから決めます。",
+  "Never": "ロックしない",
+  "1 hour": "1 時間",
+  "Four digits open the vault after a lock, instead of the master password.": "ロックしたあと、マスターパスワードの代わりに 4 桁の数字で開けます。",
+  "New passcode": "新しいパスコード",
+  "Type the same four digits again.": "同じ 4 桁をもう一度入れてください。",
+  "The two did not match. Choose four digits again.": "2 回の数字が違いました。もう一度 4 桁を決めてください。",
+  "Passcode set": "パスコードを決めました",
+  "Remove the passcode": "パスコードをやめる",
+  "Change the passcode": "パスコードを変える",
+  "Set a four-digit passcode": "4 桁のパスコードを決める",
+  "Passcode": "パスコード",
+  "Enter your four-digit passcode": "4 桁のパスコードを入れてください",
+  "Use the master password": "マスターパスワードで開く",
+  "Too many wrong tries. Open it with the master password.": "間違いが続いたため、パスコードは使えなくなりました。マスターパスワードで開いてください。",
+  "No connection to the server. The vault opens by itself when the connection is back.": "サーバーにつながりません。通信が戻ると、保管庫は自動で開きます。",
+  "this account opens only with its security key, so it cannot have a passcode": "このアカウントはセキュリティキーでだけ開くため、パスコードは使えません"
  },
  "patterns": [
   [
@@ -252,6 +274,18 @@
   [
    "^On the approve page, pick (.+)$",
    "承認のページで $1 を選んでください"
+  ],
+  [
+   "^Wrong passcode\\. (\\d+) tries left\\.$",
+   "パスコードが違います。あと $1 回"
+  ],
+  [
+   "^(\\d+) minutes$",
+   "$1 分"
+  ],
+  [
+   "^(\\d+) hours$",
+   "$1 時間"
   ]
  ]
 }

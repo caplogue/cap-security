@@ -10,6 +10,7 @@ import { ApiError, type SecondFactorHandler, type SecondKind } from "@cap/core";
 import { passkeysAvailable, touchSecurityKey } from "../webauthn.ts";
 import { busy, errorBox, explain, field, h, show } from "./dom.ts";
 import { client, state } from "./state.ts";
+import { keeper } from "./quick.ts";
 import { guarded } from "./install.ts";
 import { header, renderAuth } from "./screens.ts";
 import { securityKeysSection } from "./seckeys.ts";
@@ -196,6 +197,8 @@ export function renderEnroll(kinds: ("security_key" | "totp")[]) {
   const again = h("button", { type: "button", class: "ghost full", "data-testid": "enroll-again" }, "Sign in again");
   again.addEventListener("click", async () => {
     try {
+      // #5221: a sign-out never leaves a kept session or the server's half of a passcode behind
+      await keeper.forget(true);
       await client.logout();
     } catch {
       client.token = null;

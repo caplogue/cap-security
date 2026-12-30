@@ -35,7 +35,9 @@ export type CoreService =
   | "pro" // PRO: the customer's site (watch + verify)
   | "passkeys" // 2factorauth/passkeys: the sites that accept passkeys (#1671, daily)
   | "worldid" // World ID 4.0 proof verification (developer.world.org/api/v4/verify, #568)
-  | "push"; // Web Push: the browser's push service, at the endpoint the browser gave (#2704)
+  | "push" // Web Push: the browser's push service, at the endpoint the browser gave (#2704)
+  | "fcm" // the Android app's notifications: Google's OAuth token and FCM HTTP v1 (#3646)
+  | "logwatch"; // the log watch the audit rows are forwarded to (LOGWATCH_URL, src/logwatch.ts, #3723)
 import { HOSTED_OUTBOUND } from "./outbound-hosted.ts";
 
 export type OutboundService = CoreService | keyof typeof HOSTED_OUTBOUND;
@@ -69,6 +71,8 @@ export const OUTBOUND: Record<OutboundService, OutboundRule> = {
   passkeys: { timeoutMs: 10_000, retries: 1, backoffMs: 500, maxBytes: 4 * MB, hosts: ["passkeys-api.2fa.directory"] },
   worldid: { timeoutMs: 10_000, retries: 0, backoffMs: 0, maxBytes: 1 * MB, hosts: ["developer.world.org"] },
   push: { timeoutMs: 5_000, retries: 0, backoffMs: 0, maxBytes: 1 * MB, hosts: ["fcm.googleapis.com", "updates.push.services.mozilla.com", "*.push.services.mozilla.com", "*.notify.windows.com", "web.push.apple.com"] },
+  fcm: { timeoutMs: 5_000, retries: 0, backoffMs: 0, maxBytes: 1 * MB, hosts: ["oauth2.googleapis.com", "fcm.googleapis.com"] },
+  logwatch: { timeoutMs: 5_000, retries: 0, backoffMs: 0, maxBytes: 1 * MB, hosts: [] },
   ...HOSTED_OUTBOUND,
 };
 
@@ -199,7 +203,8 @@ export async function outFetch(service: OutboundService, input: RequestInfo | UR
       if (i + 1 < tries && RETRY_STATUS.has(r.status)) {
         await r.body?.cancel().catch(() => {}); // release the connection before trying again
       } else {
-        return capped(r, service, rule.maxBytes);
+        // HEAD has no body: its Content-Length is the size of the object, not of this answer (12/30: a 16.7 MB dump failed the backup's read-back)
+        return (init.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase() === "HEAD" ? r : capped(r, service, rule.maxBytes);
       }
     } catch (err) {
       if (!init.signal?.aborted) failed(key, now());

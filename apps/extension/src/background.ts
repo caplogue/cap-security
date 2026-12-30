@@ -1,24 +1,26 @@
 // Background (Chrome: service worker; Firefox: event page). The only place
-// that holds the session token, the vault key and decrypted items, and only
-// in memory. Nothing decrypted is ever written to extension storage; storage
-// holds the instance URL, the email address and, if the account uses one, the
-// device key (useless without the master password), nothing else.
+// that uses the session token, the vault key and decrypted items. Decrypted
+// items stay in memory. Extension storage holds the instance URL, the email
+// address and, if the account uses one, the device key (useless without the
+// master password).
 //
-// If the browser stops the background (Chrome suspends an idle MV3 service
-// worker; it also restarts on update or crash), everything in memory is gone
-// and the vault is simply locked again. Keys are never persisted to survive
-// that. While unlocked, a light API call every KEEPALIVE_MS keeps the worker
-// alive so the 15-minute auto-lock, not the browser, decides when to lock.
+// #5169: the vault stays open until the person locks it, or until the time away
+// from the computer they chose. For that the open session is kept in IndexedDB,
+// sealed under a key that cannot be read out (@cap/core quicklock.ts), and opened
+// again after the browser stops the background or restarts (ready()). Locked, it
+// is sealed under the four-digit passcode, or dropped when there is none. The
+// master password is never kept, and an account that opens only with a security
+// key keeps nothing here.
 import {
   ApiError, CapClient, KeyOnlyRequired, type ItemBody, type StoredPasskey, type SyncCursors, type VaultItem, allowedRpId, checkServerUrl, createPasskey, getAssertionWith,
   applySync, cardBrand, fromB64url, generatePassword, hasTotp, itemKind, itemKey, newId, registrableDomain, siteOf, totpCode,
-  type SecondFactorHandler, DeviceKeyRequired, type DeviceKeyStore, RollbackDetected,
+  type SecondFactorHandler, DeviceKeyRequired, type DeviceKeyStore, QuickLock, RollbackDetected, idbQuickStore, quickSlot,
 } from "@cap/core";
 import { ROLLBACK_TEXT, manifestSeqsIn } from "./rollback.ts";
 import { explain } from "./explain.ts";
 import { lookForNewer, newerSeen, storeOf } from "./newer.ts";
 import { CODE_CHECKING, CODE_OLD, CODE_RECHECK_MS, CODE_WARNING, RELEASE_ORIGINS, type CodeView, type HashList, type Verdict, bundledLists, checkVaultCode, codeView, knownFrom, releaseLists } from "./integrity.ts";
-import { AUTO_LOCK_MS, CLIPBOARD_CLEAR_MS, CREATE_REPEAT_MS, IDLE_DETECTION_SECONDS, KEEPALIVE_MS, NEW_LOGIN_DRAFT_KEY } from "./config.ts";
+import { CLIPBOARD_CLEAR_MS, CREATE_REPEAT_MS, IDLE_DETECTION_SECONDS, KEEPALIVE_MS, LOCK_AFTER_KEY, NEW_LOGIN_DRAFT_KEY, lockAfterOf } from "./config.ts";
 import { type Port, type Tab, ext, uiPages } from "./ext.ts";
 import { type PasskeyAssertion, passkeyUnlockSupported } from "./unlock-support.ts";
 import {
@@ -35,7 +37,7 @@ import { recordPasskeyUse } from "./passkey-use.ts";
 import {
   AIGUARD_KEY, AIGUARD_OUTCOME_KEY, AIGUARD_PENDING_KEY, AIGUARD_PORT, AIGUARD_RULES_KEY, type Pending as AiPending, type PendingOutcomes as AiPendingOutcomes, addOutcomes, addPending, aiSiteOf, aiguardSetting, countBodies, currentRules, isAiPage, syncAiGuardScript, utcDay, vaultWords,
 } from "./aiguard.ts";
-import { inlineActive, INLINE_KEY, SAVE_KEY, SAVE_NEVER_KEY, saveActive, saveNeverSites, syncInlineScript } from "./inline-setup.ts";
+import { autofillChoice, autofillSetting, inlineActive, INLINE_KEY, injectInline, notePicked, pickedIds, SAVE_KEY, SAVE_NEVER_KEY, saveActive, saveNeverSites, syncInlineScript } from "./inline-setup.ts";
 import { type PendingSave, addNever, existingLogin, pendingFrom, saveVerdict } from "./save-offer.ts";
 import { type FrameReport, chooseFillFrame, hostKey, inlineFrameAllowed, inlineItems, inlineRelated, relatedForPage, hostPattern, isFillableOrigin, itemsForPage, matchModeOf, originOf, searchItems, siteKey, siteMatches } from "./site.ts";
 import { keepTiming, unlockTiming } from "./timing.ts";
@@ -64,6 +66,74 @@ let rollbackSeen = false;
 /** 監査 T-29: the number to pick on the approve page while a sign-in waits for it (also on the toolbar button) */
 let approveMatch: number | null = null;
 
+// ---------- #5169: staying open, and the four-digit passcode ----------
+let quick: QuickLock | null = null;
+/** this account may keep its session on the device (it does not open only with a security key) */
+let mayKeep = false;
+/** the open session is being brought back, or waits for the network */
+let kept: "unknown" | "waiting" | "done" = "unknown";
+let bringing: Promise<void> | null = null;
+/** the last lock left something the four digits open */
+let pinOpens: Promise<boolean> = Promise.resolve(false);
+let lockMinutes = 0;
+
+/** when the vault locks by itself; null: never */
+const lockAt = () => (lockMinutes ? lastActivity + lockMinutes * 60_000 : null);
+
+/** Keeps the open session as it is now. Nothing is kept until the server said the account may. */
+async function keep() {
+  const c = client;
+  const q = quick;
+  if (!unlocked || !c || !q) return;
+  if (!mayKeep) {
+    if ((await c.accountStatus()).keyOnly) return q.forget(true);
+    if (!unlocked || c !== client) return;
+    mayKeep = true;
+  }
+  // #5221: false means the vault was locked elsewhere on this storage since this session opened: lock here too
+  if ((await q.save(lockAt())) === false && unlocked && c === client && c.exportSession()?.bound) await lock();
+}
+const keepSoon = () => void keep().catch(() => {});
+
+/** Everything that looks at the vault waits for this: after a restart of the background the open session comes back first. */
+function ready(): Promise<void> {
+  if (unlocked || kept === "done") return Promise.resolve();
+  return (bringing ??= bringBack().finally(() => (bringing = null)));
+}
+
+async function bringBack() {
+  const since = epoch;
+  try {
+    const s = await ext.storage.local.get(["server", "email", LOCK_AFTER_KEY]);
+    lockMinutes = lockAfterOf(s[LOCK_AFTER_KEY]);
+    if (typeof s.server !== "string" || typeof s.email !== "string" || !s.server || !s.email) return void (kept = "done");
+    const c = clientOf(checkServerUrl(s.server), s.email);
+    if (kept === "unknown") {
+      const q = quick!;
+      const state = await q.restore();
+      if (since !== epoch) {
+        // locked while it came back: what is kept is locked too
+        if (state === "open") pinOpens = sealed(q);
+        return c.lock();
+      }
+      pinOpens = Promise.resolve(state === "passcode");
+      if (state !== "open") return void (kept = "done");
+      kept = "waiting";
+    }
+    await opened(c, since);
+  } catch (e) {
+    if (since !== epoch) return;
+    if (e instanceof ApiError && e.status === 401) {
+      // the session ended (signed out elsewhere, or its time was up): the master password makes a new one
+      await quick?.forget().catch(() => {});
+      client?.lock();
+      if (client) client.token = null;
+      kept = "done";
+    } else if (kept === "unknown") kept = "done"; // no storage here: as before, the master password opens it
+    // no connection: "waiting" stays, and the next look tries again
+  }
+}
+
 /** Throws when the vault was locked since `since` was read. */
 function stillOpen(since: number) {
   if (since !== epoch) throw new Error("locked");
@@ -77,8 +147,20 @@ async function settings(): Promise<Settings> {
   };
 }
 
+/** Seals the kept session under the passcode, or drops it. Never throws: whatever happens here, the vault still locks. */
+function sealed(q: QuickLock): Promise<boolean> {
+  try {
+    return (rollbackSeen ? q.forget().then(() => false) : q.lock()).catch(() => false);
+  } catch {
+    return Promise.resolve(false);
+  }
+}
+
 function lock() {
   epoch++;
+  // the session is taken from the client at once and sealed while the rest goes on
+  if (quick && (unlocked || kept === "waiting")) pinOpens = sealed(quick);
+  kept = "done";
   unlocked = false;
   client?.lock();
   items.clear();
@@ -151,6 +233,7 @@ async function sync(full = false) {
   applySync(items, r.items);
   cursors = r.cursors;
   lastSync = Date.now();
+  keepSoon();
 }
 
 /** Device keys (v0.22), per account email: sealed under a non-extractable key in IndexedDB (監査 T-35). */
@@ -200,6 +283,8 @@ function clientOf(server: string, email: string): CapClient {
     // only in this background's memory, so a copied token is useless anywhere else
     client.bindSessions = true;
     clientFor = `${server} ${email}`;
+    quick = new QuickLock(idbQuickStore(), client, quickSlot(server, email));
+    mayKeep = false;
   }
   client.deviceKeys = extDeviceKeys;
   client.manifestSeqs = manifestSeqsIn(ext.storage.local, server);
@@ -226,23 +311,51 @@ async function openVault(server: string, email: string, password: string, since:
 }
 
 /** After the keys are in the client (master password or passkey): the first sync, then the vault counts as open. */
-async function opened(client: CapClient, since: number, timing: ReturnType<typeof unlockTiming>) {
+async function opened(client: CapClient, since: number, timing?: ReturnType<typeof unlockTiming>) {
   stillOpen(since);
   await sync(true);
   stillOpen(since);
   client.onStage = null;
-  void keepTiming(ext.storage.local, timing.line());
+  if (timing) void keepTiming(ext.storage.local, timing.line());
   // #3353 (P7): a shared vault due a rotation is rotated once the list is there (best effort, in the background)
   void client.rotateDue();
   unlocked = true;
+  kept = "done";
   rollbackSeen = false;
   aiguardPolicyAt = 0;
   void flushAiCounts().catch(() => {}); // #2906: the company's rules, and counts kept while locked
   void checkCode().catch(() => {}); // 監査 T-13
   touch();
+  keepSoon();
   if (keepalive) clearInterval(keepalive);
   keepalive = setInterval(() => void ext.runtime.getPlatformInfo(), KEEPALIVE_MS);
   ext.alarms.create("autolock", { periodInMinutes: 1 });
+}
+
+/** #5169: the four digits instead of the master password. left: tries that remain; 0: the master password is needed. */
+async function unlockWithPasscode(pin: string): Promise<{ ok: boolean; left?: number }> {
+  const s = await settings();
+  if (!s.server || !s.email) throw new Error("set the instance URL and email in the extension options first");
+  const c = clientOf(checkServerUrl(s.server), s.email);
+  const since = epoch;
+  await pinOpens;
+  touch();
+  const r = await quick!.openWithPasscode(pin, lockAt());
+  if (!r.ok) {
+    if (!r.left) pinOpens = Promise.resolve(false);
+    return r;
+  }
+  try {
+    await opened(c, since);
+  } catch (e) {
+    // locked meanwhile, or no list yet: sealed again (a copy that went backwards is dropped)
+    if (!unlocked) {
+      pinOpens = sealed(quick!);
+      c.lock();
+    }
+    throw e;
+  }
+  return { ok: true };
 }
 
 // ---------- #3396: the vault's own passkey, from a small window of the extension ----------
@@ -342,15 +455,17 @@ interface ProbeResult {
 }
 
 /**
- * Fills one item into a tab. Runs only on an explicit request (popup button,
- * or a login picked from the field icon's list, #2176), never on page load.
+ * Fills one item into a tab. Runs on an explicit request (popup button, or a
+ * login picked from the field icon's list, #2176), and with kind "auto" when a
+ * sign-in form of the item's site appears (#5169): then only into the frame that
+ * has the form, only into empty boxes, and never into a sign-up form.
  * The browser's tab URL decides the site, every reachable frame is probed, and
  * the credentials go to one frame only: the one chooseFillFrame picked, whose
  * origin the filler re-checks right before it writes. Frames of another site
  * are never candidates (with only `activeTab` they are not even reachable;
  * with the field icon's website access they are, and still refused).
  */
-async function fill(id: string, tab: Tab | null, kind: "login" | "code" = "login", preferFrame?: number): Promise<FillOutcome> {
+async function fill(id: string, tab: Tab | null, kind: "login" | "code" | "auto" = "login", preferFrame?: number): Promise<FillOutcome> {
   need();
   const it = item(id);
   const b = it.body as ItemBody;
@@ -370,8 +485,9 @@ async function fill(id: string, tab: Tab | null, kind: "login" | "code" = "login
   const frames: FrameReport[] = [];
   for (const p of probes) if (p.result) frames.push({ frameId: p.frameId, ...p.result });
   const current = await ext.tabs.get(tabId);
-  const choice = chooseFillFrame(b.url, current.url, frames, kind, matchModeOf(b), preferFrame);
+  const choice = chooseFillFrame(b.url, current.url, frames, kind === "code" ? "code" : "login", matchModeOf(b), preferFrame);
   if (!choice.ok) return { ok: false, reason: choice.reason };
+  if (kind === "auto" && choice.frameId !== preferFrame) return { ok: false, reason: "the page changed; try again" };
   const origin = originOf(choice.url);
   if (!origin) return { ok: false, reason: "the page changed; try again" };
   if (kind === "code") {
@@ -390,12 +506,12 @@ async function fill(id: string, tab: Tab | null, kind: "login" | "code" = "login
   }
   const [res] = await ext.scripting.executeScript<FillOutcome>({
     target: { tabId, frameIds: [choice.frameId] },
-    func: ((u: string, p: string, o: string) =>
-      (globalThis as unknown as { __capSecurity?: { fill(u: string, p: string, o: string): FillOutcome } }).__capSecurity?.fill(u, p, o) ?? {
+    func: ((u: string, p: string, o: string, how: "fill" | "fillEmpty") =>
+      (globalThis as unknown as { __capSecurity?: Record<"fill" | "fillEmpty", (u: string, p: string, o: string) => FillOutcome> }).__capSecurity?.[how](u, p, o) ?? {
         ok: false,
         reason: "the page changed; try again",
       }) as (...args: never[]) => FillOutcome,
-    args: [typeof b.username === "string" ? b.username : "", typeof b.password === "string" ? b.password : "", origin],
+    args: [typeof b.username === "string" ? b.username : "", typeof b.password === "string" ? b.password : "", origin, kind === "auto" ? "fillEmpty" : "fill"],
   });
   return res?.result ?? { ok: false, reason: "the page changed; try again" };
 }
@@ -778,7 +894,8 @@ ext.runtime.onConnect.addListener((port: Port) => {
         /* the page went away */
       }
     };
-    void siteOk.then((ok) => {
+    // #5169: the vault that was open before the background stopped is back first; one wait, so requests keep their order
+    void siteOk.then(async (ok) => ok && (await ready(), true)).then((ok) => {
       if (!ok) return fallback();
       if (m.req.kind === "get" && m.req.conditional) {
         // one conditional request per page: a new one replaces the old (as WebAuthn does)
@@ -871,6 +988,7 @@ async function offerSave(f: InlineFrame, username: string, password: string): Pr
   if (!(await saveActive()) || !inlineFrameAllowed(f.url, f.tabUrl)) return { ok: false };
   const p = pendingFrom(f.url, username, password, Date.now());
   if (!p) return { ok: false };
+  await ready();
   // while unlocked, a login saved with this very password asks nothing
   if (unlocked && !saveVerdict(items.values(), p, await saveNeverSites(), p.at).ask) return { ok: true };
   pendingSaves.set(f.tabId, p);
@@ -880,6 +998,38 @@ async function offerSave(f: InlineFrame, username: string, password: string): Pr
 
 ext.tabs.onRemoved?.addListener((tabId) => {
   pendingSaves.delete(tabId);
+});
+// #5169: the first pages after the browser starts miss the registered script (see injectInline)
+const STARTUP_INJECT_MS = 60_000;
+/** storage.session key (memory only, emptied when the browser quits): the background already ran in this browser session. */
+const STARTED_KEY = "browserStarted";
+let browserStartedAt = 0;
+let startupDone = false;
+/** Puts the script into the tabs open right now, and into each tab that finishes loading in the next minute. */
+function startupInject(): void {
+  if (startupDone) return;
+  startupDone = true;
+  browserStartedAt = Date.now();
+  void Promise.resolve()
+    .then(() => ext.storage.session?.set({ [STARTED_KEY]: true }))
+    .catch(() => {});
+  void ext.tabs.query({}).then((tabs) => {
+    for (const t of tabs) if (typeof t.id === "number") void injectInline(t.id, t.url).catch(() => {});
+  }, () => {});
+}
+ext.runtime.onStartup?.addListener(startupInject);
+// #5422: onStartup alone missed the first page (seen in test/quick-lock-ext-browser.mjs: no icon, 12 s later still
+// none): the browser can load that page before it starts the background, and does not always send onStartup (an
+// extension loaded from the command line). So the first start of the background in a browser session counts as the
+// browser's start too; storage.session tells a later start of the background (it stops when idle) from that one.
+void Promise.resolve()
+  .then(() => ext.storage.session?.get([STARTED_KEY]))
+  .then((s) => {
+    if (s && !s[STARTED_KEY]) startupInject();
+  })
+  .catch(() => {});
+ext.tabs.onUpdated?.addListener((tabId, info, tab) => {
+  if (info.status === "complete" && Date.now() - browserStartedAt < STARTUP_INJECT_MS) void injectInline(tabId, tab?.url).catch(() => {});
 });
 // the browser clears a tab's badge when it navigates (a sign-in usually does): put the "+" back
 ext.tabs.onUpdated?.addListener((tabId, info) => {
@@ -927,6 +1077,15 @@ async function decideSave(decision: "save" | "later" | "never"): Promise<{ saved
  * for `list` (after a click on the icon), never a password: `pick` fills through
  * fill(), which probes the tab, picks the frame and re-checks its origin itself.
  */
+/** #5169: a sign-in form appeared in this frame. A page that opens is not a sign that the person is there: no touch(). */
+async function autofill(f: InlineFrame): Promise<boolean> {
+  if (!(await autofillSetting())) return false;
+  const id = autofillChoice(inlineLogins(f).map(itemKey), await pickedIds());
+  const tab = id ? await ext.tabs.get(f.tabId).catch(() => null) : null;
+  if (!id || !tab?.url || !inlineFrameAllowed(f.url, tab.url)) return false;
+  return fill(id, tab, "auto", f.frameId).then((r) => r.ok, () => false);
+}
+
 async function inlineAnswer(f: InlineFrame, req: NonNullable<ReturnType<typeof parseInlineRequest>>): Promise<unknown> {
   if (req.op === "offer") return offerSave(f, req.username, req.password);
   if (!(await inlineActive()) || !inlineFrameAllowed(f.url, f.tabUrl)) return { show: false };
@@ -938,7 +1097,9 @@ async function inlineAnswer(f: InlineFrame, req: NonNullable<ReturnType<typeof p
       return { opened: false };
     }
   }
+  await ready();
   if (!unlocked) return { show: true, locked: true };
+  if (req.op === "auto") return { ok: await autofill(f) };
   if (req.op === "status") {
     if (Date.now() - lastSync > 30_000) await sync().catch(() => {});
     // #2533: a login saved for another address of the site shows the icon too (it is listed after a note)
@@ -968,6 +1129,7 @@ async function inlineAnswer(f: InlineFrame, req: NonNullable<ReturnType<typeof p
   const tab = await ext.tabs.get(f.tabId).catch(() => null);
   if (!tab?.url || !inlineFrameAllowed(f.url, tab.url)) return { ok: false, reason: "the page changed; try again" };
   try {
+    void notePicked(req.id).catch(() => {});
     return await fill(req.id, tab, "login", f.frameId);
   } catch (e) {
     return { ok: false, reason: explain(e) };
@@ -1137,6 +1299,8 @@ async function handle(req: Request): Promise<unknown> {
         ...(rollbackSeen ? { rollback: ROLLBACK_TEXT } : {}), ...(codeShown.level === "danger" ? { code: CODE_WARNING } : codeShown.level === "checking" ? { codeChecking: CODE_CHECKING } : codeShown.level === "old" ? { codeOld: CODE_OLD } : {}),
         ...(approveMatch !== null ? { approveMatch } : {}),
         // #3396: the locked screen offers the passkey only where it can work (Chrome 122+)
+        ...((unlocked ? await quick?.hasPasscode().catch(() => false) : await pinOpens) ? { passcode: true } : {}),
+        ...(!unlocked && kept === "waiting" ? { waiting: true } : {}),
         ...(!unlocked && s.server && s.email && passkeyUnlockOk() ? { passkey: true } : {}),
       };
       // #3367: one line in the popup while this copy is older than its store's; the look itself is once a day
@@ -1151,6 +1315,18 @@ async function handle(req: Request): Promise<unknown> {
       return true;
     case "lock":
       lock();
+      return true;
+    case "passcode":
+      return unlockWithPasscode(req.pin);
+    case "passcodeSet":
+      need();
+      await keep();
+      if (!mayKeep) throw new Error("this account opens only with its security key, so it cannot have a passcode");
+      await quick!.setPasscode(req.pin);
+      return true;
+    case "passcodeOff":
+      need();
+      await quick!.clearPasscode();
       return true;
     case "page": {
       need();
@@ -1299,6 +1475,7 @@ ext.runtime.onConnect.addListener((port: Port) => {
     const env = parseEnvelope(msg);
     if (!env) return;
     if (fromUnlock && !UNLOCK_WINDOW_OPS.includes(env.req.op)) return void port.postMessage({ seq: env.seq, ok: false, error: "not allowed from this window" });
+    await ready();
     if (unlocked) touch();
     try {
       const result = await handle(env.req);
@@ -1434,16 +1611,24 @@ ext.runtime.onInstalled?.addListener((d) => {
 
 // ---------- auto-lock ----------
 
-// Safari has no idle API: the auto-lock alarm below still locks after 15 minutes.
-ext.idle?.setDetectionInterval(IDLE_DETECTION_SECONDS);
-ext.idle?.onStateChanged.addListener((state) => {
-  if (state === "idle" || state === "locked") lock();
-});
+/**
+ * #5169: once a minute. Input anywhere on the computer counts as "still here", so the vault locks only after the
+ * chosen time away from it (Safari has no idle API: there, use of the extension counts). Never chosen: never locks.
+ */
+async function autoLock() {
+  await ready();
+  if (!unlocked) return void ext.alarms.clear("autolock");
+  if (!lockMinutes) return;
+  // the time that passed while the computer slept counts: looked at before the input that woke it
+  if (Date.now() - lastActivity >= lockMinutes * 60_000) return lock();
+  if ((await ext.idle?.queryState(IDLE_DETECTION_SECONDS).catch(() => null)) === "active") touch();
+  await quick?.touch(lockAt()).catch(() => {});
+}
+void ready();
 
 ext.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === "autolock") {
-    if (!unlocked || Date.now() - lastActivity >= AUTO_LOCK_MS) lock();
-  } else if (alarm.name === "clipboard") void clearClipboard();
+  if (alarm.name === "autolock") void autoLock();
+  else if (alarm.name === "clipboard") void clearClipboard();
   else if (alarm.name === "codecheck") void checkCode(true).catch(() => {}); // #3395
 });
 
@@ -1451,11 +1636,20 @@ ext.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
   if (INLINE_KEY in changes || SAVE_KEY in changes) void syncInlineScript().catch(() => {});
   if (AIGUARD_KEY in changes) void syncAiGuardScript().catch(() => {});
+  if (LOCK_AFTER_KEY in changes) {
+    lockMinutes = lockAfterOf((changes[LOCK_AFTER_KEY] as { newValue?: unknown } | undefined)?.newValue);
+    touch();
+    keepSoon();
+  }
   if ("server" in changes || "email" in changes) {
-    // A different instance or account: forget the session entirely.
+    // A different instance or account: forget the session entirely, here and on the server.
+    const c = client;
+    const q = quick;
     lock();
-    void client?.logout().catch(() => {});
     client = null;
+    quick = null;
     clientFor = "";
+    pinOpens = Promise.resolve(false);
+    void (q?.forget(true) ?? Promise.resolve()).catch(() => {}).then(() => c?.logout()).catch(() => {});
   }
 });

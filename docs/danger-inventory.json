@@ -222,7 +222,7 @@
     },
     {
       "id": "D4",
-      "name": "Android JavaScript bridges (CAPStore, CAPKeys, CAPFill, CAPClip, CAPYubiKey, CAPPasskey, CAPSave)",
+      "name": "Android JavaScript bridges (CAPStore, CAPKeys, CAPFill, CAPClip, CAPYubiKey, CAPPasskey, CAPSave, CAPPush)",
       "files": [
         "apps/android/app/src/main/java/com/caplogue/capsecurity/MainActivity.java",
         "apps/android/app/src/main/java/com/caplogue/capsecurity/StoreBridge.java",
@@ -233,6 +233,8 @@
         "apps/android/app/src/main/java/com/caplogue/capsecurity/PasskeyActivity.java",
         "apps/android/app/src/main/java/com/caplogue/capsecurity/AutofillSaveActivity.java",
         "apps/android/app/src/main/java/com/caplogue/capsecurity/SaveBridge.java",
+        "apps/android/app/src/main/java/com/caplogue/capsecurity/PushBridge.java",
+        "apps/web/src/ui/approvalpush.ts",
         "apps/web/src/ui/appfill.ts",
         "apps/web/src/ui/apppasskey.ts",
         "apps/web/src/ui/appsave.ts",
@@ -268,6 +270,11 @@
           "file": "apps/android/app/src/main/java/com/caplogue/capsecurity/ClipBridge.java",
           "must": "!isMainFrame \\|\\| sourceOrigin == null",
           "why": "top frame of the vault origin only"
+        },
+        {
+          "file": "apps/android/app/src/main/java/com/caplogue/capsecurity/PushBridge.java",
+          "must": "!isMainFrame \\|\\| sourceOrigin == null",
+          "why": "top frame of the vault origin only (#3646)"
         },
         {
           "file": "apps/android/app/src/main/java/com/caplogue/capsecurity/YubiKeyBridge.java",

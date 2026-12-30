@@ -48,6 +48,8 @@ export interface Ext {
     openOptionsPage(): Promise<void>;
     /** #2205: "install" opens the recommended-setting card */
     onInstalled?: Event<(d: { reason: string }) => void>;
+    /** #5169: the browser (its profile) started: the first pages may load before the registered scripts are in */
+    onStartup?: Event<() => void>;
     /** #3367: this copy's version and (set by the store) where it updates from */
     getManifest?(): { version: string; update_url?: string };
     /** #3367: asks the browser to look for an update now (Chrome, Edge; not Firefox or Safari) */
@@ -59,7 +61,7 @@ export interface Ext {
     /** 監査 T-13: a tab of the instance finished loading (its URL is visible: the instance is a granted host) */
     onUpdated?: Event<(tabId: number, info: { status?: string }, tab: Tab) => void>;
     onRemoved?: Event<(tabId: number) => void>;
-    query(q: { active: boolean; currentWindow?: boolean; lastFocusedWindow?: boolean }): Promise<Tab[]>;
+    query(q: { active?: boolean; currentWindow?: boolean; lastFocusedWindow?: boolean }): Promise<Tab[]>;
     get(id: number): Promise<Tab>;
     create(p: { url: string }): Promise<Tab>;
     update(id: number, d: { active: boolean }): Promise<unknown>;
@@ -110,6 +112,7 @@ export interface Ext {
   /** Missing in Safari: there the auto-lock alarm alone locks the vault. */
   idle?: {
     setDetectionInterval(seconds: number): void;
+    queryState(seconds: number): Promise<"active" | "idle" | "locked">;
     onStateChanged: Event<(state: "active" | "idle" | "locked") => void>;
   };
   alarms: {

@@ -8,6 +8,7 @@
 // MAIL_API_KEY, the plain self-hosted setup) nothing is sent.
 import { utf8 } from "@cap/core/encoding";
 import { sendNotice } from "./emailcheck.ts";
+import { notePmNotice } from "./pmnotice.ts";
 import { audit, type C, ipOf, ONION_IP } from "./http.ts";
 import { sha256Hex } from "./util.ts";
 
@@ -106,6 +107,8 @@ const uaOf = (c: C) => (c.req.header("user-agent") ?? "").slice(0, 200);
 
 /** Mails the owner of `accountId` about `kind`. Never throws; a failed send is audited as notice_fail. */
 export async function notifyAccount(c: C, accountId: string, kind: NoticeKind): Promise<void> {
+  // #5396: the operator's own accounts also get a task in the operator's task list (nothing without PM_*; never throws)
+  await notePmNotice(c.env, accountId, kind);
   try {
     const cfg = c.get("cfg");
     if (!cfg.relay && !cfg.mail) return;

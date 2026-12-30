@@ -1,4 +1,4 @@
-// CAP SECURITY for Android. Five libraries beyond the Android SDK: Google Play Billing (plans bought in the app),
+// CAP SECURITY for Android. Six libraries beyond the Android SDK (the sixth: Firebase Cloud Messaging, #3646): Google Play Billing (plans bought in the app),
 // androidx.webkit (the store and device key bridges as WebMessageListeners: the vault's origin, top frame only),
 // androidx.biometric (the fingerprint / PIN prompt before the vault is shown, audit T-37), Yubico's yubikit
 // (a YubiKey opens the vault over NFC or USB, #1659), and androidx.credentials (the vault's passkeys for other apps
@@ -11,6 +11,19 @@ def pkg = new groovy.json.JsonSlurper().parse(file("../package.json"))
 def signingCerts = { ->
     def f = file(System.getenv("CAP_ANDROID_SIGNING") ?: "${System.getProperty('user.home')}/.config/cap-security/android-upload.json")
     f.exists() ? new groovy.json.JsonSlurper().parse(f).cert_sha256 : null
+}()
+
+// #3646: the Firebase project of the app's notifications (FCM). The google-services.json from the Firebase console,
+// outside the repository (CAP_ANDROID_FCM, or the default path on the release machine); read here instead of the
+// google-services plugin. Its values are not secrets (they are in every APK), only this project's. Without the file
+// the build has no Firebase project: BuildConfig.CAP_FCM is false and the vault hides the switch.
+def fcm = { ->
+    def f = file(System.getenv("CAP_ANDROID_FCM") ?: "${System.getProperty('user.home')}/.config/cap-security/android-fcm.json")
+    if (!f.exists()) return null
+    def j = new groovy.json.JsonSlurper().parse(f)
+    def c = j.client?.find { it.client_info?.android_client_info?.package_name == "com.caplogue.capsecurity" }
+    if (!c) return null
+    [appId: c.client_info.mobilesdk_app_id, apiKey: c.api_key?.getAt(0)?.current_key, sender: j.project_info.project_number, project: j.project_info.project_id]
 }()
 
 android {
@@ -28,6 +41,14 @@ android {
         // MASVS-RESILIENCE-2 (#1519): SHA-256 of the certificates a real copy is signed with (the upload key and Google Play's
         // app signing key, from Play Console), comma separated. From CAP_ANDROID_CERTS or the signing JSON's "cert_sha256";
         // empty in public builds of the source = the signature is not checked
+        buildConfigField "boolean", "CAP_FCM", fcm ? "true" : "false"
+        if (fcm) {
+            // the names FirebaseInitProvider reads (what the google-services plugin would write)
+            resValue "string", "google_app_id", fcm.appId
+            resValue "string", "google_api_key", fcm.apiKey
+            resValue "string", "gcm_defaultSenderId", fcm.sender
+            resValue "string", "project_id", fcm.project
+        }
         buildConfigField "String", "CAP_CERTS", "\"${(System.getenv("CAP_ANDROID_CERTS") ?: (signingCerts ?: "")).replaceAll('[^0-9A-Fa-f:,]', '')}\""
     }
 
@@ -94,4 +115,7 @@ dependencies {
     implementation "com.yubico.yubikit:fido:3.1.0"
     // #1660: the phone's passkey provider (CredentialProviderService, Android 14+), Google's own library
     implementation "androidx.credentials:credentials:1.3.0"
+    // #3646: the app's notifications of a computer's approval request (the WebView has no Web Push), Google's own
+    // library. Data messages only; the payload is encrypted to the app (Push.java), auto init and analytics off
+    implementation "com.google.firebase:firebase-messaging:24.1.0"
 }

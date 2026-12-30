@@ -134,6 +134,8 @@ try {
 
     // --- 3. the lock says it is coming, and scrolling counts as activity ---
     ctx = await newCtx();
+    // #5169: the vault locks by itself only when a time is chosen (here: 15 minutes)
+    await ctx.addInitScript(() => localStorage.setItem("cap.autoLock", "15"));
     page = await ctx.newPage();
     await page.clock.install();
     await signIn(page, member.email);

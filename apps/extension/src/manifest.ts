@@ -70,7 +70,7 @@ export function buildManifest(target: Target, version: string): Record<string, u
     content_security_policy: { extension_pages: CSP },
   };
   if (target === "safari") {
-    // Safari has no idle API (the 15-minute auto-lock alarm still runs) and no offscreen
+    // Safari has no idle API (the auto-lock alarm then counts use of the extension) and no offscreen
     // documents (its background page clears the clipboard itself). X25519 in WebCrypto,
     // which the vault keys need, arrives in Safari 17.
     m.permissions = (m.permissions as string[]).filter((p) => p !== "idle");

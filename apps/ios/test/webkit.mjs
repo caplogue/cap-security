@@ -188,11 +188,17 @@ try {
   await snap(`ios-${engine}-list-ja.png`);
   await page.locator("footer.lang select").selectOption("en");
 
-  // ---------- the app locks by reloading its page (going to the background) ----------
+  // ---------- #5169: a reload finds the vault open (the app no longer reloads it in the background);
+  // the app's forced lock (?caplock=1: the security key was taken away and the page did not answer) closes it ----------
   step = "lock";
+  ok(await page.evaluate(() => globalThis.capKeepOpen === true), "the page tells the app that it keeps the vault open (capKeepOpen)");
   await page.reload();
+  await page.getByTestId("items").getByText("iPhone Bank").waitFor({ timeout: 60_000 });
+  ok(!(await page.getByLabel("Master password", { exact: true }).count()), "a reload finds the vault open");
+  await page.goto(base + "/?caplock=1");
   await page.getByLabel("Master password", { exact: true }).waitFor({ timeout: 30_000 });
-  ok(!(await page.getByText("iPhone Bank").count()), "a reload locks the vault: the items are gone from the screen");
+  ok(!(await page.getByText("iPhone Bank").count()), "the app's forced lock closes the vault: the items are gone from the screen");
+  ok(!new URL(page.url()).search, "the page takes ?caplock=1 out of its address");
   const emailBox = page.getByLabel("Email");
   if (await emailBox.isVisible()) await emailBox.fill(email);
   await page.getByLabel("Master password", { exact: true }).fill(master);
@@ -328,7 +334,7 @@ try {
   ok(/^CAPK(-[A-Z2-7]{1,5}){6}$/.test(dk), "the device key is turned on in the iOS app");
   ok(keychain.get(email.toLowerCase()) === dk, "the device key is handed to the app's Keychain bridge");
   ok((await inWebView()) === 0, "the device key is not in the web view's localStorage or IndexedDB");
-  await page.reload();
+  await page.goto(base + "/?caplock=1");
   await page.getByLabel("Master password", { exact: true }).waitFor({ timeout: 30_000 });
   if (await page.getByLabel("Email").isVisible()) await page.getByLabel("Email").fill(email);
   await page.getByLabel("Master password", { exact: true }).fill(master);

@@ -24,6 +24,7 @@ import { CANCEL_RECOVERY_PATH, recoveryRoutes } from "./routes/recovery.ts";
 import { passkeyRoutes } from "./routes/passkeys.ts";
 import { keyOnlyRoutes } from "./routes/keyonly.ts";
 import { keyPinRoutes } from "./routes/keypin.ts";
+import { devicePinRoutes } from "./routes/devicepin.ts";
 import { securityKeyRoutes } from "./routes/seckeys.ts";
 import { worldIdRoutes } from "./worldid.ts";
 import { cspWeb } from "./cspweb.ts";
@@ -40,6 +41,7 @@ import { PINNED, REVALIDATED, webRoutes } from "./routes/web.ts";
 import { supportRoutes } from "./routes/support.ts";
 import { passkeySiteRoutes, refreshPasskeySites } from "./passkeysites.ts";
 import { auditKey, auditRetention, auditRoutes, retentionCfg } from "./auditchain.ts";
+import { d1Store, forwardAudit, watchCfg } from "./logwatch.ts";
 import { dataRetention } from "./datakeep.ts";
 import { CSP_VERIFY, destRoutes, VERIFY_PATH } from "./destcheck.ts";
 import { countD1, requestLogLine } from "./d1count.ts";
@@ -179,6 +181,7 @@ for (const register of [
   passkeyRoutes,
   keyOnlyRoutes,
   keyPinRoutes,
+  devicePinRoutes,
   worldIdRoutes,
   securityKeyRoutes,
   secondFactorRoutes,
@@ -219,7 +222,7 @@ export default {
     ctx.waitUntil(
       env.DB.batch([
         env.DB.prepare("DELETE FROM login_limit WHERE window_start < ?").bind(now - 24 * 60 * 60 * 1000),
-        env.DB.prepare("DELETE FROM session WHERE created_at < ? OR last_seen_at < ?").bind(now - POLICY.sessionAbsoluteMs, now - POLICY.sessionIdleMs),
+        env.DB.prepare("DELETE FROM session WHERE (keep = 0 AND (created_at < ? OR last_seen_at < ?)) OR created_at < ? OR last_seen_at < ?").bind(now - POLICY.sessionAbsoluteMs, now - POLICY.sessionIdleMs, now - POLICY.keepAbsoluteMs, now - POLICY.keepIdleMs),
         env.DB.prepare("DELETE FROM webauthn_challenge WHERE expires_at < ?").bind(now),
         // #3369: refusals per hour and route, kept 8 days (the hosted alert reads 7)
         env.DB.prepare("DELETE FROM refused_hour WHERE hour < ?").bind(Math.floor(now / 3_600_000) - 8 * 24),
@@ -236,6 +239,8 @@ export default {
         .then((r) => console.log("audit kept", JSON.stringify(r)))
         .catch((e) => console.error("audit retention", String((e as Error).message).slice(0, 200))),
     );
+    // The audit rows a failed post left behind go to the log watch (src/logwatch.ts; nothing without LOGWATCH_KEY).
+    ctx.waitUntil(forwardAudit(d1Store(env.DB), watchCfg(env), { maxBatches: 20 }).then((r) => (r.sent || r.failed) && console.log("logwatch forward", JSON.stringify(r))));
     // Finished invite codes and old support requests (src/datakeep.ts, ASVS V14.2.7).
     ctx.waitUntil(
       dataRetention(env.DB, now)

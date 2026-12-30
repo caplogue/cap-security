@@ -439,7 +439,7 @@ async function renderUnlocked() {
   const codeWarn = codeLines(st);
   const newer = newerLine(st.update, st.codeOld);
   const pk = await passkeyRow(page).catch(() => "" as const);
-  root.replaceChildren(head, codeWarn, newer, saveBanner(page, rerender), list, pk, page.site && page.fillable ? newLoginForm(page, rerender) : "", forms, q, results, status);
+  root.replaceChildren(head, codeWarn, newer, saveBanner(page, rerender), list, pk, page.site && page.fillable ? newLoginForm(page, rerender) : "", forms, q, results, passcodeRow(!!st.passcode, rerender), status);
   single?.focus();
 }
 
@@ -473,13 +473,99 @@ async function passkeyRow(page: PageInfo): Promise<HTMLElement | ""> {
 }
 
 /** 監査 T-29: the number the approve page asks for (the background also puts it on the toolbar button). */
+/** #5169: a four-digit box; full() runs as soon as the fourth digit is typed */
+function pinBox(label: string, full: (pin: string) => void): HTMLInputElement {
+  const i = h("input", { type: "password", inputmode: "numeric", maxlength: "4", autocomplete: "off", class: "pin", "aria-label": label, placeholder: "••••" });
+  i.addEventListener("input", () => {
+    i.value = i.value.replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/\D/g, "").slice(0, 4);
+    if (i.value.length === 4) full(i.value);
+  });
+  return i;
+}
+
+/** #5169: set, change or remove the passcode; open by itself until one is set */
+function passcodeRow(set: boolean, rerender: () => void): HTMLElement {
+  let first = "";
+  const hint = h("p", { class: "muted" }, "Four digits open the vault after a lock, instead of the master password.");
+  const box = pinBox("New passcode", (pin) => {
+    if (!first) {
+      first = pin;
+      box.value = "";
+      hint.textContent = "Type the same four digits again.";
+      return;
+    }
+    const same = pin === first;
+    first = "";
+    box.value = "";
+    if (!same) {
+      hint.textContent = "The two did not match. Choose four digits again.";
+      return;
+    }
+    void run(async () => {
+      await call({ op: "passcodeSet", pin });
+      rerender();
+      say("Passcode set");
+    });
+  });
+  const off = h("button", { type: "button", class: "ghost", "data-testid": "passcode-off" }, "Remove the passcode");
+  off.hidden = !set;
+  off.addEventListener("click", () =>
+    run(async () => {
+      await call({ op: "passcodeOff" });
+      rerender();
+    }),
+  );
+  const d = h("details", { class: "new", "data-testid": "passcode-row" }, h("summary", {}, set ? "Change the passcode" : "Set a four-digit passcode"), hint, box, off);
+  d.open = !set;
+  return d;
+}
+
 const matchLine = h("p", { class: "match", role: "status", "data-testid": "approve-match" });
 function showMatch(n: number | undefined) {
   matchLine.hidden = n === undefined;
   matchLine.textContent = n === undefined ? "" : `On the approve page, pick ${n}`;
 }
 
+/** #5169: the four digits first, the master password one press away */
+function renderPasscode(state: StateInfo) {
+  const box = pinBox("Passcode", (pin) => {
+    box.disabled = true;
+    void run(async () => {
+      say("unlocking…");
+      try {
+        const r = await call<{ ok: boolean; left?: number }>({ op: "passcode", pin });
+        if (r.ok) return await renderUnlocked();
+        if (!r.left) {
+          renderLocked({ ...state, passcode: false });
+          return say("Too many wrong tries. Open it with the master password.", true);
+        }
+        say(`Wrong passcode. ${r.left} tries left.`, true);
+      } finally {
+        box.value = "";
+        box.disabled = false;
+        if (box.isConnected) box.focus();
+      }
+    });
+  });
+  const other = h("button", { type: "button", class: "ghost", "data-testid": "passcode-master" }, "Use the master password");
+  other.addEventListener("click", () => {
+    say("");
+    renderLocked({ ...state, passcode: false });
+  });
+  root.replaceChildren(
+    h("header", {}, h("div", { class: "site" }, "CAP SECURITY")),
+    h("div", {}, codeLines(state), newerLine(state.update, state.codeOld)),
+    h("p", { class: "muted" }, state.email ?? ""),
+    h("p", {}, "Enter your four-digit passcode"),
+    box,
+    status,
+    h("div", { class: "actions" }, other),
+  );
+  box.focus();
+}
+
 function renderLocked(state?: StateInfo) {
+  if (state?.passcode) return renderPasscode(state);
   const pw = h("input", { type: "password", name: "password", autocomplete: "current-password", "aria-label": "Master password", required: true });
   const dk = h("input", { type: "text", name: "device-key", autocomplete: "off", spellcheck: "false", class: "mono", "aria-label": "Device key", placeholder: "Device key (CAPK-…)" });
   dk.hidden = true;
@@ -523,7 +609,7 @@ function renderLocked(state?: StateInfo) {
     });
   });
   // 監査 T-10: why the vault was locked; 監査 T-13: the vault page's code matched no signed release
-  const warn = h("div", {}, state?.rollback ? h("p", { class: "rollback", role: "alert" }, state.rollback) : "", state ? codeLines(state) : "", newerLine(state?.update, state?.codeOld));
+  const warn = h("div", {}, state?.rollback ? h("p", { class: "rollback", role: "alert" }, state.rollback) : "", state?.waiting ? h("p", { class: "muted", "data-testid": "waiting" }, "No connection to the server. The vault opens by itself when the connection is back.") : "", state ? codeLines(state) : "", newerLine(state?.update, state?.codeOld));
   // #3371 (G-2): ways out of the locked screen — the settings, the vault in a tab, another account
   const settingsBtn = h("button", { type: "button", class: "ghost", "data-testid": "locked-settings" }, "Settings");
   settingsBtn.addEventListener("click", () => void ext.runtime.openOptionsPage());
@@ -559,7 +645,7 @@ async function renderOffer() {
         { class: "inline-offer", role: "region", "aria-label": "Recommended setting", "data-testid": "inline-offer" },
         h("div", { class: "kicker" }, "Recommended setting"),
         h("div", { class: "site" }, "Icon in login fields"),
-        h("p", { class: "muted" }, "A CAP SECURITY icon appears in login fields. Click it and pick a saved login to fill it; nothing is filled until you pick one."),
+        h("p", { class: "muted" }, "Your saved username and password are filled in when a sign-in page opens. The icon in the field lets you pick another login."),
         turnOn,
         h("div", { class: "actions" }, later),
       ),

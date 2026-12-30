@@ -131,7 +131,7 @@ describe("outFetch behaviour", () => {
 
   it("the services are the ones in the type", () => {
     const s: OutboundService[] = Object.keys(OUTBOUND) as OutboundService[];
-    expect(s.length).toBe(13 + Object.keys(HOSTED_OUTBOUND).length);
+    expect(s.length).toBe(15 + Object.keys(HOSTED_OUTBOUND).length);
   });
 });
 
@@ -178,6 +178,11 @@ describe("outbound guards", () => {
     expect(calls[0]!.redirect).toBe("manual");
   });
 
+  it("body cap: a HEAD answer is not capped (its Content-Length is the object size)", async () => {
+    const max = OUTBOUND.doh.maxBytes;
+    const r = await outFetch("doh", "https://x.test/", { method: "HEAD" }, deps([() => new Response(null, { headers: { "content-length": String(max + 1) } })], []));
+    expect(r.headers.get("content-length")).toBe(String(max + 1));
+  });
   it("body cap: a large Content-Length is refused, a long stream stops at maxBytes", async () => {
     const max = OUTBOUND.doh.maxBytes;
     await expect(outFetch("doh", "https://x.test/", {}, deps([() => new Response("x", { headers: { "content-length": String(max + 1) } })], []))).rejects.toThrow("larger than");

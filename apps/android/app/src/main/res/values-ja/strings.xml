@@ -28,4 +28,9 @@
     <string name="passkey_entry_sub">保管庫を開いて選ぶ</string>
     <string name="passkey_save_to">CAP SECURITY の保管庫</string>
     <string name="passkey_save_desc">パスキーは保管庫に暗号化して保存します。</string>
+    <!-- #3646: a computer's approval request (the same words as apps/web/src/sw.js PUSH_TEXT) -->
+    <string name="push_channel">パソコンからの確認の依頼</string>
+    <string name="push_title">CAP SECURITY の確認の依頼</string>
+    <string name="push_unlock">パソコン「%1$s」から、金庫を開く確認の依頼があります。開いて確かめてください。</string>
+    <string name="push_fill">パソコン「%1$s」から、項目をコピーする確認の依頼があります。開いて確かめてください。</string>
 </resources>

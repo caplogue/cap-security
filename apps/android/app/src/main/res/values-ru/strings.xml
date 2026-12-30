@@ -29,4 +29,9 @@
     <string name="passkey_entry_sub">Откройте хранилище и выберите ключ</string>
     <string name="passkey_save_to">Хранилище CAP SECURITY</string>
     <string name="passkey_save_desc">Ключ доступа сохраняется в вашем хранилище в зашифрованном виде.</string>
+    <!-- #3646: a computer's approval request (the same words as apps/web/src/sw.js PUSH_TEXT) -->
+    <string name="push_channel">Запросы подтверждения с компьютера</string>
+    <string name="push_title">CAP SECURITY: подтвердите</string>
+    <string name="push_unlock">Компьютер «%1$s» просит открыть ваше хранилище. Откройте, чтобы проверить.</string>
+    <string name="push_fill">Компьютер «%1$s» просит скопировать из вашего хранилища. Откройте, чтобы проверить.</string>
 </resources>

@@ -156,6 +156,11 @@ public class AutofillPickActivity extends MainActivity {
         finish();
     }
 
+    @Override
+    protected boolean mayStayOpen() {
+        return false;
+    }
+
     /** Out of sight or the screen off: the picker closes without filling (the vault is not kept open for later). */
     @Override
     protected void lockNow(String why) {

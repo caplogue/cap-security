@@ -28,4 +28,9 @@
     <string name="passkey_entry_sub">Open the vault and choose one</string>
     <string name="passkey_save_to">CAP SECURITY vault</string>
     <string name="passkey_save_desc">The passkey is saved in your vault, encrypted.</string>
+    <!-- #3646: a computer's approval request (the same words as apps/web/src/sw.js PUSH_TEXT) -->
+    <string name="push_channel">A computer asks to confirm</string>
+    <string name="push_title">CAP SECURITY: please confirm</string>
+    <string name="push_unlock">The computer \"%1$s\" asks to unlock your vault. Open to check.</string>
+    <string name="push_fill">The computer \"%1$s\" asks to copy from your vault. Open to check.</string>
 </resources>

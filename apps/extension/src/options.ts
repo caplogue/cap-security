@@ -6,7 +6,8 @@ import { ext } from "./ext.ts";
 import { addPasskeySite, normalizePasskeyHost, passkeyOrigin, passkeySites, removePasskeySite } from "./passkey-setup.ts";
 import { hostPattern } from "./site.ts";
 import { checkInstance } from "./instance-check.ts";
-import { INLINE_KEY, INLINE_ORIGINS, SAVE_KEY, grantedInlineOrigins, inlineSetting, requestInline, saveSetting } from "./inline-setup.ts";
+import { LOCK_AFTER_CHOICES, LOCK_AFTER_KEY, lockAfterOf } from "./config.ts";
+import { AUTOFILL_KEY, autofillSetting, INLINE_KEY, INLINE_ORIGINS, SAVE_KEY, grantedInlineOrigins, inlineSetting, requestInline, saveSetting } from "./inline-setup.ts";
 import { AI_SITES, aiguardSetting, grantedAiOrigins, requestAiGuard, turnOffAiGuard } from "./aiguard.ts";
 import { RELEASE_ORIGINS } from "./integrity.ts";
 import { startI18n } from "./i18n.ts";
@@ -129,6 +130,22 @@ inl.addEventListener("change", () => {
   void ext.storage.local.set({ [INLINE_KEY]: inl.checked }).then(() => showInline());
 });
 inlAllow.addEventListener("click", allowInline);
+
+// ---------- #5169: automatic fill, and the time until the vault locks ----------
+const auto = document.getElementById("autofill") as HTMLInputElement;
+void autofillSetting().then((on) => (auto.checked = on));
+auto.addEventListener("change", () => void ext.storage.local.set({ [AUTOFILL_KEY]: auto.checked }));
+
+const lockSel = document.getElementById("lock-after") as HTMLSelectElement;
+const lockLabel = (m: number) => (m === 0 ? "Never" : m < 60 ? `${m} minutes` : m === 60 ? "1 hour" : `${m / 60} hours`);
+for (const m of LOCK_AFTER_CHOICES) {
+  const o = document.createElement("option");
+  o.value = String(m);
+  o.textContent = lockLabel(m);
+  lockSel.append(o);
+}
+void ext.storage.local.get([LOCK_AFTER_KEY]).then((s) => (lockSel.value = String(lockAfterOf(s[LOCK_AFTER_KEY]))));
+lockSel.addEventListener("change", () => void ext.storage.local.set({ [LOCK_AFTER_KEY]: Number(lockSel.value) }));
 
 // ---------- #2175: offer to save after a sign-in (default on) ----------
 const ask = document.getElementById("asksave") as HTMLInputElement;

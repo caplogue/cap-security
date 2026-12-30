@@ -7,7 +7,7 @@ import { MIN_MASTER_PASSWORD } from "../config.ts";
 import { busy, download, errorBox, explain, field, h } from "./dom.ts";
 import { client, items, state } from "./state.ts";
 import { guarded, refresh } from "./install.ts";
-import { armAutoLock, lockTimer } from "./autolock.ts";
+import { armAutoLock, isArmed } from "./autolock.ts";
 
 /** The export page ("export") or the import page ("import") of Security: one form each. */
 export function exportSection(part: "export" | "import"): HTMLElement {
@@ -123,10 +123,10 @@ export function exportSection(part: "export" | "import"): HTMLElement {
         progress.hidden = true;
         if (!data) return err.set("Choose a file to import first.");
         const stop = busy(imp, "Importing…");
-        // a running import is activity: without this the vault locked after 15 minutes mid-import
+        // a running import is activity: without this a vault with a lock time locked mid-import
         // and the rest of a large file was never written. Only re-arms while still unlocked.
         const keepAlive = setInterval(() => {
-          if (lockTimer !== undefined) armAutoLock();
+          if (isArmed()) armAutoLock();
         }, 60_000);
         try {
           // read and parsed here; items are encrypted on this device before upload

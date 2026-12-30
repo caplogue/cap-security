@@ -57,6 +57,11 @@ def main() -> None:
     if a.store:
         return store()
 
+    # the icons must be the ones made from the brand master (the operator's brand kit, when it sits next to this repository; 2026-12-30: the store shipped an old shield)
+    brand = ROOT.parent / "_shared" / "brand-kit" / "brand.py"
+    if brand.exists() and subprocess.run([sys.executable, str(brand), "check", "cap-security"]).returncode:
+        sys.exit("the icons do not match the brand master: nothing was built")
+
     if SIGNING:
         signing = json.loads(Path(SIGNING).read_text(encoding="utf-8"))
         left = [k for k in signing if "password" in k]
