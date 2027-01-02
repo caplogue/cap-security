@@ -21,6 +21,7 @@ import com.yubico.yubikit.android.transport.nfc.NfcYubiKeyDevice;
 import com.yubico.yubikit.android.transport.usb.UsbConfiguration;
 import com.yubico.yubikit.android.transport.usb.UsbYubiKeyDevice;
 import com.yubico.yubikit.core.YubiKeyDevice;
+import com.yubico.yubikit.core.fido.CtapException;
 import com.yubico.yubikit.core.fido.FidoConnection;
 import com.yubico.yubikit.core.smartcard.SmartCardConnection;
 import com.yubico.yubikit.core.util.Pair;
@@ -215,24 +216,31 @@ final class YubiKeyBridge implements WebViewCompat.WebMessageListener {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.topMargin = 32;
         if (!pinless) box.addView(pinField, lp);
-        dialog = new AlertDialog.Builder(activity)
+        AlertDialog.Builder b = new AlertDialog.Builder(activity)
             .setTitle(R.string.key_title)
             .setView(box)
             .setNegativeButton(R.string.key_cancel, (d, w) -> cancel())
-            .setPositiveButton(R.string.key_use, null)
-            .setOnCancelListener(d -> cancel())
-            .create();
+            .setOnCancelListener(d -> cancel());
+        // #4514: without the PIN there is nothing to confirm: the key is read as soon as it is there, and a
+        // "Continue" that only repeated the text is gone (test builds keep it: it is the fake key's touch)
+        boolean button = !pinless || fake != null;
+        if (button) b.setPositiveButton(R.string.key_use, null);
+        dialog = b.create();
         dialog.setCanceledOnTouchOutside(false);
         dialog.show();
         // MASVS-PLATFORM-3: no taps through another app's window
         dialog.getWindow().getDecorView().setFilterTouchesWhenObscured(true);
-        View use = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-        use.setContentDescription("cap-key-use");
-        use.setOnClickListener(v -> {
-            if (fake != null) runFake();
-            else if (usbWaiting != null) start(usbWaiting, "usb");
-            else say(R.string.key_tap);
-        });
+        if (button) {
+            View use = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            use.setContentDescription("cap-key-use");
+            use.setOnClickListener(v -> {
+                if (fake != null) runFake();
+                else if (usbWaiting != null) start(usbWaiting, "usb");
+                // #4514: the key was held to the phone before the PIN was typed and still lies there
+                else if (nfcSeen != null && !pin().isEmpty()) start(nfcSeen, "nfc");
+                else say(pin().isEmpty() ? R.string.key_pin_first : R.string.key_tap);
+            });
+        }
         if (fake == null) startDiscovery();
     }
 
@@ -377,7 +385,8 @@ final class YubiKeyBridge implements WebViewCompat.WebMessageListener {
         String pin = pin();
         if (!p.pinless && pin.isEmpty()) {
             if (device instanceof UsbYubiKeyDevice) usbWaiting = (UsbYubiKeyDevice) device;
-            say(R.string.key_pin_first);
+            // #4514: over NFC the key need not be held again: type the PIN, then Continue reads the key that lies there
+            say(device instanceof UsbYubiKeyDevice ? R.string.key_pin_first : R.string.key_pin_then);
             return;
         }
         p.busy = true;
@@ -390,14 +399,18 @@ final class YubiKeyBridge implements WebViewCompat.WebMessageListener {
                 main.post(() -> done(p, r, device));
             } catch (AuthInvalidClientError e) {
                 main.post(() -> retry(p, activity.getString(R.string.key_pin_wrong, e.retries)));
-            } catch (PinRequiredClientError e) {
+            } catch (PinRequiredClientError | KeyWantsPin e) {
                 main.post(() -> {
                     if (p.pinless) needsPin(p);
                     else retry(p, activity.getString(R.string.key_pin_first));
                 });
             } catch (Exception e) {
                 Log.w(TAG, "yubikey: " + e);
-                main.post(() -> retry(p, activity.getString(R.string.key_failed)));
+                main.post(() -> {
+                    // a key that was lifted meanwhile is not tried again from the button
+                    if (nfcSeen == device) nfcSeen = null;
+                    retry(p, activity.getString(R.string.key_failed));
+                });
             } finally {
                 if (pinChars != null) Arrays.fill(pinChars, '\0');
             }
@@ -410,7 +423,10 @@ final class YubiKeyBridge implements WebViewCompat.WebMessageListener {
         say(why);
     }
 
-    /** #3262: the key will not answer without its PIN: end this request, the page asks again with the PIN. */
+    /**
+     * #3262: the key will not answer without its PIN (it was set up to verify its owner on every touch): end this
+     * request, the page asks again with the PIN. #4514: a key that merely has a PIN no longer ends up here.
+     */
     private void needsPin(Pending p) {
         if (pending != p) return;
         closeDialog();
@@ -448,6 +464,10 @@ final class YubiKeyBridge implements WebViewCompat.WebMessageListener {
                 r.enabled = prf.enabled;
             } else {
                 byte[] cd = Ctap.clientDataJson("webauthn.get", p.options.getString("challenge"), origin);
+                if (pin == null) {
+                    r.credential = touchOnly(session, cd, p.options);
+                    return r;
+                }
                 PublicKeyCredential cred;
                 try {
                     cred = client.getAssertion(ClientDataProvider.fromClientDataJson(cd), requestOptions(p.options), rpId, pin, null);
@@ -463,6 +483,61 @@ final class YubiKeyBridge implements WebViewCompat.WebMessageListener {
         } finally {
             connection.close();
         }
+    }
+
+    /** The key refuses a touch without its PIN. */
+    private static final class KeyWantsPin extends Exception {
+        KeyWantsPin(byte code) {
+            super("the key wants its PIN (CTAP 0x" + Integer.toHexString(code & 0xff) + ")");
+        }
+    }
+
+    /**
+     * #4514: a touch without the PIN, sent the way a browser sends userVerification "discouraged": no PIN token
+     * at all, so the key signs with user presence only. Yubico's Ctap2Client cannot do this for a key that has a
+     * PIN (it asks for the PIN whenever one is set), which made every such touch fail first on a real YubiKey.
+     * No hmac-secret here: the page asks for no PRF on a touch without the PIN.
+     */
+    private String touchOnly(Ctap2Session session, byte[] clientData, JSONObject options) throws Exception {
+        Ctap2Session.InfoData info = session.getCachedInfo();
+        Integer maxLength = info.getMaxCredentialIdLength();
+        Integer maxCount = info.getMaxCredentialCountInList();
+        int step = maxCount == null || maxCount < 1 ? 1 : maxCount;
+        List<byte[]> ids = new ArrayList<>();
+        JSONArray allow = options.optJSONArray("allowCredentials");
+        for (int i = 0; allow != null && i < allow.length(); i++) {
+            byte[] id = Ctap.unb64(allow.getJSONObject(i).getString("id"));
+            if (maxLength == null || id.length <= maxLength) ids.add(id);
+        }
+        byte[] hash = Ctap.sha256(clientData);
+        for (int i = 0; i < ids.size(); i += step) {
+            List<byte[]> part = ids.subList(i, Math.min(ids.size(), i + step));
+            List<Map<String, ?>> list = new ArrayList<>();
+            for (byte[] id : part) {
+                Map<String, Object> c = new HashMap<>();
+                c.put("type", "public-key");
+                c.put("id", id);
+                list.add(c);
+            }
+            List<Ctap2Session.AssertionData> got;
+            try {
+                got = session.getAssertions(rpId, hash, list, null, null, null, null, null);
+            } catch (CtapException e) {
+                byte code = e.getCtapError();
+                if (code == CtapException.ERR_NO_CREDENTIALS) continue;
+                if (code == CtapException.ERR_PUAT_REQUIRED || code == CtapException.ERR_OPERATION_DENIED || code == CtapException.ERR_PIN_AUTH_INVALID) throw new KeyWantsPin(code);
+                throw e;
+            }
+            if (got.isEmpty()) continue;
+            Ctap2Session.AssertionData a = got.get(0);
+            Map<String, ?> cred = a.getCredential();
+            byte[] id = cred != null && cred.get("id") instanceof byte[] ? (byte[]) cred.get("id") : part.size() == 1 ? part.get(0) : null;
+            if (id == null) throw new IllegalStateException("the key did not say which credential it used");
+            Map<String, ?> user = a.getUser();
+            byte[] handle = user != null && user.get("id") instanceof byte[] ? (byte[]) user.get("id") : null;
+            return Ctap.assertionJson(id, clientData, a.getAuthenticatorData(), a.getSignature(), handle);
+        }
+        throw new IllegalStateException("this key holds none of the account's credentials");
     }
 
     /** Test builds: the fake key answers as a key over NFC would. */

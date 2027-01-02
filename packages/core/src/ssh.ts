@@ -114,21 +114,29 @@ const CURVES: Record<string, SshKeyType> = { nistp256: "ecdsa-sha2-nistp256", ni
 
 // ---------- private key files ----------
 const MAGIC = "openssh-key-v1\0";
-const PEM_RE = /-----BEGIN OPENSSH PRIVATE KEY-----([\s\S]*?)-----END OPENSSH PRIVATE KEY-----/;
+const PEM_BEGIN = "-----BEGIN OPENSSH PRIVATE KEY-----";
+const PEM_END = "-----END OPENSSH PRIVATE KEY-----";
+/** The body between the first BEGIN line and the END line after it (plain searches: linear on any input). */
+function pemBody(text: string): string | null {
+  const b = text.indexOf(PEM_BEGIN);
+  if (b < 0) return null;
+  const e = text.indexOf(PEM_END, b + PEM_BEGIN.length);
+  return e < 0 ? null : text.slice(b + PEM_BEGIN.length, e);
+}
 
 /** True when the text looks like a private key of any kind (OpenSSH or PEM). */
 export const looksLikePrivateKey = (s: string): boolean => /-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(s);
 
 /** Reads an OpenSSH private key file. Throws a sentence a person can act on. */
 export function parseSshPrivateKey(text: string): SshPrivateKey {
-  const m = PEM_RE.exec(text);
-  if (!m) {
+  const body = pemBody(text);
+  if (body === null) {
     if (/-----BEGIN (RSA|EC|DSA|ENCRYPTED)? ?PRIVATE KEY-----/.test(text)) {
       throw new Error('this key is in the older PEM form; convert it with "ssh-keygen -p -o -f <file>" (it rewrites the file in OpenSSH form)');
     }
     throw new Error("not an OpenSSH private key (it starts with -----BEGIN OPENSSH PRIVATE KEY-----)");
   }
-  const raw = fromB64(m[1]!);
+  const raw = fromB64(body);
   if (fromUtf8(raw.subarray(0, MAGIC.length)) !== MAGIC) throw new Error("not an OpenSSH private key");
   const r = new SshReader(raw.subarray(MAGIC.length));
   const cipher = r.str();

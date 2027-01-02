@@ -47,18 +47,71 @@ apps/extension    Browser extension, Manifest V3, one codebase built for
 
 - **Where state lives.** Only the background (Chrome service worker, Firefox
   event page) holds the `CapClient`, the session token and decrypted items,
-  in memory. `storage.local` holds the instance URL and email only. If the
-  browser stops the background, the vault is locked again; keys are never
-  persisted to survive a restart. While unlocked, a cheap extension API call
-  every 20 s keeps the worker alive, so the 15-minute idle lock (alarm) and
-  `chrome.idle` (idle / screen locked) decide when to lock.
+  in memory. `storage.local` holds the instance URL, the email and the
+  settings (no secret). While unlocked, a cheap extension API call every
+  20 s keeps the worker alive.
+- **Staying open, and the four-digit passcode (#5169, 2026-12-30).** Before:
+  the vault locked after 15 minutes without use, when the screen locked and
+  whenever the browser stopped the background, and nothing was kept. Now:
+  - *When it locks.* Only when the person locks it, or after the time away
+    they chose on this device (`lockAfter` in `storage.local`: 0 = never,
+    the default, or 5 / 15 / 30 / 60 / 240 minutes; `config.ts`). "Away" is
+    measured on the whole computer: once a minute the `autolock` alarm asks
+    `chrome.idle.queryState(60)`, and input anywhere counts as "still here"
+    (Safari has no idle API: there, use of the extension counts). Time the
+    computer slept counts as away. The screen lock and the `idle` state by
+    themselves no longer lock (there is no `idle.onStateChanged` listener).
+  - *What is kept.* So that a stopped background, a browser restart or a
+    reboot find the vault open, the open session (token, vault keys; never
+    the master password or the authentication key made from it) is kept in
+    the extension's IndexedDB by `QuickLock` (`packages/core/src/quicklock.ts`),
+    sealed with AES-GCM under a key generated `extractable: false`, next to
+    the session's signing key pair (private half not extractable either).
+    `ready()` brings it back before anything looks at the vault. The server
+    gives such a session the long lifetime (`POST /api/session/keep`, only
+    for a session bound to a device key: 90 days without a request, 365
+    days at most, `POLICY.keepIdleMs` / `keepAbsoluteMs`; other sessions
+    stay at 12 h / 7 d).
+  - *Locked.* With a passcode set, the lock seals the session a second time
+    under a key made from the four digits **and** 32 bytes only the server
+    holds (`device_pin.secret`), and drops the open copy. Opening sends
+    HKDF(digits, the device's random salt) to `POST /api/device-pin/open`;
+    the server counts the try first, in one statement, hands the secret over
+    only for the right value, and deletes the row at the fifth wrong try in a
+    row (`POLICY.pinMaxTries`), after which only the master password opens
+    the vault. The digits are never sent or stored; a copy of the device's
+    storage does not let anyone try the 10,000 passcodes offline. Without a
+    passcode a lock drops everything kept (master password next time). The
+    passcode needs the network and a live session; at most 20 devices per
+    account have one (`DEVICE_PIN_MAX`).
+  - *Never kept.* An account that opens only with a security key keeps
+    nothing (`accountStatus().keyOnly` → `forget(true)`) and cannot set a
+    passcode. A vault that met a rolled-back copy (audit T-10) is dropped
+    instead of sealed. Changing the instance or the email forgets the kept
+    session here and the passcode's half on the server, then signs out.
+  - *The master password, once more (web vault, #5431, 2026-12-30).* A
+    vault that came back from the kept session has no authentication key
+    (it is never kept), and the pages that change the master password or
+    the device key need it. Before: they said to lock the vault and open it
+    with the master password. Now: the page shows one master password field
+    (`apps/web/src/ui/pwagain.ts`); `CapClient.passwordAgain` checks the
+    password on the device (it must unwrap the same vault key; nothing made
+    from it is sent), puts the authentication key and the device key in use
+    into memory, and the page goes on. The kept copy still has no such key.
+    A vault opened with a passkey gets the same field. An account that
+    opens only with a security key keeps the old line.
+  - *What this costs* is written in `docs/THREAT_MODEL.md` (C10, A7, A20,
+    "Session lifetime"): whoever can use the signed-in computer can use the
+    vault until it is locked.
 - **Who can talk to the background.** Only the popup, through a named port
   that the background accepts after `isTrustedUiSender` (own extension id, no
   tab, top frame, exact `popup.html` URL, extension origin). Requests are
   parsed against an allowlist (`parseEnvelope`). There is no
   `externally_connectable`, no `onMessageExternal`, and content code never
   sends messages. The options page writes to storage only and has no port.
-- **Fill.** Only on a click in the popup or the keyboard command. The tab URL
+- **Fill.** On a click in the popup, the keyboard command, a login picked
+  from the field icon's list, or by itself when a sign-in page opens (#5169,
+  see "Fill when a sign-in page opens" below). The tab URL
   from the browser decides the site; the item must have the same registrable
   domain (`siteMatches`, built on `registrableDomain` from `packages/core`,
   which applies the full Public Suffix List bundled as `src/psl-data.ts`
@@ -177,6 +230,43 @@ apps/extension    Browser extension, Manifest V3, one codebase built for
   page with no matching login gets no icon; while the vault is locked the list
   offers only "Unlock", which opens the popup. Passwords never reach
   `inline.js`. Turning the setting off unregisters the script.
+- **Fill when a sign-in page opens (#5169, 2026-12-30).** Before: nothing
+  was written without a click. Now, with the setting "Fill in the username
+  and password when a sign-in page opens" on (`autofill` in `storage.local`,
+  default on; it rides on the field icon, so with the icon off or website
+  access not granted nothing looks at the page), `inline.js` tells the
+  background once per field that a sign-in form is there (`{ op: "auto" }`,
+  no value in either direction but `{ ok }`), only while the vault is open.
+  The background alone decides (`autofill()` in `background.ts`):
+  - the tab and the frame are https (or loopback) and the frame belongs to
+    the tab's own site (`inlineFrameAllowed`); a frame of another site gets
+    nothing;
+  - the candidates are the logins the icon would list for that frame: the
+    exact host of the item unless the item was widened to its domain
+    (`matchModeOf`, audit T-35);
+  - exactly one candidate, or of several the one the person picked last on
+    this device (`picked` in `storage.local`: item ids only); several and
+    none ever picked: nothing is filled, the icon's list is the way;
+  - the fill goes through the same `fill()` (probe every frame,
+    `chooseFillFrame`, origin re-checked right before writing), and only if
+    the chosen frame is the one that reported the form;
+  - `fillEmpty` in `content.ts` writes only what `pickAutofillTargets`
+    (`fields.ts`) allows: visible fields, a page that is plainly a sign-in
+    (not more than one password box, none that looks like a new or repeated
+    password, a card code, a PIN or a one-time code, so sign-up and
+    change-password forms get nothing; with no password box only a field
+    that says it takes the user name), only **empty** boxes, nothing when
+    another username is already typed there, and the focus stays where it is.
+  Right after the browser starts, Chrome loads the first pages before the
+  registered `inline.js` is in force (no frame of them reaches the
+  background), so for one minute after `runtime.onStartup` the background
+  also puts `inline.js` into every open tab and each tab that finishes
+  loading, when its URL is one the registered script covers
+  (`injectInline` in `inline-setup.ts`; `inline.ts` runs once per frame).
+  A page that opens is not a sign that the person is there: an automatic fill
+  does not move the lock timer. Cards, addresses and one-time codes are never
+  filled by themselves. The cost (a compromised page of the same site can
+  read what was filled without any click) is in `docs/THREAT_MODEL.md` C10.
 - **Save after signing in (#2175).** A second setting ("Offer to save a login
   after you send a sign-in form", default on) rides on the same `inline.js`
   and the same grant; the script stays registered while either setting is on.
@@ -238,13 +328,37 @@ apps/extension    Browser extension, Manifest V3, one codebase built for
   (`AutoFillMatch.saveTarget`); the values stay in the extension's memory and
   go with it. Safari on iOS also gets the browser extension's own offer (the
   Safari build of `apps/extension`, same `inline.js` and popup).
+  **iOS, no master password each time (#5218, 2026-12-31).** Before: the
+  AutoFill extension kept nothing and asked for the master password at every
+  fill. Now its web view keeps its storage and the page keeps the open session
+  there (the same `QuickLock` as the app, in the extension's own container).
+  The extension may use it only while the app's vault is kept open: the app's
+  page reports open / closed and the lock time through `capVaultState`
+  (`apps/web/src/ui/quick.ts` `tellApp`), the app stores that in the shared
+  keychain group (`Shared/VaultStateBridge.swift`), and `openVault` reads it:
+  open → Face ID / Touch ID / the iPhone's passcode, then the page as it is;
+  otherwise the page is loaded with `?caplock=1` and asks for the master
+  password. So the first fill after installing, and the first after any lock
+  or sign-out in the app, asks for the master password once; the app's lock
+  time and a key-only account's rule (nothing kept) apply to the extension
+  too. The rule itself is `CapBundle/VaultState.swift` (`staysOpen`). The Mac's
+  extension still keeps nothing.
+  *When the check is asked (2026-12-31, same task, found by the simulator's UI
+  test).* Before: `openVault` asked for Face ID as soon as iOS called the
+  extension, before its sheet was on the screen; the check failed at once
+  (27 ms) and the extension closed with nothing handed over, every time the
+  app's vault was open. Now the check waits for `viewDidAppear`. The owner
+  saying no, a failed match or a biometry lockout still closes the extension;
+  any other error (the check itself cannot be shown) goes to the master
+  password, never to the kept session.
 - **Not in the extension.** Passkey unlock: WebAuthn binds a credential to the
   instance's RP ID, and an extension page's origin
   (`chrome-extension://<id>`) is not that domain, so the browser refuses to
-  use it there. Autofill on page load (the field icon fills only when a login
-  is picked from its list), saving a login from a form without the person's
-  click (#2175 only asks), and filling cross-site iframes (no icon there
-  either) are deliberately absent.
+  use it there. Saving a login from a form without the person's click (#2175
+  only asks), filling cross-site iframes (no icon there either), and filling
+  a card, an address or a one-time code without a click are deliberately
+  absent. (Until 2026-12-30 autofill on page load was absent too; #5169 added
+  it for plain sign-in forms, see above.)
 
 ## 2. Key hierarchy
 
@@ -448,7 +562,8 @@ Rules:
 2. Client derives MK → AK, `POST /api/login {email, ak}`.
 3. Server checks `SHA-256(AK ∥ pepper)` in constant time, rate-limits per email
    and per IP, issues a 256-bit session token (stored as SHA-256), 12 h idle,
-   7 d absolute.
+   7 d absolute (a session bound to a device key that its device asked to
+   keep, #5169: 90 d idle, 365 d absolute).
 4. Response carries the wrapped VK; the client unwraps it with KEK locally.
 
 Passkey unlock uses the same session flow with a WebAuthn assertion instead of
@@ -525,7 +640,8 @@ Code: `apps/server/src/routes/keyonly.ts`, migration `0055_key_only.sql`; core `
 | table | holds |
 |---|---|
 | `account` | id, email, kdf params, salt, auth_hash, wrapped_vk, recovery_wrapped_vk, public_key, wrapped_private_key, created_at |
-| `session` | token_hash, account_id, created_at, last_seen_at, ip, ua |
+| `session` | token_hash, account_id, created_at, last_seen_at, ip, ua, keep (1 = the long lifetime of a session kept on its device; only with bound = 1; #5169, migration `0084_quick_lock.sql`) |
+| `device_pin` | id (random), account_id, verifier (SHA-256 of the value the device makes from the passcode and its own salt: says nothing about the four digits), secret (32 random bytes: the server's half of the key that seals the locked session), tries (wrong ones in a row), created_at, last_used_at (#5169, migration `0084_quick_lock.sql`) |
 | `item` | vault_id, id (key: vault_id + id), account_id (last writer), revision, seq (per vault), wrapped_ik, body, updated_at, deleted_at (tombstone for sync) (v0.6) |
 | `vault` | id (personal: = account id), kind `personal` \| `shared`, created_at (v0.6), key_gen (rotations of the shared key, v0.8; of the personal VK by a recovery reset, audit T-11) |
 | `vault_member` | vault_id, account_id, role `owner` \| `write` \| `read`, wrapped_vault_key (shared: sealed to the member; personal: NULL = the VK), created_at (v0.6) |
@@ -685,7 +801,7 @@ the rest); without `keyValue` it stays behind with the reason.
 | | local MCP (`apps/mcp-local`) | remote MCP (Worker) |
 |---|---|---|
 | runs on | the user's machine | the user's Worker |
-| can decrypt | yes, while unlocked (auto-lock 15 min) | never |
+| can decrypt | yes, while unlocked (auto-lock 15 min; the local MCP keeps this fixed time and no passcode, #5169 did not change it) | never |
 | tools | `search`, `get_meta`, `generate_password`, `fill` (clipboard, needs approval like `reveal` — audit T-30, returns only "copied"), `reveal` (needs approval) | `create_alias`, `list_aliases`, `leak_report`, `vault_health` (counts only) |
 | auth | the unlocked vault | per-account bearer token `capmcp_...` (256 bits), created in the web Security screen, shown once, stored as SHA-256 only, revocable |
 
@@ -763,7 +879,7 @@ API (session auth):
 | `POST` | `/api/aliases/:id/disable`, `/api/aliases/:id/enable` | |
 | `GET` / `POST` / `DELETE` | `/api/mcp-tokens[/:id]` | remote MCP tokens (v0.2) |
 | `GET` / `POST` / `DELETE` | `/api/approvals[/:id[/answer]]` | phone approval for the local MCP (#2697, PHONE_APPROVAL.md) |
-| `GET` / `POST` | `/api/push/key`, `/api/push/subscribe`, `/api/push/unsubscribe` | notifications of those approvals on the phone (Web Push, #2704) |
+| `GET` / `POST` | `/api/push/key`, `/api/push/subscribe`, `/api/push/unsubscribe`, `/api/push/app`, `/api/push/app/subscribe`, `/api/push/app/unsubscribe` | notifications of those approvals on the phone (Web Push, #2704; the Android app through FCM, #3646) |
 
 Email handler (`apps/server/src/email.ts`; the decision is the pure `planEmail`):
 
@@ -1017,7 +1133,7 @@ if it did not exist (no hint that it exists).
 | `POST /api/prelogin` | anonymous | KDF parameters; a made-up answer for an unknown email |
 | `POST /api/register` | anonymous (invite / SCIM-listed / open sign-up) | creates own account and personal vault |
 | `POST /api/login` | anonymous | password proof; rate-limited per email+IP, IP, email |
-| `POST /api/login/2fa` | anonymous with the first step passed | second step of that sign-in only |
+| `POST /api/login/2fa` | anonymous with the first step passed | second step of that sign-in only; `kind: "device"` = the signature of a phone registered to that account over this sign-in's one-time challenge (#5584); `enroll_device` registers the phone only together with a real second step (key, code, World ID) |
 | `GET /api/login/2fa/:id` | anyone holding the challenge id | shows coarse place, browser, OS of the pending sign-in |
 | `POST /api/login/2fa/:id/approve` | holder of a registered security key of that account | approves that one challenge |
 | `POST /api/login/2fa/world-id` | anyone holding the challenge id of an account with World ID on | a signed World ID request for that challenge (signal = challenge id); no secret in it |
@@ -1036,6 +1152,10 @@ if it did not exist (no hint that it exists).
 | `POST /api/service-accounts/login` | service-account token | that service account's session |
 | `POST /api/logout` | person, service account | own session |
 | `POST /api/session/renew` | person + password | own session |
+| `POST /api/session/keep` | person, session bound to a device key | own session: the long lifetime on or off (#5169) |
+| `POST /api/device-pin` | person, session bound to a device key | own row: the server's half of this device's passcode lock (#5169) |
+| `POST /api/device-pin/open` | person, session bound to a device key + the passcode's verifier | own row; 5 wrong tries in a row delete it (#5169) |
+| `DELETE /api/device-pin/:id` | person | own row (#5169) |
 | `GET /api/account` | person | own row: see table B |
 | `POST /api/account/password` | person + current password | own password wrap |
 | `POST /api/account/key-only` | person + password + recovery code (two security keys) | own key-only mode on: password wrap removed (#1656) |
@@ -1044,6 +1164,8 @@ if it did not exist (no hint that it exists).
 | `POST /api/account/key-pin/options` | person + password | two challenges for own security keys: with the PIN, and the try without it (#3506) |
 | `POST /api/account/key-pin` | person + password (+ a touch of an own security key with the PIN and one without, to turn the PIN off) | own setting; back to required drops every device's wrap (#3506) |
 | `DELETE /api/account/key-pin/devices/:id` | person + password | one own device's wrap (#3506) |
+| `GET /api/account/audit-log` | person | whether own audit log is on (#5728) |
+| `POST /api/account/audit-log` | person + password | own audit log off or back on; off keeps only `AUDIT_ALWAYS` kinds for the account (#5728) |
 | `POST /api/account/delete` | person + password | own account; refused while the caller is the only owner of a shared vault with other people |
 | `PUT /api/account/keys` | person | own key pair, set once |
 | `PUT /api/account/keys/v2` | person | own X-Wing key pair (PQ_SHARING.md §2.1), set once, only after the v1 pair (#1759) |
@@ -1091,6 +1213,8 @@ if it did not exist (no hint that it exists).
 | `POST /api/security-keys/options` | person + password | own new key |
 | `POST /api/security-keys` | person + password | own new key |
 | `POST /api/security-keys/:id/remove` | person + password | own key |
+| `GET /api/login-devices` | person | own registered phones (id, name, dates; never the public key) |
+| `POST /api/login-devices/:id/remove` | person | own registered phone (removing only takes a shortcut away: that phone is asked for the second step again) |
 | `GET /api/mcp-tokens` | person | own tokens (hash never returned) |
 | `POST /api/mcp-tokens` | person + password | new own token, scope `read` or `alias` |
 | `DELETE /api/mcp-tokens/:id` | person | own token |
@@ -1102,6 +1226,9 @@ if it did not exist (no hint that it exists).
 | `GET /api/push/key` | person | the server's public VAPID key for Web Push, or null when notifications are off (#2704, PHONE_APPROVAL.md) |
 | `POST /api/push/subscribe` | person | save this browser's push subscription (https endpoint on a known push service; 10 per account) |
 | `POST /api/push/unsubscribe` | person | remove this account's subscription with that endpoint |
+| `GET /api/push/app` | person | whether the server sends notifications to the Android app (FCM_SA set, #3646) |
+| `POST /api/push/app/subscribe` | person | save this app install's FCM token and its own P-256 key and auth secret (10 per account) |
+| `POST /api/push/app/unsubscribe` | person | remove this account's app install with that token |
 | `POST /mcp` | MCP token, or (hosted edition, #4379) an OAuth access token | tools of the token's scope on its account |
 | `GET /api/service-accounts` | person | service accounts the caller made |
 | `GET /api/account/pq` | session | the post-quantum steps (keys · rotated · v1_off) of shared vaults the caller owns (ids only), and how many of their service accounts predate #1818; counts only, rotates nothing (#3640) |
@@ -1169,7 +1296,7 @@ the provider's signature).
 | emergency access | grantee email, status, wait | grantor and grantee | grantor (create, approve, reject); grantee (request); both (delete) | sealed VK handed to the grantee only when `granted`, or `requested` and the wait has passed |
 | MCP token | name, created, last used, expiry, scope | owner | owner (create with password, delete) | expired: refused |
 | service account | name, expiry, grants | its owner | its owner; grants only to vaults the owner owns, role `read` / `write` | owner disabled or deleted: refused |
-| session | created, last seen, IP, user agent | self | self (end) and operator `accounts` (end) | idle 12 h, absolute 7 d, 20 at most |
+| session | created, last seen, IP, user agent | self | self (end) and operator `accounts` (end) | idle 12 h, absolute 7 d (kept on its device, #5169: idle 90 d, absolute 365 d), 20 at most |
 | support ticket | subject, messages, status | the person who opened it; operator `support` | the same two | closed: no reply from the person |
 | SCIM user | userName (email), externalId, displayName, active | directory | directory; other attributes are accepted and ignored | `active = false` turns the account off and ends its sessions |
 | audit row | kind, time, account, IP | operator `accounts` (verify) | server only | IP removed after 90 days, row after 13 months |
@@ -1181,7 +1308,7 @@ ASVS V8.1.3 / V8.1.4: what is used, the threshold, and the action.
 | Attribute | Used for | Threshold | Action |
 |---|---|---|---|
 | Country (cf-ipcountry; `onion` through the relay) and User-Agent | sensitive calls: `POST` / `PATCH` / `DELETE /api/vaults/:id/members…`, `POST /api/emergency`, `POST /api/emergency/:id/approve`, `PUT /api/emergency/:id/seal`, `POST /api/vaults/:id/rotate`, `PUT /api/aliases/settings`, `PATCH /api/service-accounts/:id` (`http.ts` `stepUp`, ASVS V8.2.4) | a country other than the session's (both known), or another User-Agent | step-up: 403 `reauth required` until the master password's auth key comes in `x-cap-reauth`; a wrong one 403 and counted (`reauth:<account>`, `loginMaxPerEmailIp` per window); a right one moves the session to the new country and User-Agent |
-| Time (server clock) | session lifetime | idle 12 h (`sessionIdleMs`), absolute 7 d (`sessionAbsoluteMs`) | deny (401), session deleted |
+| Time (server clock) | session lifetime | idle 12 h (`sessionIdleMs`), absolute 7 d (`sessionAbsoluteMs`); a bound session with `keep = 1` (#5169): idle 90 d (`keepIdleMs`), absolute 365 d (`keepAbsoluteMs`) | deny (401), session deleted |
 | Time | service account lifetime, MCP token expiry, admin token expiry | `service_expires_at`, `expires_at`, `ADMIN_TOKENS` expiry | deny (401) |
 | Time | emergency access wait | `wait_days` from the request | allow after the wait unless the grantor rejected |
 | Time | proof freshness of a bound session | x-cap-proof time window | deny (401 with `server_time`); the client corrects its clock and signs again |

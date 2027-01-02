@@ -43,7 +43,12 @@ for (const f of files) {
   }
 }
 for (const f of readdirSync(join(ext, "src")).filter((f) => f.endsWith(".html"))) {
-  const src = readFileSync(join(ext, "src", f), "utf8").replace(/<(script|style|title)[^>]*>[\s\S]*?<\/\1>/g, "");
+  // drop script/style/title blocks; repeat until nothing is left to drop (one pass can leave a block that two halves rebuild)
+  let src = readFileSync(join(ext, "src", f), "utf8");
+  for (let prev = ""; prev !== src; ) {
+    prev = src;
+    src = src.replace(/<(script|style|title)[^>]*>[\s\S]*?<\/\1>/g, "");
+  }
   for (const m of src.matchAll(/>([^<]+)</g)) {
     const v = m[1].replace(/\s+/g, " ").trim();
     if (/[A-Za-z]{2,}/.test(v)) plain.set(v, f);

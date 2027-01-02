@@ -168,12 +168,16 @@ try {
     ["app phone, an address that is not a store's", 390, { platform: "android", version: "0.38.0", latest: "0.39.3", get: "https://evil.example/app.apk" }, { band: true, link: null }],
     ["app, malformed", 390, { platform: "android", version: "<img>", latest: "9" }, { band: false, link: null }],
     ["app, up to date", 390, null, { band: false, link: null }],
+    // #5782: the Microsoft Store package (capDesktop.store) shows no line: the Store brings its own versions
+    ["app pc, Store package", 1280, { platform: "desktop", version: "0.42.1", latest: "0.42.2", get: "https://example.com/apps/" }, { band: false, link: null, store: true }],
+    ["app pc, installer", 1280, { platform: "desktop", version: "0.42.1", latest: "0.42.2", get: "https://example.com/apps/" }, { band: true, link: "https://example.com/apps/", store: false }],
   ]) {
     const ctx = await browser.newContext({ viewport: { width, height: 860 }, locale: "en-US" });
     const page = await ctx.newPage();
     const errors = [];
     page.on("pageerror", (e) => errors.push(String(e)));
     if (width === 390) await page.addInitScript(() => localStorage.setItem("cap.lang", "ja"));
+    if (want.store !== undefined) await page.addInitScript((store) => (globalThis.capDesktop = { store }), want.store);
     await page.route("**/api/health", async (route) => {
       const r = await route.fetch();
       return route.fulfill({ response: r, json: { ...(await r.json()), newer } });

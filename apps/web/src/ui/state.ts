@@ -1,7 +1,7 @@
 // ---------- state ----------
 
 import { sealedDeviceKeys } from "./dkstore.ts";
-import { CapClient, type DeviceKeyStore, itemKey, type PlanInfo, type SyncCursors, type VaultItem } from "@cap/core";
+import { CapClient, type DeviceKeyStore, itemKey, type LoginDevice, type PlanInfo, type SyncCursors, type VaultItem } from "@cap/core";
 import { browserManifestSeqs } from "../manifests.ts";
 
 /** An invite code handed over in the link (#invite=… keeps it out of server logs; ?invite= also accepted). */
@@ -80,7 +80,7 @@ export const state = {
 };
 export const client = new CapClient(location.origin);
 // 監査 T-59: every session of the web vault is bound to a key made in this browser (its private half cannot be
-// read out). keepopen.ts keeps that key in IndexedDB with the rest of a kept session.
+// read out). quick.ts keeps that key in IndexedDB with the rest of a kept session (packages/core quicklock.ts).
 client.bindSessions = typeof crypto !== "undefined" && !!crypto.subtle;
 
 type Can = typeof state.can;
@@ -110,6 +110,49 @@ export function setCan(p: PlanInfo): boolean {
   return !same;
 }
 
+/**
+ * #5430: the plan answer of the account signed in, asked once per sign-in and shared by whoever needs it
+ * (resume() asks it fresh; the hosted edition's screens wait on the same request instead of a second one).
+ */
+let planAsk: { id: string | null; p: Promise<PlanInfo | null> } | null = null;
+export function planOnce(fresh = false): Promise<PlanInfo | null> {
+  if (fresh || !planAsk || planAsk.id !== client.accountId) {
+    const p = client.planInfo().then(
+      (r) => {
+        rememberHosted(!!r?.cloud);
+        return r;
+      },
+      () => null,
+    );
+    planAsk = { id: client.accountId, p };
+  }
+  return planAsk.p;
+}
+const HOSTED = "cap.hosted";
+function rememberHosted(on: boolean) {
+  try {
+    localStorage.setItem(HOSTED, on ? "1" : "0");
+  } catch {}
+}
+/**
+ * #5430: whether this server is the hosted service (its plan answer says cloud). This repository builds the
+ * hosted edition of the page, and the same build is run against an open-edition server (apps/web/test/e2e.mjs,
+ * anyone serving this repository): there the hosted-only endpoints (/api/forms, /api/oauth/mcp/apps) are not
+ * found, and asking them anyway gives a 404 in the console. Where this device already saw the hosted answer it
+ * says so at once (no wait added to the list after unlock, #4814); otherwise it waits for the plan answer.
+ */
+export async function hostedServer(): Promise<boolean> {
+  let seen: string | null = null;
+  try {
+    seen = localStorage.getItem(HOSTED);
+  } catch {}
+  if (seen === "1") {
+    void planOnce();
+    return true;
+  }
+  return (await planOnce())?.cloud === true;
+}
+
 /** Device keys (v0.22) kept in this browser, per account email: sealed in IndexedDB under a non-extractable key (監査 T-24, dkstore.ts). */
 export const browserDeviceKeys: DeviceKeyStore = sealedDeviceKeys;
 /**
@@ -136,6 +179,13 @@ export const deviceKeys: DeviceKeyStore = {
   remove: (email) => keyStore().remove(email),
 };
 client.deviceKeys = deviceKeys;
+// #5584: this device's sign-in key in the operator's own app (Android Keystore); null in a browser. Handed over
+// by main.ts like the device key store above.
+let appLogin: (() => LoginDevice | null) | null = null;
+export function useAppLoginDevice(f: (() => LoginDevice | null) | undefined) {
+  appLogin = f ?? null;
+}
+export const loginDevice = (): LoginDevice | null => appLogin?.() ?? null;
 // 監査 T-10: the manifest seqs this browser verified survive a reload
 client.manifestSeqs = browserManifestSeqs;
 /** Decrypted items, keyed by itemKey() = "<vault id>/<item id>". */

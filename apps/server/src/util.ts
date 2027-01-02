@@ -86,3 +86,16 @@ export function randomToken(): Bytes {
   crypto.getRandomValues(b);
   return b;
 }
+
+/** Uniform integer in [0, n) without bias: a masked draw, drawn again when it lands at or past n (n ≤ 2^31). */
+export function randomBelow(n: number): number {
+  if (!Number.isInteger(n) || n <= 0 || n > 2 ** 31) throw new Error("bad range");
+  let mask = 1;
+  while (mask < n) mask *= 2;
+  const buf = new Uint32Array(1);
+  for (;;) {
+    crypto.getRandomValues(buf);
+    const x = buf[0]! & (mask - 1);
+    if (x < n) return x;
+  }
+}

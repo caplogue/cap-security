@@ -63,14 +63,18 @@ describe("security keys", () => {
       await c.addSecurityKey(o.challengeId, cred as never, "k");
       let got: unknown;
       await new CapClient(baseUrl).login(email, pw, { secondFactor: async (step) => {
-        got = (step.options as Json).allowCredentials[0].transports;
+        const o = step.options as Json;
+        got = { transports: o.allowCredentials[0].transports, wider: o.wider ? o.wider.map((id: string) => id === o.allowCredentials[0].id) : undefined };
         return step.finish(key.get(step.options));
       } });
       return got;
     };
-    expect(await seen(["usb", "smart-card", "nfc"])).toEqual(["nfc", "usb"]);
-    expect(await seen(["smart-card"])).toEqual(["hybrid", "internal", "nfc", "usb"]);
-    expect(await seen()).toEqual(["hybrid", "internal", "nfc", "usb"]);
+    expect(await seen(["usb", "smart-card", "nfc"])).toEqual({ transports: ["nfc", "usb"], wider: undefined });
+    expect(await seen(["hybrid", "internal"])).toEqual({ transports: ["hybrid", "internal"], wider: undefined });
+    // #4514: never recorded: asked as a key in the hand (a phone looks for its own passkeys first otherwise),
+    // and named in `wider` so that the page can ask with every transport on a second try
+    expect(await seen(["smart-card"])).toEqual({ transports: ["nfc", "usb"], wider: [true] });
+    expect(await seen()).toEqual({ transports: ["nfc", "usb"], wider: [true] });
   });
 
   it("a YubiKey registered for opening the vault answers the second step too; this device's passkey does not (#4514)", async () => {

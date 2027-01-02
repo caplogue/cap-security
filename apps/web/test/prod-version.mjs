@@ -113,6 +113,11 @@ try {
   await p.setViewportSize({ width: 1280, height: 860 });
 
   mode = "real";
+  // #5432: no band = nothing to press; say what the tab and the server have instead of a 30 s click timeout
+  if (!(await band.count())) {
+    const now = await p.evaluate(async () => String((await (await fetch("/build.json", { cache: "no-store" })).json())["app.js"] ?? "").slice(0, 7)).catch(() => "?");
+    throw new Error(`no band to press Update on (this tab opened on app.js ${head}, /build.json now lists ${now}, /build.json asked ${asked} times by the tab)`);
+  }
   await band.getByTestId("version-update").click();
   await p.waitForFunction(() => window.__noReload === undefined, null, { timeout: 30_000 }).catch(() => {});
   ok(await p.evaluate(() => window.__noReload === undefined), "Update reloads the page");

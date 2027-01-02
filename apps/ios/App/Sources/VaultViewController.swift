@@ -5,8 +5,9 @@
 // written into it, see scripts/copy-web.mjs) and its headers come from the app, everything the
 // page asks of the server (the API) goes to the network. Every navigation of the main frame goes
 // through VaultBundle.navigation: the vault's own pages always come from the app, other sites
-// open in Safari, anything else is blocked. Going to the background or locking the phone locks
-// the vault (the page is shown again from the start, which forgets the keys).
+// open in Safari, anything else is blocked. Going to the background or locking the phone puts
+// the vault behind the gate; the page is shown again from the start (which forgets the keys) only
+// when it does not keep the session on this iPhone (osLock; a key-only account never keeps it).
 // Audit T-38: the vault shows only after Face ID (or the phone's passcode) when the app opens and
 // each time it comes back from the background; the device key lives in the Keychain
 // (DeviceKeyBridge); logs go through os.Logger with URLs and origins private.
@@ -30,6 +31,8 @@ final class VaultViewController: UIViewController, WKNavigationDelegate, WKUIDel
     private var store: StoreBridge?
     private var keys: DeviceKeyBridge?
     private var clip: ClipBridge?
+    private var vaultState: VaultStateBridge?
+    private var capture: CaptureBridge?
     /// #1663: a YubiKey opens the vault (NFC); its time limit locks it
     private var yubikey: YubiKeyBridge?
     private var keyWatch: KeyWatchBridge?
@@ -87,18 +90,24 @@ final class VaultViewController: UIViewController, WKNavigationDelegate, WKUIDel
         let clip = ClipBridge(origin: bundle.origin)
         self.clip = clip
         config.userContentController.addScriptMessageHandler(clip, contentWorld: .page, name: "capClip")
+        // #5218: the page says whether the vault is kept open; the AutoFill extension reads it (Shared/VaultStateBridge.swift)
+        let vaultState = VaultStateBridge(origin: bundle.origin)
+        self.vaultState = vaultState
+        config.userContentController.add(vaultState, contentWorld: .page, name: "capVaultState")
+        // #5585: the page's "Allow screen recording" switch (apps/web/src/ui/capture.ts); kept on this device
+        let capture = CaptureBridge(origin: bundle.origin) { [weak self] in self?.captureChanged() }
+        self.capture = capture
+        config.userContentController.addScriptMessageHandler(capture, contentWorld: .page, name: "capCapture")
         // #1663: the security key bridge (window.CAPYubiKey, the same as the Android app's): CTAP2 with hmac-secret
         let yubikey = YubiKeyBridge(origin: bundle.origin, presenter: self) { [weak self] why in
-            log.info("[cap-ios] \(why, privacy: .public)")
-            self?.lock()
+            self?.keyLock(why)
         }
         self.yubikey = yubikey
         config.userContentController.addScriptMessageHandler(yubikey, contentWorld: .page, name: "capYubiKey")
         if YubiKeyBridge.available {
             config.userContentController.addUserScript(YubiKeyBridge.script)
         } else if let keyWatch = KeyWatchBridge(origin: bundle.origin, lock: { [weak self] why in
-            log.info("[cap-ios] \(why, privacy: .public)")
-            self?.lock()
+            self?.keyLock(why)
         }) {
             // #665 an iPad (no NFC): the page uses WebAuthn itself; the app only watches whether the key is still in the USB-C port
             self.keyWatch = keyWatch
@@ -140,8 +149,8 @@ final class VaultViewController: UIViewController, WKNavigationDelegate, WKUIDel
         buildGate()
 
         let nc = NotificationCenter.default
-        nc.addObserver(self, selector: #selector(lock), name: UIApplication.didEnterBackgroundNotification, object: nil)
-        nc.addObserver(self, selector: #selector(lock), name: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil)
+        nc.addObserver(self, selector: #selector(osLock), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        nc.addObserver(self, selector: #selector(osLock), name: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil)
         nc.addObserver(self, selector: #selector(hide), name: UIApplication.willResignActiveNotification, object: nil)
         nc.addObserver(self, selector: #selector(showAgain), name: UIApplication.didBecomeActiveNotification, object: nil)
         nc.addObserver(self, selector: #selector(captureChanged), name: UIScreen.capturedDidChangeNotification, object: nil)
@@ -350,22 +359,69 @@ final class VaultViewController: UIViewController, WKNavigationDelegate, WKUIDel
 
     // ---------- locking and covering ----------
 
-    @objc private func lock() {
+    /// Loads the vault page again: everything it held in memory is gone. forced: it must not open again from
+    /// what it kept on this iPhone (?caplock=1, read by apps/web/src/ui/quick.ts).
+    @objc private func lock() { reload(forced: false) }
+
+    private func reload(forced: Bool) {
         guard let bundle, webView != nil else { return }
-        log.info("[cap-ios] lock")
+        log.info("[cap-ios] lock\(forced ? " (forced)" : "", privacy: .public)")
         yubikey?.disarm()
         keyWatch?.disarm()
         closeGate()
-        load(page: "vault.html", url: URL(string: bundle.origin + "/")!)
+        // #5218: a forced lock: the extension must not open from what it kept either (the page says "open" again after an unlock)
+        if forced { VaultStateStore.write(.closed) }
+        load(page: "vault.html", url: URL(string: bundle.origin + (forced ? "/?caplock=1" : "/"))!)
+    }
+
+    /// The app went to the background or the iPhone was locked. The vault goes behind the gate at once (Face ID
+    /// on the way back, as before). The page decides the rest (capKeepOpen): while it keeps the session on this
+    /// iPhone (no lock time, or a time that has not passed: the page's own timer closes it then, also on the way
+    /// back) it is not loaded again. A key-only account keeps nothing and is locked as before.
+    @objc private func osLock() {
+        guard bundle != nil, let webView else { return }
+        closeGate()
+        webView.evaluateJavaScript("globalThis.capKeepOpen===true") { [weak self] r, _ in
+            if (r as? Bool) == true {
+                log.info("[cap-ios] lock (the vault stays open)")
+            } else {
+                self?.lock()
+            }
+        }
+    }
+
+    /// The security key was taken away, or its time limit passed: the page locks itself (capLock, the same as its
+    /// Lock button: four digits open it again when a passcode is set). A page that has nothing to lock or does
+    /// not answer is loaded again with ?caplock=1.
+    private func keyLock(_ why: String) {
+        log.info("[cap-ios] \(why, privacy: .public)")
+        guard bundle != nil, let webView else { return }
+        webView.evaluateJavaScript("typeof globalThis.capLock==='function'&&globalThis.capLock()===true") { [weak self] r, _ in
+            guard let self else { return }
+            if (r as? Bool) == true {
+                log.info("[cap-ios] lock (by the page)")
+                self.yubikey?.disarm()
+                self.keyWatch?.disarm()
+            } else {
+                self.reload(forced: true)
+            }
+        }
     }
 
     @objc private func hide() { cover.isHidden = false }
 
     private var captured: Bool { view.window?.windowScene?.screen.isCaptured ?? false }
 
-    @objc private func showAgain() { cover.isHidden = !captured }
+    /// #5585: a recording shows the vault only on a device where "Allow screen recording" is on (CapBundle/CaptureCover.swift)
+    private let captureSetting = CaptureSetting()
 
-    @objc private func captureChanged() { cover.isHidden = !captured }
+    @objc private func showAgain() { cover.isHidden = !CaptureCover.covered(active: true, captured: captured, allowRecording: captureSetting.allowRecording) }
+
+    @objc private func captureChanged() {
+        // not active (the app switcher): stays covered, whatever the setting
+        let active = UIApplication.shared.applicationState == .active
+        cover.isHidden = !CaptureCover.covered(active: active, captured: captured, allowRecording: captureSetting.allowRecording)
+    }
 
     // ---------- the vault inside the app cannot be vouched for ----------
 

@@ -166,7 +166,8 @@
     "notice toast",
     "ssh-ed25519 AAAA… comment",
     "Ed25519",
-    "-----BEGIN OPENSSH PRIVATE KEY-----\\n${b64}-----END OPENSSH PRIVATE KEY-----\\n"
+    "-----BEGIN OPENSSH PRIVATE KEY-----\\n${b64}-----END OPENSSH PRIVATE KEY-----\\n",
+    "no answer"
   ],
   "prefix": [
     "Other URLs:",

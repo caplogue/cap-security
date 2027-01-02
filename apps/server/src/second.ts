@@ -15,7 +15,7 @@ import { notifyAccount } from "./notify.ts";
 import { type Hono } from "hono";
 import { fromB64url, toB64url, trimTrailing, utf8 } from "@cap/core/encoding";
 import { b64Bytes, constantTimeEqual, hmacSha256, sha256 } from "./util.ts";
-import { type App, audit, type C, json, requireSession, unauthorized } from "./http.ts";
+import { type App, audit, type C, json, requireAdmin, requireSession, unauthorized } from "./http.ts";
 import { needPassword } from "./routes/seckeys.ts";
 
 // ----- TOTP (auth-kit totp.ts) -----
@@ -254,6 +254,47 @@ export async function dropBackupIfAlone(c: C, accountId: string) {
 
 const SETUP_MS = 10 * 60 * 1000;
 
+/**
+ * Each person (not a service account) with the time of their oldest second step or passkey that is still in place.
+ * A step that was removed is not counted for any month: the months show who has one now, by when they set it up.
+ */
+const MFA_SQL = `SELECT a.created_at,
+  MIN(COALESCE(a.totp_at, 9e15), COALESCE((SELECT MIN(created_at) FROM security_key WHERE account_id = a.id), 9e15),
+      COALESCE((SELECT MIN(created_at) FROM passkey WHERE account_id = a.id), 9e15)) AS first_at,
+  a.totp_enc IS NOT NULL AS totp,
+  (SELECT COUNT(*) FROM security_key WHERE account_id = a.id) > 0 AS keys,
+  (SELECT COUNT(*) FROM passkey WHERE account_id = a.id) > 0 AS passkeys
+  FROM account a WHERE a.service_owner IS NULL AND a.public_key IS NOT NULL`;
+const JST = 9 * 3600 * 1000;
+const MONTHS = 12;
+
+/** The last MONTHS months in Japan time (oldest first), each counted at its end (the current month: now). */
+export function mfaMonths(rows: { created_at: number; first_at: number | null; totp: number; keys: number; passkeys: number }[], now: number) {
+  const j = new Date(now + JST);
+  const months: { month: string; people: number; with_second_step: number; percent: number }[] = [];
+  for (let i = MONTHS - 1; i >= 0; i--) {
+    const y = j.getUTCFullYear(), m = j.getUTCMonth() - i;
+    const start = Date.UTC(y, m, 1) - JST;
+    const end = Math.min(Date.UTC(y, m + 1, 1) - JST, now + 1);
+    const label = new Date(start + JST).toISOString().slice(0, 7);
+    const people = rows.filter((r) => r.created_at < end).length;
+    const on = rows.filter((r) => r.created_at < end && r.first_at != null && r.first_at < end).length;
+    months.push({ month: label, people, with_second_step: on, percent: people ? Math.round((on / people) * 1000) / 10 : 0 });
+  }
+  const now_ = months[months.length - 1]!;
+  return {
+    months,
+    now: {
+      people: now_.people,
+      with_second_step: now_.with_second_step,
+      percent: now_.percent,
+      authenticator_app: rows.filter((r) => !!r.totp).length,
+      security_key: rows.filter((r) => !!r.keys).length,
+      passkey: rows.filter((r) => !!r.passkeys).length,
+    },
+  };
+}
+
 export function secondFactorRoutes(app: Hono<App>) {
   // The Security screen: every second step at a glance.
   app.get("/api/second-factor", requireSession, async (c) => {
@@ -261,7 +302,15 @@ export function secondFactorRoutes(app: Hono<App>) {
     const r = await rowOf(c, id);
     if (!r) return unauthorized(c);
     const k = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM security_key WHERE account_id = ?").bind(id).first<{ n: number }>();
-    return c.json({ security_keys: k?.n ?? 0, totp: !!r.totp_enc, totp_at: r.totp_at, backup_codes: codesOf(r).length });
+    const p = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM passkey WHERE account_id = ?").bind(id).first<{ n: number }>();
+    return c.json({ security_keys: k?.n ?? 0, totp: !!r.totp_enc, totp_at: r.totp_at, backup_codes: codesOf(r).length, passkeys: p?.n ?? 0 });
+  });
+
+  // #5699 (CISA Secure by Design goal 1): the operator sees, month by month, how many people have a second step
+  // or a passkey. Totals only: no account, no email, no address. Read with an admin key (scope accounts).
+  app.get("/api/admin/mfa", requireAdmin("accounts"), async (c) => {
+    const rows = (await c.env.DB.prepare(MFA_SQL).all<{ created_at: number; first_at: number | null; totp: number; keys: number; passkeys: number }>()).results;
+    return c.json(mfaMonths(rows, Date.now()));
   });
 
   // 1. a new secret for the app (master password again). Not in use until a code from the app confirms it.

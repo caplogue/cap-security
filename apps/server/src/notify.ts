@@ -8,6 +8,7 @@
 // MAIL_API_KEY, the plain self-hosted setup) nothing is sent.
 import { utf8 } from "@cap/core/encoding";
 import { sendNotice } from "./emailcheck.ts";
+import { notePmNotice } from "./pmnotice.ts";
 import { audit, type C, ipOf, ONION_IP } from "./http.ts";
 import { sha256Hex } from "./util.ts";
 
@@ -21,15 +22,19 @@ export type NoticeKind =
   | "backup_codes_new"
   | "security_key_add"
   | "security_key_remove"
+  | "login_device_add"
   | "world_id_add"
   | "world_id_remove"
   | "new_device"
   | "recovery_reset"
+  | "recovery_code_replaced"
   | "key_only_on"
   | "key_only_off"
   | "key_only_reset"
   | "key_pin_off"
-  | "key_pin_on";
+  | "key_pin_on"
+  | "audit_off"
+  | "audit_on";
 
 /** What happened, in English and Japanese. */
 const WORDS: Record<NoticeKind, [string, string]> = {
@@ -42,6 +47,11 @@ const WORDS: Record<NoticeKind, [string, string]> = {
   backup_codes_new: ["New backup codes were made (the old ones no longer work).", "回復用コードが作り直されました（前のコードは使えなくなりました）。"],
   security_key_add: ["A security key was added to your account.", "アカウントにセキュリティキーが追加されました。"],
   security_key_remove: ["A security key was removed from your account.", "アカウントからセキュリティキーが外されました。"],
+  // #5584: from now on that phone signs in with the master password and its fingerprint, without the second step
+  login_device_add: [
+    "A phone was registered to sign in with the master password and its fingerprint, without the second step. You can remove it under Security in the vault.",
+    "スマホが登録され、マスターパスワードと指紋だけ（2 段階目なし）でサインインできるようになりました。保管庫の「セキュリティ」から取り消せます。",
+  ],
   world_id_add: ["World ID was turned on as a second step for your account.", "アカウントの 2 段階目に World ID が加わりました。"],
   world_id_remove: ["World ID was turned off as a second step for your account.", "アカウントの 2 段階目から World ID が外されました。"],
   key_only_on: [
@@ -53,10 +63,21 @@ const WORDS: Record<NoticeKind, [string, string]> = {
     "一度 PIN で開いた端末では、セキュリティキーの PIN を聞かないようになりました。キーとその端末の両方を手にした人は、PIN なしで保管庫を開けられます。",
   ],
   key_pin_on: ["Your security key's PIN is asked again on every device.", "どの端末でも、セキュリティキーの PIN を再び聞くようになりました。"],
+  // #5728: the person's own audit log (routes/auditoff.ts)
+  audit_off: [
+    "The activity log of your account was turned off: sign-ins, vault reads and changes are no longer recorded (failures and refusals still are).",
+    "アカウントの記録（監査ログ）が止められました。サインイン・保管庫の読み出し・変更は記録されません（失敗や断ったものは引き続き記録します）。",
+  ],
+  audit_on: ["The activity log of your account was turned back on.", "アカウントの記録（監査ログ）が再び有効になりました。"],
   key_only_off: ["Key-only mode was turned off: the master password opens the vault again.", "キー必須モードが解除されました。マスターパスワードで保管庫を開けるようになりました。"],
   key_only_reset: [
     "Your account was reset with the recovery code, which ended key-only mode. Register your security keys again.",
     "回復コードでアカウントが作り直され、キー必須モードが解除されました。セキュリティキーを登録し直してください。",
+  ],
+  // #5864: the recovery code was made again while signed in (routes/recovery.ts)
+  recovery_code_replaced: [
+    "A new recovery code was made for your account. The old one no longer works. Nothing else changed: your password, passkeys, security keys and devices stay as they were. If this was not you, sign in and change your master password.",
+    "アカウントの回復コードが作り直されました。前の回復コードはもう使えません。ほかは何も変わっていません（パスワード・パスキー・セキュリティキー・端末はそのまま）。覚えがなければ、サインインしてマスターパスワードを変えてください。",
   ],
   new_device: ["Someone signed in to your account from a new device.", "新しい端末からアカウントにサインインがありました。"],
   // #1694 (ASVS V6.1.3, THREAT_MODEL C18): the moment a recovery code replaced the master password
@@ -106,6 +127,8 @@ const uaOf = (c: C) => (c.req.header("user-agent") ?? "").slice(0, 200);
 
 /** Mails the owner of `accountId` about `kind`. Never throws; a failed send is audited as notice_fail. */
 export async function notifyAccount(c: C, accountId: string, kind: NoticeKind): Promise<void> {
+  // #5396: the operator's own accounts also get a task in the operator's task list (nothing without PM_*; never throws)
+  await notePmNotice(c.env, accountId, kind);
   try {
     const cfg = c.get("cfg");
     if (!cfg.relay && !cfg.mail) return;

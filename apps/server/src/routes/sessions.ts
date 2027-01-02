@@ -38,9 +38,10 @@ export function sessionRoutes(app: Hono<App>) {
     const bad = await needPassword(c, s.accountId, b64Bytes(b?.ak, 32), "sessions_revoke");
     if (bad) return bad;
     if (id === null) {
-      const res = await c.env.DB.prepare("DELETE FROM session WHERE account_id = ? AND token_hash <> ?").bind(s.accountId, s.tokenHash).run();
+      // RETURNING, not meta.changes: the trigger session_ended_keep (#5601) writes a row per session that goes, and D1 counts those too
+      const res = await c.env.DB.prepare("DELETE FROM session WHERE account_id = ? AND token_hash <> ? RETURNING 1 AS x").bind(s.accountId, s.tokenHash).all();
       await audit(c, s.accountId, "sessions_revoke_others");
-      return c.json({ revoked: res.meta.changes });
+      return c.json({ revoked: res.results.length });
     }
     const res = await c.env.DB.prepare("DELETE FROM session WHERE account_id = ? AND token_hash = ?").bind(s.accountId, id).run();
     if (!res.meta.changes) return c.json({ error: "not found" }, 404);
@@ -61,14 +62,14 @@ export function sessionRoutes(app: Hono<App>) {
     const id = idParam(c);
     if (!id) return c.json({ error: "invalid account id" }, 400);
     if (!(await c.env.DB.prepare("SELECT 1 AS x FROM account WHERE id = ?").bind(id).first())) return c.json({ error: "not found" }, 404);
-    const res = await c.env.DB.prepare("DELETE FROM session WHERE account_id = ?").bind(id).run();
+    const res = await c.env.DB.prepare("DELETE FROM session WHERE account_id = ? RETURNING 1 AS x").bind(id).all();
     await audit(c, id, "admin_sessions_revoke");
-    return c.json({ revoked: res.meta.changes });
+    return c.json({ revoked: res.results.length });
   });
 
   app.delete("/api/admin/sessions", requireAdmin("accounts"), async (c) => {
-    const res = await c.env.DB.prepare("DELETE FROM session").run();
+    const res = await c.env.DB.prepare("DELETE FROM session RETURNING 1 AS x").all();
     await audit(c, null, "admin_sessions_revoke_all");
-    return c.json({ revoked: res.meta.changes });
+    return c.json({ revoked: res.results.length });
   });
 }

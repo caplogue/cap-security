@@ -29,3 +29,4 @@ export * from "./roster.ts";
 export * from "./passkeysites.ts";
 export * from "./aimode.ts";
 export * from "./approve.ts";
+export * from "./quicklock.ts";

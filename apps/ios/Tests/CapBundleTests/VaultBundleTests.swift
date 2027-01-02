@@ -107,6 +107,10 @@ final class VaultBundleTests: XCTestCase {
         XCTAssertEqual(b.navigation("https://vault.example.com/verify-destination"), .outside)
         XCTAssertEqual(b.navigation("https://vault.example.com/turnstile"), .outside)
         XCTAssertEqual(b.navigation("https://vault.example.com/mcp"), .outside)
+        XCTAssertEqual(b.navigation("https://vault.example.com/terms/?app=ios"), .outside)   // #5470
+        XCTAssertEqual(b.navigation("https://vault.example.com/legal/?app=ios"), .outside)
+        XCTAssertEqual(b.navigation("https://vault.example.com/privacy"), .outside)
+        XCTAssertEqual(b.navigation("https://vault.example.com/legal-assets/style.css"), .own("vault.html"))
         XCTAssertEqual(b.navigation("https://vault.example.com/api/health"), .server)
         XCTAssertEqual(b.navigation("https://vault.example.com/.well-known/security.txt"), .outside)
         XCTAssertEqual(b.navigation("https://vault.example.com/apix"), .own("vault.html"))

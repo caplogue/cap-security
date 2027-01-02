@@ -127,9 +127,43 @@ interface LoginAnswer {
   server_time?: number;
   /** options: only when the account has a security key. kinds: absent from servers before v0.40 (= security key). */
   /** match: the number to pick on the approve page (audit T-29; absent from servers before it) */
-  second_factor?: { challenge_id: string; kinds?: SecondKind[]; options?: Record<string, unknown>; approve_url: string; match?: number };
+  /** devices, device_challenge (#5584): the registered devices that may finish with their signature, and what they sign */
+  second_factor?: {
+    challenge_id: string; kinds?: SecondKind[]; options?: Record<string, unknown>; approve_url: string; match?: number; devices?: string[]; device_challenge?: string;
+  };
+  /** #5584: this sign-in registered the device (opts.device of login) under this id */
+  device_id?: string;
   /** REQUIRE_SECOND_FACTOR (ASVS V6.3.3): the token is enroll-only; kinds = what may be set up */
   second_factor_setup?: { kinds: ("security_key" | "totp")[] };
+}
+
+/**
+ * #5584: this device's own signing key for "master password + fingerprint, no security key". The Android app keeps
+ * it in the phone's secure hardware, usable only after the fingerprint or the phone's PIN (apps/android
+ * DeviceKeyBridge); the server keeps the public half (apps/server/src/logindevice.ts). All strings are base64url.
+ */
+export interface LoginDevice {
+  /** what this device calls itself in the owner's list */
+  name: string;
+  /** the id the server gave this device's key for the account, or null when it has none */
+  id(email: string): Promise<string | null>;
+  /** signs the text with the key (ECDSA P-256 / SHA-256; DER or r‖s) */
+  sign(email: string, message: string): Promise<string>;
+  /** makes a new key for the account (replacing one it had) and returns the public half (SPKI) */
+  make(email: string): Promise<string>;
+  /** the server registered the key made last under this id */
+  keep(email: string, id: string): Promise<void>;
+}
+
+/** What a device signs for the pending sign-in (the server builds the same text). */
+export const loginDeviceMessage = (what: "sign-in" | "enroll", challengeId: string, challenge: string): string =>
+  `cap-security device ${what} v1\n${challengeId}\n${challenge}`;
+
+export interface LoginDeviceInfo {
+  id: string;
+  name: string;
+  created_at: number;
+  last_used_at: number | null;
 }
 
 /**
@@ -194,6 +228,8 @@ export interface SecondFactorStatus {
   totp_at: number | null;
   /** unused backup codes */
   backup_codes: number;
+  /** passkeys that unlock the vault (#5699; older servers leave it out) */
+  passkeys?: number;
 }
 
 export interface ItemBody {
@@ -464,6 +500,24 @@ export interface RecoverySecond {
   totp?: string;
   backupCode?: string;
   hold?: boolean;
+}
+
+/** #5864: what the server asks for before the recovery code is made again while signed in. */
+export interface RecoveryCodeOptions {
+  /** the account has a second step: one of `kinds` must answer */
+  second: boolean;
+  kinds: SecondKind[];
+  /** with "security_key" in kinds: the request for navigator.credentials.get, and its id */
+  challengeId?: string;
+  options?: Record<string, unknown>;
+}
+
+/** #5864: the answer to the second step when the recovery code is made again (one of them). */
+export interface RecoveryCodeSecond {
+  challengeId?: string;
+  credential?: unknown;
+  totp?: string;
+  backupCode?: string;
 }
 
 /** Re-wrapped item keys one recovery request carries (the server takes up to 5,000 a request). */
@@ -2447,7 +2501,7 @@ export class CapClient {
   }
 
   /** prelogin → Argon2id → AK → session; unwraps VK locally with KEK. */
-  async login(email: string, password: string, opts: { secondFactor?: SecondFactorHandler; ssoTicket?: string } = {}): Promise<void> {
+  async login(email: string, password: string, opts: { secondFactor?: SecondFactorHandler; ssoTicket?: string; device?: LoginDevice | null } = {}): Promise<void> {
     const { mk, dk, kdf } = await this.keyFromPassword(email, password);
     const ak = await deriveAuthKey(mk);
     this.token = null;
@@ -2455,6 +2509,28 @@ export class CapClient {
     let r = await this.timed("login", () =>
       this.call<LoginAnswer>("POST", "/api/login", { email, ak: toB64url(ak), ...(opts.ssoTicket ? { sso_ticket: opts.ssoTicket } : {}), ...sk.field, include: CapClient.FIRST_INCLUDE }),
     );
+    // #5584: a registered device finishes the second step with its own signature over this sign-in's challenge.
+    // Anything that goes wrong here (no key, the fingerprint refused, the device removed on the server) leaves the
+    // second step as it was: the key or the code is asked for.
+    const dev = opts.device && r.second_factor?.device_challenge ? opts.device : null;
+    // registered on the server and known here: no new key is made for it below, whatever happens to this try
+    let registered = false;
+    if (r.second_factor && dev) {
+      const sf = r.second_factor;
+      try {
+        const id = await dev.id(email);
+        if (id && sf.devices?.includes(id)) {
+          registered = true;
+          const signature = await dev.sign(email, loginDeviceMessage("sign-in", sf.challenge_id, sf.device_challenge!));
+          r = await this.call<LoginAnswer>("POST", "/api/login/2fa", { challenge_id: sf.challenge_id, kind: "device", device_id: id, signature, include: CapClient.FIRST_INCLUDE });
+        }
+      } catch (e) {
+        if (e instanceof ApiError && e.status !== 401) {
+          mk.fill(0);
+          throw e;
+        }
+      }
+    }
     if (r.second_factor) {
       const sf = r.second_factor;
       if (!opts.secondFactor) {
@@ -2475,6 +2551,18 @@ export class CapClient {
           serverRt += this.roundTrips - rt;
         }
       };
+      // #5584: this device asks to be registered with the answer that passes the second step (a new key, and the
+      // proof that it holds it). Not for the poll: that approval was given on another device.
+      let enroll: { public_key: string; name: string; signature: string } | null = null;
+      if (dev && !registered) {
+        try {
+          const publicKey = await dev.make(email);
+          enroll = { public_key: publicKey, name: dev.name, signature: await dev.sign(email, loginDeviceMessage("enroll", sf.challenge_id, sf.device_challenge!)) };
+        } catch {
+          enroll = null; // an app without the key store, or the fingerprint refused: the sign-in goes on as before
+        }
+      }
+      const withEnroll = enroll ? { enroll_device: enroll } : {};
       const t2 = CapClient.now();
       const report = (failed: boolean) => {
         if (!this.onStage) return;
@@ -2488,10 +2576,10 @@ export class CapClient {
           options: sf.options ?? {},
           approveUrl: sf.approve_url,
           match: sf.match ?? null,
-          finish: (credential) => server(() => this.call<LoginAnswer>("POST", "/api/login/2fa", { challenge_id: sf.challenge_id, credential, include: CapClient.FIRST_INCLUDE })),
-          finishCode: (kind, code) => server(() => this.call<LoginAnswer>("POST", "/api/login/2fa", { challenge_id: sf.challenge_id, kind, code, include: CapClient.FIRST_INCLUDE })),
+          finish: (credential) => server(() => this.call<LoginAnswer>("POST", "/api/login/2fa", { challenge_id: sf.challenge_id, credential, ...withEnroll, include: CapClient.FIRST_INCLUDE })),
+          finishCode: (kind, code) => server(() => this.call<LoginAnswer>("POST", "/api/login/2fa", { challenge_id: sf.challenge_id, kind, code, ...withEnroll, include: CapClient.FIRST_INCLUDE })),
           worldIdRequest: () => server(() => this.loginWorldIdRequest(sf.challenge_id)),
-          finishWorldId: (result) => server(() => this.call<LoginAnswer>("POST", "/api/login/2fa", { challenge_id: sf.challenge_id, kind: "world_id", result, include: CapClient.FIRST_INCLUDE })),
+          finishWorldId: (result) => server(() => this.call<LoginAnswer>("POST", "/api/login/2fa", { challenge_id: sf.challenge_id, kind: "world_id", result, ...withEnroll, include: CapClient.FIRST_INCLUDE })),
           poll: async (signal) => {
             for (;;) {
               if (signal?.aborted) throw new Error("cancelled");
@@ -2507,6 +2595,7 @@ export class CapClient {
         throw e;
       }
       report(false);
+      if (dev && r.device_id) await dev.keep(email, r.device_id).catch(() => {});
     }
     if (r.second_factor_setup && r.token) {
       mk.fill(0);
@@ -2528,6 +2617,16 @@ export class CapClient {
   }
 
   // ----- security keys (second step of a master-password sign-in) -----
+  /** #5584: the devices registered to sign in with the master password and their fingerprint. */
+  async loginDevices(): Promise<LoginDeviceInfo[]> {
+    return (await this.call<{ devices: LoginDeviceInfo[] }>("GET", "/api/login-devices")).devices;
+  }
+
+  /** #5584: that device is asked for the second step again. */
+  async removeLoginDevice(id: string): Promise<void> {
+    await this.call("POST", `/api/login-devices/${encodeURIComponent(id)}/remove`);
+  }
+
   async securityKeys(): Promise<SecurityKeyInfo[]> {
     return (await this.call<{ keys: SecurityKeyInfo[] }>("GET", "/api/security-keys")).keys;
   }
@@ -2735,6 +2834,20 @@ export class CapClient {
 
   async pushUnsubscribe(endpoint: string): Promise<void> {
     await this.call("POST", "/api/push/unsubscribe", { endpoint });
+  }
+
+  /** #3646: whether the server sends notifications to the Android app (FCM) */
+  async pushAppOn(): Promise<boolean> {
+    return !!(await this.call<{ on?: boolean }>("GET", "/api/push/app")).on;
+  }
+
+  /** #3646: the app's FCM token and its own key and auth secret (the payload is encrypted to them) */
+  async pushAppSubscribe(sub: { token: string; keys: { p256dh: string; auth: string } }): Promise<void> {
+    await this.call("POST", "/api/push/app/subscribe", { token: sub.token, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } });
+  }
+
+  async pushAppUnsubscribe(token: string): Promise<void> {
+    await this.call("POST", "/api/push/app/unsubscribe", { token });
   }
 
   /**
@@ -3336,6 +3449,41 @@ export class CapClient {
   }
 
   /**
+   * #5431: an open vault that holds no authentication key (a session kept on its device comes back without it,
+   * quicklock.ts; a passkey unlock never had one) gets it from the master password typed again, so the master
+   * password and the device key can be changed without locking the vault first. Checked on this device like
+   * verifyMasterPassword: nothing derived from the password is sent. false: not the master password (nothing
+   * changes). An account that opens only with a security key throws KeyOnlyRequired.
+   */
+  async passwordAgain(email: string, password: string): Promise<boolean> {
+    const k = this.need();
+    const { mk, dk } = await this.keyFromPassword(email, password);
+    try {
+      const r = await this.call<AccountAnswer>("GET", "/api/account");
+      if (r.key_only || !r.wrapped_vk) throw new KeyOnlyRequired();
+      let vk: Bytes;
+      try {
+        vk = await unwrapVaultKey(await deriveKek(mk), r.wrapped_vk, r.account_id);
+      } catch (e) {
+        if (e instanceof Error && e.message === "decryption failed") return false;
+        throw e;
+      }
+      const same = r.account_id === k.accountId && vk.length === k.vk.length && vk.every((b, i) => b === k.vk[i]);
+      vk.fill(0);
+      // locked, or opened again, while the password was being checked: that vault is not this one
+      if (!same || this.keys !== k) return false;
+      const ak = await deriveAuthKey(mk);
+      k.ak?.fill(0);
+      this.keys = { ...k, ak };
+      // the device key this password was checked with is the one a change must keep
+      this.dkInUse = dk;
+      return true;
+    } finally {
+      mk.fill(0);
+    }
+  }
+
+  /**
    * Every live item of every vault, decrypted, for an export. Requires the
    * master password again (verified on this device, see verifyMasterPassword).
    */
@@ -3530,6 +3678,60 @@ export class CapClient {
   }
 
   // ---------- recovery code ----------
+
+  /**
+   * #5864: a new recovery code while signed in, for whoever no longer has the old one. Made here; nothing is
+   * sent until replaceRecoveryCode, so the old code stays good until the new one was written down and typed back.
+   */
+  newRecoveryCode(): string {
+    return newRecoveryCode().code;
+  }
+
+  /**
+   * #5864 step 1: the master password, and which second step the server asks for (with a security key, the
+   * request to touch it with: pass it to navigator.credentials.get and the answer to replaceRecoveryCode).
+   */
+  async recoveryCodeOptions(email: string, password: string): Promise<RecoveryCodeOptions> {
+    this.need();
+    const ak = await this.authKeyOf(email, password);
+    try {
+      const r = await this.call<{ second: boolean; kinds: SecondKind[]; challenge_id?: string; options?: Record<string, unknown> }>(
+        "POST", "/api/account/recovery-code/options", { ak: toB64url(ak) },
+      );
+      return { second: r.second, kinds: r.kinds, ...(r.challenge_id ? { challengeId: r.challenge_id } : {}), ...(r.options ? { options: r.options } : {}) };
+    } finally {
+      ak.fill(0);
+    }
+  }
+
+  /**
+   * #5864 step 2: `code` (from newRecoveryCode, typed back by the person) replaces the account's recovery code.
+   * The vault key this device holds open is wrapped under it; only that and the code's proof (RAK) are sent.
+   * Nothing else changes: the vault key, the items, passkeys, security keys and every session stay.
+   * second: the answer for the step recoveryCodeOptions named (none on an account without a second step).
+   */
+  async replaceRecoveryCode(email: string, password: string, code: string, second: RecoveryCodeSecond = {}): Promise<void> {
+    const k = this.need();
+    const ak = await this.authKeyOf(email, password);
+    const rak = await deriveRecoveryAuthKey(code);
+    try {
+      const wrapped = await wrapVaultKeyForRecovery(code, k.vk, k.accountId);
+      // the wrap opens with the code before it replaces the one on paper
+      (await unwrapVaultKeyWithRecovery(code, wrapped, k.accountId)).fill(0);
+      await this.call("POST", "/api/account/recovery-code", {
+        ak: toB64url(ak),
+        recovery_wrapped_vk: wrapped,
+        recovery_auth: toB64url(rak),
+        key_gen: k.vaults.get(k.accountId)?.keyGen ?? 0,
+        ...(second.credential ? { kind: "security_key", challenge_id: second.challengeId, credential: second.credential } : {}),
+        ...(second.totp ? { kind: "totp", code: second.totp } : {}),
+        ...(second.backupCode ? { kind: "backup", code: second.backupCode } : {}),
+      });
+    } finally {
+      ak.fill(0);
+      rak.fill(0);
+    }
+  }
 
   /**
    * Forgotten master password: the recovery code unwraps VK locally, the vault
@@ -3773,6 +3975,19 @@ export class CapClient {
   // ---------- the security key's PIN, required or not (#3506) ----------
 
   /** Whether the account's security keys open without the PIN on devices opened with it once, and those devices. */
+  /** #5728: whether the audit log of this account is on (it is unless the person turned it off). */
+  async auditLogOn(): Promise<boolean> {
+    const r = await this.call<{ on?: boolean }>("GET", "/api/account/audit-log");
+    return r.on !== false;
+  }
+
+  /** #5728: turns the audit log of this account off or back on (asks for the master password). */
+  async setAuditLog(email: string, password: string, on: boolean): Promise<boolean> {
+    const ak = await this.authKeyOf(email, password);
+    const r = await this.call<{ on: boolean }>("POST", "/api/account/audit-log", { ak: toB64url(ak), on });
+    return r.on;
+  }
+
   async keyPinStatus(): Promise<KeyPinStatus> {
     const r = await this.call<{ optional?: boolean; devices?: KeyPinDevice[] }>("GET", "/api/account/key-pin");
     return { optional: r.optional === true, devices: Array.isArray(r.devices) ? r.devices : [] };

@@ -7,8 +7,12 @@
 // SHA-256("cap-selftest:" + SHA-256(ADMIN_TOKEN)), what apps/server/src/http.ts selftestMark() makes from the hash
 // of a test- key of ADMIN_TOKENS: never the key itself, and it opens nothing (it only keeps a count out). A key
 // that is not a test- key gives a mark the server ignores.
+//
+// #5163: so a run against a real server with no ADMIN_TOKEN, or with a key that is not a test- key, would be counted
+// after all. It stops here, before its first request (selftest-guard.mjs; CAP_COUNT_OK=1 to run anyway).
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
+import { stopIfCounted } from "./selftest-guard.mjs";
 
 export const SELFTEST_HEADER = "x-cap-selftest";
 const sha = (s) => createHash("sha256").update(s).digest("hex");
@@ -16,6 +20,7 @@ export const selftestMark = (token) => sha(`cap-selftest:${sha(token)}`);
 
 const base = (process.env.BASE ?? "").replace(/\/$/, "");
 const token = process.env.ADMIN_TOKEN ?? "";
+stopIfCounted(base, token);
 export const selftestHeaders = base && token ? { [SELFTEST_HEADER]: selftestMark(token) } : {};
 
 if (base && token && !globalThis.__capSelftest) {

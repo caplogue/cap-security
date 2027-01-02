@@ -11,7 +11,7 @@
     <section id="recommended" class="inline-offer" hidden>
       <div class="kicker">Recommended setting</div>
       <div class="site">Icon in login fields</div>
-      <p class="muted">A CAP SECURITY icon appears in login fields. Click it and pick a saved login to fill it; nothing is filled until you pick one.</p>
+      <p class="muted">Your saved username and password are filled in when a sign-in page opens. The icon in the field lets you pick another login.</p>
       <button type="button" id="recommended-on" class="big">Turn it on</button>
       <p id="recommended-msg" class="status" role="status"></p>
     </section>
@@ -38,9 +38,16 @@
       <p id="cc-msg" class="status" role="status"></p>
       <h2>Icon in login fields</h2>
       <label><input type="checkbox" id="inline" /> Show the CAP SECURITY icon in login fields</label>
-      <p class="muted">The icon fills nothing by itself. Click it to see the logins saved for that site, then pick one to fill it. Nothing is filled when a page opens, and the icon never appears inside a frame of another site. Showing it asks the browser for access to the websites you open.</p>
+      <p class="muted">Click the icon to see the logins saved for that site and pick one. It never appears inside a frame of another site. Showing it asks the browser for access to the websites you open.</p>
       <p><button type="button" id="inline-allow" class="ghost" hidden>Allow access to websites</button></p>
       <p id="inline-msg" class="status" role="status"></p>
+      <h2>Automatic fill</h2>
+      <label><input type="checkbox" id="autofill" /> Fill in the username and password when a sign-in page opens</label>
+      <p class="muted">Only on the exact site the login was saved for, over https, and only into empty boxes. With several logins, the one you picked last is used. Sign-up and change-of-password pages are never filled. This needs the icon above.</p>
+      <h2>Lock</h2>
+      <label>Lock after <select id="lock-after"></select></label>
+      <p class="muted">How long the computer may go without use before the vault locks. Anyone who can use this computer while it is signed in can also use an open vault.</p>
+      <p class="muted">Set the four-digit passcode from the toolbar button while the vault is open.</p>
       <h2>Save after signing in</h2>
       <label><input type="checkbox" id="asksave" /> Offer to save a login after you send a sign-in form</label>
       <p class="muted">When you sign in or sign up with a username and password that are not in your vault yet, a “+” appears on the CAP SECURITY button. Open it to save the login, update its password, or say never for that site. Nothing is saved without your click, and the password is kept only in the extension's memory for five minutes. This uses the same access to websites as the icon.</p>
@@ -65,7 +72,7 @@
       <p id="timings-none" class="muted" hidden>No unlock has been timed on this device yet.</p>
       <p><button type="button" id="timings-clear" class="ghost" hidden>Clear</button></p>
     </section>
-    <p class="muted">The master password is never stored. The extension keeps the vault in memory only and locks after 15 minutes without use, when the computer is idle or locked, and whenever the browser stops its background.</p>
+    <p class="muted">The master password is never stored. The vault stays open on this device until you lock it or the time above passes, even after the browser restarts. At least every 90 days the master password is asked for again.</p>
     <script src="options.js"></script>
   </body>
 </html>

@@ -41,6 +41,17 @@ describe("refused_hour", () => {
     expect(Object.keys(rows[0]!).sort()).toEqual(["hour", "n", "route", "status"]);
   });
 
+  it("#5489: a 401 of /mcp with no key is counted on /mcp#nokey, one with a wrong key on /mcp", async () => {
+    const post = (h: Record<string, string> = {}) =>
+      fetch(`${url}/mcp`, { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.79", ...h }, body: '{"jsonrpc":"2.0","id":1,"method":"initialize"}' });
+    const keyless = count(401, "/mcp#nokey");
+    const wrong = count(401, "/mcp");
+    for (let i = 0; i < 2; i++) expect((await post()).status).toBe(401);
+    expect((await post({ authorization: `Bearer cap_mcp_${"x".repeat(43)}` })).status).toBe(401);
+    expect(count(401, "/mcp#nokey")).toBe(keyless + 2);
+    expect(count(401, "/mcp")).toBe(wrong + 1);
+  });
+
   it("a 403 of the admin API is counted too (the route wrote its own audit row)", async () => {
     const [, , , desk] = inject("twoTokens");
     const route = "/api/admin/audit/verify";

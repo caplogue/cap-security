@@ -3,6 +3,7 @@
 // NEVER put into what goes to the server (clientExtensionResults is sent empty).
 import { type Bytes, type PasskeyChallenge, fromB64url, toB64url } from "@cap/core";
 import { appKey, askKey, UseWebAuthn } from "./appkey.ts";
+import { withWindowsFree } from "./desktopkey.ts";
 import { inApp } from "./inapp.ts";
 
 /** #3506: a touch without the PIN works in a browser and, through the app, on Android (#3262); not in the iOS app. */
@@ -121,7 +122,7 @@ export async function createPasskey(ch: PasskeyChallenge): Promise<CreatedPasske
     }
   }
   const salt = buf(ch.prf_salts[""]!);
-  const cred = (await navigator.credentials.create({
+  const cred = (await withWindowsFree(() => navigator.credentials.create({
     publicKey: {
       rp: o.rp,
       user: { id: buf(o.user.id), name: o.user.name, displayName: o.user.displayName || o.user.name },
@@ -135,14 +136,14 @@ export async function createPasskey(ch: PasskeyChallenge): Promise<CreatedPasske
       ...(Array.isArray(o.hints) && o.hints.length ? { hints: o.hints } : {}),
       extensions: { prf: { eval: { first: salt } } } as AuthenticationExtensionsClientInputs,
     } as PublicKeyCredentialCreationOptions,
-  })) as PublicKeyCredential | null;
+  }))) as PublicKeyCredential | null;
   if (!cred) throw new Error("No passkey was created.");
   const ext = cred.getClientExtensionResults() as Json;
   let prf = prfFirst(cred);
   if (!prf && ext.prf?.enabled) {
     // Many authenticators only evaluate PRF during get(); ask once more. The
     // assertion itself is not used (the registration challenge is what counts).
-    const again = (await navigator.credentials.get({
+    const again = (await withWindowsFree(() => navigator.credentials.get({
       publicKey: {
         challenge: crypto.getRandomValues(new Uint8Array(32)),
         rpId: o.rp.id,
@@ -150,7 +151,7 @@ export async function createPasskey(ch: PasskeyChallenge): Promise<CreatedPasske
         allowCredentials: [{ type: "public-key", id: buf(cred.id), transports: reach((cred.response as AuthenticatorAttestationResponse).getTransports?.()) }],
         extensions: { prf: { evalByCredential: { [cred.id]: { first: salt } } } } as AuthenticationExtensionsClientInputs,
       },
-    })) as PublicKeyCredential | null;
+    }))) as PublicKeyCredential | null;
     if (again) prf = prfFirst(again);
   }
   return { credential: toJSON(cred), prf, id: cred.id };
@@ -169,7 +170,7 @@ export async function getPasskey(ch: PasskeyChallenge, opts: { pinless?: boolean
       const a = await appGet({ ...o, userVerification: "discouraged" }, Object.keys(ch.prf_salts), {});
       return { credential: a.credential, prf: null };
     }
-    const cred = (await navigator.credentials.get(getOptions(ch, undefined, true))) as PublicKeyCredential | null;
+    const cred = (await withWindowsFree(() => navigator.credentials.get(getOptions(ch, undefined, true)))) as PublicKeyCredential | null;
     if (!cred) throw new Error("No security key was used.");
     return { credential: toJSON(cred), prf: null };
   }
@@ -180,7 +181,7 @@ export async function getPasskey(ch: PasskeyChallenge, opts: { pinless?: boolean
       if (!(e instanceof UseWebAuthn)) throw e;
     }
   }
-  const cred = (await navigator.credentials.get(getOptions(ch))) as PublicKeyCredential | null;
+  const cred = (await withWindowsFree(() => navigator.credentials.get(getOptions(ch)))) as PublicKeyCredential | null;
   if (!cred) throw new Error("No passkey was used.");
   return { credential: toJSON(cred), prf: prfFirst(cred) };
 }
@@ -198,7 +199,7 @@ export async function createSecurityKey(options: Json): Promise<Json> {
       if (!(e instanceof UseWebAuthn)) throw e;
     }
   }
-  const cred = (await navigator.credentials.create({
+  const cred = (await withWindowsFree(() => navigator.credentials.create({
     publicKey: {
       rp: o.rp,
       user: { id: buf(o.user.id), name: o.user.name, displayName: o.user.displayName || o.user.name },
@@ -209,9 +210,36 @@ export async function createSecurityKey(options: Json): Promise<Json> {
       excludeCredentials: (o.excludeCredentials ?? []).map((c: Json) => ({ type: "public-key", id: buf(c.id), transports: reach(c.transports) })),
       authenticatorSelection: o.authenticatorSelection,
     },
-  })) as PublicKeyCredential | null;
+  }))) as PublicKeyCredential | null;
   if (!cred) throw new Error("No security key was added.");
   return toJSON(cred);
+}
+
+const ROAMING = ["usb", "nfc", "ble"];
+let widen = false;
+
+/**
+ * #4514: what the browser is asked for the second step. When every key is reached over USB, NFC or Bluetooth the
+ * request also carries the hint "security-key", so that a browser that reads hints goes to the key first.
+ * `wider` (from the server) names the keys whose transports were never recorded: they are asked as "nfc, usb",
+ * and with every transport once a try was cancelled or timed out (a key that is in fact a phone or this device).
+ */
+export function keyRequest(o: Json, wide = false): PublicKeyCredentialRequestOptions {
+  const wider: string[] = wide && Array.isArray(o.wider) ? o.wider.map(String) : [];
+  const allowCredentials = (o.allowCredentials ?? []).map((c: Json) => ({
+    type: "public-key" as const,
+    id: buf(c.id),
+    transports: reach(wider.includes(String(c.id)) ? undefined : c.transports),
+  }));
+  const keysOnly = allowCredentials.length > 0 && allowCredentials.every((c: { transports: string[] }) => c.transports.every((t) => ROAMING.includes(t)));
+  return {
+    challenge: buf(o.challenge),
+    rpId: o.rpId,
+    timeout: o.timeout,
+    userVerification: o.userVerification ?? "discouraged",
+    allowCredentials,
+    ...(keysOnly ? { hints: ["security-key"] } : {}),
+  } as PublicKeyCredentialRequestOptions;
 }
 
 /** navigator.credentials.get for the second step: touch one of the account's keys. */
@@ -228,15 +256,15 @@ export async function touchSecurityKey(options: Json): Promise<Json> {
       if (!(e instanceof UseWebAuthn)) throw e;
     }
   }
-  const cred = (await navigator.credentials.get({
-    publicKey: {
-      challenge: buf(o.challenge),
-      rpId: o.rpId,
-      timeout: o.timeout,
-      userVerification: o.userVerification ?? "discouraged",
-      allowCredentials: (o.allowCredentials ?? []).map((c: Json) => ({ type: "public-key", id: buf(c.id), transports: reach(c.transports) })),
-    },
-  })) as PublicKeyCredential | null;
+  let cred: PublicKeyCredential | null;
+  try {
+    cred = (await withWindowsFree(() => navigator.credentials.get({ publicKey: keyRequest(o, widen) }))) as PublicKeyCredential | null;
+  } catch (e) {
+    // the next try also looks where a key of unknown reach may be (this device, another phone)
+    if (e instanceof DOMException && e.name === "NotAllowedError" && Array.isArray(o.wider) && o.wider.length) widen = true;
+    throw e;
+  }
+  widen = false;
   if (!cred) throw new Error("No security key was used.");
   return toJSON(cred);
 }

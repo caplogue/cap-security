@@ -222,7 +222,7 @@
     },
     {
       "id": "D4",
-      "name": "Android JavaScript bridges (CAPStore, CAPKeys, CAPFill, CAPClip, CAPYubiKey, CAPPasskey, CAPSave)",
+      "name": "Android JavaScript bridges (CAPStore, CAPKeys, CAPFill, CAPClip, CAPYubiKey, CAPPasskey, CAPSave, CAPPush)",
       "files": [
         "apps/android/app/src/main/java/com/caplogue/capsecurity/MainActivity.java",
         "apps/android/app/src/main/java/com/caplogue/capsecurity/StoreBridge.java",
@@ -233,6 +233,8 @@
         "apps/android/app/src/main/java/com/caplogue/capsecurity/PasskeyActivity.java",
         "apps/android/app/src/main/java/com/caplogue/capsecurity/AutofillSaveActivity.java",
         "apps/android/app/src/main/java/com/caplogue/capsecurity/SaveBridge.java",
+        "apps/android/app/src/main/java/com/caplogue/capsecurity/PushBridge.java",
+        "apps/web/src/ui/approvalpush.ts",
         "apps/web/src/ui/appfill.ts",
         "apps/web/src/ui/apppasskey.ts",
         "apps/web/src/ui/appsave.ts",
@@ -268,6 +270,11 @@
           "file": "apps/android/app/src/main/java/com/caplogue/capsecurity/ClipBridge.java",
           "must": "!isMainFrame \\|\\| sourceOrigin == null",
           "why": "top frame of the vault origin only"
+        },
+        {
+          "file": "apps/android/app/src/main/java/com/caplogue/capsecurity/PushBridge.java",
+          "must": "!isMainFrame \\|\\| sourceOrigin == null",
+          "why": "top frame of the vault origin only (#3646)"
         },
         {
           "file": "apps/android/app/src/main/java/com/caplogue/capsecurity/YubiKeyBridge.java",
@@ -318,7 +325,7 @@
     },
     {
       "id": "D5",
-      "name": "iOS script message handlers (capStore, capKeys, capAutoFill, capClip, capYubiKey, capKeyWatch)",
+      "name": "iOS script message handlers (capStore, capKeys, capAutoFill, capClip, capYubiKey, capKeyWatch, capCapture, capVaultState)",
       "files": [
         "apps/ios/App/Sources/VaultViewController.swift",
         "apps/ios/App/Sources/StoreBridge.swift",
@@ -326,6 +333,8 @@
         "apps/ios/App/Sources/ClipBridge.swift",
         "apps/ios/App/Sources/YubiKeyBridge.swift",
         "apps/ios/App/Sources/KeyWatchBridge.swift",
+        "apps/ios/App/Sources/CaptureBridge.swift",
+        "apps/ios/Shared/VaultStateBridge.swift",
         "apps/ios/AutoFill/CredentialProviderViewController.swift"
       ],
       "guards": [
@@ -353,6 +362,16 @@
           "file": "apps/ios/App/Sources/KeyWatchBridge.swift",
           "must": "message\\.frameInfo\\.isMainFrame",
           "why": "top frame of the vault origin only; it only hears opened/closed and locks, never opens a session with the key (#665)"
+        },
+        {
+          "file": "apps/ios/App/Sources/CaptureBridge.swift",
+          "must": "message\\.frameInfo\\.isMainFrame",
+          "why": "top frame of the vault origin only; it only reads or sets this device's screen-recording switch (#5585)"
+        },
+        {
+          "file": "apps/ios/Shared/VaultStateBridge.swift",
+          "must": "message\\.frameInfo\\.isMainFrame",
+          "why": "top frame of the vault origin only; it writes only whether the vault is kept open (no secret) for the AutoFill extension to read (#5218)"
         },
         {
           "file": "apps/ios/AutoFill/CredentialProviderViewController.swift",

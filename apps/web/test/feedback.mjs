@@ -64,20 +64,21 @@ const T = {
   ja: { off: "オフにしています", codes: "回復用コードを作り直しています", check: "点検しています", role: "役割を変えています", offline: "サーバーにつながりません", expired: "期限", ask: "の役割を" },
 };
 // clicks (or changes) in the page and counts the ms until `sel` shows `text` (or exists)
-const until = (page, act, sel, text) =>
+// act is a statement run in the page; a value it needs comes in as arg (passed as data, never spliced into the code)
+const until = (page, act, sel, text, arg) =>
   page.evaluate(
-    ([act, sel, text]) =>
+    ([act, sel, text, arg]) =>
       new Promise((res) => {
         const t0 = performance.now();
         const seen = () => {
           const el = document.querySelector(sel);
           return el && (!text || (el.textContent || "").includes(text));
         };
-        (0, eval)(act);
+        (0, eval)(`(arg) => { ${act} }`)(arg);
         const tick = () => (seen() ? res(performance.now() - t0) : performance.now() - t0 > 3000 ? res(9999) : requestAnimationFrame(tick));
         tick();
       }),
-    [act, sel, text],
+    [act, sel, text, arg],
   );
 const slow = (page, re, ms = 1500) =>
   page.route(re, async (route) => {
@@ -166,7 +167,7 @@ try {
     await slow(page, /\/api\/backup-codes$/);
     const renewBtn = ja ? "回復用コードを作り直す" : "New backup codes";
     await page.getByRole("button", { name: renewBtn, exact: true }).waitFor({ timeout: 30_000 });
-    const codesMs = await until(page, `[...document.querySelectorAll('button')].find((x)=>x.textContent.trim()===${JSON.stringify(renewBtn)}).click()`, "button:disabled", L.codes);
+    const codesMs = await until(page, "[...document.querySelectorAll('button')].find((x)=>x.textContent.trim()===arg).click()", "button:disabled", L.codes, renewBtn);
     ok(codesMs <= 300, `${label}: "${L.codes}" shows ${Math.round(codesMs)} ms after New backup codes (≤ 300)`);
     await page.locator('input[name="second-master"]').waitFor({ timeout: 30_000 });
     await page.waitForFunction(() => ![...document.querySelectorAll("button")].some((x) => x.disabled && x.closest('[data-testid="totp-section"], .section')), null, { timeout: 15_000 }).catch(() => {});

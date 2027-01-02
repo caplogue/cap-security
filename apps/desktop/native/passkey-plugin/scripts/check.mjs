@@ -1,4 +1,4 @@
-// Done-check for #1672 (pm.py --check "cmd ..."): exit 0 only when CAP SECURITY is an enabled passkey provider on
+// Done-check for #1672: exit 0 only when CAP SECURITY is an enabled passkey provider on
 // this PC AND Windows has already created and used a passkey through it (the plugin's own log lines).
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";

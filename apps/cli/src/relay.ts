@@ -336,7 +336,7 @@ export async function relayCommand(argv: string[], deps: RelayDeps): Promise<num
     // the program ended: the relay ends with it (the real values leave memory with this process)
     await relay.close();
   }
-  for (const [k, n] of relay.counts) log(`cap relay: ${k.replace("\t", " -> ")} x${n}`);
+  for (const [k, n] of relay.counts) log(`cap relay: ${k.replaceAll("\t", " -> ")} x${n}`);
   for (const [host, n] of relay.refused) log(`cap relay: refused ${host} x${n} (not in --allow)`);
   if (report && (relay.counts.size || relay.refused.size)) {
     try {

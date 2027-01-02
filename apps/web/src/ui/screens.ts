@@ -1,7 +1,7 @@
 // ---------- screens ----------
 
 import { appOwner } from "./appgate.ts";
-import { ApiError, DeviceKeyRequired, KeyOnlyRequired, SecondFactorSetupRequired, ITEM_KINDS, folderNames, folderOf, hasPasskey, hasTotp, type ItemBody, itemKey, itemKind, itemSummary, type VaultItem } from "@cap/core";
+import { ApiError, PASSCODE, DeviceKeyRequired, KeyOnlyRequired, SecondFactorSetupRequired, ITEM_KINDS, folderNames, folderOf, hasPasskey, hasTotp, type ItemBody, itemKey, itemKind, itemSummary, type VaultItem } from "@cap/core";
 import { MIN_MASTER_PASSWORD } from "../config.ts";
 import { newMasterPasswordError } from "./masterpw.ts";
 import { loadSnapshot } from "../offline.ts";
@@ -10,7 +10,7 @@ import { serverIsKnown, serverKnown } from "./health.ts";
 import { busy, type Child, download, errorBox, explain, field, h, show, subLine } from "./dom.ts";
 import { t } from "../i18n/index.ts";
 import { copySecret } from "./clip.ts";
-import { client, items, linkInvite, rememberedCan, setCan, state } from "./state.ts";
+import { client, items, linkInvite, loginDevice, planOnce, rememberedCan, setCan, state } from "./state.ts";
 import { armAutoLock, disarmAutoLock, load, lockVault, signOut, unreadable } from "./autolock.ts";
 import { offlineSection, renderOffline, savedAt, sentNotice } from "./offline.ts";
 import { afterUnlock, guarded, passkeySignIn, refresh } from "./install.ts";
@@ -34,7 +34,10 @@ import { renderSecurity, isSecurityPage, isAccountPage, pagePath, SECURITY_PAGES
 import { renderThread } from "./support.ts";
 import { at, openCurrent, replaceAt, route, whenReady } from "./router.ts";
 import { renderDiagnostics } from "./diagnostics.ts";
-import { timedOpen } from "./timing.ts";
+import { dropTiming, timedOpen } from "./timing.ts";
+import { keeper } from "./quick.ts";
+import { passcodeError, passcodeHint, passcodeInput } from "./passcode.ts";
+import { secondStepHint } from "./secondhint.ts";
 
 export function header(...actions: Child[]): HTMLElement {
   return h("header", { class: "bar" }, h("strong", { class: "brand", translate: "no" }, state.appName), h("div", { class: "actions" }, ...actions));
@@ -290,7 +293,7 @@ export function renderAuth(mode: "signin" | "register", notice = "") {
           }
           if (!dkField.hidden && dkIn.value.trim()) await client.rememberDeviceKey(em, dkIn.value);
           try {
-            await timedOpen("signin", () => client.login(em, pw, { secondFactor: webSecondFactor, ssoTicket: ticket || undefined }));
+            await timedOpen("signin", () => client.login(em, pw, { secondFactor: webSecondFactor, ssoTicket: ticket || undefined, device: loginDevice() }));
             state.ssoTicket = "";
             pwIn.value = "";
             pw2In.value = "";
@@ -408,7 +411,7 @@ function renderRecovery(code: string, replaced = false, mailed = false, deviceKe
     onclick: () => {
       const lines = [t("CAP SECURITY recovery code"), "", code, "", t("Keep this file offline. Anyone who has it can reset your master password.")];
       if (deviceKey) lines.push("", t("Device key (a new device asks for it once, with the master password)"), "", deviceKey);
-      download(new Blob([lines.join("\r\n") + "\r\n"], { type: "text/plain;charset=utf-8" }), deviceKey ? "cap-security-emergency-kit.txt" : "cap-security-recovery-code.txt");
+      void download(new Blob([lines.join("\r\n") + "\r\n"], { type: "text/plain;charset=utf-8" }), deviceKey ? "cap-security-emergency-kit.txt" : "cap-security-recovery-code.txt", "recovery");
       save.textContent = "Download again";
       save.className = "";
       go.hidden = false;
@@ -550,9 +553,9 @@ export function resume() {
   state.can = rememberedCan(state.email) ?? { aliases: false, files: false, free: false };
   redrawNav();
   // The menu's Plan and Your own domains pages show only where the server has them.
-  void client
-    .planInfo()
+  void planOnce(true)
     .then((p) => {
+      if (!p) return;
       const plans = !!p?.cloud, domains = !!p?.domains;
       const can = setCan(p);
       if (!can && plans === state.plansOn && domains === state.domainsOn) return;
@@ -577,10 +580,86 @@ export function deviceName(ua: string | null): string {
   return browser && os ? `${browser} on ${os}` : browser || os || ua.slice(0, 60);
 }
 
-export function renderLocked(reason = "") {
+const PASSCODE_GONE = "The passcode was turned off: too many wrong tries, or the session on this device ended. Enter your master password.";
+
+/** #5169: the lock screen of a device with a passcode: four digits open the vault (they are sent as soon as typed). */
+function renderPasscode(reason: string) {
   const err = errorBox();
+  const code = passcodeInput("passcode", "passcode");
+  code.required = true;
+  code.autofocus = true;
+  code.autocomplete = "off";
+  const submit = h("button", { type: "submit", class: "primary" }, "Unlock");
+  let sending = false;
+  const send = async () => {
+    if (sending) return;
+    if (!PASSCODE.test(code.value)) return err.set("The passcode is 4 digits.");
+    sending = true;
+    err.set("");
+    const done = busy(submit, "Unlocking…");
+    const digits = code.value;
+    code.value = "";
+    let opened = false;
+    try {
+      const r = await timedOpen("unlock", () => keeper.openWithPasscode(digits));
+      if (!r.ok) {
+        dropTiming();
+        if (r.left === 0) return client.token ? renderLocked(PASSCODE_GONE, true) : renderAuth("signin", "Your session ended. Sign in again.");
+        done();
+        sending = false;
+        err.set(r.left === 1 ? "Wrong passcode. 1 try left, then the master password is needed." : `Wrong passcode. ${r.left} tries left.`);
+        return code.focus();
+      }
+      opened = true;
+      await afterUnlock();
+      resume();
+    } catch (e2) {
+      dropTiming();
+      if (e2 instanceof ApiError && e2.status === 401) {
+        client.token = null;
+        await keeper.forget();
+        return renderAuth("signin", "Your session ended. Sign in again.");
+      }
+      // the digits were right but the vault could not be read (no connection): locked again, the passcode still opens it
+      if (opened && (await keeper.restore().catch(() => "none")) === "open") return lockVault(explain(e2), true);
+      if (opened) return renderLocked(explain(e2), true);
+      done();
+      sending = false;
+      err.set(passcodeError(e2));
+      code.focus();
+    }
+  };
+  code.addEventListener("input", () => {
+    if (PASSCODE.test(code.value)) void send();
+  });
+  show(
+    header(h("button", { type: "button", class: "ghost", onclick: () => void signOut() }, "Sign out")),
+    h(
+      "form",
+      {
+        class: "card",
+        onsubmit: (e: Event) => {
+          e.preventDefault();
+          void send();
+        },
+      },
+      h("h1", { "data-testid": "locked" }, "Vault locked"),
+      reason ? h("p", { class: "notice" }, reason) : null,
+      h("p", { class: "muted", translate: "no" }, state.email),
+      field("Passcode (4 digits)", code),
+      err,
+      submit,
+      h("button", { type: "button", class: "ghost full", "data-testid": "use-master", onclick: () => renderLocked(reason, true) }, "Use the master password instead"),
+    ),
+  );
+}
+
+/** `master`: ask for the master password although this device has a passcode. */
+export function renderLocked(reason = "", master = false) {
   // #1657: a key-only account has no password to type here: only the key opens it
   const keyOnly = state.keyOnly && passkeysAvailable();
+  if (!keyOnly && !master && client.token && keeper.hasPasscode()) return renderPasscode(reason);
+  const err = errorBox();
   const pwIn = h("input", { type: "password", autocomplete: "current-password", required: !keyOnly, autofocus: !keyOnly });
   const submit = h("button", { type: "submit", class: "primary", hidden: keyOnly }, "Unlock");
   show(
@@ -635,6 +714,7 @@ export function renderLocked(reason = "") {
             keyOnly ? "Open with a security key" : passkeyLabel("unlock"),
           )
         : null,
+      !keyOnly && keeper.hasPasscode() ? h("button", { type: "button", class: "ghost full", "data-testid": "use-passcode", onclick: () => renderLocked(reason) }, "Use the passcode instead") : null,
     ),
   );
 }
@@ -824,6 +904,8 @@ export function renderList() {
       h("h1", { class: "visually-hidden" }, "Items"),
       sent.length ? h("div", { class: "notice", "data-testid": "offline-sent" }, ...sent.map((l) => h("p", {}, l))) : null,
       emailBanner(),
+      // #5699: one nudge at a time: the second step waits until the passcode one is gone
+      passcodeHint() ?? secondStepHint(),
       h("div", { class: "row" }, search, folderSel, favFilter, passkeyFilter, newBtn()),
       count,
       emptyHelp,

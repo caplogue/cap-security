@@ -82,6 +82,8 @@ const report = async () => {
   throw new Error("no report from the app");
 };
 
+// the page the failure report reads (what the window showed when a step timed out)
+let shown = null;
 try {
   let browser;
   for (const deadline = Date.now() + 60_000; ; ) {
@@ -102,6 +104,7 @@ try {
   if (!page) throw new Error(`no vault page: ${ctx.pages().map((p) => p.url())}
 ${out}`);
   const problems = [];
+  shown = { page, problems };
   page.on("pageerror", (e) => problems.push(String(e)));
   page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
   page.on("dialog", (d) => d.accept());
@@ -143,6 +146,8 @@ ${out}`);
   await page.getByTestId("recovery-code").waitFor({ timeout: 60_000 });
   await page.getByTestId("recovery-download").click();
   await page.getByRole("button", { name: "Continue" }).click();
+  // the welcome questions (hosted edition), when shown
+  await page.getByTestId("onboarding-skip").click({ timeout: 5000 }).catch(() => {});
   await page.getByRole("button", { name: "New item" }).click();
   await page.getByLabel("Title").fill("Desktop Bank");
   await page.getByLabel("Username").fill("carol");
@@ -229,7 +234,8 @@ ${out}`);
   await page.locator("aside.side").getByRole("link", { name: "Items", exact: true }).click();
   await page.getByTestId("items").getByText("Desktop Bank").waitFor();
   send("lock");
-  const helloBtn = page.getByRole("button", { name: "Sign in with a passkey" });
+  // (after a lock by the page itself, #5169, the lock screen says "Unlock with a passkey")
+  const helloBtn = page.getByRole("button", { name: /^(Sign in|Unlock) with a passkey$/ });
   await helloBtn.waitFor({ timeout: 20_000 });
   if (shots) await page.screenshot({ path: join(shots, "desktop-hello-locked.png") });
   ok((await page.getByLabel("Email").inputValue()) === email.toLowerCase(), "after the lock the app remembers the email: one click opens the vault");
@@ -280,7 +286,7 @@ ${out}`);
   ok((await report()).keyArmed === true, "opened with the security key, the app watches the USB key");
   send("usb 046d");
   await page.getByLabel("Master password", { exact: true }).waitFor({ timeout: 20_000 });
-  ok(!(await page.getByText("Desktop Bank").count()) && /lock security key removed/.test(out), "pulling the key out (a fake detach) locks the vault: the window is reloaded");
+  ok(!(await page.getByText("Desktop Bank").count()) && /lock security key removed/.test(out), "pulling the key out (a fake detach) locks the vault");
   ok((await report()).keyArmed === false, "and the watch is off again until the next key unlock");
   // with the switch off, a key unlock does not arm it
   send("usb 1050");
@@ -319,6 +325,27 @@ ${out}`);
   ok(got?.ok === true && got.credentialId === made.credentialId && got.userName === "e2e-alice" && got.signature, "the saved passkey signs in: picking it answers Windows with a signature");
   await page.getByTestId("items").getByText("Desktop Bank").waitFor({ timeout: 20_000 });
   ok(true, "after answering, the window goes back to the open vault");
+  // Windows handles one passkey request at a time: a request that finds the vault locked is given back before the
+  // vault asks for its own key, and the page says to choose the passkey again
+  {
+    send("lock");
+    await helloBtn.waitFor({ timeout: 20_000 });
+    const n = answers().length;
+    send("passkey " + JSON.stringify({ v: 1, op: "get", rpId: "webauthn.io", clientDataHash: cdh, allow: [], caller: "chrome.exe" }));
+    await pause(1500);
+    ok(answers().length === n && (await helloBtn.isVisible()), "a request that finds the vault locked waits at the lock screen");
+    await helloBtn.click();
+    await page.getByTestId("passkey-again").waitFor({ timeout: 30_000 });
+    const a = answers().at(-1);
+    ok(answers().length === n + 1 && a?.ok === false && a.error === "NotAllowedError", "opening with a key gives the site's request back to Windows first, then the vault opens and says to choose the passkey again");
+    await page.getByTestId("passkey-again-ok").click();
+    await page.getByTestId("items").getByText("Desktop Bank").waitFor({ timeout: 20_000 });
+    send("passkey " + JSON.stringify({ v: 1, op: "get", rpId: "webauthn.io", clientDataHash: cdh, allow: [], caller: "chrome.exe" }));
+    await page.getByTestId("passkey-item").first().click({ timeout: 20_000 });
+    for (let i = 0; i < 60 && answers().length === n + 1; i++) await pause(500);
+    ok(answers().at(-1)?.ok === true, "the second choice signs in with the open vault");
+    await page.getByTestId("items").getByText("Desktop Bank").waitFor({ timeout: 20_000 });
+  }
 
   // ---------- #2531: a request in the same moment as the lock reload, and while the page is still starting ----------
   const createReq = (user) => JSON.stringify({ v: 1, op: "create", rpId: "webauthn.io", rpName: "webauthn.io", userId: Buffer.from(user).toString("base64url"), userName: user, userDisplayName: user, clientDataHash: cdh, algs: [-7], exclude: [], caller: "chrome.exe" });
@@ -327,10 +354,17 @@ ${out}`);
     for (let i = 0; i < 40 && answers().length === n; i++) await pause(250);
     return answers().at(-1);
   };
+  // opened with the master password: a key would need Windows, which is busy with this very request (see above)
+  const byMaster = async () => {
+    const mail = page.getByLabel("Email");
+    if ((await mail.count()) && (await mail.isVisible()) && !(await mail.inputValue())) await mail.fill(email);
+    await page.getByLabel("Master password", { exact: true }).fill(master);
+    await page.getByRole("button", { name: /^(Sign in|Unlock)$/ }).click();
+  };
   let n = answers().length;
   send("lockpasskey " + createReq("e2e-lock"));
   await helloBtn.waitFor({ timeout: 20_000 });
-  await helloBtn.click();
+  await byMaster();
   await page.getByTestId("passkey-save").waitFor({ timeout: 30_000 });
   ok((await page.getByTestId("passkey-site").innerText()) === "webauthn.io" && /chrome\.exe/.test(await page.getByTestId("passkey-from").innerText()), "a request that comes with the lock reload: after the unlock the passkey screen opens (the address /passkey is set again on the new page)");
   let a = await cancelled(n);
@@ -345,7 +379,7 @@ ${out}`);
   const waited = Date.now() - t0;
   ok(/health stalled/.test(out) && waited < 20_000, `the server's health answer never comes back: the page still draws the sign-in after ${Math.round(waited / 1000)} s instead of staying on "Loading…"`);
   send("stall off");
-  await helloBtn.click();
+  await byMaster();
   await page.getByTestId("passkey-save").waitFor({ timeout: 30_000 });
   ok(true, "and the waiting passkey request opens after the unlock");
   a = await cancelled(n);
@@ -387,7 +421,15 @@ ${out}`);
   // ---------- tray, start at sign-in, shortcut (v0.35) ----------
   let r = await report();
   ok(r.tray === true && r.trayLabels.includes("Quit CAP SECURITY") && r.trayLabels.includes("Lock now"), `the app sits in the tray with its menu (${r.trayLabels.join(" / ")})`);
-  ok(r.shortcut === true, "Ctrl+Alt+K is registered to open the window");
+  // the installed app, when it runs on the tester's computer, holds the shortcut already (one owner per shortcut on Windows)
+  let installed = false;
+  if (process.platform === "win32") {
+    try {
+      installed = /CAP SECURITY\.exe/i.test(execFileSync("tasklist", ["/FI", "IMAGENAME eq CAP SECURITY.exe", "/NH"], { encoding: "latin1", windowsHide: true }));
+    } catch {}
+  }
+  if (installed && r.shortcut !== true) console.log("SKIP  Ctrl+Alt+K: the installed CAP SECURITY is running and holds the shortcut");
+  else ok(r.shortcut === true, "Ctrl+Alt+K is registered to open the window");
   ok(r.login === false, "it does not start with the computer until asked");
   send("login on");
   await new Promise((r) => setTimeout(r, 300));
@@ -398,10 +440,103 @@ ${out}`);
   send("close");
   await new Promise((r) => setTimeout(r, 1500));
   r = await report();
-  ok(r.visible === false && r.windows === 1 && /lock window closed/.test(out), "closing the window hides it to the tray and locks the vault");
+  // #5169: the vault stays open on this device: a closed window, the screen lock and sleep do not lock it
+  ok(r.visible === false && r.windows === 1 && /lock window closed \(the vault stays open\)/.test(out), "closing the window hides it to the tray; the vault stays open");
   send("show");
+  await new Promise((r) => setTimeout(r, 1000));
+  ok((await report()).visible === true && (await page.getByTestId("items").getByText("Desktop Bank").isVisible()), "it comes back from the tray open");
+  send("oslock");
+  await new Promise((r) => setTimeout(r, 1500));
+  ok(/lock lock-screen \(the vault stays open\)/.test(out) && (await page.getByTestId("items").getByText("Desktop Bank").isVisible()), "locking the computer's screen leaves the vault open");
+  // a restart of the page (as after the app is started again) finds the vault open, with no sign-in
+  await page.reload();
+  await page.getByTestId("items").getByText("Desktop Bank").waitFor({ timeout: 30_000 });
+  ok((await page.getByLabel("Master password", { exact: true }).count()) === 0, "loaded anew, the vault opens from the session kept on this device");
+  // "Lock now" in the tray: the page locks itself (no passcode on this device: the master password opens it)
+  send("traylock");
   await page.getByLabel("Master password", { exact: true }).waitFor({ timeout: 20_000 });
-  ok((await report()).visible === true && !(await page.getByText("Desktop Bank").count()), "it comes back from the tray locked");
+  ok(!(await page.getByText("Desktop Bank").count()) && /lock tray \(by the page\)/.test(out), "the tray's Lock now locks the vault");
+  await page.reload();
+  await page.getByLabel("Email").waitFor({ timeout: 20_000 });
+  ok(!(await page.getByText("Desktop Bank").count()), "after that lock, loading the page anew asks to sign in");
+  // ---------- #5216: the four-digit passcode; the Windows passkey request with no master password ----------
+  const items = () => page.getByTestId("items").getByText("Desktop Bank");
+  const masterBox = () => page.getByLabel("Master password", { exact: true });
+  const pinBox = () => page.getByTestId("passcode");
+  // #5435: the session is kept a moment after the list is drawn ("cap.quick"): wait for it before the page is left
+  const kept = () => page.waitForFunction(() => localStorage.getItem("cap.quick") === "1", null, { timeout: 60_000 });
+  const signIn = async () => {
+    const mail = page.getByLabel("Email");
+    if ((await mail.count()) && (await mail.isVisible()) && !(await mail.inputValue())) await mail.fill(email);
+    await masterBox().fill(master);
+    await page.getByRole("button", { name: /^(Sign in|Unlock)$/ }).click();
+    await items().waitFor({ timeout: 60_000 });
+    await kept();
+  };
+  const setPasscode = async (digits) => {
+    await page.goto(base + "/security/lock");
+    await page.getByTestId("passcode-new").fill(digits);
+    await page.getByTestId("passcode-again").fill(digits);
+    await page.getByTestId("passcode-save").click();
+    await page.getByTestId("passcode-saved").filter({ hasText: "The passcode is set." }).waitFor({ timeout: 30_000 });
+    await page.goto(base + "/");
+    await items().waitFor({ timeout: 60_000 });
+  };
+  const typePin = async (digits) => {
+    await pinBox().waitFor({ timeout: 20_000 });
+    await pinBox().fill(digits);
+  };
+  await signIn();
+  await setPasscode("2580");
+  ok(true, "a passcode is set in the app (Security > Lock and passcode)");
+  send("oslock");
+  await pause(1500);
+  ok(await items().isVisible(), "with a passcode set, the computer's screen lock still leaves the vault open");
+  send("traylock");
+  await pinBox().waitFor({ timeout: 20_000 });
+  ok(!(await page.getByText("Desktop Bank").count()) && !(await masterBox().isVisible().catch(() => false)), "Lock now with a passcode: the app asks for 4 digits, not for the master password");
+  await page.reload();
+  await pinBox().waitFor({ timeout: 60_000 });
+  ok(!(await page.getByText("Desktop Bank").count()), "loaded anew, the vault is still locked and asks for 4 digits");
+  await typePin("2580");
+  await items().waitFor({ timeout: 60_000 });
+  ok(true, "the 4 digits open the vault");
+  // the page was loaded anew and opened with 4 digits: no master password was typed in its lifetime
+  {
+    const before = answers().length;
+    send("passkey " + JSON.stringify({ v: 1, op: "get", rpId: "webauthn.io", clientDataHash: cdh, allow: [], caller: "msedge.exe" }));
+    await page.getByTestId("passkey-item").first().waitFor({ timeout: 20_000 });
+    ok((await masterBox().count()) === 0, "a Windows passkey request with the vault open: the list of passkeys comes with no master password asked");
+    await page.getByTestId("passkey-item").first().click();
+    for (let i = 0; i < 60 && answers().length === before; i++) await pause(500);
+    const a = answers().at(-1);
+    ok(answers().length === before + 1 && a?.ok === true && a.userName === "e2e-alice" && !!a.signature, "and picking one answers Windows with the user name and a signature");
+    await items().waitFor({ timeout: 20_000 });
+  }
+  // five wrong passcodes: only the master password is left
+  await kept();
+  // (the server's answers to the wrong tries, 403 and at last 410, are logged by the page as failed requests)
+  const quiet = problems.length;
+  send("traylock");
+  for (const left of [4, 3, 2]) {
+    await typePin("1111");
+    await page.getByText(`Wrong passcode. ${left} tries left.`).waitFor({ timeout: 20_000 });
+  }
+  await typePin("1111");
+  await page.getByText("Wrong passcode. 1 try left, then the master password is needed.").waitFor({ timeout: 20_000 });
+  await typePin("1111");
+  await masterBox().waitFor({ timeout: 20_000 });
+  {
+    const wrong = problems.splice(quiet);
+    ok(wrong.length === 5 && wrong.every((p) => /status of (403|410)/.test(p)), `the five wrong tries are refused by the server and nothing else went wrong (${wrong.join(" | ")})`);
+  }
+  ok((await pinBox().count()) === 0 && (await page.getByTestId("use-passcode").count()) === 0, "five wrong passcodes: the app asks for the master password and offers the passcode no more");
+  await page.reload();
+  await masterBox().waitFor({ timeout: 60_000 });
+  ok((await pinBox().count()) === 0 && !(await page.getByText("Desktop Bank").count()), "loaded anew after that: still the master password only");
+  await signIn();
+  await setPasscode("1357");
+  await kept();
   const bad = problems.filter((p) => !/status of 40[14]/.test(p));
   ok(bad.length === 0, `no page errors (${bad.join(" | ")})`);
   await browser.close().catch(() => {});
@@ -415,6 +550,68 @@ ${out}`);
     });
   });
   ok(quitCode === 0, `Quit in the tray menu ends the app (exit ${quitCode})`);
+
+  // ---------- #5216: the app started again finds the vault open; locked before it was closed, 4 digits open it ----------
+  {
+    const start = async (n) => {
+      const ctlN = join(persist, `ctl-again${n}.txt`);
+      writeFileSync(ctlN, "");
+      const portN = cdpPort + 10 + n;
+      let o = "";
+      const p = spawn(electronPath, [appDir, userData, `--remote-debugging-port=${portN}`, "--lang=en-US"], { env: { ...appEnv, CAP_DESKTOP_CTL: ctlN }, stdio: ["ignore", "pipe", "pipe"] });
+      p.stdout.on("data", (d) => (o += d));
+      p.stderr.on("data", (d) => (o += d));
+      let b = null;
+      for (const deadline = Date.now() + 60_000; !b; ) {
+        b = await chromium.connectOverCDP(`http://127.0.0.1:${portN}`).catch(() => null);
+        if (!b && (Date.now() > deadline || p.exitCode !== null)) throw new Error(`the app did not start again:\n${o}`);
+        if (!b) await pause(500);
+      }
+      let pg = null;
+      for (let i = 0; !pg && i < 100; i++) {
+        pg = b.contexts()[0].pages().find((x) => x.url().startsWith(base));
+        if (!pg) await pause(200);
+      }
+      if (!pg) throw new Error(`no vault page after the restart:\n${o}`);
+      pg.on("dialog", (d) => d.accept());
+      shown = { page: pg, problems: [] };
+      const quitApp = async () => {
+        await b.close().catch(() => {});
+        appendFileSync(ctlN, "quit\n");
+        return new Promise((res) => {
+          if (p.exitCode !== null) return res(p.exitCode);
+          const t = setTimeout(() => {
+            p.kill();
+            res("timeout");
+          }, 15_000);
+          p.on("exit", (c) => {
+            clearTimeout(t);
+            res(c);
+          });
+        });
+      };
+      return { pg, send: (line) => appendFileSync(ctlN, line + "\n"), log: () => o, quitApp };
+    };
+    let a = await start(1);
+    const open1 = await a.pg.getByTestId("items").getByText("Desktop Bank").waitFor({ timeout: 60_000 }).then(() => true, () => false);
+    ok(open1 && (await a.pg.getByLabel("Master password", { exact: true }).count()) === 0 && (await a.pg.getByTestId("passcode").count()) === 0, "the app started again: the vault is open, with no master password and no passcode asked");
+    a.send("traylock");
+    await a.pg.getByTestId("passcode").waitFor({ timeout: 20_000 });
+    ok((await a.quitApp()) === 0, "locked with Lock now, the app is quit");
+    a = await start(2);
+    const locked2 = await a.pg.getByTestId("passcode").waitFor({ timeout: 60_000 }).then(() => true, () => false);
+    ok(locked2 && !(await a.pg.getByText("Desktop Bank").count()), "started again after that lock: still locked, 4 digits are asked for");
+    await a.pg.getByTestId("passcode").fill("1357");
+    ok(await a.pg.getByTestId("items").getByText("Desktop Bank").waitFor({ timeout: 60_000 }).then(() => true, () => false), "and the 4 digits open the vault");
+    // leave nothing kept on this data folder: the blocks below expect the sign-in screen
+    await a.pg.goto(base + "/security/lock");
+    await a.pg.getByTestId("passcode-remove").click();
+    await a.pg.getByTestId("passcode-saved").filter({ hasText: "removed" }).waitFor({ timeout: 30_000 });
+    a.send("traylock");
+    await a.pg.getByLabel("Master password", { exact: true }).waitFor({ timeout: 20_000 });
+    ok(/lock tray \(by the page\)/.test(a.log()), "the passcode removed, Lock now asks for the master password again (nothing is kept)");
+    ok((await a.quitApp()) === 0, "the app quits");
+  }
 
   // ---------- started by the computer at sign-in: stays in the tray ----------
   {
@@ -507,6 +704,12 @@ ${out}`);
   } finally {
     writeFileSync(appJs, orig);
   }
+} catch (e) {
+  if (shown) {
+    if (shots) await shown.page.screenshot({ path: join(shots, "desktop-fail.png") }).catch(() => {});
+    console.log("url:", shown.page.url(), "\ntext:", (await shown.page.locator("body").innerText().catch(() => "")).slice(0, 800), "\nproblems:", shown.problems, "\napp:", out.slice(-1500));
+  }
+  throw e;
 } finally {
   if (proc.exitCode === null) proc.kill();
   child.kill();

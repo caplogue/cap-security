@@ -25,6 +25,8 @@
 #   cap-security-cli-<v>.tgz   cap and cap-mcp, each bundled into one file with @cap/core inside
 #                              (scripts/bundle-cli.mjs); npm installs only @napi-rs/keyring for it
 #   cap-security-cli.tgz       the same file under a fixed name (releases/latest/download/…)
+#   cap-security-sbom-<v>.cdx.json
+#                              CycloneDX SBOM of the dependencies that ship (npm sbom --omit dev), one per release (EU CRA Annex I Part II (1))
 #   SHA256SUMS                 the SHA-256 of every file above
 #
 # Every file also gets a SLSA build provenance attestation (監査 T-19): who built
@@ -180,6 +182,9 @@ jobs:
           cp apps/extension/dist/cap-security-*.zip "$out/"
           # #4380: the old `npm pack -w @cap/cli` asked the registry for "@cap/core" (not ours); this one carries it inside
           node scripts/bundle-cli.mjs "$out"
+          # EU CRA Annex I Part II (1): the SBOM of the dependencies that ship, kept on every release (the CI artifact lasts 90 days)
+          npm sbom --omit dev --sbom-format cyclonedx --sbom-type application > "$out/cap-security-sbom-$TAG.cdx.json"
+          node -e "const s=require(process.argv[1]);if(s.bomFormat!=='CycloneDX'||!s.components?.length)process.exit(1);console.log(s.components.length+' components')" "$out/cap-security-sbom-$TAG.cdx.json"
           (cd "$out" && sha256sum * | tee SHA256SUMS)
 
       # SLSA build provenance for every file of the release (gh attestation verify)
@@ -194,10 +199,81 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  # #5728 (EU CRA Annex I (2)(c)): the Linux desktop app of this version (AppImage and .deb), built from the same
+  # signed web vault (copy-web.mjs refuses any other), and update-linux.json (version, URL and SHA-256 of each file)
+  # signed like build.json: the installed app reads it to update itself (apps/desktop/src/updater.mjs) and checks
+  # this signature before it downloads anything. Needs HOSTED_INSTANCE (the server the app talks to); without it, skipped.
+  linux:
+    needs: build
+    if: (github.event_name != 'workflow_dispatch' || inputs.expect == '') && vars.HOSTED_INSTANCE != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # Sigstore's keyless signing
+      attestations: write
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      CAP_VAULT_ORIGIN: ${{ vars.HOSTED_INSTANCE }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release
+          path: ${{ runner.temp }}/signed
+      - run: npm ci
+      - run: npm run build -w @cap/web
+      - name: Build the AppImage and the .deb from the signed web vault
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh attestation trusted-root > "$RUNNER_TEMP/trusted_roots.jsonl"
+          grep -m1 '"https://rekor.sigstore.dev"' "$RUNNER_TEMP/trusted_roots.jsonl" > "$RUNNER_TEMP/signed/trusted_root.json"
+          cd apps/desktop
+          CAP_RELEASE_DIR="$RUNNER_TEMP/signed" CAP_RELEASE_REPO="$GITHUB_REPOSITORY" node scripts/copy-web.mjs
+          npx electron-builder --linux AppImage deb --publish never
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6
+      - name: Sign the update list (keyless)
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/linux"
+          mkdir -p "$out"
+          cp apps/desktop/release/*.AppImage apps/desktop/release/*.deb "$out/"
+          node apps/desktop/scripts/update-list.mjs "$out" "$TAG" "$GITHUB_REPOSITORY" > "$out/update-linux.json"
+          f="$out/update-linux.json"
+          for try in 1 2 3 4; do
+            cosign sign-blob --yes --bundle "$f.sigstore.json" "$f" && break
+            [ "$try" -lt 4 ] || exit 1
+            sleep $((try * 15))
+          done
+          cosign verify-blob "$f" --bundle "$f.sigstore.json" \
+            --certificate-identity-regexp "^https://github\.com/${GITHUB_REPOSITORY}/\.github/workflows/release\.yml@" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+          (cd "$out" && sha256sum * | tee SHA256SUMS-linux)
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/linux/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-linux
+          path: ${{ runner.temp }}/linux/
+          retention-days: 7
+          if-no-files-found: error
+
   # Waits for the required reviewer of the environment "release" (not the person who started the run).
   publish:
-    needs: build
-    if: github.event_name != 'workflow_dispatch' || inputs.expect == ''
+    needs: [build, linux]
+    # linux is skipped without HOSTED_INSTANCE: the release goes out without it then
+    if: always() && needs.build.result == 'success' && (needs.linux.result == 'success' || needs.linux.result == 'skipped') && (github.event_name != 'workflow_dispatch' || inputs.expect == '')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: release
@@ -211,14 +287,28 @@ jobs:
         with:
           name: release
           path: ${{ runner.temp }}/release
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: needs.linux.result == 'success'
+        with:
+          name: release-linux
+          path: ${{ runner.temp }}/release
       - name: Check the files against SHA256SUMS
-        run: cd "$RUNNER_TEMP/release" && sha256sum -c SHA256SUMS
+        run: cd "$RUNNER_TEMP/release" && sha256sum -c SHA256SUMS && { [ ! -f SHA256SUMS-linux ] || sha256sum -c SHA256SUMS-linux; }
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           notes="Signed hashes of the web vault, the browser extension and the CLI built from $TAG, each with SLSA build provenance (gh attestation verify <file> --repo $GITHUB_REPOSITORY). Check the web vault as described in README → \"Check a running instance against a signed release\"."
+          # what changed (OpenSSF release_notes): the "## vX.Y.Z" section of CHANGELOG.md at this tag, above the signing note
+          ref="$TAG"; [ -n "$DRAFT" ] && ref="$GITHUB_SHA"
+          changes="$(gh api -H "Accept: application/vnd.github.raw" "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md?ref=$ref" 2>/dev/null \
+            | awk -v t="## ${TAG%%-*}" 'index($0, t) == 1 && (length($0) == length(t) || substr($0, length(t) + 1, 1) ~ /[ (]/) { on = 1; next } on && /^## / { exit } on { print }' || true)"
+          if [ -n "$(printf '%s' "$changes" | tr -d '[:space:]')" ]; then
+            notes="$(printf '%s\n\n---\n\n%s' "$changes" "$notes")"
+          else
+            echo "::warning::CHANGELOG.md has no section for ${TAG%%-*}; the release has only the signing note"
+          fi
           # a tag push publishes the release of that tag; a trial run makes a draft on this commit
           if [ -n "$DRAFT" ]; then extra=(--draft --target "$GITHUB_SHA"); else extra=(--verify-tag); fi
           gh release create "$TAG" "$RUNNER_TEMP"/release/* --repo "$GITHUB_REPOSITORY" --title "$TAG" --notes "$notes" "${extra[@]}"
@@ -306,8 +396,13 @@ jobs:
         with:
           name: hosted
           path: ${{ runner.temp }}/release
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        if: needs.linux.result == 'success'
+        with:
+          name: release-linux
+          path: ${{ runner.temp }}/release
       - name: Check the files against SHA256SUMS
-        run: cd "$RUNNER_TEMP/release" && sha256sum -c SHA256SUMS
+        run: cd "$RUNNER_TEMP/release" && sha256sum -c SHA256SUMS && { [ ! -f SHA256SUMS-linux ] || sha256sum -c SHA256SUMS-linux; }
       - name: Publish the hosted list
         env:
           GH_TOKEN: ${{ github.token }}

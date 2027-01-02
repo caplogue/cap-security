@@ -8,11 +8,15 @@
 
 import { ApiError, type SecondFactorHandler, type SecondKind } from "@cap/core";
 import { passkeysAvailable, touchSecurityKey } from "../webauthn.ts";
+import { appKey } from "../appkey.ts";
+import { inApp } from "../inapp.ts";
 import { busy, errorBox, explain, field, h, show } from "./dom.ts";
 import { client, state } from "./state.ts";
+import { keeper } from "./quick.ts";
 import { guarded } from "./install.ts";
 import { header, renderAuth } from "./screens.ts";
 import { securityKeysSection } from "./seckeys.ts";
+import { loginDevicesSection } from "./logindevices.ts";
 import { worldIdBox, worldIdError, worldIdSection } from "./worldid.ts";
 
 type Step = Parameters<SecondFactorHandler>[0];
@@ -96,17 +100,22 @@ export function codeStep(step: Step, elsewhere: SecondFactorHandler, failed = ""
     const codes = step.kinds.filter((k): k is "totp" | "backup" => k === "totp" || k === "backup");
     const keyErr = errorBox();
     if (failed) keyErr.set(failed);
-    const key = hasKey && passkeysAvailable() ? h("button", { type: "button", class: "primary full" }, "Touch my security key") : null;
-    key?.addEventListener("click", async () => {
+    // #4514: after a try that failed or was cancelled the button only says "Try again"
+    const key = hasKey && passkeysAvailable() ? h("button", { type: "button", class: "primary full", "data-testid": "second-key" }, failed ? "Try again" : "Touch my security key") : null;
+    const askKey = async () => {
+      if (!key || key.disabled) return;
       keyErr.set("");
       const done = busy(key, "Waiting for security key…");
       try {
         resolve(await step.finish(await touchSecurityKey(step.options)));
       } catch (e) {
         done();
-        keyErr.set(codeError(e));
+        key.textContent = "Try again";
+        // #4514: this button is the security key's: its own words, not the passkey's
+        keyErr.set(e instanceof DOMException && (e.name === "NotAllowedError" || e.name === "AbortError") ? "The security key request was cancelled or timed out." : codeError(e));
       }
-    });
+    };
+    key?.addEventListener("click", () => void askKey());
     // World ID (#568): World App's proof instead of touching the key
     const widErr = errorBox();
     const widBox = h("div", {});
@@ -157,6 +166,11 @@ export function codeStep(step: Step, elsewhere: SecondFactorHandler, failed = ""
       ),
     );
     if (!key) cf?.input.focus();
+    // #4514: in the Android app the key is listened for as soon as this screen is there (the app's own window
+    // says "hold the key to the back of the phone, or plug it in"); nobody has to find a button first. The
+    // other ways stay below, and the button comes back as "Try again" only after a try that did not pass.
+    // A browser keeps the button here: its sheet would cover the code field of someone who came for the code.
+    else if (!failed && inApp() === "android" && appKey()) void askKey();
   });
 }
 
@@ -196,6 +210,8 @@ export function renderEnroll(kinds: ("security_key" | "totp")[]) {
   const again = h("button", { type: "button", class: "ghost full", "data-testid": "enroll-again" }, "Sign in again");
   again.addEventListener("click", async () => {
     try {
+      // #5221: a sign-out never leaves a kept session or the server's half of a passcode behind
+      await keeper.forget(true);
       await client.logout();
     } catch {
       client.token = null;
@@ -226,6 +242,7 @@ export function renderEnroll(kinds: ("security_key" | "totp")[]) {
 /** opts.app false: no authenticator app (REQUIRE_SECOND_FACTOR=hardware). opts.enroll: the enroll-only screen (no "Off" line, no backup codes until a step is on). */
 export function secondStepPage(opts: { app?: boolean; enroll?: boolean } = {}): { el: HTMLElement; load(): Promise<void> } {
   const keys = securityKeysSection();
+  const phones = loginDevicesSection(); // #5584
   const world = worldIdSection();
   const err = errorBox();
   const status = h("ul", { class: "facts", "data-testid": "second-status" });
@@ -243,6 +260,7 @@ export function secondStepPage(opts: { app?: boolean; enroll?: boolean } = {}): 
 
   const load = async () => {
     await keys.load();
+    if (!opts.enroll) await phones.load();
     await world.load();
     const s = await guarded(() => client.secondFactors());
     if (!s) return;
@@ -349,6 +367,7 @@ export function secondStepPage(opts: { app?: boolean; enroll?: boolean } = {}): 
     opts.app === false ? null : app,
     backup,
     keys.el,
+    phones.el,
     world.el,
   );
   return { el, load };

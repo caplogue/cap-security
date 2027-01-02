@@ -16,7 +16,7 @@
 //    (and stops if a review is already pending).
 // 3. uploads the zip and waits until the store has processed it.
 // 4. publishes it (= sends it to review; the store publishes it on approval).
-// 5. prints the result and starts the review watch (pm.py review add) when that script is next to this repository.
+// 5. prints the result and starts the review watch when that script is next to this repository.
 // --dry stops after 2.
 // --trial (only with --dry) checks a trial run of release.yml (workflow_dispatch): its signature names the branch
 // (release.yml@refs/heads/main), not a tag, so the identity is matched against the main branch instead.

@@ -113,12 +113,32 @@ const email = `prodcheck-${Date.now()}@example.test`;
 let master = `prod check ${Math.random().toString(36).slice(2)} ${Date.now()}`;
 const item = { title: "Example Bank", username: "alice.example", url: "https://bank.example.org/login" };
 const problems = [];
+// #5629: Turnstile's own refusals of the test browser (see watch)
+const TURNSTILE_HOST = "challenges.cloudflare.com";
+const turnstileNoise = [];
+const turnstile403 = {};
 const watch = (page, tag) => {
   page.on("console", (m) => {
     if (m.type() === "error") problems.push(`${tag}: ${m.text()}`);
   });
   page.on("pageerror", (e) => problems.push(`${tag}: ${String(e)}`));
   page.on("dialog", (d) => d.accept());
+  // #5629: "Failed to load resource: net::ERR_BLOCKED_BY_RESPONSE…" names no URL; record which request it was
+  // (in any frame, the Turnstile check's included) so the next failure says where it came from
+  // The cause seen (2026-12-31, 1 run in 4): Cloudflare's Turnstile answers this headless browser with a 403 for its
+  // challenge frame, and that error page carries no CORP, so the vault's COEP (require-corp) blocks it. That is
+  // Cloudflare judging the test browser, not the vault: such lines are kept apart (printed, not failed) as long as
+  // the failing requests were Turnstile's own. Any other blocked request, or a 403 with no Turnstile 403 behind it, fails.
+  page.on("requestfailed", (r) => {
+    const t = r.failure()?.errorText ?? "";
+    if (!/ERR_BLOCKED_BY_RESPONSE/.test(t)) return;
+    const line = `${tag}: blocked ${r.resourceType()} ${r.url().slice(0, 160)}`;
+    if (new URL(r.url()).host === TURNSTILE_HOST) turnstileNoise.push(line);
+    else problems.push(line);
+  });
+  page.on("response", (r) => {
+    if (r.status() === 403 && new URL(r.url()).host === TURNSTILE_HOST) turnstile403[tag] = (turnstile403[tag] ?? 0) + 1;
+  });
   // name the request behind a "status of 500" console line
   page.on("response", async (r) => {
     if (r.status() >= 500) problems.push(`${tag}: ${r.status()} ${r.request().method()} ${new URL(r.url()).pathname} ${(await r.text().catch(() => "")).slice(0, 200)}`);
@@ -446,7 +466,9 @@ try {
   {
     const oldMaster = master;
     const newMaster = `prod check new ${Math.random().toString(36).slice(2)} ${Date.now()}`;
-    await phone.goto(base + "/security/master-password");
+    // through the menu, not a page load: a vault reopened from the session kept on the device (#5169) was not opened
+    // with the master password, and the page then says to lock and unlock first
+    await go(phone, "Security/Master password");
     const sec = phone.getByTestId("master-password-section");
     await sec.waitFor({ timeout: 60_000 });
     const fill = async (cur, pw) => {
@@ -523,7 +545,19 @@ try {
   registered = false;
   ok(true, "the throwaway account deleted itself");
 
-  const bad = problems.filter((p) => !/status of 401|ERR_INTERNET_DISCONNECTED/.test(p));
+  // #5629: a bare "status of 403" console line is Turnstile's when Turnstile answered that page 403 as often
+  const left403 = { ...turnstile403 };
+  const bad = problems.filter((p) => {
+    if (/status of 401|ERR_INTERNET_DISCONNECTED/.test(p)) return false;
+    const m = /^([^:]+): Failed to load resource: (?:net::ERR_BLOCKED_BY_RESPONSE\S*|the server responded with a status of 403 \(\))$/.exec(p);
+    if (m && turnstileNoise.some((n) => n.startsWith(`${m[1]}: `)) && (!/403/.test(p) || (left403[m[1]] ?? 0) > 0)) {
+      if (/403/.test(p)) left403[m[1]]--;
+      turnstileNoise.push(p);
+      return false;
+    }
+    return true;
+  });
+  if (turnstileNoise.length) console.log(`  note: Turnstile refused the test browser (not counted, #5629): ${turnstileNoise.join(" | ")}`);
   ok(bad.length === 0, `no console errors (CSP, SRI or other)${bad.length ? `: ${bad.join(" | ")}` : ""}`);
 } catch (e) {
   // keep what each open page showed when a step timed out

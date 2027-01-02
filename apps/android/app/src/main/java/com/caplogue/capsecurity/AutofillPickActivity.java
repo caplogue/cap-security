@@ -49,6 +49,11 @@ public class AutofillPickActivity extends MainActivity {
         web = i.getStringExtra(CapAutofillService.EXTRA_WEB);
         app = i.getStringExtra(CapAutofillService.EXTRA_APP);
         super.onCreate(state);
+        if (!PickIntent.accepted(i.getAction(), i.getPackage(), getPackageName())) {
+            Log.w(TAG, "pick: not our autofill service's intent");
+            close(null);
+            return;
+        }
         if (passwords.length == 0 || ((web == null || web.isEmpty()) && (app == null || app.isEmpty()))) {
             Log.w(TAG, "pick: started without a form");
             close(null);
@@ -154,6 +159,11 @@ public class AutofillPickActivity extends MainActivity {
         if (dataset != null) setResult(RESULT_OK, new Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, dataset));
         else setResult(RESULT_CANCELED);
         finish();
+    }
+
+    @Override
+    protected boolean mayStayOpen() {
+        return false;
     }
 
     /** Out of sight or the screen off: the picker closes without filling (the vault is not kept open for later). */

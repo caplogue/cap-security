@@ -4,6 +4,9 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("capDesktop", {
   keyWatch: true,
+  // #5782: true in the Microsoft Store package (main.mjs passes --cap-store): the Store brings the updates, so the
+  // page shows no "newer version" band there, and says that Windows is not offered the vault's passkeys
+  store: process.argv.includes("--cap-store"),
   keyUnlocked: (on) => ipcRenderer.send("cap:key-unlocked", on === true),
   // #1672: ids and names of the vault's passkeys (no private key), so Windows lists them in its sign-in window
   passkeySync: (list) => ipcRenderer.invoke("cap:passkey-sync", Array.isArray(list) ? list : []),

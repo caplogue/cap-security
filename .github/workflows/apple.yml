@@ -1,0 +1,363 @@
+# Full unsigned Apple builds: the iOS app, its UI tests, the Safari extension and the macOS passkey provider.
+# Runs only for a branch named try/<job>/<anything>, where <job> is ios, ios-ui, safari, mac or all (all leaves out ios-ui).
+# No secrets are used here. Signing and the App Store are for whoever ships the app.
+name: apple
+on:
+  push:
+    branches: ["try/**"]
+permissions:
+  contents: read
+concurrency:
+  group: apple-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  ios:
+    name: apple-ios
+    if: startsWith(github.ref, 'refs/heads/try/ios/') || startsWith(github.ref, 'refs/heads/try/all/')
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build -w @cap/web
+      - name: Copy the web vault into the app
+        run: node apps/ios/scripts/copy-web.mjs
+        env:
+          CAP_VAULT_ORIGIN: https://vault.example.com
+          CAP_VAULT_PINS: C5+lpZ7tcVwmwQIMcRtPbsQtWLABXhQzejna0wHFr8M=,diGVwiVYbubAI3RW4hB9xU8e/CH2GnkuvVFZE8zmgzI=
+      - name: Swift tests (the app's check of its own files)
+        working-directory: apps/ios
+        run: swift test
+        env:
+          CAP_IOS_WEB: ${{ github.workspace }}/apps/ios/App/web
+      - run: xcodebuild -version
+      - run: brew install xcodegen
+      - name: Generate the Xcode project
+        working-directory: apps/ios
+        run: xcodegen
+      - name: Build for the iOS Simulator (unsigned)
+        working-directory: apps/ios
+        run: |
+          set -o pipefail
+          xcodebuild build -project CAPSecurity.xcodeproj -scheme CAPSecurity -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO | tee ../../ios-build.log | tail -40
+      - name: The built app and its AutoFill extension carry the checked web vault
+        working-directory: apps/ios
+        run: |
+          app=build/Build/Products/Debug-iphonesimulator/CAPSecurity.app
+          test -f "$app/web/app.json"
+          test -f "$app/web/vault.html"
+          diff "$app/web/app.json" App/web/app.json
+          ls -la "$app"
+          appex="$app/PlugIns/CAPSecurityAutoFill.appex"
+          test -d "$appex"
+          diff "$appex/web/app.json" App/web/app.json
+          test "$(/usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' "$appex/Info.plist")" = com.apple.authentication-services-credential-provider-ui
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$appex/Info.plist")" = "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist").AutoFill"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionAttributes:ASCredentialProviderExtensionCapabilities:SupportsSavePasswordCredentials' "$appex/Info.plist")" = true
+          test "$(/usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionAttributes:ASCredentialProviderExtensionCapabilities:ProvidesPasskeys' "$appex/Info.plist")" = true
+          test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.developer.nfc.readersession.iso7816.select-identifiers:0' "$app/Info.plist")" = A0000006472F0001
+          /usr/libexec/PlistBuddy -c 'Print :NFCReaderUsageDescription' "$app/Info.plist"
+          if /usr/libexec/PlistBuddy -c 'Print :UISupportedExternalAccessoryProtocols' "$app/Info.plist" >/dev/null 2>&1; then echo "the MFi declaration is still there"; exit 1; fi
+          ls -la "$appex"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :NSAppTransportSecurity:NSAllowsLocalNetworking' "$app/Info.plist")" = true
+      - name: The release Info.plist has no ATS exception (MASVS-NETWORK-1)
+        working-directory: apps/ios
+        run: |
+          set -o pipefail
+          xcodebuild build -project CAPSecurity.xcodeproj -scheme CAPSecurity -configuration Release \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO | tail -5
+          rel=build/Build/Products/Release-iphonesimulator/CAPSecurity.app
+          for k in NSAllowsArbitraryLoads NSAllowsArbitraryLoadsInWebContent NSAllowsArbitraryLoadsForMedia NSAllowsLocalNetworking NSExceptionDomains; do
+            if /usr/libexec/PlistBuddy -c "Print :NSAppTransportSecurity:$k" "$rel/Info.plist" >/dev/null 2>&1; then echo "release Info.plist has the ATS exception $k"; exit 1; fi
+          done
+          echo "release: no ATS exception"
+          /usr/libexec/PlistBuddy -c 'Print :NSAppTransportSecurity:NSPinnedDomains:vault.example.com:NSPinnedCAIdentities:0:SPKI-SHA256-BASE64' "$rel/Info.plist"
+      - name: Start the app in the simulator; the vault stays behind Face ID
+        working-directory: apps/ios
+        run: |
+          set -eu
+          mkdir -p ../../shots
+          udid=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          d = json.load(sys.stdin)["devices"]
+          ios = sorted([k for k in d if "iOS" in k], key=lambda k: [int(x) for x in k.split("iOS-")[1].split("-")])
+          for k in reversed(ios):
+              for dev in d[k]:
+                  if dev["name"].startswith("iPhone"):
+                      print(dev["udid"]); sys.exit()
+          ')
+          echo "simulator $udid"
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          app=build/Build/Products/Debug-iphonesimulator/CAPSecurity.app
+          bid=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
+          /usr/libexec/PlistBuddy -c 'Print :UILaunchScreen' "$app/Info.plist"
+          xcrun simctl install "$udid" "$app"
+          xcrun simctl spawn "$udid" notifyutil -s com.apple.BiometricKit.enrollmentChanged 1
+          xcrun simctl spawn "$udid" notifyutil -p com.apple.BiometricKit.enrollmentChanged
+          sleep 5
+          xcrun simctl spawn "$udid" pluginkit -m -v -p com.apple.authentication-services-credential-provider-ui | tee ../../shots/ios-providers.txt
+          grep -F "$bid.AutoFill" ../../shots/ios-providers.txt
+          xcrun simctl launch "$udid" "$bid"
+          sleep 10
+          xcrun simctl io "$udid" screenshot ../../shots/ios-faceid-ask.png
+          xcrun simctl spawn "$udid" notifyutil -p com.apple.BiometricKit_Sim.pearl.nomatch
+          sleep 4
+          xcrun simctl io "$udid" screenshot ../../shots/ios-faceid-refused.png
+          xcrun simctl spawn "$udid" log show --info --last 1m --predicate "process == \"CAPSecurity\"" --style compact > ../../shots/ios-gate-refused.log || true
+          grep -F '[cap-ios] gate' ../../shots/ios-gate-refused.log || true
+          if grep -F '[cap-ios] gate passed' ../../shots/ios-gate-refused.log; then echo "a face the phone does not know opened the vault"; exit 1; fi
+          xcrun simctl spawn "$udid" notifyutil -p com.apple.BiometricKit_Sim.pearl.match
+          sleep 4
+          xcrun simctl io "$udid" screenshot ../../shots/ios-faceid-after-match.png
+          sleep 12
+          xcrun simctl io "$udid" screenshot ../../shots/ios-iphone.png
+          xcrun simctl spawn "$udid" launchctl list | grep -F "$bid"
+          xcrun simctl spawn "$udid" log show --info --last 2m --predicate "process == \"CAPSecurity\"" --style compact > ../../shots/ios-app.log || true
+          tail -30 ../../shots/ios-app.log || true
+          grep -F '[cap-ios] layout' ../../shots/ios-app.log || true
+          grep -F '[cap-ios] gate' ../../shots/ios-app.log || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: cap-security-ios-${{ github.sha }}
+          path: |
+            ios-build.log
+            shots/
+          if-no-files-found: warn
+          retention-days: 7
+
+  ios-ui:
+    name: apple-ios-ui
+    if: startsWith(github.ref, 'refs/heads/try/ios-ui/')
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build -w @cap/web
+      - name: Copy the web vault into the app (for the server on this Mac)
+        run: node apps/ios/scripts/copy-web.mjs --test 8798
+      - name: Start the test server, its account and the form for Safari
+        run: |
+          set -eu
+          node -e 'require("playwright")' 2>/dev/null || npm i --no-save playwright
+          npx playwright install chromium
+          mkdir -p shots
+          nohup node apps/ios/test/simhost.mjs --ready "$RUNNER_TEMP/simhost.ready" > shots/simhost.log 2>&1 &
+          pid=$!
+          for i in $(seq 1 150); do test -f "$RUNNER_TEMP/simhost.ready" && break; kill -0 "$pid" 2>/dev/null || break; sleep 2; done
+          cat shots/simhost.log
+          test -f "$RUNNER_TEMP/simhost.ready"
+      - run: xcodebuild -version
+      - run: brew install xcodegen
+      - name: Generate the Xcode project (with the UI tests)
+        working-directory: apps/ios
+        run: xcodegen --spec project-ui.yml
+      - name: Boot the simulator (Face ID enrolled, a matching face every 2 s)
+        working-directory: apps/ios
+        run: |
+          set -eu
+          udid=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          d = json.load(sys.stdin)["devices"]
+          ios = sorted([k for k in d if "iOS" in k], key=lambda k: [int(x) for x in k.split("iOS-")[1].split("-")])
+          for k in reversed(ios):
+              for dev in d[k]:
+                  if dev["name"].startswith("iPhone"):
+                      print(dev["udid"]); sys.exit()
+          ')
+          echo "simulator $udid"
+          echo "UDID=$udid" >> "$GITHUB_ENV"
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl spawn "$udid" notifyutil -s com.apple.BiometricKit.enrollmentChanged 1
+          xcrun simctl spawn "$udid" notifyutil -p com.apple.BiometricKit.enrollmentChanged
+          nohup sh -c "while true; do xcrun simctl spawn $udid notifyutil -p com.apple.BiometricKit_Sim.pearl.match; sleep 2; done" > /dev/null 2>&1 &
+          mkdir -p ../../shots
+          nohup xcrun simctl spawn "$udid" log stream --level info --style compact --predicate 'subsystem == "cap-security"' > ../../shots/ios-ui-app.log 2>&1 &
+      - name: UI tests (stays open, PIN, AutoFill)
+        working-directory: apps/ios
+        run: |
+          set -o pipefail
+          xcodebuild test -project CAPSecurity.xcodeproj -scheme CAPSecurityUI -configuration Debug \
+            -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build -resultBundlePath ../../shots/ui.xcresult \
+            CAP_SIGN_STYLE=Manual CAP_SIGN_IDENTITY=- 2>&1 | tee ../../shots/ios-ui.log | grep -E "\[cap-ui\] (PASS|SKIP|launched|tapping)|error:|Test Case|Test Suite|\*\* TEST|BUILD|XCTAssert|failed" | tail -150
+      - name: Logs of the app and the extension
+        if: always()
+        working-directory: apps/ios
+        run: |
+          grep -cF '[cap-ios] lock (the vault stays open)' ../../shots/ios-ui-app.log || true
+          grep -F 'vault state' ../../shots/ios-ui-app.log | tail -20 || true
+          grep -F 'autofill' ../../shots/ios-ui-app.log | tail -40 || true
+          xcrun simctl io "$UDID" screenshot ../../shots/ios-ui-last.png || true
+      - name: Check the logs
+        working-directory: apps/ios
+        run: |
+          set -eu
+          l=../../shots/ios-ui-app.log
+          test "$(grep -cF '[cap-ios] lock (the vault stays open)' "$l")" -ge 2
+          grep -qF '[cap-ios] vault state open' "$l"
+          grep -qF 'autofill: the app'"'"'s vault is open: no master password' "$l"
+          test "$(grep -cF 'autofill: one login handed to iOS' "$l")" -ge 2
+          echo "logs ok"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: cap-security-ios-ui-${{ github.sha }}
+          path: shots/
+          if-no-files-found: warn
+          retention-days: 7
+
+  safari:
+    name: apple-safari
+    if: startsWith(github.ref, 'refs/heads/try/safari/') || startsWith(github.ref, 'refs/heads/try/all/')
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Extension tests (including a fake browser with only the Safari APIs)
+        run: npm run test -w @cap/extension
+      - run: npm run build -w @cap/extension
+      - name: Convert to an Xcode project for Safari (macOS)
+        run: BUNDLE_ID=com.example.capsecurity sh apps/extension/scripts/safari-xcode.sh
+      - name: Build for macOS (unsigned)
+        working-directory: apps/extension/dist/safari-xcode/CAP SECURITY
+        run: |
+          set -o pipefail
+          xcodebuild build -project "CAP SECURITY.xcodeproj" -scheme "CAP SECURITY" -configuration Debug \
+            -destination 'generic/platform=macOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO | tee "$GITHUB_WORKSPACE/safari-macos-build.log" | tail -40
+      - name: The app carries the extension and its manifest
+        working-directory: apps/extension/dist/safari-xcode/CAP SECURITY
+        run: |
+          app="build/Build/Products/Debug/CAP SECURITY.app"
+          ls -la "$app/Contents/PlugIns"
+          appex=$(ls -d "$app"/Contents/PlugIns/*.appex | head -1)
+          test -f "$appex/Contents/Resources/manifest.json"
+          diff "$appex/Contents/Resources/manifest.json" ../../safari/manifest.json
+      - name: Also try the iOS Safari extension (informational)
+        continue-on-error: true
+        working-directory: apps/extension
+        run: |
+          set -o pipefail
+          xcrun safari-web-extension-converter dist/safari --project-location dist/safari-xcode-ios \
+            --app-name "CAP SECURITY" --bundle-identifier com.example.capsecurity \
+            --ios-only --swift --copy-resources --no-open --force
+          cd "dist/safari-xcode-ios/CAP SECURITY"
+          BUNDLE_ID=com.example.capsecurity perl -pi -e 's/(PRODUCT_BUNDLE_IDENTIFIER = )(?!"?\Q$ENV{BUNDLE_ID}\E\.Extension"?;).*;/$1"$ENV{BUNDLE_ID}";/' "CAP SECURITY.xcodeproj/project.pbxproj"
+          xcodebuild build -project "CAP SECURITY.xcodeproj" -scheme "CAP SECURITY" -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO | tee "$GITHUB_WORKSPACE/safari-ios-build.log" | tail -30
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: cap-security-safari-${{ github.sha }}
+          path: |
+            safari-macos-build.log
+            safari-ios-build.log
+          if-no-files-found: warn
+          retention-days: 7
+
+  mac:
+    name: apple-mac
+    if: startsWith(github.ref, 'refs/heads/try/mac/') || startsWith(github.ref, 'refs/heads/try/all/')
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build -w @cap/web
+      - name: Copy the web vault into the app
+        run: node apps/ios/scripts/copy-web.mjs
+        env:
+          CAP_VAULT_ORIGIN: https://vault.example.com
+          CAP_VAULT_PINS: C5+lpZ7tcVwmwQIMcRtPbsQtWLABXhQzejna0wHFr8M=,diGVwiVYbubAI3RW4hB9xU8e/CH2GnkuvVFZE8zmgzI=
+      - name: Swift tests (including PasskeyIdentityTests)
+        working-directory: apps/ios
+        run: swift test
+        env:
+          CAP_IOS_WEB: ${{ github.workspace }}/apps/ios/App/web
+      - run: xcodebuild -version
+      - run: brew install xcodegen
+      - name: Generate the Xcode project
+        working-directory: apps/ios
+        run: xcodegen
+      - name: Build for macOS (unsigned, Debug and Release)
+        working-directory: apps/ios
+        run: |
+          set -o pipefail
+          for c in Debug Release; do
+            xcodebuild build -project CAPSecurity.xcodeproj -scheme CAPSecurityMac -configuration $c \
+              -destination 'generic/platform=macOS' -derivedDataPath build \
+              CODE_SIGNING_ALLOWED=NO | tee -a ../../mac-build.log | tail -20
+          done
+      - name: The app carries the provider extension and the checked web vault
+        working-directory: apps/ios
+        run: |
+          set -eu
+          app=build/Build/Products/Debug/CAPSecurity.app
+          appex="$app/Contents/PlugIns/CAPSecurityMacAutoFill.appex"
+          test -d "$appex"
+          diff "$appex/Contents/Resources/web/app.json" App/web/app.json
+          p="$appex/Contents/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' "$p")" = com.apple.authentication-services-credential-provider-ui
+          test "$(/usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionAttributes:ASCredentialProviderExtensionCapabilities:ProvidesPasskeys' "$p")" = true
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$p")" = "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist").AutoFill"
+          /usr/libexec/PlistBuddy -c 'Print :NSAppTransportSecurity:NSPinnedDomains:vault.example.com:NSPinnedCAIdentities:0:SPKI-SHA256-BASE64' "$p"
+          if /usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionAttributes:ASCredentialProviderExtensionCapabilities:SupportsSavePasswordCredentials' "$p" >/dev/null 2>&1; then exit 1; fi
+          strings "$appex/Contents/MacOS/CAPSecurityMacAutoFill" | grep -F CAPSecurityMac
+          ls -la "$app/Contents/PlugIns" "$appex/Contents/MacOS"
+      - name: Start the app (informational, an unsigned build may not register as a provider)
+        continue-on-error: true
+        working-directory: apps/ios
+        run: |
+          mkdir -p ../../shots
+          app=build/Build/Products/Debug/CAPSecurity.app
+          codesign --force --deep --sign - "$app" || true
+          open "$app"
+          sleep 8
+          screencapture -x ../../shots/mac-app.png || true
+          pgrep -fl "CAPSecurity.app" | tee ../../shots/mac-running.txt
+          pluginkit -a "$app/Contents/PlugIns/CAPSecurityMacAutoFill.appex" || true
+          pluginkit -m -v -p com.apple.authentication-services-credential-provider-ui | tee ../../shots/mac-providers.txt
+          log show --info --last 1m --predicate 'subsystem == "cap-security"' --style compact > ../../shots/mac-app.log || true
+          tail -20 ../../shots/mac-app.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: cap-security-mac-${{ github.sha }}
+          path: |
+            mac-build.log
+            shots/
+          if-no-files-found: warn
+          retention-days: 7

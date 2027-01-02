@@ -14,7 +14,7 @@
 //   CAP_ABOUT_URL=https://site/             (default: this repository)
 // Same source + same values = same zip.
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { crc32, deflateRawSync } from "node:zlib";
@@ -169,4 +169,15 @@ for (const target of ["chrome", "firefox", "safari"]) {
   summary[zipName] = createHash("sha256").update(z).digest("hex");
 }
 writeFileSync(join(dist, "build.json"), JSON.stringify(summary, null, 2) + "\n");
+// The store name must match the registration record on the company dashboard (#5480).
+// regcheck exits 1 on a mismatch, so a build with a different name never reaches a store.
+{
+  const { spawnSync } = await import("node:child_process");
+  const regcheck = join(root, "..", "..", "..", "_shared", "market-kit", "regcheck.py");
+  if (existsSync(regcheck)) {
+    const r = spawnSync(process.platform === "win32" ? "python" : "python3", [regcheck, "file", join(dist, "chrome"), "--svc", "capsec"], { encoding: "utf8" });
+    process.stdout.write(r.stdout || "");
+    if (r.status !== 0) throw new Error("the extension's name differs from the registration record (/admin/reg)\n" + (r.stderr || ""));
+  }
+}
 console.log(`extension built (vault ${brand.server}, about ${brand.about}):`, summary);

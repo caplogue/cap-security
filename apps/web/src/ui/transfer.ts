@@ -4,10 +4,10 @@
 
 import { buildExport, DUPLICATE_MODES, type DuplicateMode, type ExportKind, IMPORT_ACCEPT, IMPORT_SOURCE_NAMES, importNeedsPassword, PLAINTEXT_EXPORTS, readImport } from "@cap/core";
 import { MIN_MASTER_PASSWORD } from "../config.ts";
-import { busy, download, errorBox, explain, field, h } from "./dom.ts";
+import { busy, download, errorBox, explain, field, h, PLAIN_ASK, savesInApp } from "./dom.ts";
 import { client, items, state } from "./state.ts";
 import { guarded, refresh } from "./install.ts";
-import { armAutoLock, lockTimer } from "./autolock.ts";
+import { armAutoLock, isArmed } from "./autolock.ts";
 
 /** The export page ("export") or the import page ("import") of Security: one form each. */
 export function exportSection(part: "export" | "import"): HTMLElement {
@@ -60,15 +60,15 @@ export function exportSection(part: "export" | "import"): HTMLElement {
         if (k === "encrypted") {
           if (pw1.value.length < MIN_MASTER_PASSWORD) return err.set(`Use at least ${MIN_MASTER_PASSWORD} characters for the export password.`);
           if (pw1.value !== pw2.value) return err.set("The export passwords do not match.");
-        } else if (!confirm(`Export every password IN CLEAR as ${k.toUpperCase()}? Anyone who gets the file can read them all.`)) {
-          return;
+        } else if (!confirm(savesInApp() ? PLAIN_ASK.export : `Export every password IN CLEAR as ${k.toUpperCase()}? Anyone who gets the file can read them all.`)) {
+          return; // #5701: in the Android app the one question also says where the file goes (Downloads, readable by other apps)
         }
         const stop = busy(go, "Exporting…");
         try {
           const items = await guarded(() => client.exportItems(state.email, master.value));
           if (!items) return;
           const out = await buildExport(items, k, k === "encrypted" ? pw1.value : undefined, { spreadsheetSafe: k === "csv" && sheet.checked });
-          download(new Blob([out.text], { type: out.mime }), out.filename);
+          if (!(await download(new Blob([out.text], { type: out.mime }), out.filename, k === "encrypted" ? undefined : "export", true))) return;
           done.textContent = `Exported ${items.length} items to ${out.filename}.`;
           done.hidden = false;
         } catch (e2) {
@@ -123,10 +123,10 @@ export function exportSection(part: "export" | "import"): HTMLElement {
         progress.hidden = true;
         if (!data) return err.set("Choose a file to import first.");
         const stop = busy(imp, "Importing…");
-        // a running import is activity: without this the vault locked after 15 minutes mid-import
+        // a running import is activity: without this a vault with a lock time locked mid-import
         // and the rest of a large file was never written. Only re-arms while still unlocked.
         const keepAlive = setInterval(() => {
-          if (lockTimer !== undefined) armAutoLock();
+          if (isArmed()) armAutoLock();
         }, 60_000);
         try {
           // read and parsed here; items are encrypted on this device before upload

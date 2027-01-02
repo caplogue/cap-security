@@ -60,7 +60,7 @@ function attachmentsEditor(
           const done = busy(dl, "Decrypting…");
           try {
             const data = await client.downloadAttachment(r, vaultOfItem());
-            download(new Blob([data as BlobPart], { type: r.type || "application/octet-stream" }), r.name);
+            await download(new Blob([data as BlobPart], { type: r.type || "application/octet-stream" }), r.name, "attachment");
           } catch (e) {
             err.set(explain(e));
           } finally {

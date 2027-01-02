@@ -44,7 +44,9 @@ Trust boundaries:
 4. **Browser ↔ other code in the browser.** Extensions and other origins are
    untrusted; the web vault isolates itself with CSP, Trusted Types and
    framing rules. Web pages are untrusted input to the extension (C10):
-   they cannot message it, and it writes into them only on a click.
+   they cannot message it, and it writes into them only on a click or, since
+   #5169 (2026-12-30), by itself into a plain sign-in form of the saved
+   login's own site (C10; a setting turns it off).
 5. **Instance ↔ outside mail** (v0.3). Mail arriving at an alias is
    untrusted: only the Authentication-Results header Cloudflare prepends is
    believed (C8, A14). Agents with a remote MCP token reach only alias data
@@ -123,8 +125,8 @@ Runs in the browser, the CLI and the local MCP. Uses only WebCrypto and
 | T | injected script (XSS, hostile CDN) | strict CSP without inline code, `require-trusted-types-for 'script'`, no third-party code; `connect-src` names this origin, the breach check's range API and, only on a server with World ID, World's bridge (IDKit's encrypted request and poll; it gets no vault data, and the server still checks the proof); DOM built with `textContent` only | `apps/server/src/cspweb.ts` → `cspWeb`; `apps/server/test/csp-worldid.test.ts`; `apps/web/src/main.ts` → `h` |
 | T | modified script / stylesheet | SRI hashes in `index.html`; deterministic build with SHA-256 of each file in `dist/build.json` for comparison | `apps/web/scripts/build.mjs` → `sri`, `sha256` |
 | R | — | server audit covers logins; the web app keeps no log | — |
-| I | keys or plaintext persisted | keys and decrypted items only in memory; nothing in `localStorage`; `no-store`; the opt-in offline copy is ciphertext only (C13) | `apps/web/src/main.ts` → `items`, `lockVault`, `signOut` |
-| I | unattended unlocked tab | auto-lock after 15 min without activity | `apps/web/src/config.ts` → `AUTO_LOCK_MS`; `apps/web/src/main.ts` → `armAutoLock` |
+| I | keys or plaintext persisted | decrypted items only in memory; `no-store`; the opt-in offline copy is ciphertext only (C13). **Changed by #5169 (2026-12-30):** the open session (token and vault keys, never the master password or the key made from it) is kept in this origin's IndexedDB so that a reload, a new tab and a restart find the vault open; it is sealed with AES-GCM under a key generated `extractable: false`, and after a lock it is sealed under the 4-digit passcode plus a secret only the server holds, or dropped when no passcode is set. `localStorage` holds settings and marks only (`cap.autoLock`, `cap.quick`, `cap.passcodeAsked`), no secret. An account that opens only with a security key keeps nothing. What this does not stop is in A7 | `packages/core/src/quicklock.ts`; `apps/web/src/ui/quick.ts`, `keeper.ts`; `apps/web/src/ui/autolock.ts` → `lockVault`, `signOut` |
+| I | unattended unlocked tab | **weaker since #5169 (2026-12-30).** Before: auto-lock after 15 min without activity, always. Now the vault locks by itself only after the time the person chose on this device (`cap.autoLock`: never, the default, or 5 / 15 / 30 / 60 / 240 min without a key press, click, touch or scroll in the vault's pages; a warning shows one minute before), and a reload or a restart of the browser no longer closes it. With "never", whoever can use the signed-in browser can open the vault until someone locks it. A key-only account keeps its fixed 15 minutes. A lock or a sign-out in one tab closes the other tabs (BroadcastChannel) | `apps/web/src/ui/keeper.ts` → `LOCK_MINUTES`, `KEY_ONLY_MINUTES`; `apps/web/src/ui/autolock.ts` → `armAutoLock`, `lockVault` |
 | I | clickjacking of the vault | `frame-ancestors 'none'`, `X-Frame-Options: DENY` | `apps/server/src/cspweb.ts` → `cspWeb`; `apps/server/src/index.ts` (headers) |
 | D | — | same as C2 | — |
 | E | a malicious server serves different JavaScript | not preventable from inside the page (see A5); users who need this use the CLI, or compare `build.json` with the Sigstore-signed one of a release (`apps/web/scripts/verify-release.mjs`, `.github/workflows/release.yml`, 監査 T-13; the browser extension hashes the instance's `index.html` and `app.js` when its tab opens and shows a red badge when no signed release matches, `apps/extension/src/integrity.ts`; the desktop app refuses to start when its `build.json` signature does not verify, `apps/desktop/src/sigstore.mjs`); or the browser extension, which ships its own code (C10) | `apps/extension/scripts/build.mjs` |
@@ -212,11 +214,13 @@ reset the master password through `/api/recovery/reset`.
 |---|---|---|
 | I: server learns the PRF output | the browser sends `clientExtensionResults: {}`; only the PRF-wrapped VK is uploaded | `apps/web/src/webauthn.ts` (`toJSON`), `packages/core/src/crypto.ts` (`wrapVaultKeyForPasskey`) |
 | S: replayed or forged assertion | one-time challenges (5 min, deleted on read), signature and counter checked by `@simplewebauthn/server`, user verification required | `apps/server/src/index.ts` (`takeChallenge`, `/api/passkey/login`), `apps/server/migrations/0003_passkey_recovery.sql` |
+| R: the person turned the audit log of their own account off (#5728, EU CRA Annex I (2)(l), opt-in) and a takeover of that account leaves no trace of its sign-ins and reads | default on. Off needs the master password, is itself audited (`audit_off`, kept) and mailed; from then on only the `AUDIT_ALWAYS` kinds are written for the account (every failure and refusal, payments, the operator's actions, recovery, the switch, sharing, groups, loans, emergency access, service accounts, SSO, SCIM), so guessing and abuse are still stopped and seen, and what other people rely on is still recorded. New-device and key-change mails still go. Residual risk, written next to the switch: neither the person nor support can reconstruct a takeover's sign-ins and reads, and the operator's log watch no longer sees them | `apps/server/src/http.ts` (`AUDIT_ALWAYS`, `auditStatement`), `apps/server/src/routes/auditoff.ts`, `apps/server/migrations/0089_audit_off.sql`, `apps/web/src/ui/auditlog.ts`; `docs/LOGGING.md` "When a person turns the audit log off"; test `apps/server/test/audit-off.test.ts` |
 | S: someone holding the owner's security key opens the vault without its PIN (#3506, opt-in "security key PIN not required") | default off: every assertion needs user verification. On (master password + a touch with the PIN + a touch without it to turn on; audited and mailed), a touch without the PIN is accepted only for a `security_key` passkey of that account AND a live `key_pin_wrap` named by the device; the vault key then opens only from the device's copy (sealed under a non-extractable IndexedDB key) unwrapped with the server's half (HKDF, AAD bound to account and wrap id): the key alone, the device's copy alone or a D1 dump alone opens nothing. Residual risk, written next to the switch: key + one such device = no PIN. Back to required, removing the device, a recovery reset and the account's removal drop the wraps | `apps/server/src/routes/keypin.ts`, `routes/passkeys.ts` (`/api/passkey/login`), `apps/server/migrations/0074_key_pin.sql`, `packages/core/src/crypto.ts` (`wrapVaultKeyForPinWrap`), `apps/web/src/ui/dkstore.ts` (`pinWraps`); tests `apps/server/test/keypin.test.ts`, `apps/web/test/keypin.mjs` |
 | I: passkey options reveal accounts | unknown emails and accounts without passkeys get a stable fake credential id and salt from `HMAC(pepper, email)` | `apps/server/src/index.ts` (`/api/passkey/login/options`) |
 | S: guess the recovery code online | 256-bit code; attempts share the login rate limit | `apps/server/src/index.ts` (`checkRecovery`) |
 | I: D1 thief uses `recovery_auth_hash` | RAK is HKDF(code, "cap/v1/recovery-auth"), a different label from the key that wraps VK; it cannot decrypt | `packages/core/src/generate.ts` (`deriveRecoveryAuthKey`) |
 | S: an old recovery code is reused | reset stores a new wrapped VK and a new RAK hash, and signs out every session | `apps/server/src/index.ts` (`/api/recovery/reset`) |
+| S/E: a stolen session makes its own recovery code (#5864) | the code can be made again while signed in only with the master password (AK) and, on an account with a second step, that step (a key touch over a fresh challenge, the app's code or a backup code); wrong answers count against `recode:<account>` (429). Only `recovery_wrapped_vk`, `recovery_auth_hash` and `recovery_pepper_ver` change (the device wraps the VK it holds; the code never reaches the server), so the VK, passkeys, keys and sessions stay; a pending recovery hold or stage is dropped, and the owner is mailed (`recovery_code_replaced`) | `apps/server/src/routes/recovery.ts` (`/api/account/recovery-code`), `packages/core/src/client.ts` (`replaceRecoveryCode`); tests `apps/server/test/recovery-code-again.test.ts`, `apps/web/test/recovery-code.mjs` |
 | I: whoever took the account over read the VK and keeps reading after the owner recovers it (audit T-11) | the reset makes a **new VK** on the device: every live item's IK (trash included) and the private key are re-wrapped under it and the manifest is signed under it; the server applies it in one batch only if every live item is covered at its current revision (in the request or staged ahead of it with `/api/recovery/stage` for large vaults) and the personal vault's `key_gen` is the one the device started from, otherwise 409 and nothing changes. `key_gen` then goes up, so writes made under the old VK are refused; earlier versions (`item_history`, old VK) are dropped; passkeys, security keys, MCP tokens and every session are removed; trusted contacts are marked `stale` and no longer get the old sealed VK | `apps/server/src/routes/recovery.ts`, `apps/server/migrations/0041_recovery_rekey.sql`; `packages/core/src/client.ts` (`recover`, `rewrapItemKeys`); tests `apps/server/test/recovery-rekey.test.ts`, `recovery-revoke.test.ts` |
 | I: a D1 thief (with or without PEPPER — the pepper is not used for `wrapped_vk`) guesses the master password offline against `wrapped_vk` (#1656) | key-only mode, opt-in: `account.wrapped_vk` is emptied, so no guess of the password opens the VK; only a passkey PRF wrap (two or more security keys) or the 256-bit recovery wrap remain. Turning it on needs the AK, the recovery code and two security keys; while on, a right password gets 403 `key_only` (no session), the device key cannot be turned on, no offline copy is kept, and the last-but-one security key cannot be removed (409). A recovery reset ends it and mails the owner | `apps/server/src/routes/keyonly.ts`, `routes/account.ts`, `routes/seckeys.ts` (`finish`), `routes/passkeys.ts` (DELETE), `routes/recovery.ts`; `packages/core/src/client.ts` (`enableKeyOnly`, `disableKeyOnly`, `KeyOnlyRequired`); test `apps/server/test/keyonly.test.ts` |
 | S / E: a stolen session token adds its own passkey or removes the owner's | adding (`register/options` and `register/verify`) and removing a passkey need the AK (master password again, also after a passkey unlock); no AK answers 400, a wrong AK 403 and is audited as `passkey_add_fail` / `passkey_remove_fail` | `apps/server/src/routes/passkeys.ts` (`needPassword`); `packages/core/src/client.ts` (`passkeyRegistrationOptions`, `deletePasskey`); test `apps/server/test/passkeys-reauth.test.ts` |
@@ -255,16 +259,18 @@ reset the master password through `/api/recovery/reset`.
 |---|---|---|---|
 | S | a web page or another extension sends commands to the background | no `externally_connectable` and no external listeners; the background accepts one port name, only from its own `popup.html` (same extension id, no tab, top frame, extension origin); requests are parsed against an allowlist | `apps/extension/src/manifest.ts` → `buildManifest`; `apps/extension/src/protocol.ts` → `isTrustedUiSender`, `parseEnvelope`; `apps/extension/src/background.ts` → `onConnect` listener |
 | S | phishing look-alike domain receives a fill | an item fills only where the tab's registrable domain equals the item's (public-suffix aware, so `example.com.evil.test`, `examp1e.com`, punycode look-alikes and shared-host tenants do not match); popup lists only matching items | `apps/extension/src/site.ts` → `siteKey`, `siteMatches`, `itemsForPage` |
-| T | a page tricks the filler into writing into a hidden or attacker-controlled field | fill only on explicit user action; one frame chosen by the background from the browser's own frame URLs; that frame re-checks its origin; only visible, enabled, uncovered fields are written | `apps/extension/src/site.ts` → `chooseFillFrame`; `apps/extension/src/fields.ts` → `isVisibleField`, `pickFillTargets`; `apps/extension/src/content.ts` → `fill` |
+| T | a page tricks the filler into writing into a hidden or attacker-controlled field | fill on explicit user action, or by itself under the rules of the row "a login is filled with no click" below; one frame chosen by the background from the browser's own frame URLs; that frame re-checks its origin; only visible, enabled, uncovered fields are written | `apps/extension/src/site.ts` → `chooseFillFrame`; `apps/extension/src/fields.ts` → `isVisibleField`, `pickFillTargets`; `apps/extension/src/content.ts` → `fill` |
 | I | credentials sent into a cross-site iframe (ad, widget) | frames whose registrable domain differs from the item are never chosen; `activeTab` does not reach other origins anyway | `chooseFillFrame` |
 | I | credentials sent over plain http | fill refused unless https or loopback | `apps/extension/src/site.ts` → `isFillableOrigin` |
 | I | card number, CVC or address written into a page that collects them silently (v0.17) | only on a click in the popup; https pages only; only the tab's **top frame** (never a third-party iframe, so a payment provider's frame is not filled either); only visible, enabled, uncovered fields of one form; a card needs a visible card-number field (never a password box) and an address at least two address parts, so a lone name / email box gets nothing; the frame re-checks its origin and visibility right before each write; the popup sends only the item reference, and gets back only brand, last four digits and city | `apps/extension/src/fields.ts` → `planCardFill`, `planAddressFill`; `apps/extension/src/content.ts` → `fillForm`; `apps/extension/src/background.ts` → `fillForm`, `formMeta`; tests `apps/extension/test/fields-forms.test.ts`, `apps/extension/test/forms-browser.mjs` |
 | I | a card or address filled on a phishing shop | cards and addresses are not bound to a site (one card is used on many shops), so the domain match that protects logins does not apply: the person decides on which page to click Fill. The popup shows the page's origin above the list | `apps/extension/src/popup.ts` → `formRow` |
-| I | keys or plaintext persisted | only the background's memory holds token, VK and items; storage keeps instance URL and email; changing either locks and signs out | `apps/extension/src/background.ts` → `lock`, `storage.onChanged` listener |
-| I | unattended unlocked browser | 15-minute idle alarm, `idle` / `locked` system states, clipboard emptied after 30 s; an unlock, sync or save still on the network when the vault locks neither reopens it nor puts decrypted items back in memory (v0.16) | `apps/extension/src/config.ts`; `apps/extension/src/background.ts` → `autolock` alarm, `idle.onStateChanged`, `clearClipboard`, `epoch` / `stillOpen`; test `apps/extension/test/lock.test.ts` |
+| I | a login is filled with no click (#5169, 2026-12-30; before, nothing was written without a click) | only while the setting is on (default on; it rides on the field icon and its website access) and the vault is open; only an https (or loopback) tab and a frame of the tab's own site, so a frame of another site gets nothing; only a login whose host matches (its domain only where the person widened that item); only when exactly one login fits, or the one the person picked last on this device; only a plain sign-in form (not more than one password box, none that looks like a new or repeated password, a card code, a PIN or a one-time code: no sign-up or change-password form); only visible, enabled, uncovered, **empty** fields, and nothing when another username is already typed; the frame re-checks its origin right before writing; `inline.js` sends only "a form is here" and gets back only `{ ok }`; cards, addresses and one-time codes never fill by themselves. **Not stopped:** see the residual risk below | `apps/extension/src/background.ts` → `autofill`, `fill` (kind `auto`); `apps/extension/src/inline-setup.ts` → `autofillSetting`, `autofillChoice`; `apps/extension/src/fields.ts` → `pickAutofillTargets`; `apps/extension/src/content.ts` → `fillEmpty`; `apps/extension/src/site.ts` → `inlineFrameAllowed` |
+| I | keys or plaintext persisted | decrypted items stay in the background's memory. **Changed by #5169 (2026-12-30; before, token and VK were in memory only):** the open session (token, vault keys; never the master password or the key made from it) is kept in the extension's IndexedDB, sealed with AES-GCM under a key generated `extractable: false`, with the session's signing key pair (private half not extractable); after a lock it is sealed under the 4-digit passcode plus a secret only the server holds, or dropped when no passcode is set. `storage.local` keeps the instance URL, the email, the settings and the ids of the logins picked last (no site, no name); changing instance or email forgets the kept session, drops the passcode's half on the server and signs out. An account that opens only with a security key keeps nothing | `packages/core/src/quicklock.ts`; `apps/extension/src/background.ts` → `keep`, `bringBack`, `lock`, `storage.onChanged` listener; tests `packages/core/test/quicklock.test.ts`, `apps/extension/test/quick-lock.test.ts` |
+| I | unattended unlocked browser | **weaker since #5169 (2026-12-30).** Before: a 15-minute idle alarm, and a lock as soon as the system went `idle` or `locked`. Now the vault locks by itself only after the time the person chose on this device (`lockAfter`: never, the default, or 5 / 15 / 30 / 60 / 240 min without input anywhere on the computer; checked once a minute, time asleep counts as away). The screen lock by itself no longer locks the vault, and a restart of the browser or the computer finds it open. With "never", whoever can use the signed-in browser profile can use the vault until someone locks it. Unchanged: the clipboard is emptied after 30 s; an unlock, sync or save still on the network when the vault locks neither reopens it nor puts decrypted items back in memory (v0.16) | `apps/extension/src/config.ts` → `LOCK_AFTER_CHOICES`; `apps/extension/src/background.ts` → `autoLock`, `clearClipboard`, `epoch` / `stillOpen`; test `apps/extension/test/lock.test.ts` |
+| S | someone at the device guesses the 4-digit passcode (#5169) | the digits open nothing on the device: the locked session is sealed under a key made from the digits **and** 32 bytes the server hands over only for the right verifier; the try is counted first, in one statement (parallel tries cannot all pass), and the fifth wrong one in a row deletes the row, after which only the master password opens the vault; every passcode route needs a session bound to the device's key, so a copied token cannot use up the tries; the digits are never sent (HKDF with a random salt of the device) and the row keeps only SHA-256 of that. **#5221:** the right passcode makes the server replace the row's id and its 32 bytes in the statement that hands the old ones over (`next`), and the device seals under the new half from then on: a copy of the device's storage taken before opens nothing with the right digits, its guesses hit an id that is gone, and its tries do not come back each time the owner opens (before: four new tries per opening). The device asks for the replacement (`next: true`); an app from before #5221 keeps its row and this weakness | `apps/server/src/routes/devicepin.ts`; `apps/server/src/config.ts` → `POLICY.pinMaxTries`; `apps/server/migrations/0084_quick_lock.sql`; test `apps/server/test/device-pin.test.ts` |
 | I | instance host permission widened to the web | only an optional host permission for the exact instance host, requested in the options page's click | `apps/extension/src/site.ts` → `hostPattern`; `apps/extension/src/options.ts` |
 | E | remote or injected code in extension pages | CSP `script-src 'self' 'wasm-unsafe-eval'`, `object-src 'none'`, Trusted Types; no remote code; the build fails if a bundle contains `eval` or `new Function` | `apps/extension/src/manifest.ts` → `CSP`; `apps/extension/scripts/build.mjs` |
-| D | the browser stops the background | vault is locked; the user unlocks again; nothing is persisted to survive it | `apps/extension/src/background.ts` (module state only) |
+| D | the browser stops the background | since #5169 the kept session is brought back before anything looks at the vault (`ready()`), so the person does not unlock again; if it cannot be opened (the session ended, no storage) the master password is asked as before; with no network the vault waits and tries again | `apps/extension/src/background.ts` → `ready`, `bringBack` |
 | S | a page asks for a passkey of another site (rpId spoofing) | origin from the browser's sender URL (frame 0, same origin as the tab, https); rpId only the host or a parent no wider than the registrable domain; both are signed | `apps/extension/src/protocol.ts` → `passkeySenderOrigin`, `parsePasskeyMessage`; `packages/core/src/passkey.ts` → `allowedRpId`, `getAssertion`; tests `apps/extension/test/passkey.test.ts`, `packages/core/test/passkey.test.ts` |
 | E | a page creates or uses a passkey silently | every create / get waits for a click in the extension's own window; the page cannot reach that window's port | `apps/extension/src/background.ts` → `startPasskey`, `decide`; `apps/extension/src/passkey.ts` |
 | I | the passkey private key leaves the vault | stored only inside the encrypted item body; signed in the background; the popup `secret` request has no passkey field; the page gets only the public WebAuthn response | `packages/core/src/passkey.ts`; `apps/extension/src/protocol.ts` → `parseEnvelope` |
@@ -282,9 +288,45 @@ reset the master password through `/api/recovery/reset`.
   separate sites; hosts not yet on the list are not, until the list is
   regenerated (`packages/core/scripts/psl.mjs`).
 - A page with the item's registrable domain that has been compromised (XSS)
-  gets the credentials on fill, as with any password manager.
-- Firefox's event page may be suspended despite the keepalive; the vault then
-  locks early (safe direction).
+  gets the credentials on fill, as with any password manager. **Since #5169
+  this needs no click:** with fill-on-open on (the default), a script on a
+  compromised page of the saved login's host can show a plain sign-in form
+  and read the username and password the extension writes into it, as soon
+  as the person opens that page with the vault open. The visible-field and
+  empty-field rules do not help against a script that reads the field it
+  drew itself. What limits it: the host must match (not merely the domain,
+  unless the person widened the item), a frame of another site is never
+  filled, the page must be https, and with several logins for the site only
+  the one picked before. Turning the setting off (options page) brings back
+  "nothing without a click"; accounts with high-value logins should.
+- **An open vault on a signed-in computer (#5169).** With the default ("never
+  lock") the vault stays open across the screen lock, sleep, a browser
+  restart and a reboot. Anyone who can use the person's OS session (a
+  colleague at an unlocked PC, a family member, a thief of a laptop without
+  a login password, remote-control software) can fill, copy and see every
+  login without knowing anything. The OS login and its screen lock are now
+  the only barrier on such a device; choosing a lock time and setting a
+  passcode brings a barrier back (four digits, five tries, counted by the
+  server). The longer session (90 days without use, 365 days at most,
+  instead of 12 hours / 7 days) also means a lost device stays signed in
+  far longer unless its session is ended from another device (Security →
+  signed-in devices) or the master password is changed.
+- **A copy of the browser profile (#5169).** "Not extractable" stops script
+  from reading the sealing key and the session's private key, not a copy of
+  the profile folder: malware running as the user, or someone with the disk
+  of a computer without disk encryption, can take the profile and run it
+  elsewhere. Taken while the vault was open, that copy opens the vault
+  (before #5169 the profile held no token and no key). Taken while it was
+  locked with a passcode, it still needs the server's half: five guesses,
+  and only until the owner next opens the vault with the digits (#5221: the
+  server's half and the passcode's id are replaced with every right
+  passcode, so the copy is then sealed under a half that exists nowhere).
+  Ending the session on the server makes the token in the copy useless, but
+  the vault key inside an *open* copy still decrypts any ciphertext the
+  thief also holds, until the items are re-encrypted under a new key.
+- Firefox's event page may be suspended despite the keepalive; since #5169
+  the kept session is brought back, so this no longer locks the vault early
+  (a key-only account, which keeps nothing, still has to unlock again).
 - The extension's update channel is a trust root (see A17).
 - Cards and addresses fill on any https page the person chooses (v0.17): a
   convincing fake shop gets them on a click, as with any browser autofill.
@@ -510,14 +552,53 @@ audit T-27) and their outcome is in the audit log.
 | pathway | route(s) | factors and strength | attempt limits | lifetime | owner notified |
 |---|---|---|---|---|---|
 | Master password | `POST /api/prelogin`, `POST /api/login` | 1: Argon2id-derived auth key (256 bit) peppered on the server; the password itself never leaves the device (C16 policy at sign-up) | per (email, IP) 10, per IP 50, per email 30 with 1 / 5 / 15 min waits (`loginKeys`, `loginEmailSteps`); prelogin 100 per IP | session: `POLICY` idle / absolute limits (A3) | new-device mail |
-| Password + second step | `POST /api/login` → `GET /api/login/2fa/:id`, `POST /api/login/2fa/:id/approve`, `POST /api/login/2fa` (poll / finish), `POST /api/login/2fa/world-id` (the World ID request for a pending sign-in: signal = its id; per-IP limit) | 2: password plus a security key (WebAuthn), an authenticator code (TOTP), World ID (when turned on, not under `hardware`) or a backup code; the approve page also needs the 2-digit match number. `REQUIRE_SECOND_FACTOR=hardware` drops TOTP (A4) | the login limits above for the approval; the pending sign-in is dropped after 5 wrong answers (`MAX_FAILS`); poll 400 per IP | pending sign-in `POLICY.challengeMs` (5 min) | new-device mail; adding / removing a key or TOTP and new backup codes mail the owner |
+| Password + second step | `POST /api/login` → `GET /api/login/2fa/:id`, `POST /api/login/2fa/:id/approve`, `POST /api/login/2fa` (poll / finish), `POST /api/login/2fa/world-id` (the World ID request for a pending sign-in: signal = its id; per-IP limit) | 2: password plus a security key (WebAuthn), an authenticator code (TOTP), World ID (when turned on, not under `hardware`) or a backup code; the approve page also needs the 2-digit match number. `REQUIRE_SECOND_FACTOR=hardware` drops TOTP (A4). #5584: a phone registered to the account answers instead with a signature (ECDSA P-256) over this sign-in's one-time challenge, made by a key in the Android Keystore that works only after the fingerprint or the device's own lock and never leaves the phone; the server checks it against the public key it stored (`login_device`). The phone is registered only in a sign-in that passed a real second step in that app, never by a device answer, an approval from another device or a claim of the app; the owner is told and can remove it (`/api/login-devices`). A wrong, unknown or removed device counts as a wrong answer and the second step stays. Not offered under `hardware` | the login limits above for the approval; the pending sign-in is dropped after 5 wrong answers (`MAX_FAILS`); poll 400 per IP | pending sign-in `POLICY.challengeMs` (5 min) | new-device mail; adding / removing a key or TOTP and new backup codes mail the owner |
 | Passkey | `POST /api/passkey/login/options`, `POST /api/passkey/login` | 2 in one: a WebAuthn credential with user verification; its PRF output unwraps the vault key (C9). Skips the second step. #3506: with the account's "security key PIN not required" on, a security key (never this device's own authenticator) may answer without user verification when the device names a live wrap; the server then gives its half of that wrap, and the vault key opens only with the device's sealed half too (`routes/keypin.ts`) | the login limits for the email; options 100 per IP | challenge 5 min | new-device mail; adding / removing a passkey mails the owner |
 | Company sign-in (SSO, OIDC) | `GET /api/sso/start`, `GET /api/sso/callback`, `POST /api/sso/ticket` | the identity provider's sign-in **and** the master password: the ticket is not a session, it is spent by `/api/login` or `/api/register` for the same email. With `sso.required`, passkey sign-in is refused | 30 starts per IP | flow 10 min (`ssoFlowMs`), ticket 10 min single use (`ssoTicketMs`), state bound to the browser by cookie | through the password sign-in it completes |
 | Recovery code | `POST /api/recovery/start`, `/stage`, `/reset`; `GET`/`POST /cancel-recovery` | the recovery code's auth key (256 bit). With a second step on the account, that step too; without one, a 72 h hold first (ASVS V6.4.3, C9) | the login limits (`checkRecovery`) | grant 30 min; hold 72 h, then open 7 days | hold: mail with a cancel link. The reset mails the owner at once (`recovery_reset`, #1694) and ends every session; the next sign-in sends the new-device mail |
+| Recovery code made again (#5864) | `POST /api/account/recovery-code/options`, `POST /api/account/recovery-code` | a session, the master password (AK) again, and on an account with a second step that step (security key touch, authenticator app or backup code) | `recode:<account>` at the sign-in's per-address allowance | key challenge 5 min | the owner is mailed (`recovery_code_replaced`); audit `recovery_code_replaced`, `recovery_code_replace_fail`, `recovery_code_replace_second_fail` |
 | Service account token | `POST /api/service-accounts/login` | 1: a 256-bit token secret (C17); no second step by design | the login limits | 30 / 90 / 365 days; ends with the owner | none (made by the owner while signed in) |
 | Remote MCP token | `POST /mcp` | 1: a random bearer token, stored as a hash; scope `read` or `write` (C7, A16) | 20 failures per IP; 600 requests per token | default 90, at most 365 days | the owner is mailed when a token is made |
-| Remote MCP by OAuth (hosted edition, #4379) | `GET /.well-known/oauth-protected-resource/mcp`, `GET /.well-known/oauth-protected-resource`, `GET /.well-known/oauth-authorization-server` (metadata), `POST /api/oauth/mcp/register` (RFC 7591, public clients only), `GET /api/oauth/mcp/authorize` (keeps the request, opens the vault's approval screen), `POST /api/oauth/mcp/token`, `POST /api/oauth/mcp/revoke`, then `POST /mcp` with the access token (`src/cloud/oauth-mcp.ts`) | the app gets nothing until the signed-in person approves on the vault's own page **with the master password again** (`POST /api/oauth/mcp/approve`, session); the code is one-use (5 min), bound to the app, its return address and PKCE S256. Scope `read` or `alias` as the token above, never more than the app asked for; no new tools (the server has no key to the vault). Values stored as SHA-256 only | registrations 30 per IP per window; `/mcp` as the token above | request 10 min, code 5 min, access 1 hour, refresh 30 days (each refresh replaces both); a master password change, the recovery code and deleting the account remove every connection | the owner is mailed when an app is connected (`mcp_oauth_connect`); the connected apps are listed and can be cut on the AI agent access screen |
+| Remote MCP by OAuth (hosted edition, #4379) | `GET /.well-known/oauth-protected-resource/mcp`, `GET /.well-known/oauth-protected-resource`, `GET /.well-known/oauth-authorization-server` (metadata), `POST /api/oauth/mcp/register` (RFC 7591, public clients only), `GET /api/oauth/mcp/authorize` (keeps the request, opens the vault's approval screen), `POST /api/oauth/mcp/token`, `POST /api/oauth/mcp/revoke`, then `POST /mcp` with the access token (`src/cloud/oauth-mcp.ts`) | the app gets nothing until the signed-in person approves on the vault's own page **with the master password again** (`POST /api/oauth/mcp/approve`, session); the code is one-use (5 min), bound to the app, its return address and PKCE S256. Scope `read` or `alias` as the token above, never more than the app asked for; no new tools (the server has no key to the vault). Values stored as SHA-256 only | registrations 30 per IP per window; `/mcp` as the token above | request 10 min, code 5 min, access 1 hour, refresh 30 days (each refresh replaces both, except for a client registered with Google's account-linking return addresses only: see "Refresh tokens that are not replaced" below); a master password change, the recovery code and deleting the account remove every connection | the owner is mailed when an app is connected (`mcp_oauth_connect`); the connected apps are listed and can be cut on the AI agent access screen |
 | Sign-up | `POST /api/register` | creates the account; open sign-up or a one-use invite, optionally Turnstile and an SSO ticket. With `EMAIL_VERIFY=1`, a taken address gets the same 201, and an account whose address is not confirmed yet is refused by every pathway above (password, recovery code, passkey) with the wrong password's 401, so nothing tells a taken address from a new one (audit T-08, #1547) | 10 per IP | invite 7 days (at most 30) | address check mail (below) |
+| "It was me" link of an operator task (hosted edition, #5396) | `GET`/`POST /api/pmlink/notice/:id/:token` (`src/cloud/pmlink.ts`) | not a way into the account: it only marks one kept notice of the operator's own accounts (`PM_ACCOUNTS`) as seen, so the task on the operator's task list closes. The token is HMAC-SHA-256 of the notice id under `PM_SVC_KEY` (compared in constant time); GET shows the button only, POST marks it. Gives no session, reads no vault data. 404 without `PM`, `PM_SVC_KEY` and `PM_ACCOUNTS` | none needed (256-bit token, nothing to learn from a try) | as long as the notice row | none (it closes a task) |
+
+#### Refresh tokens that are not replaced (Google Connected Apps, #5151)
+
+Google's Connected Apps require "Persistent Linking": a refresh must return the
+same refresh token and only move its expiry on (Google may fail to store a new
+value and would then unlink the account;
+https://developers.google.com/connected-apps/mcp/oauth). The exception is as
+narrow as the server can tell: it applies only to a client whose **every**
+registered return address is one of Google's account-linking addresses
+(`https://oauth-redirect[-sandbox|-test].googleusercontent.com/r/…` or `/a/…`,
+`keepsRefresh` in `src/cloud/oauth-mcp.ts`). A code of such a client can only
+be delivered to Google, so nobody else can obtain a refresh token of this kind
+by registering a look-alike client. Every other client (claude.ai, ChatGPT,
+loopback apps) keeps the replacement on each refresh.
+
+What this gives up, and what still holds:
+
+- **Added risk.** With replacement, a stolen refresh token is good until the
+  app's next refresh, and its use shows (the app's own next refresh fails).
+  Without it, a refresh token taken from Google's side works for as long as the
+  link lives: 30 days from the last refresh, moved on by each use, and the theft
+  does not break the app's own refreshes. The access token is still replaced on
+  every refresh (the old one stops at once) and lives 1 hour.
+- **What limits it.** The connection can do no more than its scope (`read`:
+  counts and alias addresses; `alias`: also create one alias); the server holds
+  no key to the vault, so no token returns a secret. The value is stored as
+  SHA-256 only and is never in a URL or a log.
+- **How it ends.** The person cuts the app on the AI agent access screen
+  (`DELETE /api/oauth/mcp/apps/:id`); Google calls `POST /api/oauth/mcp/revoke`
+  when the person unlinks there; a master password change, the recovery code
+  and deleting the account remove every connection; a disabled account's
+  tokens are refused. Each ends the refresh token at once, whoever holds it.
+- **Seen by the owner.** The mail when an app is connected, and the app's
+  last use and expiry on the AI agent access screen.
+
+Test: `apps/server/test/cloud/mcp-oauth.test.ts` ("Google's account linking
+keeps the refresh token; other clients get a new one").
 
 ### B. Operator and machine pathways (no person's session)
 
@@ -526,6 +607,7 @@ audit T-27) and their outcome is in the audit log.
 | Admin API | `/api/admin/*` | `ADMIN_TOKEN` or a scoped `ADMIN_TOKENS` entry, compared in constant time; with `ADMIN_ACCESS_AUD`, a Cloudflare Access assertion first (A13) | 10 failures per IP | scoped tokens expire | audit log (`admin_auth_fail`, `admin_scope_denied`) |
 | SCIM provisioning | `/api/scim/v2/*` | `SCIM_TOKEN` bearer, constant-time | 10 failures per IP | until replaced | audit log (`scim_auth_fail`) |
 | Monitoring hooks | `POST /api/ops/web-alert`, `GET /api/ops/backup-health` | HMAC-SHA256 with `BACKUP_WATCH_KEY` over method, path, time and body (`x-watch-ts`, `x-watch-sig`; the key itself is never sent), ±5 min, each signature once (`push_seen`); 401 otherwise, 404 without the key (`src/cloud/watchsig.ts`) | — | per call (5 min) | the alert itself |
+| FIDO2 conformance test API (#5715, test servers only) | `POST /fido2/attestation/options`, `/fido2/attestation/result`, `/fido2/assertion/options`, `/fido2/assertion/result` | none: it is the FIDO conformance tool's fixed transport binding. Open only where `FIDO_CONFORMANCE=1` (never set on the production servers; 404 everywhere else, as an unknown path). Its own users and credentials (`fido_conf_*`, created on first use on that server's database): no account, vault, passkey or session is reached, and it creates no session. Attestation checked per format, authenticators looked up in the FIDO MDS (`src/fido/conformance.ts`) | — (a test server) | challenge 5 min, one-time | — |
 | Pro baseline | `POST /api/pro/baseline` | Ed25519 signature by CI over the bundle (T-41) | — | per bundle | — |
 | Payment push | `POST /api/internal/xmr`, `POST /api/internal/zec` | HMAC-SHA256 over timestamp and body | timestamp window | — | — |
 | Store notices | `POST /api/store/apple/notify`, `POST /api/store/google/notify` | Apple: signed JWS chained to Apple's root (and re-read from Apple); Google: Pub/Sub push OIDC token in `Authorization` (RS256 from Google's keys, `aud`, `email` = `STORE_NOTIFY_SA`; no key in the URL, ASVS V14.2.1) | 300 per IP | — | — |
@@ -623,7 +705,7 @@ The list is `CONTEXT_WORDS` in `pwpolicy.ts`; a test checks every entry appears 
 | A6 | malicious AI agent / prompt injection | metadata | local MCP: out-of-band approval, `ai: never`, clipboard fill | `fill` into the wrong window; metadata visible |
 | A22 | device thief vs. the offline copy (v0.17) | wrapped VK + item ciphertext, if the copy is on | Argon2id per guess, off by default, delete from the device | weak master password |
 | A7 | compromised device / malicious browser extension | everything while unlocked | short unlock windows, no keys on disk, CSP | out of scope to fully defend |
-| A17 | malicious web page (vs. the extension) | (aimed at) credentials for another site | no page-to-extension channel, same-site and visible-field rules, fill on click only | compromised same-site page |
+| A17 | malicious web page (vs. the extension) | (aimed at) credentials for another site | no page-to-extension channel, same-site and visible-field rules; fill on a click, or by itself only into a plain sign-in form of the login's own host (#5169, a setting turns it off) | compromised same-site page (since #5169 it needs no click on the login's host, C10) |
 | A18 | phishing look-alike domain | (aimed at) a fill or a copy-paste | registrable-domain match; no match means no item is offered | the user copying a password by hand |
 | A19 | compromised extension update | code with the extension's permissions | minimal permissions, no host access beyond the instance, deterministic zips | a malicious update reads the vault while unlocked |
 | A20 | browser stops the extension background | (a risk of) keys persisted to survive | memory-only state; vault locks | early lock (usability only) |
@@ -695,12 +777,12 @@ email, KDF params) and every write a session can do.
 | threat | mitigation | code |
 |---|---|---|
 | decrypt the vault | the token unlocks nothing; KEK still needs the master password (or recovery code) | `packages/core/src/client.ts` → `CapClient.unlock` |
-| use the token forever | 12 h idle, 7 d absolute; expired rows deleted on use; at most 20 sessions per account (see "Session lifetime and concurrent sessions" below) | `apps/server/src/config.ts` → `POLICY`; `apps/server/src/http.ts` → `requireSession`, `newSession` |
+| use the token forever | 12 h idle, 7 d absolute (a bound session its device asked to keep, #5169: 90 d idle, 365 d absolute; an unbound session, which is what a copied token without the device's key amounts to, cannot get this); expired rows deleted on use; at most 20 sessions per account (see "Session lifetime and concurrent sessions" below) | `apps/server/src/config.ts` → `POLICY`; `apps/server/src/http.ts` → `requireSession`, `newSession` |
 | take over the account | password change needs the current AK; on success every other session is signed out | `POST /api/account/password` |
 | inject an item that decrypts | impossible without VK (or the shared vault's key) | `apps/server/src/util.ts` → `isBlob` (shape only) |
 | read or write a vault the account is not in | membership checked on every call | `vaultAccess` |
 | token at rest | 0600 file, no keys stored | `apps/cli/src/cap.ts` → `save` |
-| use a copied token on another device (audit T-59) | a client that signs in with `session_key` (an ECDSA P-256 public JWK; the private half made with `extractable: false`) gets a **bound** session: every request must carry `x-cap-proof` = time and a signature over method, path with query, time and SHA-256 of the body; a missing or wrong signature, or a time more than 60 s off the server's clock, answers 401. With a second step the key given with the password is kept in `login_pending` and the finished session is bound to it, whoever finishes. The web vault (and the desktop app, which runs it) binds every session and keeps the key pair in IndexedDB with the kept session (`keepopen.ts`); the extension binds every sign-in and keeps the key, like the token, only in the background's memory; the command line and the local MCP bind `cap login` and keep the private key in the OS credential store next to the token (`securestore.ts`, `proof.ts` `sessionKeyToStore` / `sessionKeyFromStore`: exportable only once at creation, loaded back as `extractable: false`), so a token copied to another home answers 401 (test `apps/server/test/bound-session-stored.test.ts`); clients that send no key get an unbound session while `SESSION_BINDING` is `optional` (default); `required` refuses a sign-in without a key and every unbound session | `packages/core/src/proof.ts`; `apps/server/src/http.ts` → `requireSession`, `sessionKeyOf`, `newSession`; `apps/server/migrations/0046_session_binding.sql`; test `apps/server/test/bound-session.test.ts` |
+| use a copied token on another device (audit T-59) | a client that signs in with `session_key` (an ECDSA P-256 public JWK; the private half made with `extractable: false`) gets a **bound** session: every request must carry `x-cap-proof` = time and a signature over method, path with query, time and SHA-256 of the body; a missing or wrong signature, or a time more than 60 s off the server's clock, answers 401. With a second step the key given with the password is kept in `login_pending` and the finished session is bound to it, whoever finishes. The web vault (and the desktop app, which runs it) binds every session and keeps the key pair in IndexedDB with the kept session (`packages/core/src/quicklock.ts`, #5169; before, `keepopen.ts`); the extension binds every sign-in and, since #5169, keeps the key pair in its IndexedDB with the kept session too (before: only in the background's memory); the command line and the local MCP bind `cap login` and keep the private key in the OS credential store next to the token (`securestore.ts`, `proof.ts` `sessionKeyToStore` / `sessionKeyFromStore`: exportable only once at creation, loaded back as `extractable: false`), so a token copied to another home answers 401 (test `apps/server/test/bound-session-stored.test.ts`); clients that send no key get an unbound session while `SESSION_BINDING` is `optional` (default); `required` refuses a sign-in without a key and every unbound session | `packages/core/src/proof.ts`; `apps/server/src/http.ts` → `requireSession`, `sessionKeyOf`, `newSession`; `apps/server/migrations/0046_session_binding.sql`; test `apps/server/test/bound-session.test.ts` |
 
 **Residual risk:** with the token alone an attacker can **delete (tombstone)
 or overwrite every item** (`PUT` / `DELETE /api/items/:id` need only a session
@@ -721,19 +803,98 @@ step off; wrong is 403): a stolen session cannot sign the owner out everywhere. 
 
 **Lifetime.** A server session ends after **12 hours without a request** or **7 days** after sign-in, whichever
 comes first (`POLICY.sessionIdleMs`, `POLICY.sessionAbsoluteMs`; checked on every request, the row is deleted).
-On top of that every client **locks the vault after 15 minutes without use** (web vault `AUTO_LOCK_MS`, the
-extension's idle alarm, the local MCP's `idleMs`): the decrypted keys are dropped and opening the vault again
-needs the **master password** (or a passkey with PRF), even though the session token is kept.
+**Kept sessions (#5169, 2026-12-30).** A session **bound to a device key** whose device asked to keep it
+(`POST /api/session/keep`, `session.keep = 1`; the web vault and the extension ask after every unlock unless the
+account opens only with a security key) ends after **90 days without a request** or **365 days** after sign-in
+(`POLICY.keepIdleMs`, `POLICY.keepAbsoluteMs`). An unbound session is refused (403) and stays at 12 h / 7 d.
+
+**Locking the vault.** Until 2026-12-30 every client locked the vault after 15 minutes without use, and opening
+it again needed the master password (or a passkey with PRF). Since #5169:
+
+- the **web vault** and the **extension** lock only when the person locks them or after the time chosen on that
+  device (never, the default; or 5 / 15 / 30 / 60 / 240 minutes), and stay open across a reload and a restart;
+- after a lock, a **4-digit passcode** set on that device opens the vault again; the server counts the tries and
+  the fifth wrong one in a row leaves only the master password (`POLICY.pinMaxTries`, `routes/devicepin.ts`);
+  without a passcode a lock asks for the master password as before;
+- an account that opens **only with a security key** keeps nothing on the device and cannot set a passcode
+  (in the web vault it also keeps the fixed 15-minute lock);
+- the **local MCP** is unchanged: 15 minutes without vault use (`idleMs`), then the master password.
+
+**Hardened by #5221 (2026-12-30), `packages/core/src/quicklock.ts`, `apps/server/src/routes/devicepin.ts`:**
+
+- *The time it locks.* The kept record holds the latest time it was written or read (`seen`): a device clock set
+  back before that does not bring a copy past its deadline back to life, `touch()` does not move a deadline that
+  has passed, and `expire()` seals (or drops) the copy while the app runs instead of at the next start. The
+  clock is still the device's: set back *before* the deadline and kept there, it delays the lock (see below).
+- *Two pages on one storage.* Every lock is counted beside the record (`gen`). A page whose open session is from
+  before a lock made in another page cannot write the open copy back: `save()` answers false, the web vault and
+  the extension then lock that page too; a write that was already under way is sealed again.
+- *Signing out.* `QuickLock.signOut()` (and the web vault's sign-out, the "sign in again" of the second-step
+  screen and the extension's sign-out) drops the copy and the server's half of the passcode before the session
+  ends. `client.logout()` alone is not used where a session is kept.
+- *Sessions the server keeps.* A new sign-in on a device names the session that device kept before
+  (`POST /api/session/keep {old}`); the server ends it if it is a kept session of the same account. A lock that
+  keeps nothing (no passcode) gives the session its usual lifetime back (`keep: false`). Before, both lived on
+  unused for up to 90 days.
+- *After the master password changes.* The server drops every device's passcode with the change (#5169); the web
+  vault now removes this device's at once (`keeper.passwordChanged`) and offers to set one again, instead of
+  saying "set" until the next lock failed.
+
+**The iPhone's Password AutoFill extension (#5218, 2026-12-31).** Before: the extension's web view kept nothing
+(`WKWebsiteDataStore.nonPersistent()`), so the master password was typed each time a password was filled. Now, on
+iOS only (the Mac's extension is unchanged): the extension's web view keeps its storage, so the page keeps the open
+session there as the app does (`quicklock.ts`: sealed under a key that cannot be taken out of the web view; the
+storage is the extension's own container, marked "do not back up" like the app's). The extension opens from it
+without the master password only while **the app's** vault is kept open: the app's page tells the app (`capVaultState`:
+open or closed, and the lock time), the app writes that to the keychain group the two share (no secret in it;
+this device only), and the extension reads it before it loads its page. Open and the lock time not passed: Face ID,
+Touch ID or the iPhone's passcode first, then the picker. Anything else (locked, signed out, the time passed,
+nothing written, an iPhone without a passcode): the page is loaded with `?caplock=1`, which locks or drops what the
+extension kept, and the master password is asked as before. A key-only account never says "open".
+The device's check is asked once the extension's sheet is on the screen (`viewDidAppear`; asked earlier it failed at
+once and the extension closed with nothing, 2026-12-31). Cancelled, not matched or locked out: the extension closes.
+Any other error of the check: the master password. No path reaches the kept session without the check having passed.
+*What this adds:* a second kept session on the iPhone (the extension's own sign-in), with the residual risk of any
+kept session (a copy of the device's storage taken while it is open); and whoever passes the iPhone's own check
+(Face ID or its passcode) while the app's vault is open gets logins filled without the master password, which was
+already true of the app itself since #5169. *Not added:* nothing decrypted is written, no list of logins leaves the
+page, and the state in the keychain cannot open anything by itself (it only decides whether the extension's own
+sealed session may be used). Code: `apps/ios/Sources/CapBundle/VaultState.swift`, `apps/ios/Shared/VaultStateBridge.swift`,
+`apps/ios/AutoFill/CredentialProviderViewController.swift` → `openVault`, `apps/web/src/ui/quick.ts` → `tellApp`,
+`apps/web/src/ui/keeper.ts` → `state`; tests `apps/ios/Tests/CapBundleTests/VaultStateTests.swift`,
+`apps/ios/test/webkit.mjs` ("#5218").
+
+**What #5221 leaves open (known, accepted for now):**
+
+- *Locked is not signed out.* While the vault is locked with a passcode the token and the device key are still on
+  the device and usable: what needs no vault key (reading ciphertext, overwriting or deleting items) works for
+  whoever can run code as the person, for as long as the session is kept (90 days without use).
+- *Another session of the same account can use up a passcode's tries* if it knows the passcode's id. The id is in
+  that device's storage only and changes with every right passcode; using the tries up costs the owner the
+  digits, never the vault (the master password still opens it).
+- *A copy of an open profile opens the vault* (see the residual risk under the extension): nothing on the device
+  can stop a copy that includes the non-extractable keys' storage. Read from the code; not tried on a real
+  profile yet.
+- *The device's clock before the deadline.* A person who sets the clock back while the copy is still inside its
+  time, and keeps it there, is not locked out by the kept record (the app's own timer still locks a running app).
+- *A device that stops between the server's answer and its own write* after a right passcode holds a passcode
+  sealed under the old half: the digits then open nothing and the master password is asked for once.
 
 *Difference from NIST SP 800-63B and why.* For AAL2, 800-63B asks for re-authentication after a fixed time
-(12 h in revision 3, 24 h in revision 4) and after inactivity (30 min in revision 3, 1 h in revision 4). The
-vault meets the inactivity part with the 15-minute lock (the master password is asked again). The token's limits
-are longer (12 h idle, 7 d absolute), because the token alone opens nothing: items, the vault key and
-every shared key are end-to-end encrypted, and the vault is opened only with the master password (memorized
-secret) on the device, which the 15-minute lock asks for again. What the token alone can do (read ciphertext,
-overwrite or delete items, see A3 residual risk) is bounded by the 12 h idle limit, device binding (audit T-59)
-and the sessions list. Changing the master password, the recovery reset and an administrator turning the account
-off end every other session at once.
+(12 h in revision 3, 24 h in revision 4) and after inactivity (30 min in revision 3, 1 h in revision 4). Until
+2026-12-30 the vault met the inactivity part with the 15-minute lock. **With the defaults of #5169 it no longer
+does:** a kept session on a device in use is not asked for the master password for up to 365 days, and for
+inactivity only after 90 days, and where a lock time and a passcode are set the re-authentication is four digits
+(limited to five tries by the server; not the memorized secret). This is a decision for
+everyday use (the owner, 2026-12-30: opening the vault 20 times a day with the master password cost more than
+the browser's own password store), and it moves the barrier to the device: the OS login and its screen lock.
+What remains: a copied token alone is useless without the device's key (audit T-59) and cannot get the long
+lifetime; items, the vault key and every shared key stay end-to-end encrypted on the server; what a session can
+do without the vault key (read ciphertext, overwrite or delete items, see A3 residual risk) is bounded by the
+sessions list and by ending sessions. Changing the master password, the recovery reset and an administrator
+turning the account off end every other session at once. A person or a company that needs the 800-63B
+behaviour chooses a lock time of 15 or 30 minutes and sets no passcode on that device (there is no setting yet
+that an administrator can enforce for every member).
 
 **Concurrent sessions.** One account may have **at most 20 sessions** at once (`POLICY.maxSessions`; every
 browser, extension, phone, CLI login and enroll-only session counts). A new sign-in past 20 **ends the sessions
@@ -741,6 +902,20 @@ used least recently** (by `last_seen_at`) and is audited as `session_limit_end`;
 succeeds, so the owner can never be locked out by sessions an attacker made. The Security › Sessions screen lists
 every session and ends one or all others (`GET` / `DELETE /api/sessions`). Remote MCP tokens are not sessions and
 are limited separately. Test `apps/server/test/session-limit.test.ts`.
+
+**A session that has ended, asked again (#5601).** A page or an app left open after its sign-in ended (expired,
+ended from another device, over the limit of 20) asks once more and gets a 401, the same answer a made-up token
+gets. The operator's count of refusals (`refused_hour`) used to put both on one route, so a handful of the owner's
+own devices read as someone guessing (12/30 and 12/31 2026: 5 to 8 an hour on `/api/approvals`). The server now
+keeps the SHA-256 of the token of every session row that goes away for 7 days (`session_ended`: the hash and the
+time, no account, no address; a trigger on `session`, so no place that ends a session is left out) and counts
+such a 401 under `<route>#ended`. That count alerts only from 60 an hour (a page asking in a loop, or an old token
+replayed many times); a token that never was a session, a failed device proof and every 403 stay on the route
+and keep the bar of 5. Nothing is opened by this: the token of an ended session is refused as before, the answer
+does not say which of the two it was, and the hash kept is of a 256-bit random token that no longer works
+anywhere. What it does not tell: which device asked (the count has no address by design; the audit's
+`auth_rejected` rows have it). Tests `apps/server/test/session-ended.test.ts`,
+`test/cloud/refusal-spike.unit.test.ts`.
 
 ## A4. Online password guesser
 
@@ -888,8 +1063,8 @@ Malware running as the user, or an extension with access to the vault's page.
 
 | threat | mitigation | code |
 |---|---|---|
-| read keys from disk | no password is ever written to disk; the web vault keeps an unlocked session across a reload only inside the 15-minute window, sealed in the tab's `sessionStorage` with an AES-GCM key generated non-extractable in IndexedDB (the stored bytes alone do not open it; wiped on lock, sign-out and auto-lock; the browser may hold sessionStorage on disk until the tab closes). The desktop and phone apps never keep it | `apps/cli/src/cap.ts` → `save`; `apps/web/src/ui/keepopen.ts` |
-| read keys from memory later | `lock()` / `logout()` overwrite AK and VK; web and MCP auto-lock after 15 min | `packages/core/src/client.ts` → `CapClient.lock`; `apps/web/src/main.ts` → `armAutoLock` |
+| read keys from disk | no password, and no key made from the master password, is ever written to disk. **Weaker since #5169 (2026-12-30).** Before: the web vault kept an unlocked session only for the 15-minute window, in the tab's `sessionStorage`, and the extension kept nothing. Now the web vault and the extension keep the open session (token and vault keys) in IndexedDB until the vault is locked or signed out, sealed with AES-GCM under a key generated `extractable: false`. That stops a script and a copy of the sealed bytes alone; it does **not** stop malware running as the user, or a copy of the whole browser profile, from using the key where it lies: taken while the vault is open, such a copy opens the vault. After a lock with a passcode the copy needs the server's half as well (five guesses, then the master password); after a lock without one nothing is left. A key-only account keeps nothing | `apps/cli/src/cap.ts` → `save`; `packages/core/src/quicklock.ts`; `apps/web/src/ui/quick.ts`; `apps/extension/src/background.ts` → `keep` |
+| read keys from memory later | `lock()` / `logout()` overwrite AK and VK. Since #5169 the web vault and the extension lock by themselves only after the time the person chose (never by default), so the keys stay in memory, and in the kept session, for as long as the vault is open; the local MCP still locks after 15 min | `packages/core/src/client.ts` → `CapClient.lock`; `apps/web/src/ui/autolock.ts` → `armAutoLock`; `apps/extension/src/background.ts` → `autoLock` |
 | inject script into the page | strict CSP and Trusted Types stop page-level injection (not extensions with host permissions) | `apps/server/src/cspweb.ts` → `cspWeb` |
 | frame the vault | `frame-ancestors 'none'` | `CSP_WEB` |
 
@@ -1136,13 +1311,14 @@ crashes; Firefox suspends event pages.
 
 | threat | mitigation | code |
 |---|---|---|
-| keys written somewhere so they survive | nothing is persisted; module state only; storage holds instance URL and email | `apps/extension/src/background.ts` |
-| an unlocked vault outlives the 15-minute window | auto-lock is an alarm plus idle state; a restart loses state, so it can only lock earlier | `apps/extension/src/background.ts` → `autolock` alarm |
-| a half-finished fill after restart | every fill starts from the popup with a fresh probe | `apps/extension/src/background.ts` → `fill` |
+| keys written somewhere so they survive | **by design since #5169 (2026-12-30; before, nothing was persisted):** the open session is kept in IndexedDB, sealed under a non-extractable key, so the restarted background opens the vault again without the person (C10 "keys or plaintext persisted"). A key-only account keeps nothing | `apps/extension/src/background.ts` → `keep`, `ready`, `bringBack`; `packages/core/src/quicklock.ts` |
+| an unlocked vault outlives the time the person chose | the deadline is stored with the kept session (`until`) and moved once a minute while there is input; a background that comes back past it finds the session locked (sealed under the passcode, or dropped), never open; a lock while the session is being brought back locks what is kept too (`epoch`). **#5221:** a deadline that has passed is not moved by later input, and a clock set back before the record's last use does not reopen it (`seen`) | `apps/extension/src/background.ts` → `autoLock`, `lockAt`, `bringBack`; `packages/core/src/quicklock.ts` → `restore`, `touch` |
+| a half-finished fill after restart | every fill starts with a fresh probe (from the popup, the icon's list, or the page's "a form is here" for the fill with no click) | `apps/extension/src/background.ts` → `fill` |
 
-**Residual risk:** none for confidentiality. The user may have to unlock again
-earlier than 15 minutes; the session token is also in memory only, so this
-is a full login (rate limits apply, A4).
+**Residual risk:** since #5169 a restart no longer protects anything: with
+"never lock" (the default) the vault is open again after every restart of
+the background, the browser and the computer, for whoever uses that browser
+profile (C10 residual risk). Before 2026-12-30 a restart meant a full login.
 
 ## A21. Trusted contact and operator vs. emergency access (v0.7)
 

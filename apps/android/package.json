@@ -1,6 +1,6 @@
 {
   "name": "@cap/android",
-  "version": "0.39.6",
+  "version": "0.41.1",
   "description": "CAP SECURITY password manager for Android",
   "type": "module",
   "private": true,

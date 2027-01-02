@@ -108,6 +108,10 @@ export type Request =
   | { op: "state" }
   | { op: "unlock"; password: string; deviceKey?: string }
   | { op: "lock" }
+  /** #5169: the four digits open the locked vault; set, change or drop them while it is open */
+  | { op: "passcode"; pin: string }
+  | { op: "passcodeSet"; pin: string }
+  | { op: "passcodeOff" }
   | { op: "page" }
   | { op: "search"; query: string }
   | { op: "secret"; id: string; field: "username" | "password" | "alias" }
@@ -159,7 +163,12 @@ export function parseEnvelope(msg: unknown): Envelope | null {
     case "page":
     case "copied":
     case "readPage":
+    case "passcodeOff":
       if (only()) req = { op: r.op };
+      break;
+    case "passcode":
+    case "passcodeSet":
+      if (only("pin") && isStr(r.pin, 4) && /^\d{4}$/.test(r.pin)) req = { op: r.op, pin: r.pin };
       break;
     case "unlock":
       if (only("password", "deviceKey") && isStr(r.password, 1024) && r.password.length > 0) {
@@ -256,6 +265,10 @@ export interface StateInfo {
   server: string | null;
   email: string | null;
   unlocked: boolean;
+  /** #5169: locked: four digits open it. Unlocked: a passcode is set. */
+  passcode?: boolean;
+  /** #5169: the vault was left open, but its first sync got no answer yet (no connection): it opens by itself */
+  waiting?: boolean;
   /** 監査 T-10: the server returned an older copy of a vault; the vault was locked (the text to show) */
   rollback?: string;
   /** 監査 T-13: the instance's page or script matched no signed release (the text to show) */
@@ -566,13 +579,15 @@ export type InlineRequest =
   | { op: "list" }
   | { op: "pick"; id: string }
   | { op: "unlock" }
+  /** #5169: a login form is on the page; the background fills it when one login fits. Only { ok } comes back. */
+  | { op: "auto" }
   /** #2175: a sign-in form of this frame was sent (a trusted submit); the background may offer to save it. Nothing comes back but { ok }. */
   | { op: "offer"; username: string; password: string };
 
 export function parseInlineRequest(msg: unknown): InlineRequest | null {
   if (!msg || typeof msg !== "object") return null;
   const m = msg as { op?: unknown; id?: unknown };
-  if (m.op === "status" || m.op === "list" || m.op === "unlock") return { op: m.op };
+  if (m.op === "status" || m.op === "list" || m.op === "unlock" || m.op === "auto") return { op: m.op };
   if (m.op === "pick" && typeof m.id === "string" && m.id.length > 0 && m.id.length <= 200) return { op: "pick", id: m.id };
   const o = msg as { username?: unknown; password?: unknown };
   if (m.op === "offer" && typeof o.username === "string" && o.username.length <= 512 && typeof o.password === "string" && o.password.length > 0 && o.password.length <= 1024)

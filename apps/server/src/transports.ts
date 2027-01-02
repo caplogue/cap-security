@@ -28,5 +28,17 @@ export function askTransports(stored: string | null | undefined): Transport[] {
   return usable.length ? usable : ANY;
 }
 
+/**
+ * #4514: the same for a key registered for the second step, which means a key in the hand. When the way it is
+ * reached was never recorded, the request says "nfc, usb": with "internal" and "hybrid" in the list an Android
+ * phone looks for a passkey of its own first and the key is reached only through "another way". `known` is false
+ * for such a key, so that the page can ask again with every transport when the first try did not reach it.
+ */
+export function keyTransports(stored: string | null | undefined): { transports: Transport[]; known: boolean } {
+  const asked = askTransports(stored);
+  const known = asked !== ANY;
+  return { transports: known ? asked : KEY, known };
+}
+
 /** For the made-up credential of an unknown email: as a real key or a real device would have it. */
 export const fakeTransports = (byte: number): Transport[] => (byte & 1 ? KEY : DEVICE);

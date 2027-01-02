@@ -1,6 +1,6 @@
 // MASVS-CODE-2 (#1518): phone apps older than MIN_APP are told to update.
 import { describe, expect, it } from "vitest";
-import { LATEST_APP, type LatestApp, MIN_APP, appOf, compareVersions, newerApp, updateRequired } from "../src/appversion.ts";
+import { GET_APP, LATEST_APP, type LatestApp, MIN_APP, appOf, compareVersions, newerApp, updateRequired } from "../src/appversion.ts";
 
 const android = (v: string) => `Mozilla/5.0 (Linux; Android 14; wv) AppleWebKit/537.36 Chrome/131 Mobile Safari/537.36 CAPSecurityAndroid/${v}`;
 const ios = (v: string, extra = "") => `Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CAPSecurityiOS/${v}${extra}`;
@@ -61,6 +61,11 @@ describe("newerApp", () => {
     expect(newerApp("x CAPSecurityiOS/0.1.0", latest, get)).toBeNull();
     expect(newerApp("Mozilla/5.0 Chrome/140 Safari/537.36", latest, get)).toBeNull();
     expect(newerApp("", latest, get)).toBeNull();
+  });
+  // #5694 (EU CRA Annex I (2)(c)): the desktop app's line has a way to the download page
+  it("the desktop app downloaded from our site is sent to the download page", () => {
+    expect(GET_APP.desktop).toBe("https://example.com/apps/");
+    expect(newerApp("Mozilla/5.0 Electron/38 CAPSecurityDesktop/0.0.1", { ...latest, desktop: "0.41.2" })?.get).toBe("https://example.com/apps/");
   });
   it("the table names only versions (or nothing) and never asks for more than the gate allows", () => {
     for (const v of [LATEST_APP.android, LATEST_APP.ios, LATEST_APP.desktop, ...Object.values(LATEST_APP.extension)]) expect(v).toMatch(/^(\d+\.\d+\.\d+)?$/);

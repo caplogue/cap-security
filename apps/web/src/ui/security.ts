@@ -5,6 +5,8 @@
 // the account menu at the top right. A feature's section keeps its own content; on its page the
 // page title (h1) replaces the section's own heading.
 
+import { keyOnlyChanged, lockPage } from "./passcode.ts";
+import { captureSection } from "./capture.ts";
 import { createPasskey, passkeysAvailable, touchSecurityKey } from "../webauthn.ts";
 import { appKey } from "../appkey.ts";
 import { pinWraps, sealedUsable } from "./dkstore.ts";
@@ -22,9 +24,11 @@ import { pqSection } from "./pqprogress.ts";
 import { aiConnectSection } from "./aiconnect.ts";
 import { versionLine } from "./version.ts";
 import { pushSection } from "./approvalpush.ts";
+import { auditLogSection } from "./auditlog.ts";
 import { secondStepPage } from "./second.ts";
 import { deviceKeySection } from "./devicekey.ts";
 import { masterPasswordSection } from "./masterpw.ts";
+import { recoveryCodeSection } from "./recoverycode.ts";
 import { deviceName, header, renderList } from "./screens.ts";
 import { at } from "./router.ts";
 import { navOn } from "./shell.ts";
@@ -32,9 +36,11 @@ import { NFC_MINUTES, keyPullAvailable, keyPullOn, nfcLimitAvailable, nfcMinutes
 
 export const SECURITY_PAGES = [
   ["master-password", "Master password"],
+  ["recovery-code", "Recovery code"],
   ["passkeys", "Passkeys"],
   ["keys", "Second step"],
   ["device-key", "Device key"],
+  ["lock", "Lock and passcode"],
   ["devices", "Signed-in devices"],
   ["emergency", "Emergency access"],
   ["ai", "Connect an AI"],
@@ -280,6 +286,7 @@ function keyOnlySection(master: HTMLInputElement, reload: () => Promise<void>) {
     try {
       await guarded(() => client.enableKeyOnly(state.email, master.value, code.value.trim()));
       state.keyOnly = true;
+      keyOnlyChanged();
       master.value = "";
       code.value = "";
     } catch (e) {
@@ -299,6 +306,7 @@ function keyOnlySection(master: HTMLInputElement, reload: () => Promise<void>) {
     try {
       await guarded(() => client.disableKeyOnly(state.email, master.value));
       state.keyOnly = false;
+      keyOnlyChanged();
       master.value = "";
     } catch (e) {
       err.set(passkeyError(e));
@@ -326,7 +334,9 @@ function keyOnlySection(master: HTMLInputElement, reload: () => Promise<void>) {
     el,
     update: (securityKeys: number, keyOnly: boolean) => {
       keys = securityKeys;
+      const changed = state.keyOnly !== keyOnly;
       state.keyOnly = keyOnly;
+      if (changed) keyOnlyChanged();
       paint();
     },
   };
@@ -448,6 +458,10 @@ function passkeysPage(): { el: HTMLElement; load: () => Promise<void> } {
     h("div", { class: "row" }, adder("platform"), adder("security_key")),
     kp.el,
     ko.el,
+    // #5782: the Store package does not set the Windows passkey provider up (apps/desktop/src/ospasskey.mjs pluginPlan)
+    (globalThis as { capDesktop?: { store?: unknown } }).capDesktop?.store === true
+      ? h("p", { class: "muted", "data-testid": "store-passkey-note" }, "The Microsoft Store version of this app does not hand the passkeys saved in the vault to Windows, so other apps and browsers do not list them.")
+      : null,
   );
   return { el, load };
 }
@@ -584,10 +598,12 @@ export async function renderSecurity(page: SecurityPage = "passkeys", notice = "
     }
     case "devices": {
       // #2704: below the list, the switch for notifications of a computer's approval request on this device
+      // #5728: then the account's activity log (audit log), on unless the person turned it off
       const p = devicesPage();
       const n = pushSection();
-      body = h("div", {}, p.el, n.el);
-      load = () => Promise.all([p.load(), n.load()]);
+      const a = auditLogSection();
+      body = h("div", {}, p.el, n.el, a.el);
+      load = () => Promise.all([p.load(), n.load(), a.load()]);
       break;
     }
     case "keys": {
@@ -602,10 +618,24 @@ export async function renderSecurity(page: SecurityPage = "passkeys", notice = "
       load = p.load;
       break;
     }
+    case "recovery-code": {
+      const p = recoveryCodeSection();
+      body = p.el;
+      load = p.load;
+      break;
+    }
     case "device-key": {
       const p = deviceKeySection();
       body = p.el;
       load = p.load;
+      break;
+    }
+    case "lock": {
+      // #5585: below it, the iOS app's "Allow screen recording" on this device (hidden elsewhere)
+      const p = lockPage();
+      const c = captureSection();
+      body = h("div", {}, p.el, c.el);
+      load = () => Promise.all([p.load(), c.load()]);
       break;
     }
     case "plan": {

@@ -6,7 +6,21 @@
 // gives iOS exactly that one ASPasswordCredential.
 //
 // Nothing decrypted is written anywhere: no App Group, no shared file, no Keychain list of logins.
-// The vault lives only in this web view's memory and ends with the extension.
+// The decrypted vault lives only in this web view's memory and ends with the extension.
+//
+// #5218, iOS: the master password is asked here once, not each time. The extension's web view keeps its
+// storage (its own, apart from the app's: another process, another container), so the page keeps the open
+// session there as it does in the app (apps/web/src/ui/keeper.ts: a key that cannot be taken out of the web
+// view, the vault key sealed under it, nothing in the clear). The extension may open from it only while the
+// app's vault is kept open: the app's page says so, the app writes it to the shared keychain group
+// (Shared/VaultStateBridge.swift, CapBundle VaultState.swift), and this controller reads it first.
+//   - open, its lock time not passed: Face ID / Touch ID / the iPhone's passcode (as the app asks on the way
+//     back), then the page as it is: the picker comes without the master password
+//   - closed, the time passed, nothing written, or no passcode on the iPhone: the page is loaded with
+//     ?caplock=1: what the extension kept is locked first and the master password is asked, as before
+// A lock, a sign-out and the lock time chosen in the app so reach the extension too. An account that opens
+// only with a security key keeps nothing in the app, so its state is never "open". The Mac's extension is
+// as it was (nothing kept, the master password each time).
 //
 // The page calls window.webkit.messageHandlers.capAutoFill.postMessage({op, ...}) and gets a promise:
 //   context                         -> {ok, hosts: ["login.example.com"], match: "host"}
@@ -46,6 +60,9 @@
 // system's list (ASCredentialIdentityStore), so the sheet shows CAP SECURITY's passkeys before the vault is open.
 import AuthenticationServices
 import CapBundle
+#if os(iOS)
+import LocalAuthentication
+#endif
 #if canImport(UIKit)
 import UIKit
 #else
@@ -264,10 +281,65 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
 
     // ---------- the vault page inside the extension ----------
 
+    #if os(iOS)
+    /// #5218: the owner's check waits until the extension is on the screen.
+    private var appeared = false
+    private var whenAppeared: (() -> Void)?
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        appeared = true
+        let run = whenAppeared
+        whenAppeared = nil
+        run?()
+    }
+    #endif
+
     private func openVault(path: String = "/") {
         #if os(iOS)
         view.backgroundColor = .black
+        // #5218: only while the app's vault is kept open, and only for the owner of the iPhone
+        guard VaultState.staysOpen(VaultStateStore.read(), nowMs: Date().timeIntervalSince1970 * 1000) else {
+            log.info("autofill: the app's vault is not open: the master password")
+            return showVault(path: path, kept: false)
+        }
+        let ctx = LAContext()
+        ctx.localizedCancelTitle = NSLocalizedString("Cancel", comment: "")
+        ctx.touchIDAuthenticationAllowableReuseDuration = 10
+        guard ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else {
+            log.info("autofill: this iPhone has no passcode: the master password")
+            return showVault(path: path, kept: false)
+        }
+        // Face ID's sheet cannot show before this view is on the screen (iOS asks for the list before it shows the
+        // extension): asked then, the check fails at once. It waits for viewDidAppear.
+        let ask = { [weak self] in
+            ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: NSLocalizedString("Open your CAP SECURITY vault", comment: "")) { ok, err in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    guard ok else {
+                        let code = (err as? LAError)?.code
+                        log.info("autofill: the owner's check was not given (\(code?.rawValue ?? 0, privacy: .public))")
+                        // the person said no: nothing is handed over. The check could not be made at all (no sheet,
+                        // the system took it away): the master password, as when the app's vault is closed
+                        if code == .userCancel || code == .authenticationFailed || code == .biometryLockout { return self.finish(error: .userCanceled) }
+                        return self.showVault(path: path, kept: false)
+                    }
+                    // the Keychain reuses this check for the device key (Shared/DeviceKeyBridge.swift)
+                    AppLock.shared.context = ctx
+                    log.info("autofill: the app's vault is open: no master password")
+                    self.showVault(path: path, kept: true)
+                }
+            }
+        }
+        if appeared { ask() } else { whenAppeared = ask }
         #else
+        showVault(path: path, kept: false)
+        #endif
+    }
+
+    /// kept (iOS only): the page may open from the session this extension kept.
+    private func showVault(path: String, kept: Bool) {
+        #if !os(iOS)
         view.wantsLayer = true
         view.layer?.backgroundColor = NSColor.black.cgColor
         #endif
@@ -280,8 +352,16 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         }
         guard let bundle else { return finish(error: .failed) }
         let config = WKWebViewConfiguration()
+        #if os(iOS)
+        // #5218: the web view keeps its storage, so the page finds the session it kept; never in a backup (#1513)
+        if let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first {
+            WebDataBackup.exclude(library: library)
+        }
+        config.websiteDataStore = .default()
+        #else
         // nothing of this web view is kept after the extension ends
         config.websiteDataStore = .nonPersistent()
+        #endif
         config.applicationNameForUserAgent = "\(Self.appName)/\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0") CAPSecurityAutoFill"
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         #if os(iOS)
@@ -322,7 +402,12 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
             wv.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
         webView = wv
+        #if os(iOS)
+        // not kept: ?caplock=1 locks what this web view holds before anything opens (apps/web/src/ui/quick.ts)
+        load(page: "vault.html", url: URL(string: bundle.origin + path + (kept ? "" : "?caplock=1"))!)
+        #else
         load(page: "vault.html", url: URL(string: bundle.origin + path)!)
+        #endif
     }
 
     private func load(page: String, url: URL) {

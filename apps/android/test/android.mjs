@@ -339,9 +339,53 @@ try {
     return false;
   };
   /** The app is on the page's lock screen (#3259: nothing is asked for to get there). */
-  const passGate = async () => {
+  /**
+   * #5169: the screen going off and the app leaving the screen no longer lock the vault. Where the test needs the
+   * lock screen it locks on the page (capLock: what the page's own Lock button does). True when the page is locked.
+   */
+  const closeKept = async () => {
+    try {
+      const st = await Promise.race([
+        page.evaluate(() => ({
+          keep: globalThis.capKeepOpen === true,
+          locked: !!document.querySelector('[data-testid="locked"], [data-testid="passcode"]') || (!document.querySelector('[data-testid="account-menu"]') && !!document.querySelector('input[type="password"]')),
+        })),
+        sleep(5000).then(() => null),
+      ]);
+      if (!st) return false;
+      if (st.locked) return true;
+      if (!st.keep) return false;
+      console.log("note  the vault stayed open (#5169): the test locks it on the page");
+      if ((await page.evaluate(() => globalThis.capLock())) !== true) return false;
+      // before #5169 the app loaded the page again here; the tests after this wait on a freshly loaded page
+      // (a navigation an earlier check refused stays "in flight" for the test's locators otherwise)
+      {
+        const asked = (keysLog().match(/asks for the owner again/g) ?? []).length;
+        await Promise.race([page.reload({ waitUntil: "commit" }).catch(() => {}), sleep(20_000)]);
+        await fingerIfAsked(asked);
+      }
+      // the lock screen is drawn (a reload the app started at the same moment is waited out)
+      for (const deadline = Date.now() + 60_000; Date.now() < deadline; await sleep(500)) {
+        const up = await Promise.race([
+          page.evaluate(() => !document.querySelector('[data-testid="account-menu"]') && !!document.querySelector('input[type="password"], [data-testid="passcode"]')).catch(() => false),
+          sleep(4000).then(() => false),
+        ]);
+        if (up) return true;
+      }
+      console.log(`note  the page locked but its lock screen did not come:\n${appLog()}`);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  /** `keep`: the screen that opens is another one (the autofill picker, the save screen): the vault's own page is left as it is. */
+  const passGate = async ({ keep = false } = {}) => {
     for (let i = 0; i < 3; i++) {
-      if (await waitLog(/shows the lock screen/)) return;
+      if (await waitLog(/shows the lock screen/, keep ? 20_000 : 4000)) return;
+      if (!keep) {
+        if (await closeKept()) return;
+        if (await waitLog(/shows the lock screen/, 16_000)) return;
+      }
       // the system can come back locked under the test (RegionSampling): unlock the phone and bring the app up again
       if (keyguardUp()) await wakeUnlock();
       adb("shell", "am", "start", "-n", `${PKG}/.MainActivity`);
@@ -383,10 +427,43 @@ try {
   page.on("pageerror", (e) => problems.push(String(e)));
   // what the page says in its dialogs (#3370: where a file was saved)
   const said = [];
-  page.on("dialog", (d) => {
+  // #5701: `answer.yes = false` says no to the next questions; `answer.shot` takes a picture of the next question
+  // #5774: `answer.byHand = true` leaves the next question and notices open, for the test to press OK with a tap like a
+  // finger (a dialog answered over CDP can leave its frame on the screen: that is the test's doing, not the app's)
+  const answer = { yes: true, shot: "", byHand: false };
+  page.on("dialog", async (d) => {
     said.push(d.message());
-    return d.accept();
+    if (d.type() === "confirm" && answer.shot) {
+      await sleep(1200);
+      shot(answer.shot);
+      answer.shot = "";
+    }
+    if (answer.byHand) return;
+    return answer.yes || d.type() !== "confirm" ? d.accept() : d.dismiss();
   });
+  const asks = (re) => said.filter((m) => re.test(m)).length;
+  /**
+   * #5774: a dialog answered over CDP is over for the page, but the WebView leaves its Android frame on the screen
+   * (seen on the emulator: the frame of an earlier notice behind the next question). A finger never gets there, so
+   * before a picture or a check of the screen the test presses OK on what CDP left. Call it with no dialog pending.
+   */
+  const pressLeftOver = async () => {
+    let n = 0;
+    for (; n < 6; n++) {
+      let xml = "";
+      try {
+        adb("shell", "uiautomator", "dump", "/data/local/tmp/ui.xml");
+        xml = adb("shell", "cat", "/data/local/tmp/ui.xml");
+      } catch {}
+      const m = /<node [^>]*resource-id="android:id\/button1"[^>]*>/.exec(xml);
+      if (!m) break;
+      const [x1, y1, x2, y2] = /bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(m[0]).slice(1).map(Number);
+      adb("shell", "input", "tap", String((x1 + x2) >> 1), String((y1 + y2) >> 1));
+      await sleep(1000);
+    }
+    if (n) console.log(`note  ${n} frame(s) of dialogs answered over CDP were still on the screen: pressed OK by hand`);
+    return n;
+  };
   /** #3370: the names in the phone's Downloads folder. */
   const downloads = () => {
     try {
@@ -395,6 +472,17 @@ try {
       return [];
     }
   };
+
+  /** #5731: the files this test put into the phone's Downloads (the emulator keeps them between runs) are removed. */
+  const sweepDownloads = () => {
+    try {
+      // through the phone's media index (a bare rm leaves the rows behind, and the next save with that name fails)
+      for (const like of ["cap-export-%", "cap-security-recovery-code%", "receipt-5731%"]) adb("shell", `content delete --uri content://media/external/downloads --where "_display_name LIKE '${like}'"`);
+    } catch (e) {
+      console.log("note  could not clear the test's files from Downloads:", String(e?.message ?? e).split("\n")[0]);
+    }
+  };
+  if (/^emulator-/.test(adb("get-serialno"))) sweepDownloads();
 
   // ---------- the app opens on the lock screen; the master password needs the fingerprint (T-37, #3259) ----------
   ok(await waitLog(/shows the lock screen/), "the app opens on the page's lock screen");
@@ -446,6 +534,18 @@ try {
   await page.getByTestId("recovery-code").waitFor({ timeout: 120_000 });
   // #3370 (点検書 F-2): a WebView cannot follow a blob: download; the app writes the file into Downloads and says so
   const dlBefore = downloads();
+  // #5701 (MASA 1.1.1.1): a file in clear is asked about first; "no" hands nothing to the app
+  {
+    const savedThen = (appLog().match(/save: saved \d+ bytes/g) ?? []).length;
+    answer.yes = false;
+    answer.shot = "android-plain-ask-recovery.png";
+    await page.getByTestId("recovery-download").click();
+    for (const until = Date.now() + 15_000; !asks(/recovery code goes into Downloads on this phone, not encrypted/) && Date.now() < until; ) await sleep(200);
+    ok(asks(/recovery code goes into Downloads on this phone, not encrypted/) === 1, "the recovery code's Download asks first, saying the file lands in Downloads unencrypted");
+    await sleep(2500);
+    answer.yes = true;
+    ok((appLog().match(/save: saved \d+ bytes/g) ?? []).length === savedThen && downloads().length === dlBefore.length, `"no": nothing is saved (Downloads has ${downloads().length} file(s), ${dlBefore.length} before)`);
+  }
   await page.getByTestId("recovery-download").click();
   ok(await waitLog(/save: saved \d+ bytes/), "the recovery code's Download hands the file to the app, which saves it");
   for (const until = Date.now() + 10_000; !said.some((m) => /Saved in Downloads/.test(m)) && Date.now() < until; ) await sleep(200);
@@ -481,6 +581,57 @@ try {
   ok(fits, "the page fits the phone's width (no sideways scrolling)");
   shot("android-list.png");
 
+  // ---------- #5707 (MASA 1.1.2.1, MASTG-TEST-0006): the keyboard is told a hidden card number is a number password ----------
+  {
+    /** The inputType values the phone's input method service holds for this app's focused field (dumpsys input_method). */
+    const imeDump = () => adb("shell", "dumpsys", "input_method");
+    const inputTypes = (dump) => [...dump.matchAll(/inputType=0x([0-9a-f]+)/g)].map((m) => parseInt(m[1], 16));
+    const excerpt = (dump) => dump.split("\n").filter((l) => /inputType=|packageName=|fieldId=|mCurFocusedWindow|mInputShown|mCurClient/.test(l)).join("\n");
+    const NUMBER_PASSWORD = 0x12; // TYPE_CLASS_NUMBER | TYPE_NUMBER_VARIATION_PASSWORD
+    const focusAndRead = async (want) => {
+      let dump = "";
+      for (const until = Date.now() + 20_000; Date.now() < until; await sleep(700)) {
+        await page.getByLabel("Card number").click();
+        await sleep(800);
+        dump = imeDump();
+        if (dump.includes(PKG) && want(inputTypes(dump))) break;
+      }
+      return dump;
+    };
+    // the notices answered over CDP above can leave their frame on the screen (#5774); a window over the page
+    // keeps the keyboard from hearing about the field: press OK by hand until none is left
+    await pressLeftOver();
+    await page.getByRole("button", { name: "New item" }).click();
+    await page.getByLabel("Type").selectOption("card");
+    await page.getByLabel("Card number").waitFor();
+    await page.getByLabel("Card number").fill("4242 4242 4242 4242");
+    const hiddenDump = await focusAndRead((t) => t.length > 0 && t[0] === NUMBER_PASSWORD);
+    const hiddenTypes = inputTypes(hiddenDump);
+    ok(hiddenTypes[0] === NUMBER_PASSWORD, `the hidden card number reaches the keyboard as numberPassword (inputType 0x${(hiddenTypes[0] ?? 0).toString(16)}, all: ${hiddenTypes.map((t) => "0x" + t.toString(16)).join(" ")})`);
+    await sleep(2000);
+    shot("android-card-number-hidden.png");
+    await page.locator('label.field:has(input[name="card_number"])').getByRole("button", { name: /^(Show|Hide)$/ }).click();
+    const shownDump = await focusAndRead((t) => t.length > 0 && t[0] !== NUMBER_PASSWORD);
+    const shownTypes = inputTypes(shownDump);
+    const shownAttrs = await page.getByLabel("Card number").evaluate((el) => ({ type: el.type, inputmode: el.inputMode, focused: document.activeElement === el }));
+    ok(shownAttrs.type === "text" && (await page.getByLabel("Card number").inputValue()) === "4242 4242 4242 4242", `"Show" makes it a text field again and keeps the number (${JSON.stringify(shownAttrs)})`);
+    await sleep(2000);
+    shot("android-card-number-shown.png");
+    const settledDump = imeDump();
+    console.log(`note  after "Show" the phone's input method service lists inputType ${inputTypes(shownDump).slice(0, 3).map((t) => "0x" + t.toString(16)).join(" ")} … (2 s later: ${inputTypes(settledDump).slice(0, 3).map((t) => "0x" + t.toString(16)).join(" ")}); ${shownTypes.length} entries`);
+    if (shots) {
+      writeFileSync(join(shots, "android-card-inputtype.txt"), `# dumpsys input_method, card number hidden\n${excerpt(hiddenDump)}\n\n# after "Show"\n${excerpt(shownDump)}\n`);
+      writeFileSync(join(shots, "android-card-ime-hidden-full.txt"), hiddenDump);
+      writeFileSync(join(shots, "android-card-ime-shown-full.txt"), settledDump);
+    }
+    // leave the form without saving: the sections below count on the list as it was
+    await page.evaluate(() => {
+      history.pushState(null, "", "/");
+      dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await page.getByRole("button", { name: "New item" }).waitFor({ timeout: 30_000 });
+  }
+
   // ---------- #3370 (点検書 F-2・F-3): an export goes into Downloads; the system's file picker opens for an import ----------
   {
     const go = async (path, testid) => {
@@ -512,22 +663,83 @@ try {
     const expBefore = downloads();
     const savedBefore = logged(/save: saved \d+ bytes/g);
     const askedBefore = logged(/gate: asking/g);
+    // #5701: the encrypted export is the default and is saved with no question about a file in clear
+    {
+      const clearAsks = asks(/in clear|not encrypted|decrypted/);
+      ok((await page.locator('select[name="export-format"]').inputValue()) === "encrypted", "the export is encrypted by default");
+      await page.locator('input[name="export-master"]').fill(master);
+      await page.locator('input[name="export-password"]').fill("export file password 5731");
+      await page.locator('input[name="export-password2"]').fill("export file password 5731");
+      await page.getByRole("button", { name: "Export", exact: true }).click();
+      for (const until = Date.now() + 60_000; Date.now() < until && logged(/save: saved \d+ bytes/g) <= savedBefore; await sleep(300)) {
+        if (logged(/gate: asking/g) > askedBefore && !/gate: open[\s\S]*$/.test(appLog().split("gate: asking").at(-1))) {
+          await sleep(1500);
+          adb("emu", "finger", "touch", "1");
+          await sleep(2000);
+        }
+      }
+      for (const until = Date.now() + 10_000; !said.some((m) => /Saved in Downloads: cap-export-.*encrypted/.test(m)) && Date.now() < until; ) await sleep(200);
+      const encFile = downloads().find((n) => !expBefore.includes(n) && /^cap-export-.*\.encrypted.*\.json$/.test(n)); // a second run on the same phone: "….encrypted (1).json"
+      ok(!!encFile && asks(/in clear|not encrypted|decrypted/) === clearAsks, `the encrypted export lands in Downloads with no question (${encFile ?? "no new file"})`);
+      ok(!/Android Bank|a-long-android-password/.test(encFile ? adb("shell", `cat '/sdcard/Download/${encFile}'`) : "Android Bank"), "the encrypted file shows no item in clear");
+      shot("android-export-encrypted.png");
+    }
+    const savedMid = logged(/save: saved \d+ bytes/g);
+    const askedMid = logged(/gate: asking/g);
+    const clearBefore = asks(/Export every password in clear/);
+    const plainBefore = downloads();
+    // what CDP answered so far is cleared first: from here on only a finger answers, and nothing may be left
+    await pressLeftOver();
+    answer.shot = "android-plain-ask-export.png";
+    answer.byHand = true;
+    const saidMid = said.length;
     await page.locator('select[name="export-format"]').selectOption("json");
     await page.locator('input[name="export-master"]').fill(master);
-    await page.getByRole("button", { name: "Export", exact: true }).click();
-    for (const until = Date.now() + 60_000; Date.now() < until && logged(/save: saved \d+ bytes/g) <= savedBefore; await sleep(300)) {
+    // #5774: the question is answered with a tap on OK too (the click only returns once the question is closed)
+    const clicking = page.getByRole("button", { name: "Export", exact: true }).click().catch((e) => console.log("note  the click on Export:", String(e?.message ?? e).split("\n")[0]));
+    let askTapped = false;
+    for (const until = Date.now() + 40_000; Date.now() < until && !askTapped; await sleep(700)) {
+      if (answer.shot) continue; // the picture of the question comes first
+      const xml = uiDump();
+      if (/Export every password in clear/.test(xml) && uiTap(/resource-id="android:id\/button1"/, xml)) askTapped = true;
+    }
+    ok(askTapped, "the question before the export in clear is answered with a tap on OK");
+    await clicking;
+    for (const until = Date.now() + 60_000; Date.now() < until && logged(/save: saved \d+ bytes/g) <= savedMid; await sleep(300)) {
       // the master password is sent again: the app may ask for the owner
-      if (logged(/gate: asking/g) > askedBefore && !/gate: open[\s\S]*$/.test(appLog().split("gate: asking").at(-1))) {
+      if (logged(/gate: asking/g) > askedMid && !/gate: open[\s\S]*$/.test(appLog().split("gate: asking").at(-1))) {
         await sleep(1500);
         adb("emu", "finger", "touch", "1");
         await sleep(2000);
       }
     }
-    ok(logged(/save: saved \d+ bytes/g) > savedBefore, "an export is handed to the app, which saves it");
+    ok(logged(/save: saved \d+ bytes/g) > savedMid, "an export is handed to the app, which saves it");
+    ok(asks(/Export every password in clear/) === clearBefore + 1, `the export in clear asks once (${asks(/Export every password in clear/) - clearBefore})`);
     for (const until = Date.now() + 10_000; !said.some((m) => /Saved in Downloads: cap-export-/.test(m)) && Date.now() < until; ) await sleep(200);
-    const expFile = downloads().find((n) => !expBefore.includes(n) && /^cap-export-.*\.json$/.test(n));
+    const expFile = downloads().find((n) => !plainBefore.includes(n) && /^cap-export-.*\.json$/.test(n) && !/encrypted/.test(n));
     ok(said.some((m) => /Saved in Downloads: cap-export-/.test(m)) && !!expFile, `the screen says so and the file is in the phone's Downloads (${expFile ?? "no new file"})`);
     ok(/Android Bank/.test(expFile ? adb("shell", `cat '/sdcard/Download/${expFile}'`) : ""), "the saved file is the export (the item is in it)");
+    // #5774: the two notices after the save ("Saved in Downloads" and "Delete the file…") are closed with a tap on OK,
+    // as a finger would: no frame of them is left on the screen (#5731 saw a grey frame behind the next question)
+    {
+      const dialogUp = (xml) => /resource-id="android:id\/(message|button1)"/.test(xml);
+      let tapped = 0;
+      for (const until = Date.now() + 30_000; Date.now() < until && tapped < 2; await sleep(700)) {
+        const xml = uiDump();
+        if (dialogUp(xml) && uiTap(/resource-id="android:id\/button1"/, xml)) {
+          tapped++;
+          await sleep(1500);
+        }
+      }
+      answer.byHand = false;
+      const notices = said.slice(saidMid).filter((m) => /Saved in Downloads: cap-export-|Delete the file from Downloads/.test(m)).length;
+      ok(tapped === 2 && notices === 2, `both notices after the save are closed with a tap on OK (${tapped} tapped, ${notices} said)`);
+      await sleep(1500);
+      const after = uiDump();
+      shot("android-save-after-ok.png");
+      ok(!!after && !dialogUp(after) && !/text="(Saved in Downloads|Delete the file from Downloads)/.test(after), "no notice or frame of one is left on the screen once OK is tapped");
+      ok((await page.locator('select[name="export-format"]').count()) === 1, "the export screen is back under the finger once the notices are closed");
+    }
     shot("android-export-saved.png");
 
     // the import: "Choose file" opens the phone's own picker; the vault stays open behind it
@@ -575,6 +787,56 @@ try {
       dispatchEvent(new PopStateEvent("popstate"));
     });
     await page.getByTestId("items").getByText("Android Bank").waitFor({ timeout: 30_000 });
+    // #5701: an attachment is decrypted into Downloads only after the question; "no" saves nothing
+    {
+      const body = `receipt ${randomBytes(8).toString("hex")}`;
+      // attachments are a paid feature on the cloud edition: the plan row is written here and taken away after
+      const sql = (q) => JSON.parse(execFileSync(process.execPath, [wrangler, "d1", "execute", "DB", "--local", "--persist-to", persist, "--json", "--command", q], { cwd: serverDir, env, encoding: "utf8" }))[0].results;
+      const acctId = sql(`SELECT id FROM account WHERE email = '${email}'`)[0].id;
+      sql(`INSERT INTO account_plan (account_id, plan, status, period_end, created_at, updated_at) VALUES ('${acctId}', 'plus', 'active', ${Date.now() + 30 * 864e5}, 0, 0)`);
+      await go("/account/plan", "plan");
+      await page.evaluate(() => {
+        history.pushState(null, "", "/");
+        dispatchEvent(new PopStateEvent("popstate"));
+      });
+      await page.getByTestId("items").getByText("Android Bank").waitFor({ timeout: 30_000 });
+      await page.getByTestId("items").getByText("Android Bank").click();
+      await page.getByRole("button", { name: "Add file" }).waitFor({ state: "visible", timeout: 30_000 });
+      await page.locator('input[name="attachment"]').setInputFiles({ name: "receipt-5731.txt", mimeType: "text/plain", buffer: Buffer.from(body) });
+      await page.getByTestId("attachments").getByText("receipt-5731.txt").waitFor({ timeout: 60_000 });
+      await page.getByRole("button", { name: "Save" }).click();
+      await page.getByTestId("items").getByText("Android Bank").click();
+      const dl = page.getByTestId("attachments").getByRole("button", { name: "Download" });
+      await dl.waitFor({ timeout: 30_000 });
+      const attBefore = downloads();
+      const savedThen = logged(/save: saved \d+ bytes/g);
+      const asksThen = asks(/attachment is saved decrypted in Downloads on this phone/);
+      await pressLeftOver();
+      answer.yes = false;
+      answer.shot = "android-plain-ask-attachment.png";
+      await dl.click();
+      for (const until = Date.now() + 30_000; asks(/attachment is saved decrypted in Downloads on this phone/) === asksThen && Date.now() < until; ) await sleep(200);
+      ok(asks(/attachment is saved decrypted in Downloads on this phone/) === asksThen + 1, "an attachment's Download asks first, saying it is saved decrypted in Downloads");
+      await sleep(2500);
+      answer.yes = true;
+      ok(logged(/save: saved \d+ bytes/g) === savedThen && downloads().length === attBefore.length, `"no": the attachment is not saved (${downloads().length} file(s), ${attBefore.length} before)`);
+      await dl.click();
+      for (const until = Date.now() + 30_000; logged(/save: saved \d+ bytes/g) === savedThen && Date.now() < until; ) await sleep(300);
+      await sleep(1000);
+      const attFile = downloads().find((n) => !attBefore.includes(n) && /^receipt-5731.*\.txt$/.test(n));
+      ok(!!attFile && adb("shell", `cat '/sdcard/Download/${attFile}'`).includes(body), `"yes": the attachment is in Downloads with the same bytes (${attFile ?? "no new file"})`);
+      sql(`DELETE FROM attachment WHERE account_id = '${acctId}'`);
+      sql(`DELETE FROM account_plan WHERE account_id = '${acctId}'`);
+      await page.evaluate(() => {
+        history.pushState(null, "", "/");
+        dispatchEvent(new PopStateEvent("popstate"));
+      });
+      await page.getByTestId("items").getByText("Android Bank").waitFor({ timeout: 30_000 });
+    }
+    if (/^emulator-/.test(adb("get-serialno"))) {
+      sweepDownloads();
+      ok(!downloads().some((n) => /^(cap-export-|cap-security-recovery-code|receipt-5731)/.test(n)), `the test's files are gone from Downloads (${downloads().length} left)`);
+    }
     if (process.env.CAP_ONLY_SAVE === "1") throw new Error(`stopped after the save and file picker checks (#3370):\n${appLog()}`);
   }
 
@@ -675,12 +937,15 @@ try {
   await fingerIfAsked(asked1);
   for (let i = 0; i < 40 && (await dkInPage().catch(() => ["?"])).length; i++) await sleep(250);
   ok((await dkInPage()).length === 0 && (prefs().match(/name="dk\./g) ?? []).length === 2, "a device key an older app kept in localStorage is moved into the Keystore");
-  await page.getByLabel("Master password", { exact: true }).or(page.getByTestId("items")).first().waitFor({ timeout: 60_000 });
-  if (await page.getByLabel("Master password", { exact: true }).isVisible()) {
+  // (#5169: the vault is kept open on this phone, so the reload comes back to this page with no sign-in screen;
+  //  the page's own "Master password" box is not the lock screen's)
+  const signBtn = page.getByRole("button", { name: /^(Sign in|Unlock)$/ });
+  await signBtn.or(page.getByTestId("account-menu")).first().waitFor({ timeout: 60_000 });
+  if (await signBtn.isVisible()) {
     await page.getByLabel("Master password", { exact: true }).fill(master);
     const asked2 = (keysLog().match(/asks for the owner again/g) ?? []).length;
     const g2 = logged(/gate: asking/g);
-    await page.getByRole("button", { name: /^(Sign in|Unlock)$/ }).click();
+    await signBtn.click();
     await approve(g2);
     await fingerIfAsked(asked2);
   }
@@ -794,6 +1059,9 @@ try {
     page = await (await browser.webView({ pkg: PKG }, { timeout: 120_000 })).page();
     page.on("pageerror", (e) => problems.push(String(e)));
     page.on("dialog", (d) => d.accept());
+    // (#5169: the app started again finds the vault open when it was kept on this phone)
+    await page.getByLabel("Master password", { exact: true }).or(page.getByTestId("items").getByText("Android Bank")).first().waitFor({ timeout: 60_000 });
+    if (!(await page.getByLabel("Master password", { exact: true }).isVisible())) await closeKept();
     await page.getByLabel("Master password", { exact: true }).waitFor({ timeout: 60_000 });
   };
   const unlock = async () => {
@@ -817,6 +1085,40 @@ try {
     await fingerIfAsked(asked);
     await page.getByTestId("items").getByText("Android Bank").waitFor({ timeout: 120_000 });
   };
+  const masterBox = () => page.getByLabel("Master password", { exact: true });
+  const pinBox = () => page.getByTestId("passcode");
+  const bank = () => page.getByTestId("items").getByText("Android Bank");
+  /** #5435: the session is kept a moment after the list is drawn (keeper.ts sets "cap.quick"). */
+  const keptMark = () => page.waitForFunction(() => localStorage.getItem("cap.quick") === "1", null, { timeout: 60_000 });
+  const toPath = (path) =>
+    page.evaluate((to) => {
+      history.pushState(null, "", to);
+      dispatchEvent(new PopStateEvent("popstate"));
+    }, path);
+  /** The app is closed for good and started again (the same start as at the top), and its page is taken anew. */
+  const startAgain = async () => {
+    adb("shell", "am", "force-stop", PKG);
+    adb("logcat", "-c");
+    adb("shell", "am", "start", "-W", "-n", `${PKG}/.MainActivity`, "--ez", "cap.test", "true", "--ez", "cap.test.fakekey", "true", "--ei", "cap.test.keySeconds", String(KEY_SECONDS));
+    if (!(await waitLog(/shows the lock screen/, 60_000))) throw new Error(`the app did not come up again:\n${appLog()}`);
+    // the WebView of the new process, by its own socket: { pkg } can still answer with the one of the process just stopped
+    let now = "";
+    for (const deadline = Date.now() + 30_000; Date.now() < deadline && !now; await sleep(300)) {
+      try {
+        now = adb("shell", "pidof", PKG).trim().split(/\s+/)[0] ?? "";
+      } catch {}
+    }
+    if (!now) throw new Error("the app did not start again");
+    const asked = (keysLog().match(/asks for the owner again/g) ?? []).length;
+    page = await (await browser.webView({ socketName: `webview_devtools_remote_${now}` }, { timeout: 120_000 })).page();
+    page.on("pageerror", (e) => problems.push(String(e)));
+    page.on("dialog", (d) => d.accept());
+    for (let i = 0; i < 100 && !page.url().startsWith(base); i++) await sleep(200);
+    // the kept vault opens with the device key: the Keystore can ask for the owner again
+    await fingerIfAsked(asked);
+  };
+  /** How often the autofill picker and the save screen asked for the master password. */
+  const askedMaster = { pick: 0, save: 0 };
 
   if (!onlyKey) {
   // ---------- the autofill service (audit T-37) ----------
@@ -966,7 +1268,7 @@ try {
       ok(offered, `Chrome offers "Fill with CAP SECURITY" on ${url}`);
       shot("android-autofill-offer.png");
       if (!offered) throw new Error(`Chrome did not offer the fill on ${url}:\n${fillLog()}`);
-      await passGate();
+      await passGate({ keep: true });
       let picker = null;
       for (let i = 0; i < 120 && !picker; i++) {
         picker = context.pages().find((p) => !known.has(p) && !p.isClosed() && /\/fill$/.test(new URL(p.url()).pathname)) ?? null;
@@ -987,6 +1289,7 @@ try {
       // the picker's vault starts locked, like the app after the fingerprint: unlock it there
       await picker.getByLabel("Master password", { exact: true }).or(picker.getByTestId("fill")).first().waitFor({ timeout: 60_000 });
       if (await picker.getByLabel("Master password", { exact: true }).isVisible()) {
+        askedMaster.pick++;
         const emailBox = picker.getByLabel("Email");
         if (await emailBox.isVisible()) await emailBox.fill(email);
         await picker.getByLabel("Master password", { exact: true }).fill(master);
@@ -1024,7 +1327,9 @@ try {
     };
 
     // the site the login is saved for: listed, and the chosen login is filled
+    await keptMark();
     const p1 = await pickIn(`http://localhost:${FILL_PORT}/login`);
+    ok(askedMaster.pick === 0, "#5217: the vault is open on this phone: the autofill picker lists the logins without asking for the master password");
     const shown = await p1.getByTestId("fill").innerText();
     ok((await p1.getByTestId("fill-site").innerText()) === "localhost" && /Fill Site/.test(shown) && !/Android Bank/.test(shown), "the picker lists only the logins saved for this site");
     shot("android-autofill-pick.png");
@@ -1095,7 +1400,7 @@ try {
       if (!asked) throw new Error(`no save prompt:\n${fillLog()}`);
       tap(/text="(Save|保存)"/);
       ok(await waitLog(/save: asked for web localhost/, 20_000, fillLog), "Save starts the vault's save screen for this site");
-      await passGate();
+      await passGate({ keep: true });
       let saver = null;
       for (let i = 0; i < 120 && !saver; i++) {
         saver = context.pages().find((p) => !known.has(p) && !p.isClosed() && /\/save$/.test(new URL(p.url()).pathname)) ?? null;
@@ -1104,8 +1409,10 @@ try {
       if (!saver) throw new Error(`the save screen did not appear:\n${appLog()}\n${fillLog()}`);
       saver.on("pageerror", (e) => problems.push(String(e)));
       await saver.getByLabel("Master password", { exact: true }).or(saver.getByTestId("save")).first().waitFor({ timeout: 60_000 });
-      ok(!(await saver.getByTestId("save").isVisible()), "the save screen shows nothing before the vault is unlocked");
+      // #5169: with the vault open on this phone the save screen comes at once; locked, it shows nothing before the unlock
+      if (await saver.getByLabel("Master password", { exact: true }).isVisible()) ok(!(await saver.getByTestId("save").isVisible()), "the save screen shows nothing before the vault is unlocked");
       if (await saver.getByLabel("Master password", { exact: true }).isVisible()) {
+        askedMaster.save++;
         const emailBox = saver.getByLabel("Email");
         if (await emailBox.isVisible()) await emailBox.fill(email);
         await saver.getByLabel("Master password", { exact: true }).fill(master);
@@ -1120,6 +1427,7 @@ try {
     };
     // a new user name on the site: "Save this login?"
     const s1 = await saveIn("new-user", "new-password-2187");
+    ok(askedMaster.save === 0, "#5217: the vault is open on this phone: the save screen opens without asking for the master password");
     ok((await s1.getByTestId("save-site").innerText()) === "localhost" && (await s1.getByTestId("save-user").innerText()) === "new-user" && (await s1.getByTestId("save-save").innerText()) === "Save", "the save screen asks to save a new login for localhost with the sent user name");
     ok(!(await s1.getByTestId("save").innerText()).includes("new-password-2187"), "the save screen never shows the password");
     shot("android-save-ask.png");
@@ -1158,49 +1466,65 @@ try {
   await page.getByLabel("Master password", { exact: true }).waitFor({ timeout: 30_000 });
   await unlock();
 
-  // ---------- the screen turning off locks the vault ----------
+  // ---------- #5169: the screen turning off leaves the vault open ----------
+  await keptMark();
   adb("logcat", "-c");
   adb("shell", "input", "keyevent", "KEYCODE_SLEEP");
   await sleep(1500);
   await wakeUnlock();
-  await passGate();
-  ok(true, "after the screen was off the app is on the lock screen again");
-  // the reload makes a new page in the same WebView
-  await page.getByLabel("Master password", { exact: true }).waitFor({ timeout: 30_000 });
-  ok(!(await page.getByText("Android Bank").count()), "turning the screen off reloads the vault: the items are gone from the screen");
-  ok(/lock (screen off|background)/.test(appLog()), "the lock was logged");
-  const lockLines = appLog().split("\n").filter((l) => /lock /.test(l));
-  ok(lockLines.filter((l) => /lock (screen off|background)(?! \(already)/.test(l)).length === 1, "screen off and background lock once, not twice" + (lockLines.length === 1 ? "" : `\n${lockLines.join("\n")}`));
-  ok((await page.getByLabel("Email").inputValue().catch(() => email.toLowerCase())) === email.toLowerCase(), "the app remembers the email after the lock");
-  shot("android-locked.png");
+  ok(await waitLog(/lock (screen off|background) \(the vault stays open\)/, 15_000), "the screen went off: the app asks the page and leaves the vault open");
+  await sleep(1500);
+  ok(await bank().isVisible(), "after the screen was off the items are still on the screen: nothing is asked");
+  ok(!appLog().split("\n").some((l) => /lock (screen off|background)/.test(l) && !/stays open/.test(l)) && !/shows the lock screen/.test(appLog()), "no lock and no reload were logged");
+  shot("android-stays-open.png");
 
-  await unlock();
-  ok(true, "sign in again after the lock: the item comes back");
-
-  // ---------- going to the background locks the vault ----------
+  // ---------- #5169: going to the background leaves the vault open ----------
   adb("logcat", "-c");
-  const sysBeforeHome2 = systemPid();
   adb("shell", "input", "keyevent", "KEYCODE_HOME");
   await sleep(2000);
   adb("shell", "am", "start", "-n", `${PKG}/.MainActivity`);
-  try {
-    await passGate();
-  } catch (e) {
-    let alive = "";
-    try {
-      alive = adb("shell", "pidof", PKG);
-    } catch {}
-    // the app was killed with the system (RegionSampling): start it again; otherwise this is a real failure
-    if (alive && !keyguardUp() && systemPid() === sysBeforeHome2) throw e;
-    await recover();
+  ok(await waitLog(/lock background \(the vault stays open\)/, 15_000), "home: the app leaves the vault open");
+  await sleep(1500);
+  ok((await bank().isVisible()) && !(await masterBox().isVisible()), "home and back again: the items are on the screen, nothing is asked");
+
+  // ---------- #5217: the app closed and started again; the four-digit passcode ----------
+  await startAgain();
+  ok(await bank().waitFor({ timeout: 120_000 }).then(() => true, () => false) && (await masterBox().count()) === 0 && (await pinBox().count()) === 0, "the app closed and started again: the vault is open, with no master password and no passcode asked");
+  await toPath("/security/lock");
+  await page.getByTestId("passcode-new").fill("2580");
+  await page.getByTestId("passcode-again").fill("2580");
+  await page.getByTestId("passcode-save").click();
+  ok(await page.getByTestId("passcode-saved").filter({ hasText: "The passcode is set." }).waitFor({ timeout: 60_000 }).then(() => true, () => false), "a passcode is set in the app (Security > Lock and passcode)");
+  await toPath("/items");
+  await bank().waitFor({ timeout: 60_000 });
+  ok((await page.evaluate(() => globalThis.capLock())) === true, "the page's Lock locks the vault");
+  await pinBox().waitFor({ timeout: 30_000 });
+  ok(!(await page.getByText("Android Bank").count()) && !(await masterBox().isVisible().catch(() => false)), "locked with a passcode: the app asks for 4 digits, not for the master password");
+  await sleep(2000); // the emulator's picture is the last frame drawn: give the lock screen time to be on it
+  shot("android-locked-passcode.png");
+  await startAgain();
+  ok(await pinBox().waitFor({ timeout: 120_000 }).then(() => true, () => false) && !(await page.getByText("Android Bank").count()), "started again after that lock: still locked, 4 digits are asked for");
+  {
+    const asked = (keysLog().match(/asks for the owner again/g) ?? []).length;
+    await pinBox().fill("2580");
+    await fingerIfAsked(asked);
+    ok(await bank().waitFor({ timeout: 120_000 }).then(() => true, () => false), "the 4 digits open the vault");
   }
-  ok(true, "home and back again: the app is on the lock screen again");
-  await page.getByLabel("Master password", { exact: true }).waitFor({ timeout: 30_000 });
-  ok(!(await page.getByText("Android Bank").count()), "home and back again: the vault is locked (the unlock screen, no items)");
-  ok(/lock background/.test(appLog()), "the background lock was logged");
-  shot("android-locked-background.png");
+  // five wrong passcodes: only the master password is left
+  await keptMark();
+  await page.evaluate(() => globalThis.capLock());
+  for (const left of [4, 3, 2]) {
+    await pinBox().waitFor({ timeout: 30_000 });
+    await pinBox().fill("1111");
+    await page.getByText(`Wrong passcode. ${left} tries left.`).waitFor({ timeout: 30_000 });
+  }
+  await pinBox().fill("1111");
+  await page.getByText("Wrong passcode. 1 try left, then the master password is needed.").waitFor({ timeout: 30_000 });
+  await pinBox().fill("1111");
+  await masterBox().waitFor({ timeout: 30_000 });
+  ok((await pinBox().count()) === 0 && (await page.getByTestId("use-passcode").count()) === 0, "five wrong passcodes: the app asks for the master password and offers the passcode no more");
   await unlock();
-  ok(true, "unlock after the background lock: the item comes back");
+  ok(true, "the master password opens the vault after that");
   } // CAP_ONLY_YUBIKEY (#1802)
 
   // ---------- #1659: a YubiKey opens the vault through the app (the fake key), the NFC time limit locks it ----------
@@ -1283,8 +1607,12 @@ try {
   ok(await waitLog(new RegExp(`locks in ${KEY_SECONDS} s \\(NFC\\)`), 10_000, yubiLog), "opened over NFC: the time limit is set");
   // #3260: the reader is kept while the key lies on the phone (the fake one: 3 s), then given back, and the vault stays open
   const heldThenFreed = () => /signed in over nfc[\s\S]*gives NFC back \(the key was lifted\)/.test(yubiLog()) && /keeps NFC until the key is lifted/.test(yubiLog());
-  ok(await waitLog(/gives NFC back \(the key was lifted\)/, 10_000, yubiLog) && heldThenFreed(), "after the key opened the vault the app keeps NFC until the key is lifted");
-  ok(!/: lock /.test(appLog().split(/shows the lock screen/).at(-1) ?? ""), "lifting the key does not lock the vault");
+  {
+    // the line of an earlier hold may still be in the log: wait for the one after this sign-in
+    const freed = (await waitLog(/signed in over nfc[\s\S]*gives NFC back \(the key was lifted\)/, 15_000, yubiLog)) && heldThenFreed();
+    ok(freed, `after the key opened the vault the app keeps NFC until the key is lifted${freed ? "" : "\n" + yubiLog()}`);
+  }
+  ok(!(appLog().split(/shows the lock screen/).at(-1) ?? "").split("\n").some((l) => /: lock /.test(l) && !/stays open/.test(l)), "lifting the key does not lock the vault");
   shot("android-key-open.png");
   // the time limit passes: the vault locks by itself
   ok(await waitLog(/lock security key time limit/, (KEY_SECONDS + 15) * 1000), "the time limit locks the vault");
@@ -1403,6 +1731,67 @@ try {
     ok(true, "master password + second-step security key opens the vault in the app");
   } catch {
     ok(false, `master password + second-step key: ${(await page.locator("body").innerText().catch(() => "")).slice(0, 400)}\n${yubiLog()}`);
+  }
+
+  // ---------- #5584: the phone is registered now: master password + fingerprint, and the key is not asked for ----------
+  // The sign-in above passed the key in this app, so the app made its sign-in key (Android Keystore, usable only
+  // after the fingerprint) and the server registered it with that answer.
+  ok(await waitLog(/login key: made/, 30_000, keysLog) && (await waitLog(/login key: registered with the server/, 30_000, keysLog)), "the sign-in that passed the key registered this phone's sign-in key (Keystore)");
+  await goTo("/security/keys");
+  const phones = page.getByTestId("login-devices").locator("li");
+  await phones.first().waitFor({ timeout: 30_000 });
+  ok((await phones.count()) === 1, "the registered phone is listed on the second-step screen");
+  /** Sign out, then the master password and the fingerprint (again when the Keystore's minute ran out while the keys were derived). */
+  const passwordSignIn = async () => {
+    await page.getByTestId("account-menu").click();
+    await page.getByRole("button", { name: "Sign out", exact: true }).click();
+    await page.getByRole("button", { name: /^(Sign in|Unlock)$/ }).waitFor({ timeout: 30_000 });
+    adb("logcat", "-c");
+    const box = page.getByLabel("Email");
+    if (await box.isVisible()) await box.fill(email);
+    await page.getByLabel("Master password", { exact: true }).fill(master);
+    const gates = logged(/gate: asking/g);
+    await page.getByRole("button", { name: /^(Sign in|Unlock)$/ }).click();
+    await approve(gates);
+  };
+  await passwordSignIn();
+  try {
+    // no key screen may come: wait for the vault, giving the finger again if the Keystore asks (slow emulator)
+    let again = 0;
+    for (const until = Date.now() + 180_000; Date.now() < until && (await page.getByLabel("Master password", { exact: true }).count()); await sleep(500)) {
+      if (/content-desc="cap-key-use"/.test(screen())) throw new Error("the app asked for the security key");
+      if ((keysLog().match(/asks for the owner again/g) ?? []).length > again) {
+        again++;
+        await sleep(1500);
+        adb("emu", "finger", "touch", "1");
+      }
+    }
+    await goTo("/items");
+    await page.getByTestId("items").getByText("Android Bank").waitFor({ timeout: 120_000 });
+    ok(true, "a registered phone: master password + fingerprint opens the vault");
+  } catch (e) {
+    ok(false, `a registered phone: master password + fingerprint: ${String(e?.message ?? e).slice(0, 200)} ${(await page.locator("body").innerText().catch(() => "")).slice(0, 300)}\n${keysLog()}`);
+  }
+  ok(/login key: signed/.test(keysLog()), "the phone signed the server's challenge with its Keystore key");
+  ok(!/fake key answered|fake key created/.test(yubiLog()) && !/content-desc="cap-key-use"/.test(screen()), "the security key was not asked for");
+  // the owner removes the phone: the next master-password sign-in asks for the key again (and registers it anew)
+  await goTo("/security/keys");
+  await phones.first().waitFor({ timeout: 30_000 });
+  // the page asks "Remove this phone?": the dialog handler above accepts
+  await phones.first().getByRole("button", { name: "Remove", exact: true }).click();
+  await phones.first().waitFor({ state: "detached", timeout: 30_000 });
+  ok(true, "the phone is removed from the list");
+  await passwordSignIn();
+  for (const until = Date.now() + 180_000; Date.now() < until && !/content-desc="cap-key-use"/.test(screen()); ) await sleep(500);
+  await touchWithoutPin("a removed phone");
+  ok(true, "a removed phone is asked for the security key again");
+  try {
+    await page.getByLabel("Master password", { exact: true }).waitFor({ state: "detached", timeout: 120_000 });
+    await goTo("/items");
+    await page.getByTestId("items").getByText("Android Bank").waitFor({ timeout: 120_000 });
+    ok(true, "the removed phone signs in with the key");
+  } catch {
+    ok(false, `the removed phone signs in with the key: ${(await page.locator("body").innerText().catch(() => "")).slice(0, 400)}\n${yubiLog()}`);
   }
 
   ok(!problems.length, `no errors on the page${problems.length ? ": " + problems.join(" | ") : ""}`);

@@ -106,3 +106,16 @@ describe("the apps' copies of the policy", () => {
     expect(ios).toContain("`connect-src 'self' https://api.pwnedpasswords.com${worldId ? ` ${WORLDID_BRIDGE}` : \"\"}`");
   });
 });
+
+// #5405: the "it was me" button (src/cloud/pmlink.ts) did nothing in a browser: the page is under /api/, whose policy
+// has form-action 'none'. The Worker's own response is what counts here (the routes alone carry no policy).
+describe("the pmlink notice page may post its own form", () => {
+  it("form-action 'self' on the notice page only; the API keeps 'none'", async () => {
+    const csp = async (path: string) => (await fetch(`${inject("baseUrl")}${path}`)).headers.get("content-security-policy") ?? "";
+    const page = await csp("/api/pmlink/notice/1/x");
+    expect(page).toContain("form-action 'self'");
+    expect(page).toContain("default-src 'none'");
+    expect(page).toContain("frame-ancestors 'none'");
+    for (const p of ["/api/health", "/api/pmlink/other"]) expect(await csp(p)).toContain("form-action 'none'");
+  });
+});

@@ -37,7 +37,8 @@ public struct VaultBundle {
     ]
 
     /** Pages that only the server has (they are not part of the web vault's build). */
-    static let serverOnly = ["/verify-destination", "/verify-email", "/turnstile", "/.well-known/", "/security.txt", "/mcp"]
+    /// #5470: the operator's legal pages (/terms, /legal, /privacy) too: the plan screen links them, and the vault's page opened instead
+    static let serverOnly = ["/verify-destination", "/verify-email", "/turnstile", "/.well-known/", "/security.txt", "/mcp", "/terms", "/legal", "/privacy"]
 
     public let files: [String: Data]
     public let origin: String

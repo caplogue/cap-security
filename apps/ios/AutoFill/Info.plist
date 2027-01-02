@@ -20,6 +20,9 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<!-- #5218: while the app's vault is kept open, the extension opens after Face ID instead of the master password -->
+	<key>NSFaceIDUsageDescription</key>
+	<string>Face ID opens your CAP SECURITY vault and its device key on this iPhone.</string>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionAttributes</key>

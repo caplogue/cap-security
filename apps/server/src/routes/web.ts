@@ -88,7 +88,7 @@ export function webRoutes(app: Hono<App>) {
     // the allowlist is filled from the env by loadConfig, which this route does not run: a fresh isolate whose first
     // request is a legal page would refuse LEGAL_PAGES_ORIGIN and send the visitor away (half the requests in production)
     allowConfigured(c.env);
-    return legalPage(new URL(site).origin, c.req.path, new URL(c.req.url).search, fetch, { ios: IOS_APP.test(c.req.header("user-agent") ?? "") });
+    return legalPage(new URL(site).origin, c.req.path, new URL(c.req.url).search, fetch, { ios: legalForIos(c.req.header("user-agent"), c.req.query("app")) });
   });
   app.on(["GET", "HEAD"], "*", async (c) => {
     if (isApiPath(c.req.path) || !c.env.ASSETS || !servable(c.req.path)) return c.json({ error: "not found" }, 404);
@@ -193,6 +193,8 @@ const APP_PATH = /^\/(items|aliases|sharing|security|account|support)(\/[A-Za-z0
 
 /** apps/ios names itself in the user agent (VaultViewController applicationNameForUserAgent; the AutoFill extension too). */
 export const IOS_APP = /CAPSecurityiOS\//;
+/** The iOS app's copy of a legal page: inside the app (its user agent), or opened by the app in Safari with ?app=ios (#5470). */
+export const legalForIos = (ua: string | undefined, app: string | undefined) => IOS_APP.test(ua ?? "") || app === "ios";
 
 /**
  * #3560 (App Store guideline 3.1.1): opened inside the iOS app, the public site's header and footer (their menus reach the

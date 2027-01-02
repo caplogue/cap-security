@@ -137,6 +137,7 @@ export function answerGet(a, p) {
 export function passkeyBroker({ show, log = () => {}, timeoutMs = 5 * 60_000, makeOpts } = {}) {
   let cur = null; // {req, reply, made, timer, rid}
   let seq = 0;
+  let gaveBack = null; // {rpId, caller, at}: the request the vault gave back to use its own key ("release")
   const finish = (answer) => {
     if (!cur) return;
     const c = cur;
@@ -160,6 +161,7 @@ export function passkeyBroker({ show, log = () => {}, timeoutMs = 5 * 60_000, ma
         return;
       }
       if (cur) finish({ ok: false, error: "NotAllowedError", why: "superseded" });
+      gaveBack = null;
       const rid = String(++seq);
       cur = { req, reply, made: null, rid, timer: setTimeout(() => finish({ ok: false, error: "NotAllowedError", why: "timeout" }), timeoutMs) };
       log("passkey request", req.op, req.rpId, req.caller);
@@ -180,8 +182,20 @@ export function passkeyBroker({ show, log = () => {}, timeoutMs = 5 * 60_000, ma
     handle(m) {
       const id = typeof m?.id === "string" ? m.id : "";
       const out = (o) => ({ id, ...o });
+      // Windows handles one passkey request at a time: while a site's request waits here, the security key that opens
+      // the vault is refused at once (0x800706ff). The page gives the request back before it asks for that key.
+      if (m?.op === "release") {
+        if (!cur) return out({ ok: true, released: false });
+        gaveBack = { rpId: cur.req.rpId, caller: cur.req.caller, at: Date.now() };
+        finish({ ok: false, error: "NotAllowedError", why: "given back for the vault's own key" });
+        return out({ ok: true, released: true });
+      }
       if (m?.op === "request") {
-        if (!cur) return out({ ok: false });
+        if (!cur) {
+          const g = gaveBack;
+          gaveBack = null; // said once
+          return out(g && Date.now() - g.at < timeoutMs ? { ok: false, again: true, rpId: g.rpId, caller: g.caller } : { ok: false });
+        }
         const r = cur.req;
         const rid = cur.rid;
         // Windows checked the caller's origin against the rpId; the page checks the rpId once more with the
@@ -265,10 +279,14 @@ export async function ensurePlugin({ dir, appExe, run, log = () => {} }) {
   const { join } = await import("node:path");
   const exe = join(dir, "cap-passkey-plugin.exe");
   const msix = join(dir, "cap-passkey.msix");
-  if (!existsSync(exe)) return "";
+  if (!existsSync(exe)) {
+    log("passkey plugin state", "not shipped");
+    return "";
+  }
   const step = async (args) => {
     const r = await run(exe, args);
-    log("passkey plugin", args[0], String(r.out ?? "").trim(), r.code);
+    // #5782: one short line a step (the exe's own answer: "enabled", "absent 0x…", "registered"), never the arguments
+    log("passkey plugin", args[0], String(r.out ?? "").trim().replace(/\s+/g, " ").slice(0, 200), r.code);
     return r;
   };
   let s = await step(["state"]);
@@ -285,6 +303,40 @@ export async function ensurePlugin({ dir, appExe, run, log = () => {} }) {
     s = await step(["state"]);
   }
   return String(s.out ?? "").trim();
+}
+
+/**
+ * #5782: what this start does about the Windows passkey provider.
+ * - "none": not Windows, or a test run.
+ * - "store": the Microsoft Store package. Its exe runs with the Store package's identity, whose manifest does not
+ *   declare a passkey provider, and the identity package for the installer (cap-passkey.msix) is not for it: the
+ *   provider is not set up there, and passkey.log says so.
+ * - "pipe": a run from the source tree (no resources/passkey): only the pipe.
+ * - "prepare": the installed or portable app: the pipe, and state -> install -> register in the background.
+ */
+export function pluginPlan({ platform, packaged, windowsStore, test }) {
+  if (platform !== "win32" || test) return "none";
+  if (windowsStore) return "store";
+  return packaged ? "prepare" : "pipe";
+}
+
+/** The line passkey.log gets at each start of the Store package (the same head as ensurePlugin's "state" line). */
+export const STORE_SKIP = "skipped (Microsoft Store package)";
+
+/**
+ * #5782: starts what the plan says. `log` is the one that writes passkey.log, so every start leaves the
+ * provider's state there (before, these lines went to the console only and a PC's log could not say why
+ * Windows did not offer CAP SECURITY). Returns the pipe server, or null when there is none.
+ */
+export function startProvider({ plan, broker, dir, appExe, run, log = () => {}, serve = servePipe, ensure = ensurePlugin }) {
+  if (plan === "none") return null;
+  if (plan === "store") {
+    log("passkey plugin state", STORE_SKIP);
+    return null;
+  }
+  const server = serve(broker, { log });
+  if (plan === "prepare") Promise.resolve(ensure({ dir, appExe, run, log })).catch((e) => log("passkey plugin", String(e?.message ?? e).slice(0, 200)));
+  return server;
 }
 
 const SYNC_FIELDS = ["credentialId", "rpId", "rpName", "userHandle", "userName", "userDisplayName"];

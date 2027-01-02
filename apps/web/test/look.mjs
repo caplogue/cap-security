@@ -92,7 +92,7 @@ try {
       await page.getByTestId("account-menu").click();
       await page.locator("details.um .dd").getByRole("link", { name: sub, exact: true }).click();
     } else if (sub) {
-      const g = side.locator("details.fold").filter({ has: page.locator("summary .lb", { hasText: new RegExp(`^${group}$`) }) });
+      const g = side.locator("details.fold").filter({ has: page.locator("summary .lb", { hasText: new RegExp(`^${group.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }) });
       if (!(await g.evaluate((d) => d.open))) await g.locator("summary").click();
       await g.getByRole("link", { name: sub, exact: true }).click();
     } else await side.getByRole("link", { name: group, exact: true }).click();

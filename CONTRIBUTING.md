@@ -2,6 +2,14 @@
 
 Thank you for helping.
 
+## Reporting a bug or asking for a feature
+
+Open an issue at <https://github.com/caplogue/cap-security/issues> (in English
+or Japanese). Say what you did, what you expected and what happened, and the
+component and version (the web vault shows it under Security, in the list of
+devices). Issues stay public and searchable, with our replies.
+Vulnerabilities are the exception: see [SECURITY.md](SECURITY.md).
+
 ## Before you start
 
 - Security issues: do **not** open an issue or pull request. Follow

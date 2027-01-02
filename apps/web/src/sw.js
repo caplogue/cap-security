@@ -44,9 +44,13 @@ self.addEventListener("fetch", (e) => {
 });
 
 // ---------- #2704: a computer asks this phone to confirm ----------
+// #5134 the words: the title says what is asked, the body is the computer's name and nothing more. Chrome on
+// Android judges the text of every web notification on the phone and replaces what it finds suspicious with a
+// warning; sentences such as "asks to unlock your vault. Open to check." were replaced every time. Measured on a
+// phone with apps/web/test/push-warn-device.mjs before changing a word here (docs/PHONE_APPROVAL.md).
 const PUSH_TEXT = {
-  ja: { title: "CAP SECURITY の確認の依頼", unlock: (d) => `パソコン「${d}」から、金庫を開く確認の依頼があります。開いて確かめてください。`, fill: (d) => `パソコン「${d}」から、項目をコピーする確認の依頼があります。開いて確かめてください。` },
-  en: { title: "CAP SECURITY: please confirm", unlock: (d) => `The computer "${d}" asks to unlock your vault. Open to check.`, fill: (d) => `The computer "${d}" asks to copy from your vault. Open to check.` },
+  ja: { unlock: (d) => ["CAP SECURITY：保管庫を開く", d], fill: (d) => ["CAP SECURITY：コピー", d] },
+  en: { unlock: (d) => ["CAP SECURITY", `${d}: unlock`], fill: (d) => ["CAP SECURITY", `${d}: copy`] },
 };
 
 self.addEventListener("push", (e) => {
@@ -57,9 +61,10 @@ self.addEventListener("push", (e) => {
   if (d.t !== "approval") return;
   const t = (self.navigator.language || "").toLowerCase().startsWith("ja") ? PUSH_TEXT.ja : PUSH_TEXT.en;
   const device = String(d.device || "").slice(0, 64) || "?";
+  const [title, body] = (d.kind === "fill" ? t.fill : t.unlock)(device);
   e.waitUntil(
-    self.registration.showNotification(t.title, {
-      body: (d.kind === "fill" ? t.fill : t.unlock)(device),
+    self.registration.showNotification(title, {
+      body,
       tag: "cap-approval",
       renotify: true,
       icon: "/icon-192.png",

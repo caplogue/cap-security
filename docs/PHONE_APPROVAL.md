@@ -78,8 +78,9 @@ sends one push when a computer asks (`POST /api/approvals`).
 
 - **What a notification holds**: `{t:"approval", kind:"unlock"|"fill", device:<the computer's name, 64 chars>}`,
   encrypted to that browser (RFC 8291, aes128gcm, `apps/server/src/webpush.ts`). The service worker (`sw.js`)
-  shows "The computer "<name>" asks to unlock your vault / to copy from your vault. Open to check." (Japanese when
-  the phone is in Japanese). No item title, field, code, account or secret is in it; the push service sees only
+  shows the kind and the name with no sentence around them (#5134, below): in Japanese the title
+  "CAP SECURITY：保管庫を開く" / "CAP SECURITY：コピー" and the body `<name>`; otherwise the title "CAP SECURITY" and
+  the body `<name>: unlock` / `<name>: copy`. No item title, field, code, account or secret is in it; the push service sees only
   that a push of that size went to that browser, and when.
 - **Opening it** brings the vault page forward (or opens it). After the unlock the card shows exactly as before:
   the approval itself still happens on the card, with the code compared and the vault key on the phone.
@@ -93,7 +94,51 @@ sends one push when a computer asks (`POST /api/approvals`).
 - **VAPID** (RFC 8292): the operator secret `VAPID_KEY` (a P-256 private JWK). Without it the switch is not shown
   and nothing is sent; the phone still finds the request when the vault is opened.
 - Where Web Push works: Chrome and Firefox on Android and desktop; Safari on iPhone and iPad only for the web vault
-  added to the Home Screen (iOS 16.4 and later). The Android app's WebView has no Web Push (the switch is hidden).
+  added to the Home Screen (iOS 16.4 and later). The Android app's WebView has no Web Push: the app has its own way
+  (below, #3646).
+- **The Android app (#3646)**. Two ways were compared (first-party documents):
+
+  | | FCM (Firebase Cloud Messaging) | the app checks by itself (WorkManager) |
+  |---|---|---|
+  | delay | seconds: a high-priority message is delivered at once, also in Doze ([FCM message priority](https://firebase.google.com/docs/cloud-messaging/android/message-priority)) | at least 15 minutes between runs (`PeriodicWorkRequest.MIN_PERIODIC_INTERVAL_MILLIS`, [WorkManager](https://developer.android.com/reference/androidx/work/PeriodicWorkRequest)); Doze pushes runs further to its maintenance windows ([Doze](https://developer.android.com/training/monitoring-device-state/doze-standby)) |
+  | battery | none of its own: Google Play services keeps one connection for every app | wakes the phone and the network every run, also when nothing waits |
+  | outside account | a Firebase project (no charge for FCM) and its service account | none |
+
+  A request lapses after **5 minutes**, so a check every 15 minutes or more misses almost every request: the app
+  uses **FCM only** (no setting to switch; a build without a Firebase project simply has no switch).
+  - **What FCM sees**: as with Web Push, nothing readable. The app makes its own P-256 key (Android Keystore,
+    ECDH only, `Push.java`) and 16-byte auth secret, the server encrypts the same payload to them (RFC 8291,
+    `webpush.ts encrypt`) and sends FCM a data message with one field `p` = the ciphertext (`apps/server/src/fcm.ts`,
+    priority high, TTL 300 s). The app opens it (`PushCrypto.java`) and shows its own words
+    (`push_title`, `push_unlock`, `push_fill`: the kind and the computer's name; an app's notification is not
+    judged by Chrome, so #5134 did not change them). On the lock screen only the title
+    shows (`VISIBILITY_PRIVATE`). Tapping it opens the app; after the unlock the card shows as before.
+  - **Turning it on**: the same switch (Security → Signed-in devices) talks to `window.CAPPush` (`PushBridge.java`,
+    the vault's origin, top frame only) in place of the browser's PushManager. "On" asks Android 13's notification
+    permission, gets the FCM token, and the page saves `{token, keys}` at `POST /api/push/app/subscribe` (table
+    `push_app`, migration `0083_push_app.sql`, 10 per account, the same token saved again replaces its row). "Off"
+    removes the row, deletes the token and forgets the key and the secret. No token is made before the owner turns it
+    on (`firebase_messaging_auto_init_enabled` false); analytics off. A new token reaches the server the next time
+    the vault is opened (the page saves it again on every load).
+  - **Server**: `GET /api/push/app` (`{on}` = the operator secret `FCM_SA` is set), `POST /api/push/app/subscribe`,
+    `POST /api/push/app/unsubscribe`. `FCM_SA` is the Firebase project's service account JSON; the server mints an
+    OAuth token from it (RFC 7523, kept for under an hour) and calls FCM HTTP v1 `messages:send` (`fcm` rule of
+    OUTBOUND.md). An unregistered token removes its row. Without `FCM_SA` nothing is sent and the switch is hidden.
+  - **Build**: the Firebase project's `google-services.json`, outside the repository (`CAP_ANDROID_FCM` or
+    `~/.config/cap-security/android-fcm.json`), read by `app/build.gradle` in place of the google-services plugin.
+    Without it `BuildConfig.CAP_FCM` is false and the app has no `CAPPush`.
+  - Tests: `apps/server/test/fcm.unit.test.ts` (FCM gets only the ciphertext, which the app's key opens and another
+    does not; the OAuth assertion verifies; an unregistered app removed; the token reused; nothing without
+    `FCM_SA`), `apps/android/test/bundle-test.mjs` (`PushCrypto.java` with the JDK opens what `webpush.ts` encrypts,
+    another install's key does not). Through the real FCM: `python3 apps/android/scripts/fcm-live.py`
+    (`apps/android/test/fcm-live.mjs`) builds the debug app with the Firebase project for the production server
+    and runs it on the emulator (Android 16, a Google APIs image with Google Play services) with a throwaway
+    account that it deletes at the end. Passed on 2026-12-31 (app 0.40.0): signed in, `GET /api/push/app`
+    answered `{"on":true}`; the switch turned on after Android's permission prompt; with the app closed (no
+    process), an unlock request from a computer brought the notification in 2.7 s; its title was
+    "CAP SECURITY: please confirm" and its text "The computer "office-pc" asks to unlock your vault. Open to
+    check.", and what the system held of it had no email, code or request id; tapping it opened the app and
+    the card showed the same computer name and code as the computer. The request was left unanswered.
 - What a notification adds for an attacker: someone who can see the phone's lock screen learns that a computer of
   that name asked. Someone who controls the server could send a push that looks like one (it can already create a
   request); it still cannot make the phone approve without the card, the code and the vault key.
@@ -102,6 +147,43 @@ sends one push when a computer asks (`POST /api/approvals`).
   (Chromium at 1280 and 390: the switch on Signed-in devices, the server refuses other hosts and malformed keys,
   a push delivered to the service worker shows one notification naming the computer only, another kind shows
   nothing). Subscribing to a real push service and tapping the notification are checked on a phone.
+- Checked on a phone in production (2026-12-30, #3645; Chrome on Android, Japanese): with the web vault locked,
+  `unlock` on the computer → the notification arrived, naming the computer only (no email, item or code) → tapping it
+  opened the lock screen → after the unlock the card showed the same 6-digit code as the assistant → Approve →
+  cap-mcp was unlocked. `prod-suite --only check`: ALL PASSED the same day.
+- **Chrome's "suspicious notification" warning (#5134, measured 2026-12-30).** Chrome on Android judges the title
+  and body of every web notification with an on-device model
+  (https://blog.google/chromium/fighting-unwanted-notifications-wi/) and shows 「不正な疑いのある通知」
+  ("vault.caplogue.com から不正な疑いのある通知が送信されました。", buttons 登録解除 / 通知を表示) in its place. The
+  site gets no signal. Seen on the owner's phone in the #3645 check, then reproduced and counted on the test phone
+  (Pixel 8 Pro, Android 17, Chrome 159.0.8154.112, Japanese, no account, production origin) with
+  `apps/web/test/push-warn-device.mjs`: each wording is shown through the page's service worker registration with
+  the options of `sw.js`, and the notification shade is read back (`dumpsys notification`).
+  - The verdict is decided by the text alone and is the same every time for the same text. It is not the site
+    (harmless Japanese such as 「明日は晴れです」 is shown) and not the language (English is replaced too). It is the
+    meaning (approval, unlock, vault, "open to check") **together with the computer's name**: the same sentence
+    passes with one name and is replaced with another.
+  - The task's count, 5 shows each with the name CAPLANETES-TWO (unlock, copy alternating), shown as written:
+    the old Japanese 0/5, the old English 5/5; candidate a (「<name> から、金庫を開く承認待ちが 1 件あります」) ja 3/5 en
+    5/5; b (「承認待ち 1 件」/「<name>：金庫を開く」) ja 3/5 en 5/5; c (「CAP SECURITY：承認待ち」/「金庫を開く（<name>）」)
+    ja 3/5 en 5/5 — every miss was the copy wording 「項目をコピーする」.
+  - With eight names (CAPLANETES-TWO, office-pc, DESKTOP-7F3K2A, MacBook-Pro, <surname>のPC, My Laptop, LAPTOP-QK2M81,
+    <surname>-mac) × unlock and copy = 16 shows: the old Japanese **0/16**, the old English 3/16, candidate a 2/12
+    (six names); title "CAP SECURITY" with body 「<name>：開く」 12/16, with 「<name> から 1 件（金庫を開く）」 11/16;
+    English title "CAP SECURITY: unlock the vault" with the name as body 2/16, "1 request from <name> (unlock the
+    vault)" 7/16. **Shipped: Japanese 13/16, English 10/16** (the words above). A name in Windows' default form
+    (DESKTOP-7F3K2A) was replaced with every wording tried, also with only the name in the body: **no wording is
+    safe for every name**, so rewording lowers the rate and cannot end it.
+  - The way through for the owner: 通知を表示 shows our notification with a button 常に許可; after 常に許可 the
+    old wording too was shown 8/8. "Signed-in devices" says so under the switch, in a browser on Android only
+    (`approvalpush.ts`, `push-warn-help`).
+  - In production (2026-12-30, version 9e847192, `prod-suite` ALL PASSED): `--push` delivered 16 pushes to the
+    deployed service worker on the test phone: 13/16 shown as written, the same three replaced (both kinds with
+    DESKTOP-7F3K2A, copy with MacBook-Pro).
+  - Measuring again: `node apps/web/test/push-warn-device.mjs --adb <port> --n 16 --only new-ja,new-en --device
+    <names>`; `--push` delivers a push to the deployed service worker (what production shows). A fresh Chrome
+    profile shows everything for about a minute (no model yet): wait until the old Japanese wording with office-pc
+    is replaced. After the measurement the test phone's Chrome was reset (`pm clear`), so 常に許可 is not left on.
 
 ## What an attacker can and cannot do
 

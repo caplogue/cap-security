@@ -240,7 +240,7 @@ try {
     }
     return document.body.innerText;
   })()`);
-  ok(byPassword === true, `2. the master password opens the vault as before (${byPassword === true ? "ok" : byPassword})`);
+  ok(byPassword === true, `2. the master password opens the vault as before (${byPassword === true ? "ok" : "still locked after 30 s"})`);
   net.close();
 } catch (e) {
   ok(false, `the run threw: ${e?.stack ?? e}`);

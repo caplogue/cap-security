@@ -11,7 +11,7 @@ export const data = () => JSON.parse(readFileSync(join(here, "data.json"), "utf8
 
 const MARK = { yes: "Yes", no: "No", limited: "Limited", paid: "Paid add-on", planned: "Planned", unconfirmed: "Unconfirmed" };
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-const mdCell = (s) => String(s).replace(/\|/g, "\\|");
+const mdCell = (s) => String(s).replace(/\\/g, "\\\\").replace(/\|/g, "\\|");
 
 function check(d) {
   for (const r of d.rows) {

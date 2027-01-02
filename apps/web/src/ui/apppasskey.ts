@@ -137,6 +137,21 @@ async function renderPasskey() {
     dispatchEvent(new PopStateEvent("popstate"));
   };
   const cancel = (error = "") => void ask!({ op: "cancel", error, rid }).then(leave);
+  // the site's request was given back to Windows so the vault's own key could be used (desktopkey.ts): say what is next
+  if (got.ok !== true && got.again === true && r.rpId) {
+    show(
+      header(),
+      h(
+        "section",
+        { class: "card", "data-testid": "passkey-again" },
+        h("h1", {}, "Your vault is open"),
+        h("p", {}, "Go back to the browser and choose the passkey once more. The vault stays open, so your key is not needed again."),
+        h("p", { class: "muted", translate: "no" }, [r.rpId, caller].filter(Boolean).join(" · ")),
+        h("p", {}, h("button", { type: "button", class: "primary", "data-testid": "passkey-again-ok", onclick: leave }, "OK")),
+      ),
+    );
+    return;
+  }
   if (got.ok !== true || !r.rpId) return cancel();
   // #1673: the system's list of passkey names, kept fresh from the vault that is open now
   const keepList = () => (got.identities === true ? ask!({ op: "identities", list: JSON.stringify(identitiesOf(items.values())), rid }) : Promise.resolve({}));

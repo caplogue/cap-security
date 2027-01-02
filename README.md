@@ -28,22 +28,24 @@ code also ships inside the app (v0.37), and the source of an **iOS app** (v0.40;
 tested on CI, not yet signed or in the App Store), and an in-app **support desk** (v0.41). v1.0 is the first stable
 release of everything above.
 
+What changed in each release: [CHANGELOG.md](CHANGELOG.md) (also on each GitHub release).
+
 ```
 packages/core   TypeScript crypto + vault model (WebCrypto + Argon2id via hash-wasm)
 apps/server     Cloudflare Worker (Hono + D1) — stores ciphertext, sessions, audit log;
                 email handler for aliases; remote MCP at /mcp (alias tools only)
-apps/web        Static web vault served by the Worker (register, unlock, search, add/edit/delete, generator, 15-min auto-lock)
+apps/web        Static web vault served by the Worker (register, unlock, search, add/edit/delete, generator, stays open on the device, lock time and 4-digit passcode)
 apps/cli        Node CLI: cap register | login | ls | add | get | logout
 apps/mcp-local  Local MCP server (stdio) for AI assistants — metadata by default,
                 secrets only via clipboard or a per-item approval
 apps/extension  Browser extension (Manifest V3, one codebase for Chrome, Firefox and Safari):
-                site matching, fill on click, copy, generate, per-site alias
+                site matching, fill on click or when a sign-in page opens, copy, generate, per-site alias
 apps/desktop    Desktop app (Electron) for Windows, macOS and Linux: the web vault's
                 code is bundled and hash-checked; only the API goes to the server
 apps/android    Android app (Java, WebView, no extra libraries): the same bundled,
-                hash-checked vault code; screenshots blocked; locks when the screen goes off
+                hash-checked vault code; screenshots blocked; stays open like the web vault (lock time, passcode)
 apps/ios        iOS app (Swift, WKWebView, no extra libraries): the vault's page with its code
-                written into it, hash-checked at start; locks when the app leaves the screen
+                written into it, hash-checked at start; Face ID on the way back, the vault stays open behind it
 docs/DESIGN.md  Design
 docs/THREAT_MODEL.md  Threat model (attackers, protections with code locations, remaining risks)
 ```
@@ -125,7 +127,9 @@ body (JSON)               stored as AES-GCM(IK, body, aad="cap/v1/item|<item>|<r
   below the floor (so a malicious server cannot weaken Argon2id).
 - Unknown emails get a deterministic fake salt at prelogin (HMAC(pepper, email)),
   so accounts cannot be enumerated that way.
-- Sessions: 256-bit random token, stored hashed, 12 h idle / 7 d absolute.
+- Sessions: 256-bit random token, stored hashed, 12 h idle / 7 d absolute
+  (a session bound to a device key that its device keeps: 90 d idle / 365 d
+  absolute).
   Failed logins are rate-limited per (email, IP) and per IP.
 - A recovery code (256 bits, shown once at registration) wraps the same VK.
   "Forgot your master password?" uses it to unwrap VK on the device, set a new
@@ -475,13 +479,19 @@ You can also rebuild the tag yourself (`git checkout v1.2.3 && npm ci && npm run
 build -w @cap/web`): the build is deterministic, so `apps/web/dist/build.json`
 must equal the signed one.
 
-All encryption happens in the browser through `packages/core`. Keys and
-decrypted items live in memory and are dropped after 15 minutes without
-activity (settings in `apps/web/src/config.ts`). Reloading a browser tab within
-those 15 minutes keeps the vault open: the session is sealed in that tab's
-`sessionStorage` under a non-extractable AES-GCM key kept in IndexedDB, and is
-wiped on lock, sign-out, auto-lock or when the tab closes
-(`apps/web/src/ui/keepopen.ts`). The desktop, Android and iOS apps never keep it.
+All encryption happens in the browser through `packages/core`. Decrypted
+items live in memory. Since 2026-12-30 the vault stays open on its device: it
+locks only when you lock it, or after the time without activity you choose
+under Security (never by default; 5, 15, 30, 60 or 240 minutes), and a reload
+or a restart of the browser finds it open. For that the open session (never
+the master password) is kept in IndexedDB, sealed under a non-extractable
+AES-GCM key (`packages/core/src/quicklock.ts`, `apps/web/src/ui/quick.ts`,
+`keeper.ts`). After a lock, a 4-digit passcode you set on that device opens it
+again; the server counts the tries, and after five wrong ones in a row only
+the master password does. Without a passcode a lock keeps nothing. An account
+that opens only with a security key keeps nothing and still locks after 15
+minutes. Anyone who can use your signed-in browser can use an open vault:
+choose a lock time on a shared computer (`docs/THREAT_MODEL.md`, A7).
 
 ### Second step at sign-in (security keys, authenticator app, backup codes)
 
@@ -664,9 +674,8 @@ BUNDLE_ID=com.example.capsecurity sh apps/extension/scripts/safari-xcode.sh
 ```
 
 The Safari build differs from the others only where Safari has no API: it has
-no `idle` permission (the vault still locks 15 minutes after the last use and
-whenever Safari unloads the background; it does not lock the moment the Mac
-goes idle), and it clears the clipboard from the background page instead of an
+no `idle` permission (the time until the lock you chose is counted from the
+last use of the extension, not from the last input on the Mac), and it clears the clipboard from the background page instead of an
 offscreen document. It needs Safari 17 or later (X25519 in WebCrypto). macOS
 only for now: the passkey approval opens its own window, which Safari on iOS
 cannot do. Safari does not let you change the `Alt+Shift+L` shortcut.
@@ -685,22 +694,37 @@ What it does:
   as `*.github.io` do not). Search covers every item.
 - **Fill** (button, or `Alt+Shift+L` when exactly one item matches) writes the
   username and password into **visible** fields of the one frame whose
-  registrable domain matches the item. Never on page load, never into a
-  cross-site iframe, never over plain http (except localhost).
+  registrable domain matches the item. Never into a cross-site iframe, never
+  over plain http (except localhost).
+- **Fill when a sign-in page opens** (on by default with the icon in login
+  fields; turn it off in the options): when a page of a saved login's own
+  host shows a plain sign-in form and exactly one login fits (or the one you
+  picked last), the username and password are written into the empty, visible
+  fields without a click. Never on a sign-up or change-password form, never
+  into a frame of another site, never over plain http, and never a card, an
+  address or a one-time code.
 - **Copy** username or password; the clipboard is emptied after 30 seconds.
 - **Generate** a password and save a new item for the current site, optionally
   with a new per-site **email alias** (needs aliases enabled on the instance).
 
 What it can and cannot see:
 
-- Keys, the session token and decrypted items live only in the background's
-  memory. Storage holds the instance URL and email, nothing else. The vault
-  locks after 15 minutes without use, when the computer goes idle or is
-  locked (not in Safari, which has no idle API), and whenever the browser stops the background (then you unlock
-  again; nothing is kept to survive that).
+- Decrypted items live only in the background's memory. Storage holds the
+  instance URL, the email and your settings. Since 2026-12-30 the vault stays
+  open until you lock it, or until the time away from the computer you chose
+  in the options (never by default; 5, 15, 30, 60 or 240 minutes), also when
+  the browser stops the background or the computer restarts: the open session
+  (never the master password) is kept in the extension's IndexedDB, sealed
+  under a key that cannot be read out. A 4-digit passcode, set from the popup,
+  opens a locked vault again (five wrong tries in a row, counted by the
+  server, and only the master password does). The screen lock alone does not
+  lock the vault. An account that opens only with a security key keeps
+  nothing.
 - It has no host permission except your instance. It reaches a web page only
   through `activeTab`, that is, after you click the popup or press the
-  shortcut on that tab, and it injects nothing until you ask it to fill.
+  shortcut on that tab, and it injects nothing until you ask it to fill
+  (unless you allowed the icon in login fields: then its script runs on https
+  pages to show the icon, offer to save and fill a sign-in form when it opens).
 - Web pages cannot talk to it: no `externally_connectable`, no messages are
   accepted from content scripts, and the background accepts a connection only
   from its own popup page.
@@ -755,9 +779,13 @@ the app as `web/origin.txt`. The source names no server.
 - **No service worker in the app.** The code is inside the app already, and a
   worker's own requests could reach the server's copy instead; the app clears
   any old worker at start-up and refuses `/sw.js`.
-- **It stays in the tray.** Closing the window locks the vault (the page is
-  reloaded, which drops the keys) and hides the window; the app stays in the
-  notification area (the menu bar on a Mac). The tray menu has Open, Lock now,
+- **It stays in the tray.** Closing the window hides it; the app stays in the
+  notification area (the menu bar on a Mac). The vault stays open behind it,
+  as in the web vault: it closes after the lock time chosen under Security
+  (never by default), and by Lock now. An account that opens only with a
+  security key keeps nothing on the device: for it, closing the window still
+  reloads the page, which drops the keys. The tray menu has Open, Lock now
+  (the page's own lock: the 4-digit passcode opens it again when one is set),
   "Start when I sign in to this computer", and Quit. **Ctrl+Alt+K** (⌘⌥K on a
   Mac) brings the window back from anywhere. Started at sign-in, the app stays
   hidden in the tray until you open it. The menu's words are in
@@ -781,8 +809,11 @@ the app as `web/origin.txt`. The source names no server.
 - The window is sandboxed with context isolation and no Node.js, shows only
   your instance's origin, opens every other link in the system browser, never
   opens a second window, and allows only clipboard writes.
-- Locking the computer or putting it to sleep reloads the window, which wipes
-  the keys from memory (the opt-in offline copy stays encrypted).
+- Locking the computer or putting it to sleep does not close the vault (since
+  2026-12-30): only the chosen lock time does, checked again when the computer
+  wakes. For an account that opens only with a security key, they still reload
+  the window, which wipes the keys from memory (the opt-in offline copy stays
+  encrypted). Pulling the security key out locks the vault as before.
 - One running copy: starting it again brings the open window forward.
 
 ### Linux (v0.39)
@@ -852,8 +883,14 @@ node test/bundle-test.mjs       # the bundle check, with a JDK only
   from the app; only API calls reach the server.
 - **Screenshots are blocked** (`FLAG_SECURE`): the screen cannot be captured or
   recorded, and the app is blank in the recent-apps view.
-- **Turning the screen off locks the vault** (the page is reloaded, which drops
-  the keys). The email of the last sign-in is remembered.
+- **Turning the screen off or leaving the app does not close the vault** (since
+  2026-12-30): it closes after the lock time chosen under Security (never by
+  default) and by the Lock button, and the 4-digit passcode opens it again
+  when one is set. An account that opens only with a security key keeps
+  nothing on the phone: for it, the screen going off and leaving the app still
+  reload the page, which drops the keys. The autofill picker, the save screen
+  and a passkey request still close when they leave the screen. The email of
+  the last sign-in is remembered.
 - Links to other sites open in the browser; the app never leaves your origin
   and opens no second window. No service worker runs in the app.
 - **It needs Android System WebView 133 or later** (X25519 in WebCrypto). On an
@@ -892,8 +929,11 @@ xcodegen && open CAPSecurity.xcodeproj
   missing or changed file stops the app. The page is shown under your
   instance's origin (`loadSimulatedRequest`), so only API calls reach the
   server.
-- **Leaving the screen locks the vault** (going to the background or locking
-  the phone reloads the page, which drops the keys). In the app switcher and
+- **Leaving the screen puts the vault behind Face ID** (going to the
+  background or locking the phone); the vault itself stays open and closes
+  after the lock time chosen under Security (never by default) or by the Lock
+  button. For an account that opens only with a security key the page is
+  still reloaded, which drops the keys. In the app switcher and
   while the screen is being recorded the vault is covered.
 - Links to other sites open in Safari; the app never opens a second web view.
   No service worker runs in the app. Web Inspector works in debug builds only.

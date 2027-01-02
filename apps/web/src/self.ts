@@ -1,6 +1,6 @@
 // The open edition of the web app: no plans, no billing, no domains of the user's own.
 // src/edition.ts chooses the edition; the hosted service plugs its own in at these seams.
-import type { ApiError, DeviceKeyStore, PlanInfo } from "@cap/core";
+import type { ApiError, DeviceKeyStore, LoginDevice, PlanInfo } from "@cap/core";
 
 export interface WebEdition {
   /** the plan card of the Security screen (null = none) */
@@ -27,6 +27,8 @@ export interface WebEdition {
   footer?(): { copyright: string; links: { href: string; label: string }[]; siteTop?: string };
   /** where the device key is kept in the operator's own apps (Android Keystore, iOS Keychain); null / none = this browser (`before`) */
   deviceKeys?(before: DeviceKeyStore): DeviceKeyStore | null;
+  /** #5584: this device's sign-in key in the operator's own app (master password + fingerprint, no second step); null / none = no such key */
+  loginDevice?(): LoginDevice | null;
   /** what the operator keeps after the account is deleted, said in the last question before deleting (none = nothing is kept) */
   deleteNote?(): string | null;
   /** #4379: a screen waiting to be shown right after unlock (an AI app's connection request), or null */

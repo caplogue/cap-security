@@ -87,6 +87,26 @@ public class MainActivity extends FragmentActivity {
     /** #3370 (点検書 F-3): the system's file picker is open for the page (importing, attaching): not a reason to lock. */
     private boolean choosing;
     private ValueCallback<Uri[]> chosen;
+    /** #3646: Android 13+'s notification permission, asked when the owner turns on notifications in the vault. */
+    private Consumer<Boolean> notifyAnswer;
+    private final ActivityResultLauncher<String> notifyPermission = registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
+        choosing = false;
+        Consumer<Boolean> cb = notifyAnswer;
+        notifyAnswer = null;
+        if (cb != null) cb.accept(granted);
+    });
+
+    private void askNotify(Consumer<Boolean> granted) {
+        if (Push.allowed(this)) {
+            granted.accept(true);
+            return;
+        }
+        if (notifyAnswer != null) notifyAnswer.accept(false);
+        notifyAnswer = granted;
+        choosing = true; // the system's dialog is not a reason to lock
+        notifyPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS);
+    }
+
     private final ActivityResultLauncher<Intent> picker = registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), r -> {
         choosing = false;
         ValueCallback<Uri[]> cb = chosen;
@@ -330,8 +350,12 @@ public class MainActivity extends FragmentActivity {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             FakeKey fake = test && getIntent().getBooleanExtra("cap.test.fakekey", false) ? new FakeKey() : null;
             int seconds = test ? getIntent().getIntExtra("cap.test.keySeconds", 0) : 0;
-            yubi = new YubiKeyBridge(this, origin, this::lockNow, fake, seconds);
+            yubi = new YubiKeyBridge(this, origin, this::keyLock, fake, seconds);
             WebViewCompat.addWebMessageListener(web, "CAPYubiKey", Collections.singleton(origin), yubi);
+        }
+        // #3646: notifications of a computer's approval request (FCM; the WebView has no Web Push)
+        if (PushBridge.available(this) && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebViewCompat.addWebMessageListener(web, "CAPPush", Collections.singleton(origin), new PushBridge(this, origin, this::askNotify));
         }
         addBridges(web, origin);
         web.loadUrl(origin + startPath());
@@ -339,7 +363,7 @@ public class MainActivity extends FragmentActivity {
         screenOff = new BroadcastReceiver() {
             @Override
             public void onReceive(Context c, Intent i) {
-                lockNow("screen off");
+                osLock("screen off");
             }
         };
         IntentFilter f = new IntentFilter(Intent.ACTION_SCREEN_OFF);
@@ -360,8 +384,77 @@ public class MainActivity extends FragmentActivity {
     /** More bridges for the vault page (the autofill picker adds its own, AutofillPickActivity). */
     protected void addBridges(WebView web, String origin) {}
 
+    /** False on the screens that close when they leave the screen (the autofill picker, the save screen, a passkey request). */
+    protected boolean mayStayOpen() {
+        return true;
+    }
+
+    /** Asks the page (true / false / null as text); "" when it has not answered within two seconds. */
+    private void askPage(String js, Consumer<String> then) {
+        final boolean[] done = {false};
+        final WebView w = web;
+        Runnable late = () -> {
+            if (done[0]) return;
+            done[0] = true;
+            then.accept("");
+        };
+        w.postDelayed(late, 2000);
+        w.evaluateJavascript(js, v -> {
+            if (done[0]) return;
+            done[0] = true;
+            w.removeCallbacks(late);
+            then.accept(v == null ? "" : v);
+        });
+    }
+
+    /**
+     * The screen went off or the app left the screen. The page decides (apps/web/src/ui/quick.ts, capKeepOpen):
+     * while it keeps the session on this phone (no lock time, or a time that has not passed: the page's own
+     * timer closes it then, also on the way back) nothing is closed. A key-only account keeps nothing and is
+     * locked as before; so is a page that does not answer (its reload opens again only what the page kept).
+     */
+    private void osLock(String why) {
+        if (web == null) return;
+        if (!mayStayOpen() || locked) {
+            lockNow(why);
+            return;
+        }
+        askPage("globalThis.capKeepOpen===true", v -> {
+            if (web == null) return;
+            if ("true".equals(v)) Log.i(TAG, "lock " + why + " (the vault stays open)");
+            else lockNow(why);
+        });
+    }
+
+    /**
+     * The security key was pulled out, or its NFC time limit passed: the page locks itself (capLock, the same as
+     * its Lock button: four digits open it again when a passcode is set). A page that has nothing to lock or does
+     * not answer is loaded again with ?caplock=1, which closes what it kept on this phone.
+     */
+    private void keyLock(String why) {
+        if (web == null) return;
+        if (!mayStayOpen()) {
+            lockNow(why);
+            return;
+        }
+        askPage("typeof globalThis.capLock==='function'&&globalThis.capLock()===true", v -> {
+            if (web == null) return;
+            if ("true".equals(v)) {
+                if (yubi != null) yubi.disarm();
+                Log.i(TAG, "lock " + why + " (by the page)");
+            } else {
+                reload(why, true);
+            }
+        });
+    }
+
     /** A reload drops everything the page holds in memory, keys included; the offline copy stays encrypted. */
     protected void lockNow(String why) {
+        reload(why, false);
+    }
+
+    /** forced: the page must not open again from what it kept (?caplock=1, read by quick.ts). */
+    private void reload(String why, boolean forced) {
         if (web == null) return;
         if (yubi != null) yubi.disarm();
         if (locked) {
@@ -373,7 +466,14 @@ public class MainActivity extends FragmentActivity {
         closeGate();
         reloading = true;
         reloadStarted = false;
-        web.reload();
+        String at = forced ? web.getUrl() : null;
+        if (at != null && origin.equals(com.caplogue.capsecurity.Bundle.originOf(at))) {
+            web.loadUrl(Uri.parse(at).buildUpon().clearQuery().fragment(null).appendQueryParameter("caplock", "1").build().toString());
+        } else if (forced) {
+            web.loadUrl(origin + startPath() + "?caplock=1");
+        } else {
+            web.reload();
+        }
         // locked while on screen (a security key's time limit): the lock screen follows once it has loaded
         if (askPerUse && inFront()) enter();
     }
@@ -688,7 +788,7 @@ public class MainActivity extends FragmentActivity {
             .build());
     }
 
-    /** Out of sight (home, another app, recent apps) = locked, as with the screen off. Google Play's purchase sheet is the exception. */
+    /** Out of sight (home, another app, recent apps): locked unless the page keeps the session (osLock), as with the screen off. Google Play's purchase sheet is the exception. */
     @Override
     protected void onStop() {
         super.onStop();
@@ -706,7 +806,7 @@ public class MainActivity extends FragmentActivity {
             Log.i(TAG, "stop behind the file picker: not locking");
             return;
         }
-        lockNow("background");
+        osLock("background");
     }
 
     private void external(Uri u) {

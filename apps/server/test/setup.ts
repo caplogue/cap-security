@@ -28,6 +28,7 @@ function writeTestConfig() {
     .replace(/ {2}\/\/ --- hosted send_email ---\n[\s\S]*? {2}\/\/ --- end hosted send_email ---\n/, "")
     .replace(/ {2}\/\/ --- hosted ai ---\n[\s\S]*? {2}\/\/ --- end hosted ai ---\n/, "")
     .replace(/ {2}\/\/ --- hosted wp lab ---\n[\s\S]*? {2}\/\/ --- end hosted wp lab ---\n/, "")
+    .replace(/ {4}\/\/ --- hosted pm ---\n[\s\S]*? {4}\/\/ --- end hosted pm ---\n/, "")
     .replace(/ {4}\/\/ --- hosted geoip ---\n[\s\S]*? {4}\/\/ --- end hosted geoip ---\n/, "")
     .replace(/ {4}\/\/ --- hosted backup lock ---\n[\s\S]*? {4}\/\/ --- end hosted backup lock ---\n/, "")
     .replace(/"SIGNUP": "[^"]*"/, '"SIGNUP": "invite"')
@@ -358,7 +359,7 @@ interface CloudTests {
 export default async function setup(project: TestProject) {
   // npx vitest typed on the laptop: one run takes about 6.5 GB there, so it goes through npm test (scripts/test.mjs)
   if (process.platform === "win32" && !process.env.CAP_TEST_HERE && existsSync(join(serverDir, "../../../_claude/pc-scripts/fleet/captest.py")))
-    throw new Error("この PC では直接流さない（1 回で約 6.5GB 使う）。`npm test -w @cap/server -- <試験のファイル>` を使うと別班の号機で流れる");
+    throw new Error("この PC では直接流さない（1 回で約 6.5GB 使う）。`npm test -w @cap/server -- <試験のファイル>` を使うと別の計算機で流れる");
   const release = await oneRunAtATime();
   const port = 18000 + Math.floor(Math.random() * 2000);
   const adminToken = randomBytes(32).toString("base64url");

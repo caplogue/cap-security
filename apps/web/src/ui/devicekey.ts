@@ -7,6 +7,7 @@
 import { busy, errorBox, explain, field, h } from "./dom.ts";
 import { client, deviceKeys, state } from "./state.ts";
 import { copy } from "./pwcheck.ts";
+import { passwordAgainGate } from "./pwagain.ts";
 
 /** The key shown once after turning it on, with a copy button. */
 function keyBox(key: string): HTMLElement {
@@ -23,16 +24,23 @@ function keyBox(key: string): HTMLElement {
 
 export function deviceKeySection(): { el: HTMLElement; load: () => void } {
   const el = h("div", { class: "section", "data-testid": "device-key-section" });
-  const load = () => {
-    const on = client.usesDeviceKey;
+  // `typed`: the master password just entered in the gate below (#5431), so the form does not ask for it twice
+  const load = (typed = "") => {
     if (!client.unlockedByPassword) {
       el.replaceChildren(
-        h("p", { class: "muted" }, "Lock the vault and unlock it with your master password to see or change the device key."),
+        passwordAgainGate(
+          "dk-password",
+          "Lock the vault and unlock it with your master password to see or change the device key.",
+          "Enter your master password to see or change the device key.",
+          (password) => load(password),
+        ),
       );
       return;
     }
+    const on = client.usesDeviceKey;
     const err = errorBox();
     const master = h("input", { type: "password", name: "dk-master", autocomplete: "current-password", required: true });
+    master.value = typed;
     const go = h("button", { type: "submit", class: on ? "ghost" : "primary" }, on ? "Turn off the device key" : "Turn on the device key");
     const shown = h("div", {});
     const form = h(
@@ -98,5 +106,5 @@ export function deviceKeySection(): { el: HTMLElement; load: () => void } {
       ].filter((n) => n !== null) as HTMLElement[],
     );
   };
-  return { el, load };
+  return { el, load: () => load() };
 }

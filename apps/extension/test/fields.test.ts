@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type FieldInfo, countLoginFields, isVisibleField, pickFillTargets } from "../src/fields.ts";
+import { type FieldInfo, countLoginFields, isVisibleField, pickAutofillTargets, pickFillTargets } from "../src/fields.ts";
 
 let n = 0;
 function f(over: Partial<FieldInfo> = {}): FieldInfo {
@@ -121,5 +121,29 @@ describe("pickCodeTarget (two-step codes)", () => {
   it("is counted by the probe", () => {
     expect(countLoginFields([f({ autocomplete: "one-time-code" })]).codes).toBe(1);
     expect(countLoginFields([user(), pass()]).codes).toBe(0);
+  });
+});
+
+describe("pickAutofillTargets (#5169: with no click)", () => {
+  it("an ordinary sign-in form", () => {
+    const [u, p] = [user(), pass()];
+    expect(pickAutofillTargets([u, p])).toEqual({ username: u.index, password: p.index });
+  });
+  it("nothing on a sign-up or change-of-password page", () => {
+    expect(pickAutofillTargets([user(), pass({ autocomplete: "new-password" })])).toEqual({ username: null, password: null });
+    expect(pickAutofillTargets([user(), pass(), pass({ autocomplete: "new-password" }), pass({ autocomplete: "new-password" })])).toEqual({ username: null, password: null });
+    expect(pickAutofillTargets([user(), pass({ autocomplete: "" }), pass({ autocomplete: "" })])).toEqual({ username: null, password: null });
+    expect(pickAutofillTargets([user(), pass({ autocomplete: "", name: "register_password" })])).toEqual({ username: null, password: null });
+  });
+  it("never a card code, a PIN or a one-time code", () => {
+    for (const name of ["cvc", "card_security_code", "pin", "otp"]) expect(pickAutofillTargets([pass({ autocomplete: "", name })]).password).toBeNull();
+  });
+  it("a user name alone only when the box says so, not a newsletter's email", () => {
+    const u = user();
+    expect(pickAutofillTargets([u]).username).toBe(u.index);
+    expect(pickAutofillTargets([f({ type: "email", autocomplete: "email", name: "newsletter" })])).toEqual({ username: null, password: null });
+  });
+  it("never a hidden password box", () => {
+    expect(pickAutofillTargets([user(), pass({ opacity: 0 })]).password).toBeNull();
   });
 });

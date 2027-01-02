@@ -1,7 +1,7 @@
 // #4076: in the Android app the security key of the second step (and its registration) goes through the app's
 // CAPYubiKey bridge, not the WebView's navigator.credentials (0.39.3 on Android 17: "error connecting web authen…").
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createSecurityKey, getPasskey, touchSecurityKey } from "../src/webauthn.ts";
+import { createSecurityKey, getPasskey, keyRequest, touchSecurityKey } from "../src/webauthn.ts";
 
 type Sent = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -75,5 +75,33 @@ describe("second step in the Android app", () => {
     vi.stubGlobal("window", {});
     await expect(getPasskey(ch as never)).rejects.toThrow();
     expect(asked()).toEqual(want);
+  });
+  it("#4514 in a browser: keys reached over NFC or USB carry the hint, and a key of unknown reach is widened only after a cancelled try", async () => {
+    vi.stubGlobal("window", {});
+    const asked: Sent[] = [];
+    const get = vi.fn(async (o: Sent) => {
+      asked.push(o.publicKey);
+      throw new DOMException("cancelled", "NotAllowedError");
+    });
+    vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Linux; Android 17) Chrome/159", credentials: { get } });
+    const allowCredentials = [{ id: "a2V5MQ", transports: ["nfc", "usb"] }, { id: "a2V5Mg", transports: ["nfc", "usb"] }];
+    const o = { ...options, allowCredentials, wider: ["a2V5Mg"] };
+    await expect(touchSecurityKey(o)).rejects.toThrow();
+    expect(asked[0]!.hints).toEqual(["security-key"]);
+    expect(asked[0]!.userVerification).toBe("discouraged");
+    expect(asked[0]!.allowCredentials.map((c: Sent) => c.transports)).toEqual([["nfc", "usb"], ["nfc", "usb"]]);
+    // the second try: the key whose reach was never recorded may be this device or another phone
+    await expect(touchSecurityKey(o)).rejects.toThrow();
+    expect(asked[1]!.hints).toBeUndefined();
+    expect(asked[1]!.allowCredentials.map((c: Sent) => c.transports)).toEqual([["nfc", "usb"], ["hybrid", "internal", "nfc", "usb"]]);
+    // a device's own passkey in the list: no hint (the phone must look at itself)
+    expect(keyRequest({ ...options, allowCredentials: [{ id: "a2V5MQ", transports: ["internal"] }] })).not.toHaveProperty("hints");
+    // a key whose reach is known is never widened
+    get.mockImplementationOnce(async (q: Sent) => {
+      asked.push(q.publicKey);
+      return null;
+    });
+    await expect(touchSecurityKey({ ...options, allowCredentials })).rejects.toThrow("No security key was used.");
+    expect(asked[2]!.hints).toEqual(["security-key"]);
   });
 });

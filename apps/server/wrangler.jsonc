@@ -20,7 +20,9 @@
   // so the hourly look at watched WordPress sites is called through this binding and runs on the fetch side, in Osaka
   // (src/cloud/wpself.ts). Self-hosted copies: keep "service" equal to "name" above, or remove the block (the look
   // then runs in the scheduled handler as before).
-  "services": [{ "binding": "SELF", "service": "cap-security" }],
+  "services": [
+    { "binding": "SELF", "service": "cap-security" }
+  ],
   // Your own domain (must be a zone in the same Cloudflare account). Wrangler
   // creates the DNS record and certificate. Keep PUBLIC_ORIGIN below in step.
   // "routes": [{ "pattern": "vault.example.com", "custom_domain": true }],

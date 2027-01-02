@@ -84,7 +84,10 @@ public final class CapAutofillService extends AutofillService {
                 callback.onSuccess(null);
                 return;
             }
+            // #5707 (MASA 1.5.1.4): package, action and component all named (PickIntent.java)
             Intent pick = new Intent(this, AutofillPickActivity.class)
+                .setAction(PickIntent.ACTION)
+                .setPackage(getPackageName())
                 .putExtra(EXTRA_USERS, form.users.toArray(new AutofillId[0]))
                 .putExtra(EXTRA_PASSWORDS, form.passwords.toArray(new AutofillId[0]));
             if (web != null) pick.putExtra(EXTRA_WEB, web);

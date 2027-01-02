@@ -7,9 +7,10 @@ import { loadConfig, POLICY } from "../config.ts";
 import { escHtml, msg, page } from "../destcheck.ts";
 import { sendNotice } from "../emailcheck.ts";
 import { b64Bytes, constantTimeEqual, currentAuthHash, isBlob, matchesAuth, normEmail, randomToken, sha256Hex } from "../util.ts";
-import { type App, audit, type C, claimAttempt, failAttempt, ipOf, json, kdfOf, loginKeys, parseKdf } from "../http.ts";
+import { type App, audit, type C, claimAttempt, failAttempt, ipOf, json, kdfOf, loginKeys, parseKdf, requireSession, tooManyAttempts, unauthorized } from "../http.ts";
 import { checkTotp, clearCodes, codeKinds, useBackup } from "../second.ts";
 import { notifyAccount } from "../notify.ts";
+import { keySignatureOk, keyStepOptions, kindsOf } from "./seckeys.ts";
 
 /** The page the hold mail links to: a button (a form POST), so a mail scanner following links cancels nothing. */
 export const CANCEL_RECOVERY_PATH = "/cancel-recovery";
@@ -343,6 +344,7 @@ export function recoveryRoutes(app: Hono<App>) {
         c.env.DB.prepare("DELETE FROM session WHERE account_id = ?").bind(r.row.id),
         // The recovery code is the way back when a security key is lost: the keys go too.
         c.env.DB.prepare("DELETE FROM security_key WHERE account_id = ?").bind(r.row.id),
+        c.env.DB.prepare("DELETE FROM login_device WHERE account_id = ?").bind(r.row.id), // #5584
         // ... and World ID with them (it stands only next to a key, #568)
         c.env.DB.prepare("UPDATE account SET worldid_nullifier = NULL, worldid_kind = NULL, worldid_at = NULL WHERE id = ?").bind(r.row.id),
         // Audit T-11: passkeys and remote MCP tokens could still open the account (or read
@@ -350,6 +352,8 @@ export function recoveryRoutes(app: Hono<App>) {
         c.env.DB.prepare("DELETE FROM passkey WHERE account_id = ?").bind(r.row.id),
         // #3506: the devices that opened without the PIN wrapped the old VK; the setting goes back to "required"
         c.env.DB.prepare("DELETE FROM key_pin_wrap WHERE account_id = ?").bind(r.row.id),
+        // #5169: and every device's passcode
+        c.env.DB.prepare("DELETE FROM device_pin WHERE account_id = ?").bind(r.row.id),
         c.env.DB.prepare("UPDATE account SET key_pin_optional = 0 WHERE id = ?").bind(r.row.id),
         c.env.DB.prepare("DELETE FROM mcp_token WHERE account_id = ?").bind(r.row.id),
         // #4379: the apps connected by OAuth too
@@ -369,6 +373,111 @@ export function recoveryRoutes(app: Hono<App>) {
     // #1656: a reset of a key-only account also ended that mode (new password-wrapped VK; the keys were removed above).
     if (r.row.key_only) await audit(c, r.row.id, "key_only_reset");
     await notifyAccount(c, r.row.id, r.row.key_only ? "key_only_reset" : "recovery_reset");
+    return c.json({ ok: true });
+  });
+
+  // ----- #5864: a new recovery code while signed in (for whoever no longer has the old one) -----
+  // Only recovery_wrapped_vk / recovery_auth_hash / recovery_pepper_ver change, in one statement: the vault key,
+  // the items, passkeys, security keys, the authenticator app and every session stay as they are. The device
+  // wraps the VK it holds open under the new code; the code itself never reaches the server. Asks for the master
+  // password (AK) and, on an account with a second step, that step too. Wrong answers count against their own
+  // budget (`recode:<account>`, the sign-in's per-address allowance), like stepUp.
+
+  /** The master password again, counted. The keys of the claim when right, else the response. */
+  const recodePassword = async (c: C, id: string, raw: unknown): Promise<{ keys: [string, number][]; now: number } | { res: Response }> => {
+    const ak = b64Bytes(raw, 32);
+    if (!ak) return { res: c.json({ error: "invalid request" }, 400) };
+    const keys: [string, number][] = [[`recode:${id}`, POLICY.loginMaxPerEmailIp]];
+    const now = Date.now();
+    const wait = await claimAttempt(c, keys, now);
+    if (wait) return { res: tooManyAttempts(c, wait) };
+    const row = await c.env.DB.prepare("SELECT auth_hash, pepper_ver FROM account WHERE id = ?").bind(id).first<{ auth_hash: string; pepper_ver: number }>();
+    if (!row) return { res: unauthorized(c) };
+    if (!(await matchesAuth(c.get("cfg"), ak, row.auth_hash, row.pepper_ver))) {
+      await failAttempt(c, keys, now);
+      await audit(c, id, "recovery_code_replace_fail");
+      return { res: c.json({ error: "invalid credentials" }, 403) };
+    }
+    ak.fill(0);
+    return { keys, now };
+  };
+
+  /** The second steps this account takes here (the sign-in's, without World ID), and whether it has one at all. */
+  const recodeKinds = async (c: C, id: string) => {
+    const k = await c.env.DB.prepare("SELECT COUNT(*) AS n FROM security_key WHERE account_id = ?").bind(id).first<{ n: number }>();
+    const codes = await codeKinds(c, id);
+    return { need: (k?.n ?? 0) > 0 || codes.totp, kinds: kindsOf(c, k?.n ?? 0, codes) };
+  };
+
+  // 1. the password is right? Which second step to ask for, and (with a key) the request to touch it with.
+  app.post("/api/account/recovery-code/options", requireSession, async (c) => {
+    const id = c.get("session").accountId;
+    const p = await recodePassword(c, id, (await json(c))?.ak);
+    if ("res" in p) return p.res;
+    const step = await recodeKinds(c, id);
+    if (!step.kinds.includes("security_key")) return c.json({ second: step.need, kinds: step.kinds });
+    const options = await keyStepOptions(c, id);
+    if (!options) return c.json({ second: step.need, kinds: step.kinds.filter((k) => k !== "security_key") });
+    const challengeId = toB64url(randomToken());
+    await c.env.DB.batch([
+      c.env.DB.prepare("DELETE FROM webauthn_challenge WHERE expires_at < ?").bind(p.now),
+      c.env.DB.prepare("INSERT INTO webauthn_challenge (id, kind, account_id, email, challenge, prf_salts, expires_at) VALUES (?, 'recovery_code', ?, NULL, ?, '{}', ?)").bind(
+        challengeId, id, options.challenge, p.now + POLICY.challengeMs,
+      ),
+    ]);
+    return c.json({ second: step.need, kinds: step.kinds, challenge_id: challengeId, options });
+  });
+
+  // 2. the new code's wrapped VK and its proof (RAK), after the person typed the new code back in on the device
+  app.post("/api/account/recovery-code", requireSession, async (c) => {
+    const cfg = c.get("cfg");
+    const id = c.get("session").accountId;
+    const b = await json(c);
+    const rak = b64Bytes(b?.recovery_auth, 32);
+    const keyGen = keyGenOf(b?.key_gen);
+    if (!rak || keyGen === null || !isBlob(b?.recovery_wrapped_vk, 128)) return c.json({ error: "invalid request" }, 400);
+    const p = await recodePassword(c, id, b?.ak);
+    if ("res" in p) return p.res;
+    const step = await recodeKinds(c, id);
+    if (step.need) {
+      const kind = b?.kind;
+      if (typeof kind !== "string" || !step.kinds.includes(kind as never)) {
+        return c.json({ error: "second factor required", kinds: step.kinds }, 403);
+      }
+      let ok = false;
+      if (kind === "security_key") {
+        const chId = typeof b?.challenge_id === "string" && /^[A-Za-z0-9_-]{43}$/.test(b.challenge_id) ? b.challenge_id : "";
+        const ch = await c.env.DB.prepare("DELETE FROM webauthn_challenge WHERE id = ? AND kind = 'recovery_code' RETURNING account_id, challenge, expires_at")
+          .bind(chId)
+          .first<{ account_id: string; challenge: string; expires_at: number }>();
+        ok = !!ch && ch.account_id === id && ch.expires_at >= Date.now() && (await keySignatureOk(c, id, ch.challenge, b?.credential));
+      } else if (kind === "totp") ok = await checkTotp(c, id, b?.code);
+      else if (kind === "backup") ok = await useBackup(c, id, b?.code);
+      if (!ok) {
+        await failAttempt(c, p.keys, p.now);
+        await audit(c, id, "recovery_code_replace_second_fail");
+        return c.json({ error: "invalid second factor" }, 401);
+      }
+    }
+    // the VK the device wrapped must be the one the personal vault is under now (a recovery reset elsewhere makes a new one)
+    const res = await c.env.DB.prepare(
+      `UPDATE account SET recovery_wrapped_vk = ?1, recovery_auth_hash = ?2, recovery_pepper_ver = ?3
+       WHERE id = ?4 AND COALESCE((SELECT key_gen FROM vault WHERE id = ?4), 0) = ?5`,
+    )
+      .bind(b!.recovery_wrapped_vk as string, await currentAuthHash(cfg, rak), cfg.pepperVer, id, keyGen)
+      .run();
+    rak.fill(0);
+    if (!res.meta.changes) {
+      const g = await c.env.DB.prepare("SELECT key_gen FROM vault WHERE id = ?").bind(id).first<{ key_gen: number }>();
+      return c.json({ error: "vault changed", key_gen: g?.key_gen ?? 0 }, 409);
+    }
+    // a recovery someone started with the old code (its stage, a hold and its grant) has nothing left to stand on
+    await c.env.DB.batch([
+      c.env.DB.prepare("DELETE FROM recovery_stage WHERE account_id = ?").bind(id),
+      c.env.DB.prepare("DELETE FROM recovery_hold WHERE account_id = ?").bind(id),
+    ]);
+    await audit(c, id, "recovery_code_replaced");
+    await notifyAccount(c, id, "recovery_code_replaced");
     return c.json({ ok: true });
   });
 

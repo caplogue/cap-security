@@ -15,7 +15,7 @@
 // named pipe, the vault page picks or saves the passkey at /passkey (window.CAPPasskey from preload.cjs), ospasskey.mjs signs.
 // v0.40 (#1658): opened with a YubiKey over USB, the vault locks when no Yubico key is plugged in any more
 // (keywatch.mjs; the page says how it was opened through preload.cjs; the switch is on the Security › Passkeys page).
-import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, net, powerMonitor, protocol, session, shell, Tray } from "electron";
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, protocol, session, shell, Tray } from "electron";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,11 +23,12 @@ import { loadBundle, notFound, pageLine, respond, route, turnstileOriginOf } fro
 import { appendLogLine, unlockLine } from "./timinglog.mjs";
 import { SHORTCUT, shortcutLabel, wordsFor } from "./words.mjs";
 import { keyWatch } from "./keywatch.mjs";
-import { ensurePlugin, passkeyBroker, servePipe } from "./ospasskey.mjs";
+import { passkeyBroker, pluginPlan, startProvider } from "./ospasskey.mjs";
 import { relaunchPlan } from "./relaunch.mjs";
 import { lockGate } from "./lockgate.mjs";
-import { execFile, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { deElevate } from "./elevate.mjs";
+import { CHECK_EVERY_MS, FIRST_CHECK_MS, LINUX_RELEASES, WIN as UPDATE_WIN, channel as updateChannel, checkAuthenticode, checkOnce, install as installUpdate, loadSettings as loadUpdateSettings, saveSettings as saveUpdateSettings } from "./updater.mjs";
 import { syncPasskeyList } from "./ospasskey.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -126,7 +127,7 @@ async function usbDevices() {
   }
   return usbNative.nativeGetDevices();
 }
-const keys = keyWatch({ list: usbDevices, lock: () => lockNow("security key removed") });
+const keys = keyWatch({ list: usbDevices, lock: () => void userLock("security key removed") });
 let keyPoll = null;
 async function armKey(on) {
   const armed = await keys.arm(on);
@@ -265,15 +266,59 @@ const fromVault = (e) => {
 };
 
 const lockReload = lockGate();
-function lockNow(reason) {
+/**
+ * Loads the page anew: everything it holds in memory is dropped, keys included (the offline copy stays encrypted).
+ * #5169: the page keeps its session on this device (apps/web/src/ui/quick.ts), so a plain reload opens the vault
+ * again unless the account keeps nothing (key-only). `forced`: the page locks the kept session before anything
+ * opens (?caplock=1, read by quick.ts): four digits or the master password open it.
+ */
+function lockNow(reason, forced = false) {
   if (!win || win.isDestroyed()) return;
   log("lock", reason);
   // #3348: a second lock while the lock reload is under way (Windows raises lock-screen twice, 30 ms apart) reloads nothing
   if (!lockReload.begin()) return passkeyLog("lock", reason, "(reload already under way)");
   passkeyLog("lock", reason);
   void armKey(false);
-  // a reload drops everything the page holds in memory, keys included; the offline copy stays encrypted
-  win.webContents.reloadIgnoringCache();
+  const wc = win.webContents;
+  let at = null;
+  try {
+    at = forced ? new URL(wc.getURL()) : null;
+  } catch {}
+  if (at && at.origin === ORIGIN) {
+    at.searchParams.set("caplock", "1");
+    void wc.loadURL(at.href).catch(() => {});
+  } else wc.reloadIgnoringCache();
+}
+
+/** What the page answers to a line of script, or undefined when it does not answer in time (still loading, stuck). */
+function askPage(js, ms) {
+  if (!win || win.isDestroyed()) return Promise.resolve(undefined);
+  return Promise.race([
+    win.webContents.executeJavaScript(js, false).catch(() => undefined),
+    new Promise((res) => setTimeout(() => res(undefined), ms)),
+  ]);
+}
+
+/**
+ * #5169: the screen lock, sleep and a closed window no longer lock a vault that stays open on this device
+ * (the page says so: capKeepOpen, false for a key-only account and while nothing is open). The time the
+ * person chose is the page's own timer; it reads the clock when the computer wakes.
+ */
+async function osLock(reason) {
+  if ((await askPage("globalThis.capKeepOpen === true", 1000)) === true) return passkeyLog("lock", reason, "(the vault stays open)");
+  lockNow(reason);
+}
+
+/**
+ * #5169: "Lock now" in the tray and a security key pulled out go through the page (capLock, autolock.ts): it
+ * seals the session under the passcode first, so four digits open the vault again. A page that does not
+ * answer is loaded anew with the lock forced.
+ */
+async function userLock(reason) {
+  const did = await askPage("typeof globalThis.capLock === 'function' ? globalThis.capLock() === true : null", 2000);
+  if (did !== true && did !== false) return lockNow(reason, true);
+  passkeyLog("lock", reason, did ? "(by the page)" : "(nothing open)");
+  void armKey(false);
 }
 
 function showWindow() {
@@ -304,17 +349,20 @@ function createWindow(show = !HIDDEN) {
       devTools: !app.isPackaged || LOG,
       // #1658: capDesktop.keyUnlocked only (sandboxed, contextBridge)
       preload: join(here, "preload.cjs"),
+      // #5782: the page learns it runs in the Microsoft Store package (capDesktop.store)
+      additionalArguments: process.windowsStore ? ["--cap-store"] : [],
     },
   });
   // other apps (screen recorders, screen sharing, screenshots) see a blank window instead of the vault
   win.setContentProtection(true);
   win.on("closed", () => (win = null));
-  // closing the window locks the vault and keeps the app in the tray; Quit (tray menu) ends it
+  // closing the window keeps the app in the tray; Quit (tray menu) ends it. #5169: the vault is locked only
+  // when it does not stay open on this device (osLock)
   win.on("close", (e) => {
     if (quitting || !tray) return;
     e.preventDefault();
     win.hide();
-    lockNow("window closed");
+    void osLock("window closed");
     if (process.platform === "darwin") app.dock?.hide();
   });
   win.on("show", () => {
@@ -369,14 +417,119 @@ function setOpenAtLogin(on) {
   buildTrayMenu();
 }
 
+// ---------- #5728: automatic updates (EU CRA Annex I (2)(c); src/updater.mjs) ----------
+const UPDATE_CH = TEST ? null : updateChannel({ platform: process.platform, packaged: app.isPackaged, windowsStore: !!process.windowsStore, env: process.env });
+/** a checked download the person put off: installed when the app quits */
+let pendingUpdate = null;
+function setAutoUpdate(on) {
+  const dir = app.getPath("userData");
+  saveUpdateSettings(dir, { ...loadUpdateSettings(dir), auto: on });
+  log("auto update", on);
+  buildTrayMenu();
+}
+const fetchBytes = async (url) => {
+  const r = await net.fetch(url, { cache: "no-store" });
+  if (!r.ok) throw new Error(`${new URL(url).host} answered ${r.status}`);
+  return Buffer.from(await r.arrayBuffer());
+};
+const readRelease = () => {
+  try {
+    const dir = join(here, "..", "web");
+    return { repository: JSON.parse(readFileSync(join(dir, "release.json"), "utf8")).repository, trustedRoot: JSON.parse(readFileSync(join(dir, "trusted_root.json"), "utf8")) };
+  } catch {
+    return null;
+  }
+};
+const runOut = (cmd, args) =>
+  new Promise((ok, no) => execFile(cmd, args, { windowsHide: true, timeout: 60_000 }, (e, out) => (e ? no(e) : ok(out))));
+let checking = false;
+async function checkUpdates(byHand = false) {
+  if (!UPDATE_CH || checking) return;
+  checking = true;
+  const w = wordsFor(app.getLocale());
+  const dir = app.getPath("userData");
+  const settings = loadUpdateSettings(dir);
+  try {
+    const r = await checkOnce({
+      ch: UPDATE_CH,
+      current: app.getVersion(),
+      settings: byHand ? { ...settings, laterUntil: 0 } : settings,
+      now: Date.now(),
+      saveSettings: (x) => saveUpdateSettings(dir, x),
+      fetchBytes,
+      release: readRelease(),
+      dir: app.getPath("temp"),
+      checkSignature: UPDATE_CH === "win" ? (p) => checkAuthenticode(p, runOut) : null,
+      env: process.env,
+      spawn: (cmd, args, o) => spawn(cmd, args, o),
+      openPath: (p) => void shell.openPath(p),
+      tell: (u) => {
+        const n = new Notification({ title: w.updateTitle, body: w.updateTold.replace("{version}", u.version) });
+        n.on("click", () => void shell.openExternal(UPDATE_CH === "win" ? UPDATE_WIN.page : LINUX_RELEASES));
+        n.show();
+      },
+      ask: async (u) => {
+        const { response } = await dialog.showMessageBox({
+          type: "info",
+          title: w.updateTitle,
+          message: w.updateReady.replace("{version}", u.version),
+          buttons: [w.updateNow, w.updateLater],
+          defaultId: 0,
+          cancelId: 1,
+        });
+        return response === 0 ? "now" : "later";
+      },
+    });
+    log("update check", JSON.stringify({ done: r.done, version: r.version }));
+    if (r.done === "later" || r.done === "waiting") pendingUpdate = r.path;
+    if (r.done === "quit") quit();
+    if (r.done === "relaunch") {
+      app.relaunch();
+      quit();
+    }
+    if (r.done === "opened") new Notification({ title: w.updateTitle, body: w.updateDeb.replace("{version}", r.version) }).show();
+    if (r.done === "current" && byHand) new Notification({ title: w.updateTitle, body: w.updateCurrent }).show();
+  } catch (e) {
+    log("update check failed", String(e?.message ?? e));
+    if (byHand) new Notification({ title: w.updateTitle, body: w.updateFailed.replace("{error}", String(e?.message ?? e)) }).show();
+  } finally {
+    checking = false;
+  }
+}
+function startUpdates() {
+  if (!UPDATE_CH) return;
+  setTimeout(() => void checkUpdates(), FIRST_CHECK_MS);
+  setInterval(() => void checkUpdates(), CHECK_EVERY_MS);
+}
+/** "Later": the checked installer is put in place when the app quits (a .deb is not: it needs the installer window). */
+function installPendingOnQuit() {
+  if (!pendingUpdate || UPDATE_CH === "deb" || !loadUpdateSettings(app.getPath("userData")).auto) return;
+  const path = pendingUpdate;
+  pendingUpdate = null;
+  try {
+    // quietly: no restart on quit (the person chose to close the app)
+    installUpdate({ ch: UPDATE_CH, path, env: process.env, spawn: (cmd, args, o) => spawn(cmd, args.filter((a) => a !== "--force-run"), o), openPath: () => {} });
+    log("update installed on quit");
+  } catch (e) {
+    log("update on quit failed", String(e?.message ?? e));
+  }
+}
+
 function buildTrayMenu() {
   if (!tray) return;
   const w = wordsFor(app.getLocale());
   const items = [
     { label: w.open, click: () => showWindow() },
-    { label: w.lock, click: () => lockNow("tray") },
+    { label: w.lock, click: () => void userLock("tray") },
     { type: "separator" },
     { label: w.login, type: "checkbox", checked: openAtLogin(), click: (i) => setOpenAtLogin(i.checked) },
+    // #5728: automatic updates of the copy downloaded from the publisher's page / GitHub (src/updater.mjs)
+    ...(UPDATE_CH
+      ? [
+          { label: w.autoUpdate, type: "checkbox", checked: loadUpdateSettings(app.getPath("userData")).auto, click: (i) => setAutoUpdate(i.checked) },
+          { label: w.checkUpdate, click: () => void checkUpdates(true) },
+        ]
+      : []),
     { label: w.shortcut.replace("{key}", shortcutLabel(process.platform)), enabled: false },
     { type: "separator" },
     { label: w.quit, click: () => quit() },
@@ -392,7 +545,7 @@ function quit() {
 }
 
 function createTray() {
-  const png = nativeImage.createFromPath(join(here, "..", "web", "icon-192.png"));
+  const png = nativeImage.createFromPath(join(here, "tray.png")) /* cropped to the face so the bar still reads at 16px */;
   const icon = png.resize({ width: process.platform === "darwin" ? 18 : 16, quality: "best" });
   tray = new Tray(icon);
   tray.setToolTip(wordsFor(app.getLocale()).tip);
@@ -520,19 +673,21 @@ app.whenReady().then(async () => {
   });
   // #1672: the vault page's side of a Windows passkey request (same messages as the Android bridge)
   ipcMain.handle("cap:passkey", (e, m) => (fromVault(e) ? passkeys.handle(m) : { ok: false }));
-  if (process.platform === "win32" && !TEST) {
-    servePipe(passkeys, { log });
+  // #5782: the provider's state, the install and the register steps go to passkey.log at every start; the Store
+  // package does not set the provider up (ospasskey.mjs pluginPlan)
+  const providerPlan = pluginPlan({ platform: process.platform, packaged: app.isPackaged, windowsStore: !!process.windowsStore, test: TEST });
+  if (providerPlan !== "none") {
     // the exe runs from the install folder; packaged builds only (dev runs have no resources/passkey)
     const run = (exe, args) => new Promise((res) => execFile(exe, args, { timeout: 60_000, windowsHide: true }, (e, out) => res({ code: e ? (e.code ?? 1) : 0, out })));
     // the vault page sends the ids and names of its passkeys after each unlock (never a private key): Windows lists
     // only the passkeys a plugin added in its sign-in window
     ipcMain.handle("cap:passkey-sync", (e, list) =>
-      fromVault(e) && app.isPackaged ? syncPasskeyList({ exe: join(process.resourcesPath, "passkey", "cap-passkey-plugin.exe"), list, log }) : false);
-    if (app.isPackaged) ensurePlugin({ dir: join(process.resourcesPath, "passkey"), appExe: process.execPath, run, log }).catch((e) => log("passkey plugin", String(e)));
+      fromVault(e) && providerPlan === "prepare" ? syncPasskeyList({ exe: join(process.resourcesPath, "passkey", "cap-passkey-plugin.exe"), list, log }) : false);
+    startProvider({ plan: providerPlan, broker: passkeys, dir: join(process.resourcesPath ?? "", "passkey"), appExe: process.execPath, run, log: passkeyLog });
   }
 
-  powerMonitor.on("lock-screen", () => lockNow("lock-screen"));
-  powerMonitor.on("suspend", () => lockNow("suspend"));
+  powerMonitor.on("lock-screen", () => void osLock("lock-screen"));
+  powerMonitor.on("suspend", () => void osLock("suspend"));
   powerMonitor.on("unlock-screen", () => void unstick("unlock-screen"));
   powerMonitor.on("resume", () => void unstick("resume"));
 
@@ -545,10 +700,14 @@ app.whenReady().then(async () => {
   });
   log("shortcut registered", key);
   log("ready", ORIGIN, "build", bundle.build);
+  startUpdates();
   app.on("activate", () => showWindow());
 });
 
-app.on("before-quit", () => (quitting = true));
+app.on("before-quit", () => {
+  quitting = true;
+  installPendingOnQuit();
+});
 app.on("will-quit", () => globalShortcut.unregisterAll());
 app.on("window-all-closed", () => app.quit());
 
@@ -564,7 +723,11 @@ if (TEST && devEnv("CAP_DESKTOP_CTL")) {
     } catch {}
     for (const line of text.split("\n")) {
       const [cmd, ...args] = line.trim().split(/\s+/);
-      if (cmd === "lock") lockNow("test");
+      // (forced: the kept session is locked too, as after a key pulled out with a page that does not answer)
+      if (cmd === "lock") lockNow("test", true);
+      // #5169: the computer's screen lock, and the tray's "Lock now"
+      else if (cmd === "oslock") void osLock("lock-screen");
+      else if (cmd === "traylock") void userLock("tray");
       else if (cmd === "size" && win) win.setContentSize(Number(args[0]), Number(args[1]));
       else if (cmd === "close" && win) win.close();
       else if (cmd === "show") showWindow();
@@ -591,7 +754,7 @@ if (TEST && devEnv("CAP_DESKTOP_CTL")) {
       else if (cmd === "unlock") void unstick("unlock-screen");
       // #2531: the lock reload and a passkey request in the same moment
       else if (cmd === "lockpasskey") {
-        lockNow("test");
+        lockNow("test", true);
         passkeys.request(line.trim().slice(12), (a) => console.log("[cap-desktop] passkey-answer " + JSON.stringify(a)));
       }
       else if (cmd === "report") {

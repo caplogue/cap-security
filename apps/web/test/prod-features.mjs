@@ -84,7 +84,7 @@ try {
   // ---------- 2. two-step sign-in with the authenticator app ----------
   {
     const email = `prodfeat-totp-${Date.now()}@example.test`;
-    const master = `prod features totp ${Math.random().toString(36).slice(2)} ${Date.now()}`;
+    const master = `prod features totp ${crypto.randomUUID()} ${Date.now()}`;
     const c = new CapClient(base);
     const reg = await c.register(email, master, undefined, await newInvite());
     made.push(reg.accountId);
@@ -107,7 +107,7 @@ try {
   // ---------- 3. the note on shared files ----------
   {
     const email = `prodfeat-share-${Date.now()}@example.test`;
-    const master = `prod features share ${Math.random().toString(36).slice(2)} ${Date.now()}`;
+    const master = `prod features share ${crypto.randomUUID()} ${Date.now()}`;
     const c = new CapClient(base);
     const reg = await c.register(email, master, undefined, await newInvite());
     made.push(reg.accountId);

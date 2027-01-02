@@ -21,9 +21,34 @@ try {
   // #3370: the names and types the page may save into Downloads (SaveBridge), and the file picker's types
   execFileSync(bin("javac"), ["-encoding", "UTF-8", "-d", out, join(root, "app/src/main/java/com/caplogue/capsecurity/SaveName.java"), join(root, "test/SaveNameAccess.java"), join(root, "test/SaveNameTest.java")], { stdio: "inherit" });
   execFileSync(bin("java"), ["-cp", out, "SaveNameTest"], { stdio: "inherit" });
+  // #5707 (MASA 1.5.1.4): the autofill picker opens only for our own service's intent (action and package)
+  execFileSync(bin("javac"), ["-encoding", "UTF-8", "-d", out, join(root, "app/src/main/java/com/caplogue/capsecurity/PickIntent.java"), join(root, "test/PickIntentTest.java")], { stdio: "inherit" });
+  execFileSync(bin("java"), ["-cp", out, "PickIntentTest"], { stdio: "inherit" });
   // signs of root, a debugger, a hooking tool or another signature (MASVS-RESILIENCE, #1519)
   execFileSync(bin("javac"), ["-encoding", "UTF-8", "-d", out, join(root, "app/src/main/java/com/caplogue/capsecurity/Integrity.java"), join(root, "test/IntegrityTest.java")], { stdio: "inherit" });
   execFileSync(bin("java"), ["-cp", out, "IntegrityTest"], { stdio: "inherit" });
+  // #3646: the app opens a notification the server encrypted to it (PushCrypto.java against webpush.ts encrypt,
+  // the same bytes fcm.ts hands FCM), and another install's key does not open it
+  execFileSync(bin("javac"), ["-encoding", "UTF-8", "-d", out, join(root, "app/src/main/java/com/caplogue/capsecurity/PushCrypto.java"), join(root, "test/PushCryptoAccess.java"), join(root, "test/PushTest.java")], { stdio: "inherit" });
+  {
+    const { encrypt, b64u } = await import(pathToFileURL(join(root, "..", "server", "src", "webpush.ts")).href);
+    const one = mkdtempSync(join(out, "push-"));
+    const two = mkdtempSync(join(out, "push-"));
+    const keys = JSON.parse(execFileSync(bin("java"), ["-cp", out, "PushTest", "--keys", one], { encoding: "utf8" }));
+    execFileSync(bin("java"), ["-cp", out, "PushTest", "--keys", two], { encoding: "utf8" });
+    const msg = { t: "approval", kind: "unlock", device: "仕事用 PC" };
+    const body = b64u(await encrypt(keys, new TextEncoder().encode(JSON.stringify(msg))));
+    const text = execFileSync(bin("java"), ["-cp", out, "PushTest", "--open", one, body], { encoding: "utf8" });
+    if (JSON.stringify(JSON.parse(text)) !== JSON.stringify(msg)) throw new Error(`PushCrypto opened something else: ${text}`);
+    let opened = true;
+    try {
+      execFileSync(bin("java"), ["-cp", out, "PushTest", "--open", two, body], { stdio: "pipe" });
+    } catch {
+      opened = false;
+    }
+    if (opened) throw new Error("another install's key opened the notification");
+    console.log("ok   PushCrypto.java opens what the server encrypts to this install (RFC 8291), not another install's");
+  }
   // #1659: the PRF salt and clientDataJSON the app gives a YubiKey (WebAuthn spec vectors, Chromium's own bytes), and the
   // fake key of the e2e: what it signs passes the server's own verifier (@simplewebauthn/server, as passkeys.ts uses it)
   execFileSync(bin("javac"), ["-encoding", "UTF-8", "-d", out, join(root, "app/src/main/java/com/caplogue/capsecurity/Ctap.java"), join(root, "app/src/main/java/com/caplogue/capsecurity/FakeKey.java"), join(root, "test/CtapTest.java")], { stdio: "inherit" });

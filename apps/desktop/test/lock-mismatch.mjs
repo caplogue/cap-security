@@ -117,6 +117,8 @@ try {
   await page.getByTestId("recovery-code").waitFor({ timeout: 60_000 });
   await page.getByTestId("recovery-download").click();
   await page.getByRole("button", { name: "Continue" }).click();
+  // the welcome questions (hosted edition), when shown
+  await page.getByTestId("onboarding-skip").click({ timeout: 5000 }).catch(() => {});
   await page.getByRole("button", { name: "New item" }).click();
   await page.getByLabel("Title").fill("Lock Bank");
   await page.locator('input[name="item-password"]').fill("a-long-desktop-password");

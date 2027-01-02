@@ -1,0 +1,36 @@
+# #5218: project.yml plus the Simulator's UI test (UITests/VaultFlowTests.swift) and its scheme.
+# A spec of its own: the app's project (project.yml) and what ships stay as they are.
+#
+#   node apps/ios/scripts/copy-web.mjs --test 8798 && cd apps/ios && xcodegen --spec project-ui.yml
+#   node test/simhost.mjs --ready /tmp/ready &      (and a matching face for the Simulator every 2 s)
+#   xcodebuild test -project CAPSecurity.xcodeproj -scheme CAPSecurityUI -destination 'platform=iOS Simulator,id=<udid>' \
+#     CAP_SIGN_STYLE=Manual CAP_SIGN_IDENTITY=-
+# Signed ad hoc ("-"): the Simulator then honours the entitlements, so the app and its extension share the keychain group.
+include:
+  - project.yml
+targets:
+  CAPSecurityUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: CAPSecurity
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(CAP_APP_BUNDLE_ID).uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: CAPSecurity
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: $(CAP_SIGN_STYLE)
+        CODE_SIGN_IDENTITY: $(CAP_SIGN_IDENTITY)
+schemes:
+  CAPSecurityUI:
+    build:
+      targets:
+        CAPSecurity: all
+        CAPSecurityUITests: [test]
+    test:
+      config: Debug
+      targets:
+        - CAPSecurityUITests

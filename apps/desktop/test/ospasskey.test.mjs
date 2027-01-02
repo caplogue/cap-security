@@ -100,6 +100,23 @@ describe("desktop: Windows passkey provider (#1672)", () => {
     expect(logs).toContain("passkey answer get NotAllowedError superseded");
   });
 
+  it("release: the waiting request is given back so the vault can use its own key, and the page is told once to say so", () => {
+    const b = passkeyBroker({ show: () => {} });
+    const answers = [];
+    expect(b.handle({ id: "0", op: "release" })).toEqual({ id: "0", ok: true, released: false });
+    b.request(JSON.stringify({ v: 1, ...req({ op: "get", caller: "chrome.exe" }) }), (a) => answers.push(a));
+    expect(b.handle({ id: "1", op: "release" })).toEqual({ id: "1", ok: true, released: true });
+    expect(answers).toEqual([{ ok: false, error: "NotAllowedError", why: "given back for the vault's own key" }]);
+    expect(b.pending).toBe(null);
+    expect(b.handle({ id: "2", op: "request" })).toEqual({ id: "2", ok: false, again: true, rpId: "webauthn.io", caller: "chrome.exe" });
+    expect(b.handle({ id: "3", op: "request" })).toEqual({ id: "3", ok: false });
+    // the browser asks again before the page looked: the new request is shown, not the note
+    b.request(JSON.stringify({ v: 1, ...req({ op: "get" }) }), (a) => answers.push(a));
+    b.handle({ op: "release" });
+    b.request(JSON.stringify({ v: 1, ...req({ op: "get" }) }), (a) => answers.push(a));
+    expect(b.handle({ id: "4", op: "request" }).ok).toBe(true);
+  });
+
   it("the broker logs why a request ended (page cancel, timeout, Windows hang-up)", async () => {
     const logs = [];
     const b = passkeyBroker({ show: () => {}, log: (...a) => logs.push(a.join(" ")), timeoutMs: 5 });
@@ -182,5 +199,93 @@ describe("desktop: ensurePlugin (#1672)", async () => {
   });
   it("is quiet when the files are not shipped", async () => {
     expect(await ensurePlugin({ dir: join(dir, "none"), appExe: "x", run: async () => ({}) })).toBe("");
+  });
+});
+
+describe("desktop: the provider at start (#5782)", async () => {
+  const { pluginPlan, startProvider, ensurePlugin, STORE_SKIP } = await import("../src/ospasskey.mjs");
+  const { mkdtempSync, writeFileSync, readFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const spy = () => {
+    const lines = [];
+    return { lines, log: (...a) => lines.push(a.map(String).join(" ")) };
+  };
+  const settle = () => new Promise((r) => setTimeout(r, 20));
+
+  it("plans by where the app runs", () => {
+    expect(pluginPlan({ platform: "win32", packaged: true, windowsStore: false, test: false })).toBe("prepare");
+    expect(pluginPlan({ platform: "win32", packaged: true, windowsStore: true, test: false })).toBe("store");
+    expect(pluginPlan({ platform: "win32", packaged: false, windowsStore: false, test: false })).toBe("pipe");
+    expect(pluginPlan({ platform: "win32", packaged: true, windowsStore: false, test: true })).toBe("none");
+    expect(pluginPlan({ platform: "linux", packaged: true, windowsStore: false, test: false })).toBe("none");
+    expect(pluginPlan({ platform: "darwin", packaged: true, windowsStore: true, test: false })).toBe("none");
+  });
+
+  it("Store package: no pipe, no exe run, one state line in the log", async () => {
+    const s = spy();
+    let served = 0;
+    let ran = 0;
+    const r = startProvider({ plan: "store", broker: {}, dir: "x", appExe: "x", run: async () => (ran++, { code: 0, out: "enabled" }), log: s.log, serve: () => (served++, {}) });
+    await settle();
+    expect(r).toBe(null);
+    expect([served, ran]).toEqual([0, 0]);
+    expect(s.lines).toEqual([`passkey plugin state ${STORE_SKIP}`]);
+  });
+
+  it("installed app: the state, install and register steps each leave a line in the given log", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "cappk-"));
+    writeFileSync(join(dir, "cap-passkey-plugin.exe"), "");
+    writeFileSync(join(dir, "cap-passkey.msix"), "");
+    const answers = [{ code: 3, out: "absent 0x80090011\r\n" }, { code: 0, out: "installed" }, { code: 3, out: "absent 0x80070002" }, { code: 0, out: "registered" }, { code: 0, out: "enabled" }];
+    const s = spy();
+    const server = {};
+    const r = startProvider({ plan: "prepare", broker: {}, dir, appExe: "C:/app/CAP SECURITY.exe", run: async () => answers.shift(), log: s.log, serve: (_b, o) => (o.log("passkey pipe on", "p"), server) });
+    for (let i = 0; i < 50 && s.lines.length < 6; i++) await settle();
+    expect(r).toBe(server);
+    expect(s.lines).toEqual([
+      "passkey pipe on p",
+      "passkey plugin state absent 0x80090011 3",
+      "passkey plugin install installed 0",
+      "passkey plugin state absent 0x80070002 3",
+      "passkey plugin register registered 0",
+      "passkey plugin state enabled 0",
+    ]);
+    // the arguments (paths with the user's name) are not in the log
+    expect(s.lines.join("\n")).not.toMatch(/file:|CAP SECURITY\.exe/);
+  });
+
+  it("a run from the source tree: the pipe only; a failing step is logged, not thrown", async () => {
+    const s = spy();
+    let ensured = 0;
+    startProvider({ plan: "pipe", broker: {}, dir: "x", appExe: "x", run: async () => ({}), log: s.log, serve: () => ({}), ensure: async () => ensured++ });
+    expect(ensured).toBe(0);
+    startProvider({ plan: "prepare", broker: {}, dir: "x", appExe: "x", run: async () => ({}), log: s.log, serve: () => ({}), ensure: async () => Promise.reject(new Error("spawn EPERM")) });
+    await settle();
+    expect(s.lines).toEqual(["passkey plugin spawn EPERM"]);
+    expect(startProvider({ plan: "none", broker: {}, log: s.log, serve: () => ({}) })).toBe(null);
+  });
+
+  it("says so when the files are not shipped, and keeps a long answer to one short line", async () => {
+    const s = spy();
+    expect(await ensurePlugin({ dir: join(tmpdir(), "cappk-none"), appExe: "x", run: async () => ({}), log: s.log })).toBe("");
+    expect(s.lines).toEqual(["passkey plugin state not shipped"]);
+    const dir = mkdtempSync(join(tmpdir(), "cappk-"));
+    writeFileSync(join(dir, "cap-passkey-plugin.exe"), "");
+    const t = spy();
+    await ensurePlugin({ dir, appExe: "x", run: async () => ({ code: 0, out: "enabled\nmore\n" + "x".repeat(500) }), log: t.log });
+    expect(t.lines.length).toBe(1);
+    expect(t.lines[0].length).toBeLessThan(240);
+    expect(t.lines[0]).not.toMatch(/\n/);
+  });
+
+  it("main.mjs gives the provider the log that writes passkey.log, and tells the page about the Store package", () => {
+    const here = import.meta.dirname;
+    const main = readFileSync(join(here, "..", "src", "main.mjs"), "utf8");
+    expect(main).toMatch(/startProvider\(\{[^}]*log: passkeyLog \}\)/);
+    expect(main).toMatch(/windowsStore: !!process\.windowsStore, test: TEST \}\)/);
+    expect(main).not.toMatch(/servePipe|ensurePlugin\(/);
+    expect(main).toMatch(/additionalArguments: process\.windowsStore \? \["--cap-store"\] : \[\]/);
+    expect(readFileSync(join(here, "..", "src", "preload.cjs"), "utf8")).toMatch(/store: process\.argv\.includes\("--cap-store"\)/);
   });
 });

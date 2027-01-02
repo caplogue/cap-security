@@ -13,6 +13,7 @@
 import type { Config } from "./config.ts";
 import { enableRoutingSubdomain } from "./routing.ts";
 import { out } from "./outbound.ts";
+import { randomBelow } from "./util.ts";
 
 export interface PoolConfig {
   /** addresses per subdomain */
@@ -95,13 +96,14 @@ export async function pickAliasDomain(
   db: D1Database,
   cfg: Config,
   fetchFn: typeof fetch = fetch,
-  random: () => number = () => crypto.getRandomValues(new Uint32Array(1))[0]! / 2 ** 32,
+  /** a uniform integer in [0, n) */
+  random: (n: number) => number = randomBelow,
   /** addresses picked but not stored yet (filling the stock picks several before storing any) */
   pending?: Map<string, number>,
 ): Promise<string | null> {
   const bases = aliasBases(cfg);
   if (bases.length === 0) return null;
-  if (!cfg.aliasPool || !cfg.aliasRouting) return bases[Math.floor(random() * bases.length)]!;
+  if (!cfg.aliasPool || !cfg.aliasRouting) return bases[random(bases.length)]!;
   const used = await usage(db);
   for (const [d, n] of pending ?? []) used.set(d, (used.get(d) ?? 0) + n);
   const live = new Map<string, boolean>();
@@ -110,7 +112,7 @@ export async function pickAliasDomain(
     const room = letters.flatMap((l) => bases.map((b) => `${l}.${b}`)).filter((d) => (used.get(d) ?? 0) < cfg.aliasPool!.size);
     // Random order; a subdomain that cannot be turned on is skipped for this call.
     while (room.length > 0) {
-      const d = room.splice(Math.floor(random() * room.length), 1)[0]!;
+      const d = room.splice(random(room.length), 1)[0]!;
       const ready = await db.prepare("SELECT 1 AS x FROM alias_pool WHERE domain = ?").bind(d).first();
       if (!ready) {
         const base = d.slice(2);

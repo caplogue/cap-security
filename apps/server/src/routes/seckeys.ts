@@ -30,13 +30,14 @@ import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthe
 import { type Hono } from "hono";
 import { fromB64url, toB64url, utf8 } from "@cap/core/encoding";
 import { POLICY, relyingParty } from "../config.ts";
-import { b64Bytes, matchesAuth, randomToken } from "../util.ts";
+import { b64Bytes, matchesAuth, randomBelow, randomToken } from "../util.ts";
 import { withFirst } from "../first.ts";
 import { type App, audit, type C, claimAttempt, failAttempt, ipOf, isDisabled, json, loginKeys, newSession, overLimit, perIpKey, requireSession, tooManyAttempts, unauthorized } from "../http.ts";
 import { keyOnlyRefusal } from "./keyonly.ts";
-import { askTransports, reportedTransports } from "../transports.ts";
+import { keyTransports, reportedTransports } from "../transports.ts";
 import { checkTotp, codeKinds, dropBackupIfAlone, useBackup } from "../second.ts";
 import { verifyWorldIdAnswer, worldIdOn } from "../worldid.ts";
+import { deviceIdsShown, deviceIdsStatement, enrollDevice, verifyDevice } from "../logindevice.ts";
 
 const MAX_KEYS = 10;
 const MAX_FAILS = 5;
@@ -50,7 +51,7 @@ type Pending = {
   match: number | null; choices: string | null; place: string | null; pub_jwk: string | null;
 };
 
-const rand = (n: number) => crypto.getRandomValues(new Uint32Array(1))[0]! % n;
+const rand = randomBelow;
 
 /** The number to match (10..99) and three choices in random order: it and two other numbers. */
 export function matchNumbers(): { match: number; choices: number[] } {
@@ -133,7 +134,20 @@ async function answerKeysOf(c: C, accountId: string): Promise<KeyRow[]> {
     .all<KeyRow>();
   return results;
 }
-const allowOf = (keys: KeyRow[]) => keys.map((k) => ({ id: k.credential_id, transports: askTransports(k.transports) }));
+const allowOf = (keys: KeyRow[]) => keys.map((k) => ({ id: k.credential_id, transports: keyTransports(k.transports).transports }));
+/** #4514: the keys whose transports were never recorded (asked as "nfc, usb"): the page widens these on a second try. */
+const unknownReach = (keys: KeyRow[]) => keys.filter((k) => !keyTransports(k.transports).known).map((k) => k.credential_id);
+/** The request for the second step. userVerification stays "discouraged": the master password came first. */
+async function keyRequest(rpID: string, keys: KeyRow[], challenge?: Uint8Array<ArrayBuffer>) {
+  const options = await generateAuthenticationOptions({
+    rpID,
+    ...(challenge ? { challenge } : {}),
+    allowCredentials: allowOf(keys),
+    userVerification: "discouraged",
+  });
+  const wider = unknownReach(keys);
+  return wider.length ? { ...options, wider } : options;
+}
 
 /**
  * Called by POST /api/login after the master password was right. Null when the
@@ -146,23 +160,26 @@ export async function startSecondStep(c: C, accountId: string, now: number, pubJ
   if (!kinds.length) return null;
   const rp = relyingParty(c.get("cfg"), c.req.url);
   const options = keys.length
-    ? await generateAuthenticationOptions({
-        rpID: rp.rpID,
-        allowCredentials: allowOf(await answerKeysOf(c, accountId)),
-        userVerification: "discouraged",
-      })
+    ? await keyRequest(rp.rpID, await answerKeysOf(c, accountId))
     : null;
   const id = toB64url(randomToken());
+  const challenge = options?.challenge ?? toB64url(randomToken());
   const { match, choices } = matchNumbers();
-  await c.env.DB.batch([
+  const wrote = await c.env.DB.batch([
     c.env.DB.prepare("DELETE FROM login_pending WHERE expires_at < ?").bind(now),
     c.env.DB.prepare("INSERT INTO login_pending (id, account_id, challenge, ip, ua, created_at, expires_at, match, choices, place, pub_jwk) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(
-      id, accountId, options?.challenge ?? toB64url(randomToken()), ipOf(c), (c.req.header("user-agent") ?? "").slice(0, 200), now, now + POLICY.challengeMs,
+      id, accountId, challenge, ipOf(c), (c.req.header("user-agent") ?? "").slice(0, 200), now, now + POLICY.challengeMs,
       match, choices.join(","), placeOf(c), pubJwk,
     ),
+    // #5584: the registered devices that may finish this sign-in with their own signature (../logindevice.ts)
+    deviceIdsStatement(c, accountId),
   ]);
+  // device_challenge: what a device signs (to finish, or to be registered); absent where devices are not taken
+  const devices = deviceIdsShown(c, wrote[2]?.results as { id: string }[] | undefined);
   await audit(c, accountId, "login_second_step");
-  return { second_factor: { challenge_id: id, kinds, ...(options ? { options } : {}), approve_url: `${rp.origin}/#approve=${id}`, match } };
+  return {
+    second_factor: { challenge_id: id, kinds, ...(options ? { options } : {}), approve_url: `${rp.origin}/#approve=${id}`, match, ...(devices ? { devices, device_challenge: challenge } : {}) },
+  };
 }
 
 async function pendingOf(c: C, id: unknown): Promise<Pending | null> {
@@ -171,17 +188,20 @@ async function pendingOf(c: C, id: unknown): Promise<Pending | null> {
   return row && row.expires_at >= Date.now() ? row : null;
 }
 
-/** Checks a key's signature for the pending sign-in. Counts a wrong answer (and drops the row after MAX_FAILS). */
-async function verifyKey(c: C, p: Pending, credential: unknown): Promise<boolean> {
+/**
+ * A touch of one of the account's keys (answerKeysOf) over `challenge`. True when the signature is right; the
+ * key's counter is then moved on. Shared by the sign-in's second step and #5864 (the recovery code made again).
+ */
+export async function keySignatureOk(c: C, accountId: string, challenge: string, credential: unknown): Promise<boolean> {
   const rp = relyingParty(c.get("cfg"), c.req.url);
   const credId = typeof (credential as { id?: unknown } | null)?.id === "string" ? (credential as { id: string }).id : "";
-  const key = credId ? ((await answerKeysOf(c, p.account_id)).find((k) => k.credential_id === credId) ?? null) : null;
+  const key = credId ? ((await answerKeysOf(c, accountId)).find((k) => k.credential_id === credId) ?? null) : null;
   let v = null;
   if (key) {
     try {
       v = await verifyAuthenticationResponse({
         response: credential as Parameters<typeof verifyAuthenticationResponse>[0]["response"],
-        expectedChallenge: p.challenge,
+        expectedChallenge: challenge,
         expectedOrigin: rp.origin,
         expectedRPID: rp.rpID,
         credential: { id: key.credential_id, publicKey: fromB64url(key.public_key), counter: key.sign_count },
@@ -191,16 +211,28 @@ async function verifyKey(c: C, p: Pending, credential: unknown): Promise<boolean
       v = null;
     }
   }
-  if (!key || !v?.verified) {
+  if (!key || !v?.verified) return false;
+  // the row is in one of the two tables; the counter is kept in the one that has it
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE security_key SET sign_count = ?, last_used_at = ? WHERE credential_id = ? AND account_id = ?").bind(v.authenticationInfo.newCounter, Date.now(), key.credential_id, accountId),
+    c.env.DB.prepare("UPDATE passkey SET sign_count = ? WHERE credential_id = ? AND account_id = ?").bind(v.authenticationInfo.newCounter, key.credential_id, accountId),
+  ]);
+  return true;
+}
+
+/** #5864: the request to touch a key with, for a signed-in operation that asks for the second step. Null without keys. */
+export async function keyStepOptions(c: C, accountId: string): Promise<Awaited<ReturnType<typeof keyRequest>> | null> {
+  if (!(await keysOf(c, accountId)).length) return null;
+  return keyRequest(relyingParty(c.get("cfg"), c.req.url).rpID, await answerKeysOf(c, accountId));
+}
+
+/** Checks a key's signature for the pending sign-in. Counts a wrong answer (and drops the row after MAX_FAILS). */
+async function verifyKey(c: C, p: Pending, credential: unknown): Promise<boolean> {
+  if (!(await keySignatureOk(c, p.account_id, p.challenge, credential))) {
     await countFail(c, p);
     await audit(c, p.account_id, "login_key_fail");
     return false;
   }
-  // the row is in one of the two tables; the counter is kept in the one that has it
-  await c.env.DB.batch([
-    c.env.DB.prepare("UPDATE security_key SET sign_count = ?, last_used_at = ? WHERE credential_id = ? AND account_id = ?").bind(v.authenticationInfo.newCounter, Date.now(), key.credential_id, p.account_id),
-    c.env.DB.prepare("UPDATE passkey SET sign_count = ? WHERE credential_id = ? AND account_id = ?").bind(v.authenticationInfo.newCounter, key.credential_id, p.account_id),
-  ]);
   return true;
 }
 
@@ -250,15 +282,27 @@ async function verifyWorld(c: C, p: Pending, result: unknown): Promise<boolean> 
   return true;
 }
 
+/** #5584: a registered device's signature over this sign-in's challenge (../logindevice.ts). */
+async function verifyRegistered(c: C, p: Pending, deviceId: unknown, signature: unknown): Promise<boolean> {
+  if (!(await verifyDevice(c, p, deviceId, signature))) {
+    await countFail(c, p);
+    await audit(c, p.account_id, "login_device_fail");
+    return false;
+  }
+  await audit(c, p.account_id, "login_device");
+  return true;
+}
+
 /** A key's signature, or a code (body.kind = "totp" | "backup"). The app's code is refused under REQUIRE_SECOND_FACTOR=hardware. */
 const verifyAnswer = (c: C, p: Pending, b: Record<string, unknown> | null) =>
-  b?.kind === "totp" && c.get("cfg").requireSecondFactor === "hardware"
+  b?.kind === "device" ? verifyRegistered(c, p, b.device_id, b.signature)
+  : b?.kind === "totp" && c.get("cfg").requireSecondFactor === "hardware"
     ? verifyCode(c, p, "none", b.code)
     : b?.kind === "world_id" ? verifyWorld(c, p, b.result)
     : b?.kind === "totp" || b?.kind === "backup" ? verifyCode(c, p, b.kind, b.code) : verifyKey(c, p, b?.credential);
 
 /** Ends the pending sign-in with a session. The row is deleted first, so two callers cannot both get one. */
-async function finish(c: C, p: Pending, now: number, include?: unknown): Promise<Response> {
+async function finish(c: C, p: Pending, now: number, include?: unknown, enroll?: unknown): Promise<Response> {
   const gone = await c.env.DB.prepare("DELETE FROM login_pending WHERE id = ? RETURNING account_id").bind(p.id).first<{ account_id: string }>();
   if (!gone) return c.json({ error: "challenge expired" }, 400);
   const acct = await c.env.DB.prepare("SELECT email, wrapped_vk, key_only FROM account WHERE id = ?")
@@ -271,9 +315,11 @@ async function finish(c: C, p: Pending, now: number, include?: unknown): Promise
   const keys = await loginKeys(acct.email, ipOf(c));
   await c.env.DB.prepare("DELETE FROM login_limit WHERE key = ?").bind(keys[0]![0]).run();
   await audit(c, p.account_id, "login");
+  // #5584: the device that passed the second step here asked to be registered (never on the "device" answer or a poll)
+  const deviceId = await enrollDevice(c, p, enroll);
   // #3352: with `include`, what the app reads next comes in the same answer (src/first.ts)
   return c.json(
-    await withFirst(c, { ...(await newSession(c, p.account_id, now, p.pub_jwk)), account_id: p.account_id, wrapped_vk: acct.wrapped_vk }, include, {
+    await withFirst(c, { ...(await newSession(c, p.account_id, now, p.pub_jwk)), account_id: p.account_id, wrapped_vk: acct.wrapped_vk, ...(deviceId ? { device_id: deviceId } : {}) }, include, {
       accountId: p.account_id,
       enrollOnly: false,
       service: false,
@@ -321,7 +367,7 @@ export function securityKeyRoutes(app: Hono<App>) {
       await failAttempt(c, keys, now);
       return c.json({ error: "invalid credentials" }, 401);
     }
-    return finish(c, p, now, b?.include);
+    return finish(c, p, now, b?.include, b?.kind === "device" ? undefined : b?.enroll_device);
   });
 
   // what the approve page shows before the owner touches the key
@@ -333,12 +379,7 @@ export function securityKeyRoutes(app: Hono<App>) {
     const keys = await keysOf(c, p.account_id);
     const kinds = kindsOf(c, keys.length, await codeKinds(c, p.account_id), await worldIdOn(c, p.account_id, keys.length));
     const options = keys.length
-      ? await generateAuthenticationOptions({
-          rpID: rp.rpID,
-          challenge: fromB64url(p.challenge),
-          allowCredentials: allowOf(await answerKeysOf(c, p.account_id)),
-          userVerification: "discouraged",
-        })
+      ? await keyRequest(rp.rpID, await answerKeysOf(c, p.account_id), fromB64url(p.challenge))
       : null;
     // coarse on purpose (audit T-29): enough to tell "not me", not a tracking record
     const choices = (p.choices ?? "").split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0);

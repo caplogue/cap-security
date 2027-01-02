@@ -6,6 +6,7 @@ import { ADMIN_SCOPES, type AdminKey, type AdminScope, type Config, type Env, PO
 import { checkAccessJwt } from "./access.ts";
 import { constantTimeEqual, matchesAuth, randomToken, sha256Hex } from "./util.ts";
 import { auditKey, sealAudit } from "./auditchain.ts";
+import { d1Store, forwardAudit, watchCfg } from "./logwatch.ts";
 import { noteSignIn } from "./notify.ts";
 import { checkProof, parseSessionJwk, PROOF_HEADER, type SessionJwk } from "@cap/core/proof";
 
@@ -16,9 +17,11 @@ export interface Session {
   enrollOnly?: boolean;
   /** a service account's (or machine key's) session */
   service?: boolean;
+  /** bound to the device's key (監査 T-59) */
+  bound?: boolean;
 }
 
-export type App = { Bindings: Env; Variables: { cfg: Config; session: Session; audited?: boolean; admin?: { name: string; scope: readonly AdminScope[] } } };
+export type App = { Bindings: Env; Variables: { cfg: Config; session: Session; audited?: boolean; ended?: boolean; admin?: { name: string; scope: readonly AdminScope[] } } };
 export type C = Context<App>;
 
 /** JSON endpoints: the REST API and the remote MCP endpoint. */
@@ -42,18 +45,21 @@ export const requireSession: MiddlewareHandler<App> = async (c, next) => {
   if (!m) return unauthorized(c);
   const tokenHash = await sha256Hex(utf8(m[1]!));
   const row = await c.env.DB.prepare(
-    `SELECT s.account_id, s.created_at, s.last_seen_at, s.pub_jwk, s.bound, s.enroll_only, a.disabled_at, a.email_verified_at,
+    `SELECT s.account_id, s.created_at, s.last_seen_at, s.pub_jwk, s.bound, s.keep, s.enroll_only, a.disabled_at, a.email_verified_at,
        a.service_owner, a.service_expires_at, o.disabled_at AS owner_disabled, o.id AS owner_id
      FROM session s JOIN account a ON a.id = s.account_id LEFT JOIN account o ON o.id = a.service_owner WHERE s.token_hash = ?`,
   )
     .bind(tokenHash)
     .first<{
-      account_id: string; created_at: number; last_seen_at: number; pub_jwk: string | null; bound: number; enroll_only: number;
+      account_id: string; created_at: number; last_seen_at: number; pub_jwk: string | null; bound: number; keep: number; enroll_only: number;
       disabled_at: number | null; email_verified_at: number | null;
       service_owner: string | null; service_expires_at: number | null; owner_disabled: number | null; owner_id: string | null;
     }>();
   const now = Date.now();
-  if (!row) return unauthorized(c);
+  if (!row) {
+    if (await wasSession(c, tokenHash)) c.set("ended", true);
+    return unauthorized(c);
+  }
   // 監査 T-59: a bound session answers only requests signed by the device that signed in
   if (row.bound === 1) {
     const why = await proofOf(c, row.pub_jwk, now);
@@ -66,6 +72,7 @@ export const requireSession: MiddlewareHandler<App> = async (c, next) => {
   const service = row.service_owner !== null;
   if (service && (!row.owner_id || row.owner_disabled !== null || (row.service_expires_at !== null && row.service_expires_at <= now))) {
     await c.env.DB.prepare("DELETE FROM session WHERE token_hash = ?").bind(tokenHash).run();
+    c.set("ended", true);
     return c.json({ error: "service account expired" }, 401);
   }
   // turned off by the company's directory (SCIM): the session is over
@@ -73,8 +80,11 @@ export const requireSession: MiddlewareHandler<App> = async (c, next) => {
     await c.env.DB.prepare("DELETE FROM session WHERE token_hash = ?").bind(tokenHash).run();
     return c.json({ error: "account disabled" }, 403);
   }
-  if (now - row.created_at > POLICY.sessionAbsoluteMs || now - row.last_seen_at > POLICY.sessionIdleMs) {
+  // #5169: a kept session lives longer, and only one that answers to its device's key can be kept
+  const life = lifeOf(row.bound === 1 && row.keep === 1);
+  if (now - row.created_at > life.absolute || now - row.last_seen_at > life.idle) {
     await c.env.DB.prepare("DELETE FROM session WHERE token_hash = ?").bind(tokenHash).run();
+    c.set("ended", true);
     return c.json({ error: "session expired" }, 401);
   }
   if (now - row.last_seen_at > POLICY.sessionTouchMs) {
@@ -92,9 +102,27 @@ export const requireSession: MiddlewareHandler<App> = async (c, next) => {
     await audit(c, row.account_id, "service_denied");
     return c.json({ error: "not allowed for a service account" }, 403);
   }
-  c.set("session", { tokenHash, accountId: row.account_id, enrollOnly: kind.enrollOnly, service });
+  c.set("session", { tokenHash, accountId: row.account_id, enrollOnly: kind.enrollOnly, service, bound: row.bound === 1 });
   await next();
 };
+
+/**
+ * #5601: was this token a session until lately (session_ended, migration 0087: the hash of every session row that
+ * went away, kept 7 days, no account in it)? Then its 401 is a device whose sign-in has ended, not a guess, and is
+ * counted under "<route>#ended". The caller gets the same 401 either way. Until the migration is on the database
+ * the table is missing: then false (counted as before).
+ */
+async function wasSession(c: C, tokenHash: string): Promise<boolean> {
+  try {
+    return !!(await c.env.DB.prepare("SELECT 1 AS x FROM session_ended WHERE token_hash = ?").bind(tokenHash).first());
+  } catch {
+    return false;
+  }
+}
+
+/** How long a session lives: the usual, or kept by its device (#5169). */
+export const lifeOf = (keep: boolean) =>
+  keep ? { idle: POLICY.keepIdleMs, absolute: POLICY.keepAbsoluteMs } : { idle: POLICY.sessionIdleMs, absolute: POLICY.sessionAbsoluteMs };
 
 /** The kind of a session, for refusedFor: whose it is, whether it may only set up a second step, whether it is a service account's. */
 export type SessionKind = { accountId: string; enrollOnly: boolean; service: boolean };
@@ -367,13 +395,33 @@ export async function json(c: C): Promise<Record<string, unknown> | null> {
   }
 }
 
+/**
+ * #5728 (EU CRA Annex I (2)(l)): a person may turn the audit log of their own account off (account.audit_off = 1,
+ * Security > Signed-in devices). These kinds are still written for them, as docs/LOGGING.md "When a person turns
+ * the audit log off" says: every failure and refusal (what stops guessing and abuse), payments, the operator's
+ * actions, recovery, the switch itself, and what other people rely on (sharing, groups, loans, emergency access,
+ * service accounts, SSO and SCIM).
+ */
+export const AUDIT_ALWAYS =
+  /(_fail|_refused|_denied|_mismatch|_expired|_disabled)$|^(input_rejected|auth_rejected|access_denied|rate_limited|step_up_required|notice_fail|account_delete|session_limit_end)$|^(audit_|admin_|billing_|store_|crypto_|promo_|plan_|domain_|wp_|pro_site_|register|recovery_|emergency_|vault_|family_|loan_|service_|machine_|scim_|sso_|invite_|support_)/;
+export const auditAlways = (kind: string) => AUDIT_ALWAYS.test(kind);
+
 /** The audit row as a statement, for a batch (#3351). After the batch went through: audited(c). */
 export const auditStatement = (c: C, accountId: string | null, kind: string): D1PreparedStatement =>
-  c.env.DB.prepare("INSERT INTO audit (account_id, at, kind, ip) VALUES (?, ?, ?, ?)").bind(accountId, Date.now(), kind, ipOf(c));
+  accountId === null || auditAlways(kind)
+    ? c.env.DB.prepare("INSERT INTO audit (account_id, at, kind, ip) VALUES (?, ?, ?, ?)").bind(accountId, Date.now(), kind, ipOf(c))
+    : // nothing is written when the account turned its audit log off (#5728)
+      c.env.DB.prepare("INSERT INTO audit (account_id, at, kind, ip) SELECT ?1, ?2, ?3, ?4 WHERE NOT EXISTS (SELECT 1 FROM account WHERE id = ?1 AND audit_off = 1)").bind(
+        accountId,
+        Date.now(),
+        kind,
+        ipOf(c),
+      );
 /** What audit() does after its row is written. */
 export function audited(c: C) {
   c.set("audited", true);
   sealSoon(c);
+  watchSoon(c);
 }
 export async function audit(c: C, accountId: string | null, kind: string) {
   const r = await auditStatement(c, accountId, kind).run();
@@ -457,11 +505,29 @@ async function isSelftest(c: C): Promise<boolean> {
   return hit;
 }
 
+/**
+ * #5489: the route a 401 of /mcp without any Authorization header is counted under. MCP directories and checkers
+ * (listed in the MCP Registry 2026-12-31) POST /mcp with no key to read the OAuth challenge, 30–48 an hour; no
+ * secret is tried, so it is no guessing. A 401 with a key that was wrong stays on "/mcp".
+ */
+export const MCP_NO_KEY_ROUTE = "/mcp#nokey";
+/**
+ * #5601: what a route of refused_hour ends with when the 401 was for a session that had ended (expired just now, or
+ * found in session_ended): an open page or app of a real device, one 401 each time it is opened, and no secret is
+ * being guessed. A token that never was a session, a failed device proof and every 403 stay on the route itself.
+ */
+export const ENDED_SUFFIX = "#ended";
+/** The route of refused_hour for a refusal of `status` on `path`, given whether an Authorization header came. */
+export const refusedRouteOf = (status: number, path: string, hasAuth: boolean) => {
+  const r = refusedRoute(path);
+  return status === 401 && r === "/mcp" && !hasAuth ? MCP_NO_KEY_ROUTE : r;
+};
+
 /** One more refusal of `status` on `path` in this hour (#3369). */
 async function countRefused(c: C, status: number, path: string) {
   if (await isSelftest(c)) return;
   await c.env.DB.prepare("INSERT INTO refused_hour (hour, status, route, n) VALUES (?1, ?2, ?3, 1) ON CONFLICT(hour, status, route) DO UPDATE SET n = n + 1")
-    .bind(hourOf(Date.now()), status, refusedRoute(path))
+    .bind(hourOf(Date.now()), status, refusedRouteOf(status, path, !!c.req.header("authorization")) + (status === 401 && c.get("ended") ? ENDED_SUFFIX : ""))
     .run();
 }
 
@@ -495,6 +561,21 @@ export const securityEvents: MiddlewareHandler<App> = async (c, next) => {
     await q; // no execution context (a test calling app.fetch directly)
   }
 };
+
+/** With LOGWATCH_KEY: forward the new audit rows to the log watch after the response (src/logwatch.ts). Writing the row never waits for it. */
+export function watchSoon(c: C) {
+  const cfg = watchCfg(c.env);
+  if (!cfg) return;
+  const country = String((c.req.raw as { cf?: { country?: unknown } }).cf?.country ?? "").toUpperCase() || null;
+  const p = forwardAudit(d1Store(c.env.DB), cfg, { here: { ip: ipOf(c), country, now: Date.now() } }).then((r) => {
+    if (r.failed) console.error("logwatch forward", r.failed);
+  });
+  try {
+    c.executionCtx.waitUntil(p);
+  } catch {
+    // no execution context (not in a Worker request): the promise runs on its own
+  }
+}
 
 /** With AUDIT_KEY: seal the new audit rows into the chain after the response (the cron catches up on a failure). */
 export function sealSoon(c: C) {
@@ -814,15 +895,16 @@ export async function renewSession(c: C, tokenHash: string, now: number) {
   const newHash = await sha256Hex(utf8(token));
   const [ins] = await c.env.DB.batch([
     c.env.DB.prepare(
-      `INSERT INTO session (token_hash, account_id, created_at, last_seen_at, ip, ua, pub_jwk, bound, enroll_only)
-       SELECT ?, account_id, created_at, ?, ?, ?, pub_jwk, bound, enroll_only FROM session WHERE token_hash = ?`,
+      `INSERT INTO session (token_hash, account_id, created_at, last_seen_at, ip, ua, pub_jwk, bound, enroll_only, keep)
+       SELECT ?, account_id, created_at, ?, ?, ?, pub_jwk, bound, enroll_only, keep FROM session WHERE token_hash = ?`,
     ).bind(newHash, now, ipOf(c), (c.req.header("user-agent") ?? "").slice(0, 200), tokenHash),
     c.env.DB.prepare("DELETE FROM session WHERE token_hash = ?").bind(tokenHash),
   ]);
   if (!ins?.meta.changes) return null;
-  const row = await c.env.DB.prepare("SELECT created_at, bound FROM session WHERE token_hash = ?").bind(newHash).first<{ created_at: number; bound: number }>();
+  const row = await c.env.DB.prepare("SELECT created_at, bound, keep FROM session WHERE token_hash = ?").bind(newHash).first<{ created_at: number; bound: number; keep: number }>();
   if (!row) return null;
-  return { token, idle_timeout_ms: POLICY.sessionIdleMs, expires_at: row.created_at + POLICY.sessionAbsoluteMs, bound: row.bound === 1, server_time: now };
+  const life = lifeOf(row.bound === 1 && row.keep === 1);
+  return { token, idle_timeout_ms: life.idle, expires_at: row.created_at + life.absolute, bound: row.bound === 1, server_time: now };
 }
 
 /** Turned off by the company's directory (SCIM)? Every way in checks this before a session is made. */

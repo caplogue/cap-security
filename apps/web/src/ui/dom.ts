@@ -75,14 +75,25 @@ export function secretInput(attrs: Record<string, string> = {}): HTMLInputElemen
   setMasked(el, true);
   return el;
 }
+/**
+ * #5707 (MASA 1.1.2.1, MASTG-TEST-0006): in the Android app a numeric secret (card number, CVC: inputmode=numeric)
+ * shown as masked text becomes TYPE_CLASS_NUMBER, and Chromium drops NO_SUGGESTIONS for it (ImeUtils.java), so the
+ * keyboard may learn it. While it is hidden it is type=password + inputmode=numeric there (= numberPassword, never
+ * learnt); "Show" makes it text again. Browsers keep the masked text field (no sign-in password for them to save).
+ */
+const IN_ANDROID_APP = typeof navigator !== "undefined" && /CAPSecurityAndroid\//.test(navigator.userAgent);
+const numberPassword = (el: HTMLInputElement) => IN_ANDROID_APP && el.inputMode === "numeric";
 export function setMasked(el: HTMLInputElement, masked: boolean) {
-  if (CAN_MASK) {
+  if (numberPassword(el)) {
+    el.type = masked ? "password" : "text";
+    el.classList.remove("masked");
+  } else if (CAN_MASK) {
     el.type = "text";
     el.classList.toggle("masked", masked);
   } else el.type = masked ? "password" : "text";
 }
 export function isMasked(el: HTMLInputElement): boolean {
-  return CAN_MASK ? el.classList.contains("masked") : el.type === "password";
+  return CAN_MASK && !numberPassword(el) ? el.classList.contains("masked") : el.type === "password";
 }
 
 export function field(label: string, input: HTMLElement, extra?: Node): HTMLElement {
@@ -190,14 +201,42 @@ async function saveThroughApp(b: SaveBridge, blob: Blob, filename: string): Prom
   });
 }
 
-/** Saves a file the page made. In the Android app it goes into Downloads; a failure there is said on the screen. */
-export function download(blob: Blob, filename: string): void {
+/**
+ * #5701 (MASA 1.1.1.1): files the vault writes IN CLEAR. In the Android app they land in Downloads, the phone's
+ * shared storage, which other apps and a computer on USB can read — so the app asks first and says so. A browser
+ * keeps its own download prompt. The encrypted export passes no kind and is saved without this question.
+ *   export      a JSON / CSV / CXF export in clear (the user chose it over "Encrypted (recommended)")
+ *   recovery    the recovery code / emergency kit: to be printed, then the file deleted
+ *   attachment  a file attachment, decrypted so the user can open it in another app
+ */
+export type PlainFile = "export" | "recovery" | "attachment";
+export const PLAIN_ASK: Record<PlainFile, string> = {
+  export: "Export every password in clear? The file is not encrypted and goes into Downloads on this phone, where other apps and a computer connected by USB can read them all.",
+  recovery: "The recovery code goes into Downloads on this phone, not encrypted: other apps and a computer connected by USB can read it. Save it anyway? Print it, then delete the file.",
+  attachment: "The attachment is saved decrypted in Downloads on this phone, so other apps can open it (and read it). Save it?",
+};
+const PLAIN_AFTER: Partial<Record<PlainFile, string>> = {
+  recovery: "Print it or write it down, then delete the file from Downloads.",
+  export: "Delete the file from Downloads once you have imported it.",
+};
+
+/** Whether files go to the Android app (window.CAPSave) rather than a browser download. */
+export const savesInApp = (): boolean => saveBridge() !== null;
+
+/**
+ * Saves a file the page made. In the Android app it goes into Downloads; a failure there is said on the screen.
+ * `plain` marks a file in clear: in the app the user is asked first (PLAIN_ASK) unless the caller already asked
+ * with that text (`asked`). Resolves to false when the user said no or the save failed.
+ */
+export async function download(blob: Blob, filename: string, plain?: PlainFile, asked = false): Promise<boolean> {
   const b = saveBridge();
   if (b) {
-    void saveThroughApp(b, blob, filename).then((ok) =>
-      alert(ok ? `${t("Saved in Downloads:")} ${filename}` : t("This file could not be saved on this phone. Try again, or copy the text instead.")),
-    );
-    return;
+    if (plain && !asked && !confirm(PLAIN_ASK[plain])) return false;
+    const ok = await saveThroughApp(b, blob, filename);
+    alert(ok ? `${t("Saved in Downloads:")} ${filename}` : t("This file could not be saved on this phone. Try again, or copy the text instead."));
+    const after = plain && PLAIN_AFTER[plain];
+    if (ok && after) alert(after);
+    return ok;
   }
   const url = URL.createObjectURL(blob);
   const a = h("a", { href: url, download: filename });
@@ -205,4 +244,5 @@ export function download(blob: Blob, filename: string): void {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  return true;
 }

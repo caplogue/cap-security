@@ -57,7 +57,7 @@ export function updateRequired(ua: string, min: Record<AppPlatform, string> = MI
 // store serves now shows one line with a way to update. Nothing is refused because of it.
 // A number here is what the store / download page serves to people NOW ("" = nothing is published there):
 // raise it only after the new version is live, like MIN_APP. A number that lags behind only means no line.
-//   android: Google Play production 0.39.3 (public listing, checked 2026-12-25 #3410). desktop: example.com/apps (Windows) 0.41.2 (#3838).
+//   android: Google Play production 0.39.6 (public listing, checked 2026-12-31 #4078). desktop: example.com/apps (Windows) 0.42.2 (2027-01-01 #5768).
 //   extension: Chrome Web Store 0.10.3 (fetchStatus published); Firefox 0.11.0 (AMO current_version, 2026-12-23); Edge and Safari have none published.
 export type ExtensionStore = "chrome" | "firefox" | "edge" | "safari";
 export interface LatestApp {
@@ -67,14 +67,15 @@ export interface LatestApp {
   extension: Record<ExtensionStore, string>;
 }
 export const LATEST_APP: LatestApp = {
-  android: "0.39.3", // #3410 2026-12-25: the public Play listing (ja/JP) shows 0.39.3
+  android: "0.39.6", // #4078 2026-12-31: the public Play listing (ja/JP) shows 0.39.6
   ios: "",
-  desktop: "0.41.2", // #3838 2026-12-26: https://example.com/apps/windows/setup.exe serves 0.41.2 (size and SHA-256 match the signed build)
+  desktop: "0.42.2", // 2027-01-01: https://example.com/apps/windows/setup.exe serves 0.42.2 (size and SHA-256 match the signed build)
   extension: { chrome: "0.10.3", firefox: "0.11.0", edge: "", safari: "" }, // #3410: CWS fetchStatus published 0.10.3; AMO current_version 0.11.0
 };
 
 /** Where a newer app is: fixed addresses of ours or of the store ("" = no page yet: the line then has no button). */
-export const GET_APP: Record<"android" | "ios" | "desktop", string> = { android: STORE_URL.android, ios: STORE_URL.ios, desktop: "" };
+// desktop (#5694, EU CRA Annex I (2)(c)): the download page of the Windows installer, which also links the Linux build
+export const GET_APP: Record<"android" | "ios" | "desktop", string> = { android: STORE_URL.android, ios: STORE_URL.ios, desktop: "https://example.com/apps/" };
 
 const ENTRY_RE = /\bCAPSecurity(Android|iOS|Desktop)\/(\d{1,6}(?:\.\d{1,6}){0,2})\b/;
 

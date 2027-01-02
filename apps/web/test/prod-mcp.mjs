@@ -53,6 +53,9 @@ try {
 
   const init = await rpc(token, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "prod-mcp", version: "1" } });
   ok(init.status === 200 && !!init.body?.result?.serverInfo, `mcp: initialize answers (${init.status} ${init.body?.result?.serverInfo?.name ?? init.body?.error?.message ?? ""})`);
+  // #5426: the service's icons in serverInfo are this vault's own icon-512 / icon-192
+  const icons = (init.body?.result?.serverInfo?.icons ?? []).map((x) => x?.src);
+  ok(icons.length === 2 && [512, 192].every((n) => icons.includes(`${new URL(base).origin}/icon-${n}.png`)), `mcp: serverInfo.icons are this vault's icon-512 and icon-192 (${icons.join(" ")})`);
   const tools = await rpc(token, "tools/list", {}, 2);
   const names = (tools.body?.result?.tools ?? []).map((t) => t.name);
   ok(tools.status === 200 && names.includes("vault_health") && !names.includes("create_alias"), `mcp: tools/list for a read token (${names.join(", ")})`);

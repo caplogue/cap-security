@@ -113,10 +113,27 @@ try {
     if (m?.op === "remove") return keychain.delete(account), { ok: true };
     return { ok: false, error: "bad request" };
   });
+  // #5218: the app's capVaultState (Shared/VaultStateBridge.swift), played by this test: what the page says is
+  // kept here as the shared Keychain item, and read as the extension reads it (CapBundle VaultState.staysOpen)
+  const vaultStates = [];
+  await ctx.exposeBinding("__capVaultStateNative", ({ frame, page: pg }, m) => {
+    if (frame !== pg.mainFrame() || new URL(frame.url()).origin !== base) return;
+    let o = null;
+    try {
+      o = JSON.parse(m);
+    } catch {}
+    if (typeof m === "string" && m.length <= 256 && o?.op === "state" && typeof o.open === "boolean" && (o.until === null || (typeof o.until === "number" && o.until >= 0))) vaultStates.push({ open: o.open, until: o.open ? o.until : null });
+  });
+  const appOpen = () => {
+    const st = vaultStates.at(-1);
+    return !!st && st.open && (st.until === null || Date.now() < st.until);
+  };
   await ctx.addInitScript(() => {
     const capKeys = { postMessage: (m) => window.__capKeysNative(m) };
+    // a plain message handler: postMessage answers nothing
+    const capVaultState = { postMessage: (m) => void window.__capVaultStateNative(m) };
     try {
-      window.webkit = Object.assign(window.webkit ?? {}, { messageHandlers: Object.assign(window.webkit?.messageHandlers ?? {}, { capKeys }) });
+      window.webkit = Object.assign(window.webkit ?? {}, { messageHandlers: Object.assign(window.webkit?.messageHandlers ?? {}, { capKeys, capVaultState }) });
     } catch {}
   });
   const page = await ctx.newPage();
@@ -172,6 +189,15 @@ try {
   await page.getByTestId("recovery-download").click();
   await page.getByRole("button", { name: "Continue" }).click();
   step = "item";
+  {
+    // a new account is asked a few questions first (every answer is optional): skip them
+    const skip = page.getByRole("button", { name: "Skip", exact: true });
+    await skip.or(page.getByRole("button", { name: "New item" })).first().waitFor({ timeout: 30_000 }).catch(async (e) => {
+      console.log("text:", (await page.locator("body").innerText().catch(() => "")).slice(0, 800));
+      throw e;
+    });
+    if (await skip.isVisible()) await skip.click();
+  }
   await page.getByRole("button", { name: "New item" }).click({ timeout: 30_000 });
   await page.getByLabel("Title").fill("iPhone Bank");
   await page.getByLabel("Username").fill("erin");
@@ -188,17 +214,81 @@ try {
   await snap(`ios-${engine}-list-ja.png`);
   await page.locator("footer.lang select").selectOption("en");
 
-  // ---------- the app locks by reloading its page (going to the background) ----------
+  // ---------- #5169: a reload finds the vault open (the app no longer reloads it in the background);
+  // the app's forced lock (?caplock=1: the security key was taken away and the page did not answer) closes it ----------
   step = "lock";
+  ok(await page.evaluate(() => globalThis.capKeepOpen === true), "the page tells the app that it keeps the vault open (capKeepOpen)");
+  ok(appOpen() && vaultStates.at(-1).until === null, `the page tells the app's capVaultState that the vault is open, with no lock time: ${JSON.stringify(vaultStates.at(-1))}`);
   await page.reload();
+  await page.getByTestId("items").getByText("iPhone Bank").waitFor({ timeout: 60_000 });
+  ok(!(await page.getByLabel("Master password", { exact: true }).count()), "a reload finds the vault open");
+  await page.goto(base + "/?caplock=1");
   await page.getByLabel("Master password", { exact: true }).waitFor({ timeout: 30_000 });
-  ok(!(await page.getByText("iPhone Bank").count()), "a reload locks the vault: the items are gone from the screen");
+  ok(!(await page.getByText("iPhone Bank").count()), "the app's forced lock closes the vault: the items are gone from the screen");
+  ok(!new URL(page.url()).search, "the page takes ?caplock=1 out of its address");
+  ok(!appOpen() && vaultStates.at(-1)?.open === false, "after the forced lock the page tells capVaultState that the vault is closed");
   const emailBox = page.getByLabel("Email");
   if (await emailBox.isVisible()) await emailBox.fill(email);
   await page.getByLabel("Master password", { exact: true }).fill(master);
   await page.getByRole("button", { name: /^(Sign in|Unlock)$/ }).click();
   await page.getByTestId("items").getByText("iPhone Bank").waitFor({ timeout: 120_000 });
   ok(true, "sign in again after the lock: the item comes back");
+  for (let i = 0; i < 50 && !appOpen(); i++) await sleep(200);
+  ok(appOpen(), "open again: capVaultState hears it");
+
+  // ---------- #5218: the four-digit passcode in the iOS app (the same steps as apps/android/test/android.mjs) ----------
+  step = "passcode";
+  {
+    const to = (path) =>
+      page.evaluate((p) => {
+        history.pushState(null, "", p);
+        dispatchEvent(new PopStateEvent("popstate"));
+      }, path);
+    const masterBox = () => page.getByLabel("Master password", { exact: true });
+    const pinBox = () => page.getByTestId("passcode");
+    const bank = () => page.getByTestId("items").getByText("iPhone Bank");
+    await to("/security/lock");
+    await page.getByTestId("passcode-new").fill("2580");
+    await page.getByTestId("passcode-again").fill("2580");
+    await page.getByTestId("passcode-save").click();
+    ok(await page.getByTestId("passcode-saved").filter({ hasText: "The passcode is set." }).waitFor({ timeout: 60_000 }).then(() => true, () => false), "a passcode is set in the app (Security > Lock and passcode)");
+    await to("/items");
+    await bank().waitFor({ timeout: 60_000 });
+    ok((await page.evaluate(() => globalThis.capLock())) === true, "the page's Lock locks the vault (capLock, what the app calls when the security key is taken away)");
+    await pinBox().waitFor({ timeout: 30_000 });
+    ok(!(await page.getByText("iPhone Bank").count()) && !(await masterBox().isVisible().catch(() => false)), "locked with a passcode: the app asks for 4 digits, not for the master password");
+    ok(!appOpen(), "locked: capVaultState hears that the vault is closed");
+    ok(await page.evaluate(() => globalThis.capKeepOpen !== true), "locked: the page no longer tells the app that the vault stays open");
+    await snap(`ios-${engine}-locked-passcode.png`);
+    // the app closed and opened again (the page is loaded anew)
+    await page.goto(base + "/");
+    ok(await pinBox().waitFor({ timeout: 60_000 }).then(() => true, () => false) && !(await page.getByText("iPhone Bank").count()), "started again after that lock: still locked, 4 digits are asked for");
+    await pinBox().fill("2580");
+    ok(await bank().waitFor({ timeout: 120_000 }).then(() => true, () => false), "the 4 digits open the vault");
+    for (let i = 0; i < 50 && !appOpen(); i++) await sleep(200);
+    ok(appOpen(), "opened with the 4 digits: capVaultState hears it");
+    await page.goto(base + "/");
+    ok(await bank().waitFor({ timeout: 60_000 }).then(() => true, () => false) && (await masterBox().count()) === 0 && (await pinBox().count()) === 0, "started again while open: the vault is open, with no master password and no passcode asked");
+    // five wrong passcodes: only the master password is left
+    for (let i = 0; i < 50 && !(await page.evaluate(() => globalThis.capKeepOpen === true)); i++) await sleep(200);
+    await page.evaluate(() => globalThis.capLock());
+    for (const left of [4, 3, 2]) {
+      await pinBox().waitFor({ timeout: 30_000 });
+      await pinBox().fill("1111");
+      await page.getByText(`Wrong passcode. ${left} tries left.`).waitFor({ timeout: 30_000 });
+    }
+    await pinBox().fill("1111");
+    await page.getByText("Wrong passcode. 1 try left, then the master password is needed.").waitFor({ timeout: 30_000 });
+    await pinBox().fill("1111");
+    await masterBox().waitFor({ timeout: 30_000 });
+    ok((await pinBox().count()) === 0 && (await page.getByTestId("use-passcode").count()) === 0, "five wrong passcodes: the app asks for the master password and offers the passcode no more");
+    if (await page.getByLabel("Email").isVisible()) await page.getByLabel("Email").fill(email);
+    await masterBox().fill(master);
+    await page.getByRole("button", { name: /^(Sign in|Unlock)$/ }).click();
+    await bank().waitFor({ timeout: 120_000 });
+    ok(true, "the master password opens the vault after that");
+    for (let i = 0; i < 50 && !appOpen(); i++) await sleep(200);
+  }
 
   // ---------- audit T-38: the AutoFill extension's picker (CredentialProviderViewController.swift) ----------
   // The extension opens the same page with CAPSecurityAutoFill in its user agent and gives it
@@ -256,7 +346,8 @@ try {
     const fp = await fillCtx.newPage();
     fp.on("pageerror", (e) => problems.push(`[autofill] ${e}`));
     const unlockFill = async () => {
-      await fp.goto(base + "/");
+      // nothing kept in this web view yet (or it was locked): the master password
+      await fp.goto(base + "/?caplock=1");
       await fp.getByLabel("Master password", { exact: true }).waitFor({ timeout: 60_000 });
       if (await fp.getByLabel("Email").isVisible()) await fp.getByLabel("Email").fill(email);
       await fp.getByLabel("Master password", { exact: true }).fill(master);
@@ -286,6 +377,33 @@ try {
     });
     ok(!/alice-secret|login\.example\.com|Example Main/.test(stored.ls), "the list is not written to localStorage or sessionStorage");
     ok(!stored.dbs.some((n) => /fill|item/i.test(String(n))), `no IndexedDB holds the list: ${stored.dbs.join(", ") || "none"}`);
+    // #5218: the extension's web view keeps its storage. Opened again while the app's vault is open (what the
+    // app wrote for capVaultState): the picker comes without the master password. The extension reads the
+    // state first and loads "/" or "/?caplock=1" (CredentialProviderViewController.swift openVault).
+    const openFill = () => fp.goto(base + (appOpen() ? "/" : "/?caplock=1"));
+    ok(appOpen(), "the app's vault is open while the extension is asked again");
+    await openFill();
+    ok(await fp.getByTestId("autofill").waitFor({ timeout: 60_000 }).then(() => true, () => false) && (await fp.getByLabel("Master password", { exact: true }).count()) === 0, "the extension opened again while the app's vault is open: the picker, no master password asked");
+    const again = (await fp.getByTestId("autofill-item").locator("strong").allTextContents()).sort();
+    ok(JSON.stringify(again) === JSON.stringify(["Example Bare", "Example Main"]), `and it lists the same logins for the site: ${again.join(", ")}`);
+    sent.length = 0;
+    await fp.getByTestId("autofill-item").filter({ hasText: "Example Bare" }).click();
+    await sleep(500);
+    ok(sent.length === 1 && sent[0].op === "pick" && sent[0].username === "bob" && sent[0].password === "bob-secret-pass-2", "a login is handed over from it without the master password");
+    // the app's vault is locked: the extension asks for the master password again
+    await page.evaluate(() => globalThis.capLock());
+    await page.getByLabel("Master password", { exact: true }).waitFor({ timeout: 30_000 });
+    ok(!appOpen(), "the app's vault is locked: capVaultState hears it");
+    await openFill();
+    ok(await fp.getByLabel("Master password", { exact: true }).waitFor({ timeout: 60_000 }).then(() => true, () => false) && !(await fp.getByTestId("autofill").count()), "the extension opened after the app locked: it asks for the master password, the picker is not shown");
+    ok(!new URL(fp.url()).search, "the extension's page takes ?caplock=1 out of its address");
+    await fp.goto(base + "/");
+    ok(await fp.getByLabel("Master password", { exact: true }).waitFor({ timeout: 60_000 }).then(() => true, () => false) && !(await fp.getByTestId("autofill").count()), "what the extension kept is gone with that lock: loaded without ?caplock=1 it still asks for the master password");
+    if (await page.getByLabel("Email").isVisible()) await page.getByLabel("Email").fill(email);
+    await page.getByLabel("Master password", { exact: true }).fill(master);
+    await page.getByRole("button", { name: /^(Sign in|Unlock)$/ }).click();
+    await page.getByTestId("items").getByText("iPhone Bank").waitFor({ timeout: 120_000 });
+    for (let i = 0; i < 50 && !appOpen(); i++) await sleep(200);
     // a site with no login saved for it
     hostsAsked = ["nothing.example.org"];
     await unlockFill();
@@ -328,7 +446,7 @@ try {
   ok(/^CAPK(-[A-Z2-7]{1,5}){6}$/.test(dk), "the device key is turned on in the iOS app");
   ok(keychain.get(email.toLowerCase()) === dk, "the device key is handed to the app's Keychain bridge");
   ok((await inWebView()) === 0, "the device key is not in the web view's localStorage or IndexedDB");
-  await page.reload();
+  await page.goto(base + "/?caplock=1");
   await page.getByLabel("Master password", { exact: true }).waitFor({ timeout: 30_000 });
   if (await page.getByLabel("Email").isVisible()) await page.getByLabel("Email").fill(email);
   await page.getByLabel("Master password", { exact: true }).fill(master);

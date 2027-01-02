@@ -20,6 +20,7 @@
     <string name="key_cancel">Cancel</string>
     <string name="key_tap">Hold the security key to the back of the phone, or plug it in.</string>
     <string name="key_pin_first">Enter the security key\'s PIN first.</string>
+    <string name="key_pin_then">Enter the PIN and press Continue. You can keep the key on the phone.</string>
     <string name="key_touch">Touch the security key.</string>
     <string name="key_hold">Keep holding the security key to the phone.</string>
     <string name="key_pin_wrong">Wrong PIN. %1$d tries left before the key locks itself.</string>
@@ -28,4 +29,9 @@
     <string name="passkey_entry_sub">Open the vault and choose one</string>
     <string name="passkey_save_to">CAP SECURITY vault</string>
     <string name="passkey_save_desc">The passkey is saved in your vault, encrypted.</string>
+    <!-- #3646: a computer's approval request (the same words as apps/web/src/sw.js PUSH_TEXT) -->
+    <string name="push_channel">A computer asks to confirm</string>
+    <string name="push_title">CAP SECURITY: please confirm</string>
+    <string name="push_unlock">The computer \"%1$s\" asks to unlock your vault. Open to check.</string>
+    <string name="push_fill">The computer \"%1$s\" asks to copy from your vault. Open to check.</string>
 </resources>

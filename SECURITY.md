@@ -1,5 +1,10 @@
 # Security policy
 
+The vulnerability disclosure policy for all CAPLOGUE products and services,
+and the list of published advisories, are at
+<https://caplogue.com/security/disclosure/> and
+<https://caplogue.com/security/advisories/>.
+
 ## Reporting a vulnerability
 
 Email **security@caplogue.com**, or use GitHub's private vulnerability
@@ -50,7 +55,9 @@ invitation-only program.
 A confirmed vulnerability gets a GitHub Security Advisory in this repository.
 We score it with CVSS v4.0, request a CVE ID through GitHub (a CVE Numbering
 Authority) for every confirmed issue in released code, and publish the
-advisory with the CVE ID when the fix is out. If you reported it through
+advisory with the CVE ID when the fix is out. Every CVE Record we request names the
+weakness with its CWE ID and each affected product and version range with
+its CPE. If you reported it through
 GitHub, you are added to the advisory as a collaborator and can follow the
 draft; otherwise we send you the advisory link. If you already hold a CVE ID
 for the issue, tell us and we will use it instead of requesting a new one.

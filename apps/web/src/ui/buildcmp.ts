@@ -43,7 +43,7 @@ export interface NewerApp {
   get: string;
 }
 const VERSION_RE = /^\d{1,6}(\.\d{1,6}){0,2}$/;
-const GET_RE = /^https:\/\/(play\.google\.com|apps\.apple\.com|apps\.microsoft\.com|caplogue\.com)\//;
+const GET_RE = /^https:\/\/(play\.google\.com|apps\.apple\.com|apps\.microsoft\.com|example\.com)\//;
 
 /** The "newer" part of /api/health when it is well formed; anything else is null. An address not of a store or ours is dropped. */
 export function newerFrom(v: unknown): NewerApp | null {
@@ -52,4 +52,14 @@ export function newerFrom(v: unknown): NewerApp | null {
   if (n.platform !== "android" && n.platform !== "ios" && n.platform !== "desktop") return null;
   if (typeof n.version !== "string" || typeof n.latest !== "string" || !VERSION_RE.test(n.version) || !VERSION_RE.test(n.latest)) return null;
   return { platform: n.platform, version: n.version, latest: n.latest, get: typeof n.get === "string" && GET_RE.test(n.get) ? n.get : "" };
+}
+
+/**
+ * #5782: whether the "newer version" line is shown. Not in the Microsoft Store package of the desktop app
+ * (capDesktop.store): the number the server names is the installer's on the operator's download page, the Store has its own
+ * versions and brings them by itself, and the line's button led out of the Store to that installer.
+ */
+export function newerToShow(n: NewerApp | null, desktop: { store?: unknown } | null | undefined): NewerApp | null {
+  if (!n) return null;
+  return n.platform === "desktop" && desktop?.store === true ? null : n;
 }

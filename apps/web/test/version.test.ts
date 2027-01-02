@@ -66,3 +66,20 @@ describe("newerFrom", () => {
     }
   });
 });
+
+describe("newerToShow (#5782)", async () => {
+  const { newerToShow } = await import("../src/ui/buildcmp.ts");
+  const desktop = { platform: "desktop" as const, version: "0.42.1", latest: "0.42.2", get: "https://example.com/apps/" };
+  const android = { platform: "android" as const, version: "0.39.0", latest: "0.39.6", get: "https://play.google.com/store/apps/details?id=com.caplogue.capsecurity" };
+  it("shows no line in the Microsoft Store package of the desktop app", () => {
+    expect(newerToShow(desktop, { store: true })).toBe(null);
+  });
+  it("keeps the line in the installed desktop app, the phone apps and when the bridge says nothing", () => {
+    expect(newerToShow(desktop, { store: false })).toEqual(desktop);
+    expect(newerToShow(desktop, {})).toEqual(desktop);
+    expect(newerToShow(desktop, undefined)).toEqual(desktop);
+    expect(newerToShow(desktop, { store: "true" })).toEqual(desktop);
+    expect(newerToShow(android, { store: true })).toEqual(android);
+    expect(newerToShow(null, { store: true })).toBe(null);
+  });
+});

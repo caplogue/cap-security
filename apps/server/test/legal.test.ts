@@ -1,6 +1,6 @@
 // The operator's legal pages on the vault's own host (src/routes/web.ts legalPage, #1549).
 import { describe, expect, it } from "vitest";
-import { IOS_APP, legalPage } from "../src/routes/web.ts";
+import { IOS_APP, legalForIos, legalPage } from "../src/routes/web.ts";
 
 const SITE = "https://site.example";
 const PAGE =
@@ -82,5 +82,12 @@ describe("legal pages", () => {
     expect(t).toContain(`<a href="${SITE}/">CAPLOGUE</a>`);
     expect(IOS_APP.test("Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile/15E148 CAPSecurityiOS/0.40.0")).toBe(true);
     for (const ua of ["Mozilla/5.0 (iPhone) Version/18.2 Mobile/15E148 Safari/604.1", "Mozilla/5.0 (Linux; Android 15) Chrome/131 CAPSecurityAndroid/0.40.0"]) expect(IOS_APP.test(ua)).toBe(false);
+  });
+
+  it("#5470 the iOS app's links opened in Safari (?app=ios) get the app's copy too", () => {
+    expect(legalForIos("Mozilla/5.0 (iPhone) Version/18.2 Mobile/15E148 Safari/604.1", "ios")).toBe(true);
+    expect(legalForIos("Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile/15E148 CAPSecurityiOS/0.40.0", undefined)).toBe(true);
+    expect(legalForIos("Mozilla/5.0 (iPhone) Version/18.2 Mobile/15E148 Safari/604.1", undefined)).toBe(false);
+    expect(legalForIos(undefined, "android")).toBe(false);
   });
 });

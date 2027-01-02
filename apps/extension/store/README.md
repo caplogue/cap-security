@@ -37,25 +37,31 @@ Fills and saves your logins and passkeys from your own CAP SECURITY vault, on th
 > run yourself — and fills your saved logins on the website each one belongs to.
 >
 > You unlock the vault in the extension's window with your email address and
-> master password. Nothing is filled when a page loads: a login is filled only
-> after you click Fill, press Alt+Shift+L or pick it from the CAP SECURITY icon
-> in a login field, and only when the page's domain matches the saved login. The extension can also save a new login after you
-> sign in somewhere, show a two-step code, make an email alias for a site and,
-> if you turn it on, keep website passkeys in your vault. With the AI guard on, it
-> checks text you paste into ChatGPT, Gemini, Claude or Copilot for phone numbers,
-> email addresses and keys on your device, and asks before pasting.
+> master password. While the vault is open, when you open the sign-in page of a
+> site you saved a login for, the extension fills in the username and password;
+> a login is filled only when the page's address matches the saved login, never
+> in a frame of another site, and you can turn this off in the options. You can
+> also click Fill, press Alt+Shift+L or pick a login from the CAP SECURITY icon
+> in a login field. The extension can also save a new login after you sign in
+> somewhere, show a two-step code, make an email alias for a site and, if you
+> turn it on, keep website passkeys in your vault. With the AI guard on, it
+> checks text you paste into ChatGPT, Gemini, Claude or Copilot for phone
+> numbers, email addresses and keys on your device, and asks before pasting.
 >
-> Your items are encrypted on your device before they are sent to the vault,
-> and the master password is never stored. Unlocked items stay in memory only,
-> and the vault locks after 15 minutes or when the computer is idle. A copied
-> password is cleared from the clipboard after 30 seconds.
+> Your items are encrypted on your device before they are sent to the vault, and
+> the master password is never stored. The vault stays open until you lock it,
+> or locks after the time away you choose in the options (5 minutes to 4 hours).
+> After a lock, a four-digit passcode you set on that device can open it again;
+> five wrong tries leave only the master password. A copied password is cleared
+> from the clipboard after 30 seconds.
 >
 > The source code and the security notes are at
 > https://github.com/caplogue/cap-security.
 
 **Category**: Productivity (Chrome) / Privacy & Security (Firefox)
 **Language**: English (the extension's UI is English)
-**Homepage**: https://caplogue.com/ · **Support**: https://github.com/caplogue/cap-security/issues
+**Homepage**: https://caplogue.com · **Support**: https://caplogue.com/contact/
+(Both come from the service registry, fields `url_site` and `url_support`; a check compares this line. Bug reports can still go to GitHub issues.)
 **Privacy policy URL**: https://caplogue.com/privacy/ (text below; keep the two in step)
 
 ## Single purpose (Chrome)
@@ -69,14 +75,14 @@ stop the user's personal data and keys from being pasted into AI chats by mistak
 | Permission | Why |
 |---|---|
 | `activeTab` | Read the current tab's URL and fill its login form, only after the user clicks the toolbar button or presses the shortcut. No access to other tabs. |
-| `scripting` | Inject the fill script into the active tab (after the click) and, if the user turns site passkeys on, register the passkey bridge scripts. |
-| `storage` | Remember the vault URL, the email address, the settings and the sites where the user chose "never" for saving. Nothing decrypted is ever stored. |
-| `idle` | Lock the vault when the computer is idle or locked. |
-| `alarms` | The 15-minute auto-lock and clearing the clipboard 30 s after a copy. |
+| `scripting` | Inject the fill script into the active tab (after the click), register the field-icon script for the sites the user granted (and, right after the browser starts, add it to the pages already open on those sites) and, if the user turns site passkeys on, register the passkey bridge scripts. |
+| `storage` | Remember the vault URL, the email address, the settings (lock time, fill on open), the sites where the user chose "never" for saving and the ids of the logins picked last. The open session is kept in the extension's IndexedDB, sealed under a non-extractable key; the master password is never stored. |
+| `idle` | Measure the time away from the computer for the lock time the user chose in the options (off by default). |
+| `alarms` | The once-a-minute check for the lock time the user chose, and clearing the clipboard 30 s after a copy. |
 | `clipboardWrite` | "Copy password / code" buttons. |
 | `offscreen` (Chrome only) | Clearing the clipboard from a service worker needs an offscreen document. |
 | optional host: the vault URL | Asked once, for the one origin the user typed in the options, to talk to the vault's API. |
-| optional host: `https://*/*`, `http://localhost/*` | Asked only if the user turns on "site passkeys" (one site at a time) or "icon in login fields" in the options. Passkeys: the extension answers that site's passkey requests (a window asks before anything is created or used). Icon: a script finds the login fields of the pages the user opens and puts a small icon in them; the list of matching logins appears only after a click on it, and a login is filled only when the user picks one. Nothing is filled on page load, and frames of another site get no icon. Save after signing in (same access): when the user sends a sign-in form on such a page, the username and password are kept in the extension's memory for that tab for 5 minutes and the toolbar button shows "+"; they are saved to the vault only if the user clicks Save in the popup. |
+| optional host: `https://*/*`, `http://localhost/*` | Asked only if the user turns on "site passkeys" (one site at a time) or "icon in login fields" in the options. Passkeys: the extension answers that site's passkey requests (a window asks before anything is created or used). Icon: a script finds the login fields of the pages the user opens and puts a small icon in them; the list of matching logins appears only after a click on it. With "Fill in the username and password when a sign-in page opens" on (the default, a switch in the options), an https sign-in page whose host matches exactly one saved login (or the one the user picked last there) gets its empty, visible username and password boxes filled while the vault is open; frames of another site get no icon and are never filled, nor are sign-up and change-password forms. Save after signing in (same access): when the user sends a sign-in form on such a page, the username and password are kept in the extension's memory for that tab for 5 minutes and the toolbar button shows "+"; they are saved to the vault only if the user clicks Save in the popup. |
 
 | optional host: `https://chatgpt.com/*`, `https://gemini.google.com/*`, `https://claude.ai/*`, `https://copilot.microsoft.com/*` | Asked only if the user turns on the AI guard in the options (0.11.0). The watcher reads text the user pastes or drops into the prompt box, checks it on the device and asks before pasting; the text is never sent. |
 | `storage` (managed, Chrome) | A company may set the AI guard's rules by browser policy (`managed-schema.json`); read only. |
@@ -107,28 +113,41 @@ the manifest (same reason).
 >
 > CAP SECURITY is operated by <operator name>, <operator address>.
 >
-> The extension stores its settings in the browser: the address of your
-> vault, your email address, the sites you turned passkeys on for, whether
-> the icon in login fields and saving after signing in are on, and the sites
-> where you chose not to be asked to save. Your
-> master password is never stored.
+> The extension stores its settings in the browser: the address of your vault,
+> your email address, the sites you turned passkeys on for, whether the icon in
+> login fields, filling when a sign-in page opens and saving after signing in
+> are on, the sites where you chose not to be asked to save, the identifiers
+> (not the contents) of the logins you picked last on sites with several logins,
+> and the session that keeps your vault open. The session is sealed with a key
+> that cannot be read out of the browser and does not contain your master
+> password. It is deleted when you sign out. It is also deleted when the vault
+> locks, unless you set a four-digit passcode: then, while locked, it stays
+> sealed again so that it opens only with the passcode together with a value
+> held only by your vault server (after five wrong tries in a row the passcode
+> stops working and the master password is needed). Accounts that open only with
+> a security key keep no session. Your master password is never stored.
 >
-> Logins, passkeys and notes are encrypted on your device before they leave
-> it, with keys only you can derive, and are sent only to the vault server you
-> chose. When that is the hosted service (vault.caplogue.com), we store the
-> encrypted data and cannot read it. We do not use analytics, ads or
-> third-party trackers in the extension, and we do not sell or share data.
+> Logins, passkeys and notes are encrypted on your device before they leave it,
+> with keys only you can derive, and are sent only to your vault server,
+> vault.caplogue.com, where we store the encrypted data and cannot read it. If
+> you connect the extension to a server you set up yourself from the published
+> source code, they are sent only to that server. We do not use analytics, ads
+> or third-party trackers in the extension, and we do not sell or share data.
 >
-> The extension reads the address and login form of a page only when you ask
-> it to fill or save, and only on that page. If you allow the icon in login
-> fields, it looks at the login fields of the pages you open to place the
-> icon there; nothing about the page is sent anywhere, the names of your
-> logins appear only after you click the icon, and a login is filled only when
-> you pick it. With saving after signing in on, when you send a sign-in form
-> the extension keeps that username and password in its memory for that tab
-> for five minutes and asks you in its window; they are saved to your vault
-> only if you click Save. If you turn on site passkeys, it answers passkey requests of
-> the websites you added, asking you each time.
+> While you allow the icon in login fields, the extension checks on your device
+> whether the pages you open have login fields, and places the icon there;
+> nothing about the page is sent anywhere, and the names of your logins appear
+> only after you click the icon. Without that permission, it reads the address
+> and login form of a page only when you ask it to fill or save, and only on
+> that page. While your vault is open, when you open the sign-in page of a site
+> you saved a login for, the extension fills in the username and password (you
+> can turn this off in the settings). It does not fill frames of another site,
+> pages that are not https, or sign-up and change-password forms. With saving
+> after signing in on, when you send a sign-in form the extension keeps that
+> username and password in its memory for that tab for five minutes and asks you
+> in its window; they are saved to your vault only if you click Save. If you
+> turn on site passkeys, it answers passkey requests of the websites you added,
+> asking you each time.
 >
 > If you turn on the AI guard, the extension watches the prompt box of ChatGPT, Gemini, Claude and Copilot only: when you paste or drop text there, it looks for phone numbers, email addresses, keys and similar data on your device and asks before pasting. The text is never sent anywhere. If your account belongs to a company on the Business plan, only the number of findings of each kind per site and day is sent to your vault server for the company's admin; never the text.
 >
@@ -160,6 +179,20 @@ Sent with 0.8.1 after the 2026-12-08 refusal (Yellow Nickel, spam and placement)
 > The summary now matches the manifest description word for word.
 > The screenshots are the real popup and options page only, with no added text.
 > Permissions and functionality are unchanged from 0.8.0.
+
+### Note to reviewers, 0.12.0 and 0.12.1
+
+> 0.12.0 changes how the vault locks and fills, with no new permission. The vault now stays open
+> until the user locks it or until the idle time they choose in the options (Never, the default,
+> or 5 minutes to 4 hours), also across a restart of the browser; the open session is kept in the
+> extension's IndexedDB under a non-extractable key. After a lock, a four-digit passcode can open
+> it again; the passcode is checked by the user's own vault server, and five wrong tries leave
+> only the master password. When a sign-in page opens on an https site and exactly one saved
+> login matches its host (or the one the user picked last there), the empty, visible username
+> and password boxes of that page or a same-site frame are filled; frames of other sites, sign-up
+> and change-password forms are never filled. The options page has a switch to turn this off.
+> 0.12.1 only fixes the first page after the browser starts: the same script is added to the
+> pages already open on the sites the user granted, so that page is filled like any other.
 
 ### Note to reviewers, 0.11.0
 

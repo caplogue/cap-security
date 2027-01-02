@@ -365,6 +365,11 @@ public class PasskeyActivity extends MainActivity {
         finish();
     }
 
+    @Override
+    protected boolean mayStayOpen() {
+        return false;
+    }
+
     /** Out of sight or the screen off: closes without answering (the vault is not kept open for later). */
     @Override
     protected void lockNow(String why) {

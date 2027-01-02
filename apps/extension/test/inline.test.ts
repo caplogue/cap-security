@@ -1,6 +1,6 @@
 // #2176: the icon in login fields — who may ask, which frames see it, which items it lists.
 import { describe, expect, it } from "vitest";
-import { INLINE_ORIGINS, inlineEnabled, inlineScripts } from "../src/inline-setup.ts";
+import { autofillChoice, INLINE_ORIGINS, inlineEnabled, inlineScripts } from "../src/inline-setup.ts";
 import { inlineSender, parseInlineRequest } from "../src/protocol.ts";
 import { inlineFrameAllowed, inlineItems } from "../src/site.ts";
 
@@ -25,10 +25,11 @@ describe("inlineSender", () => {
 });
 
 describe("parseInlineRequest", () => {
-  it("knows four questions and nothing else", () => {
+  it("knows five questions and nothing else", () => {
     expect(parseInlineRequest({ op: "status" })).toEqual({ op: "status" });
     expect(parseInlineRequest({ op: "list", extra: 1 })).toEqual({ op: "list" });
     expect(parseInlineRequest({ op: "unlock" })).toEqual({ op: "unlock" });
+    expect(parseInlineRequest({ op: "auto", id: "v/1" })).toEqual({ op: "auto" }); // the page never says which login
     expect(parseInlineRequest({ op: "pick", id: "v/1" })).toEqual({ op: "pick", id: "v/1" });
     expect(parseInlineRequest({ op: "pick" })).toBeNull();
     expect(parseInlineRequest({ op: "pick", id: "" })).toBeNull();
@@ -106,5 +107,14 @@ describe("offerView", () => {
   it("reads broken storage as a fresh offer", () => {
     expect(parseOffer({ asked: "yes", closed: -4 })).toEqual({ asked: false, closed: 0 });
     expect(parseOffer({ asked: true, closed: 2.7 })).toEqual({ asked: true, closed: 2 });
+  });
+});
+
+describe("autofillChoice (#5169)", () => {
+  it("the only login, else the one picked last, else none", () => {
+    expect(autofillChoice(["v/a"], [])).toBe("v/a");
+    expect(autofillChoice(["v/a", "v/b"], [])).toBeNull();
+    expect(autofillChoice(["v/a", "v/b"], ["v/x", "v/b", "v/a"])).toBe("v/b");
+    expect(autofillChoice([], ["v/a"])).toBeNull();
   });
 });
